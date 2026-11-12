@@ -151,6 +151,10 @@ DEMO_PARAMS = [
     ),
     pytest.param(Demo(("nonlinear_pc", "nonlinear_pc_allen_cahn"))),
     pytest.param(
+        Demo(("nonlinear_pc", "nonlinear_fieldsplit")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
         Demo(("reynolds_robust_navier_stokes_hdiv", "reynolds_robust_navier_stokes_hdiv")),
         marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
     ),
