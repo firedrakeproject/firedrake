@@ -182,7 +182,7 @@ implements a boundary condition that fixes a field at a single point.
            The location of the finite element DOF nearest to bc_point is actually used.
        '''
        def __init__(self, V, g, bc_point):
-           super().__init__(V, g, bc_point)
+           super().__init__(V, g, tuple(bc_point))
 
        @functools.cached_property
        def nodes(self):
@@ -207,7 +207,7 @@ We use this to fix the pressure and auxiliary temperature at the origin:
 .. code-block:: python
 
     aux_bcs = [FixAtPointBC(Z.sub(1), 0, (0, 0)), 
-               FixAtPointBC(Z.sub(2), 0, as_vector([0, 0]))]
+               FixAtPointBC(Z.sub(2), 0, Constant([0, 0]))]
 
 :code:`FixAtPointBC` takes three arguments: the function space to fix, the value with which it
 will be fixed, and the location at which to fix. Generally :code:`FixAtPointBC` will not fix

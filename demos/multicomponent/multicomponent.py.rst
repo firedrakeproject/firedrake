@@ -556,7 +556,7 @@ mathematically valid to do this):
            The location of the finite element DOF nearest to bc_point is actually used.
        '''
        def __init__(self, V, g, bc_point):
-           super().__init__(V, g, bc_point)
+           super().__init__(V, g, tuple(bc_point))
 
        @functools.cached_property
        def nodes(self):
@@ -577,7 +577,7 @@ mathematically valid to do this):
            return nodes
 
     # Fix the auxiliary chemical potentials and pressure at a point
-    aux_point = (4, 0)   # A point on the middle of the outlet
+    aux_point = Constant([4, 0])   # A point on the middle of the outlet
     aux_point_bcs = [FixAtPointBC(Z_h.sub(3), 0, aux_point),
                     FixAtPointBC(Z_h.sub(4), 0, aux_point),
                     FixAtPointBC(Z_h.sub(5), 0, aux_point)]
