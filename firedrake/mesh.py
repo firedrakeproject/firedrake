@@ -196,22 +196,7 @@ def _named_subdomain_labels(plex: PETSc.DMPlex) -> list[str]:
 def _subdomain_names(
     plex: PETSc.DMPlex, names: Sequence[str], dimensions: Sequence[int],
 ) -> list[tuple[int, int, str]]:
-    """Return the names and ids of subdomains in the given dimensions.
-
-    Parameters
-    ----------
-    plex : PETSc.DMPlex
-        The mesh that contains the labels.
-    names : collections.abc.Sequence[str]
-        The names of the labels to read.
-    dimensions : collections.abc.Sequence[int]
-        The topological dimensions of the entities to include.
-
-    Returns
-    -------
-    list[tuple[int, int, str]]
-        The dimension, id, and name of each subdomain with local points.
-    """
+    """Return the dimension, subdomain id, and name of each subdomain stratum."""
     depth_strata = [plex.getDepthStratum(dim) for dim in dimensions]
     subdomain_names = []
     for name in names:
@@ -265,22 +250,13 @@ def _from_exodus(filename: str, comm: MPI.Comm) -> tuple[PETSc.DMPlex, list[tupl
 
 
 @PETSc.Log.EventDecorator()
-def _from_cgns(filename: str, comm: MPI.Comm) -> PETSc.DMPlex:
-    """Read a mesh from a CGNS file.
+def _from_cgns(filename, comm):
+    """Read a CGNS .cgns file from `filename`.
 
-    Parameters
-    ----------
-    filename : str
-        The path to the CGNS file.
-    comm : mpi4py.MPI.Comm
-        The communicator on which to create the mesh.
-
-    Returns
-    -------
-    PETSc.DMPlex
-        The mesh that PETSc reads from the file.
+    :arg comm: communicator to build the mesh on.
     """
-    return PETSc.DMPlex().createCGNSFromFile(filename, comm=comm)
+    plex = PETSc.DMPlex().createCGNSFromFile(filename, comm=comm)
+    return plex
 
 
 @PETSc.Log.EventDecorator()
@@ -5155,7 +5131,7 @@ def Mesh(meshfile, **kwargs):
       ``Face Sets``, ``Edge Sets``, and ``Vertex Sets``.
     * Exodus: with extension `.e`, `.exo`. Firedrake imports side set names
       using their original subdomain ids.
-    * CGNS: with extension `.cgns`.
+    * CGNS: with extension `.cgns`
     * Triangle: with extension `.node`. Triangle provides integer subdomain ids.
       Use :meth:`~.MeshGeometry.rename_subdomain` to assign names to them.
     * HDF5: with extension `.h5`, `.hdf5`
