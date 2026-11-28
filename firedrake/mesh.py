@@ -4,7 +4,7 @@ import dataclasses
 import functools
 import itertools
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import ArrayLike
 import ctypes
 from contextlib import contextmanager
 import os
@@ -193,11 +193,27 @@ def _named_subdomain_labels(plex: PETSc.DMPlex) -> list[str]:
     return [name for name in names if name not in standard_labels]
 
 
-def _subdomain_label_strata(
+def _subdomain_names(
     plex: PETSc.DMPlex, names: Sequence[str], dimensions: Sequence[int],
-) -> Iterator[tuple[int, int, str, NDArray]]:
-    """Yield the dimension, subdomain id, name, and local points of each subdomain stratum."""
+) -> list[tuple[int, int, str]]:
+    """Return the names and ids of subdomains in the given dimensions.
+
+    Parameters
+    ----------
+    plex : PETSc.DMPlex
+        The mesh that contains the labels.
+    names : collections.abc.Sequence[str]
+        The names of the labels to read.
+    dimensions : collections.abc.Sequence[int]
+        The topological dimensions of the entities to include.
+
+    Returns
+    -------
+    list[tuple[int, int, str]]
+        The dimension, id, and name of each subdomain with local points.
+    """
     depth_strata = [plex.getDepthStratum(dim) for dim in dimensions]
+    subdomain_names = []
     for name in names:
         for subdomain_id in plex.getLabelIdIS(name).indices:
             points = plex.getStratumIS(name, subdomain_id)
@@ -208,15 +224,8 @@ def _subdomain_label_strata(
                 offsets = np.searchsorted(indices, depth_strata)
                 for dim, (start, end) in zip(dimensions, offsets):
                     if start < end:
-                        yield dim, int(subdomain_id), name, indices[start:end]
-
-
-def _subdomain_names(
-    plex: PETSc.DMPlex, names: Sequence[str], dimensions: Sequence[int],
-) -> list[tuple[int, int, str]]:
-    """Return the dimension, subdomain id, and name of each subdomain stratum."""
-    strata = _subdomain_label_strata(plex, names, dimensions)
-    return [(dim, subdomain_id, name) for dim, subdomain_id, name, _ in strata]
+                        subdomain_names.append((dim, int(subdomain_id), name))
+    return subdomain_names
 
 
 def _pop_subdomain_names(plex: PETSc.DMPlex) -> list[tuple[int, int, str]]:
@@ -256,34 +265,22 @@ def _from_exodus(filename: str, comm: MPI.Comm) -> tuple[PETSc.DMPlex, list[tupl
 
 
 @PETSc.Log.EventDecorator()
-def _from_cgns(filename: str, comm: MPI.Comm) -> tuple[PETSc.DMPlex, list[tuple[int, int, str]]]:
-    """Read the mesh and any facet names that PETSc maps from a CGNS file."""
-    plex = PETSc.DMPlex().createCGNSFromFile(filename, comm=comm)
-    # The parallel reader maps boundary element IDs to DMPlex facet points.
-    if not PETSc.Options().getBool("dm_plex_cgns_parallel", False):
-        return plex, []
+def _from_cgns(filename: str, comm: MPI.Comm) -> PETSc.DMPlex:
+    """Read a mesh from a CGNS file.
 
-    facet_dim = plex.getDimension() - 1
-    local_facets = {
-        name: points for _, _, name, points in _subdomain_label_strata(plex, _named_subdomain_labels(plex), (facet_dim,))
-    }
-    local_subdomain_ids = plex.getLabelIdIS(dmcommon.FACE_SETS_LABEL).indices
-    with temp_internal_comm(comm) as icomm:
-        metadata = icomm.allgather((tuple(local_facets), tuple(local_subdomain_ids)))
-    names = {name for rank_names, _ in metadata for name in rank_names}
-    if not names:
-        return plex, []
+    Parameters
+    ----------
+    filename : str
+        The path to the CGNS file.
+    comm : mpi4py.MPI.Comm
+        The communicator on which to create the mesh.
 
-    used_subdomain_ids = {subdomain_id for _, rank_subdomain_ids in metadata for subdomain_id in rank_subdomain_ids}
-    free_subdomain_ids = (subdomain_id for subdomain_id in itertools.count(1) if subdomain_id not in used_subdomain_ids)
-    plex.createLabel(dmcommon.FACE_SETS_LABEL)
-    face_sets = plex.getLabel(dmcommon.FACE_SETS_LABEL)
-    subdomain_names = [(facet_dim, subdomain_id, name) for name, subdomain_id in zip(sorted(names), free_subdomain_ids)]
-    for _, subdomain_id, name in subdomain_names:
-        if name in local_facets:
-            # An overlapping group can share points with an existing subdomain id.
-            face_sets.setStratumIS(subdomain_id, PETSc.IS().createGeneral(local_facets[name], comm=MPI.COMM_SELF))
-    return plex, subdomain_names
+    Returns
+    -------
+    PETSc.DMPlex
+        The mesh that PETSc reads from the file.
+    """
+    return PETSc.DMPlex().createCGNSFromFile(filename, comm=comm)
 
 
 @PETSc.Log.EventDecorator()
@@ -5158,10 +5155,7 @@ def Mesh(meshfile, **kwargs):
       ``Face Sets``, ``Edge Sets``, and ``Vertex Sets``.
     * Exodus: with extension `.e`, `.exo`. Firedrake imports side set names
       using their original subdomain ids.
-    * CGNS: with extension `.cgns`. With PETSc's ``-dm_plex_cgns_parallel``
-      option, Firedrake imports named facet groups and assigns each group an
-      unused positive subdomain id in alphabetical order. PETSc reads groups
-      named ``FaceSet<n>`` as subdomain ids.
+    * CGNS: with extension `.cgns`.
     * Triangle: with extension `.node`. Triangle provides integer subdomain ids.
       Use :meth:`~.MeshGeometry.rename_subdomain` to assign names to them.
     * HDF5: with extension `.h5`, `.hdf5`
@@ -5231,7 +5225,7 @@ def Mesh(meshfile, **kwargs):
         if ext.lower() in ['.e', '.exo']:
             plex, subdomain_names = _from_exodus(meshfile, user_comm)
         elif ext.lower() == '.cgns':
-            plex, subdomain_names = _from_cgns(meshfile, user_comm)
+            plex = _from_cgns(meshfile, user_comm)
         elif ext.lower() == '.msh':
             plex, subdomain_names = _from_gmsh(meshfile, user_comm, geometric_dim)
         elif ext.lower() == '.node':
