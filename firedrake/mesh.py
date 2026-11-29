@@ -15,7 +15,7 @@ import finat.ufl
 import FIAT
 import weakref
 from collections import OrderedDict, defaultdict
-from collections.abc import Sequence, Generator, Callable, Iterator, Set
+from collections.abc import Sequence, Generator, Callable
 from ufl.classes import ReferenceGrad
 from ufl.cell import CellSequence
 from ufl.domain import extract_unique_domain, extract_domains
@@ -4651,7 +4651,7 @@ values from f.)"""
                 if ids is None:
                     raise ValueError(f"Subdomain {value!r} not found in dimension {dim}. Available names: {sorted(names)}")
                 return utils.as_tuple(ids)
-            items = tuple(value) if isinstance(value, Set | Iterator) else utils.as_tuple(value)
+            items = utils.as_tuple(value)
             if len(items) == 1 and items[0] is value:
                 return value
 
