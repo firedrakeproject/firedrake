@@ -128,7 +128,8 @@ Now we are ready to assemble the stiffness matrix for the problem. Since we want
 
 .. code-block:: python
 
-   bc = DirichletBC(V, 0, ["line", "curve"])
+   labels = ["line", "curve"]
+   bc = DirichletBC(V, 0, labels)
 
 We then proceed to solve the problem:
 
