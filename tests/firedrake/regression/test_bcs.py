@@ -502,7 +502,7 @@ def test_solve_mixed_bcs_restrict():
 
 def test_dirichletbc_accepts_subdomain_name():
     mesh = UnitSquareMesh(2, 2)
-    mesh.rename_subdomain(1, [1, 2], "vertical")
+    mesh.name_subdomain(1, [1, 2], "vertical")
     V = FunctionSpace(mesh, "CG", 1)
 
     named = DirichletBC(V, 0, "vertical")

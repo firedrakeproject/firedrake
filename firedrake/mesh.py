@@ -228,7 +228,7 @@ def _register_subdomain_names(mesh, subdomain_names):
     with temp_internal_comm(mesh.comm) as icomm:
         all_subdomain_names = set().union(*icomm.allgather(subdomain_names))
     for dim, subdomain_id, name in sorted(all_subdomain_names):
-        mesh.rename_subdomain(dim, subdomain_id, name)
+        mesh.name_subdomain(dim, subdomain_id, name)
 
 
 @PETSc.Log.EventDecorator()
@@ -4613,8 +4613,25 @@ values from f.)"""
             raise ValueError(f"Invalid entity dimension {dim} for mesh of dimension {mesh_dim}")
         return dim
 
-    def rename_subdomain(self, dim, subdomain_id, subdomain_name):
-        """Bind a string name to one or more integer subdomain ids."""
+    def name_subdomain(self, dim, subdomain_id, subdomain_name):
+        """Name one or more subdomain ids.
+
+        Parameters
+        ----------
+        dim
+            The topological dimension of the entities.
+        subdomain_id
+            An integer subdomain id or a collection of them.
+        subdomain_name
+            The subdomain name.
+
+        Notes
+        -----
+        :func:`.Mesh` loads subdomain names from Gmsh physical groups and
+        Netgen regions for all entity dimensions. It loads subdomain names
+        from Exodus side sets for facets only. Currently, it does not load
+        subdomain names from CGNS, Triangle and HDF5 files.
+        """
         if not isinstance(subdomain_name, str):
             raise TypeError("subdomain_name must be a string")
         ids = utils.as_tuple(subdomain_id)
@@ -5123,20 +5140,20 @@ def Mesh(meshfile, **kwargs):
     are supported (determined, case insensitively, from the
     filename extension):
 
-    * Gmsh: with extension `.msh`. Firedrake imports the physical group names
-      for which PETSc creates labels. It keeps the subdomain id of each name
-      by entity dimension and removes the per-group labels before distributing
-      the mesh. PETSc's standard labels supply the subdomain ids. Use names
-      that are distinct from ``depth``, ``celltype``, ``marker``, ``Cell Sets``,
-      ``Face Sets``, ``Edge Sets``, and ``Vertex Sets``.
-    * Exodus: with extension `.e`, `.exo`. Firedrake imports side set names
-      using their original subdomain ids.
+    * Gmsh: with extension `.msh`
+    * Exodus: with extension `.e`, `.exo`
     * CGNS: with extension `.cgns`
-    * Triangle: with extension `.node`. Triangle provides integer subdomain ids.
-      Use :meth:`~.MeshGeometry.rename_subdomain` to assign names to them.
+    * Triangle: with extension `.node`
     * HDF5: with extension `.h5`, `.hdf5`
       (Can only load HDF5 files created by
       :meth:`~.CheckpointFile.save_mesh` method.)
+
+    Subdomain names are loaded from Gmsh physical groups and Netgen regions
+    for all entity dimensions. Subdomain names are loaded from Exodus side
+    sets for facets only. Currently, subdomain names are not loaded from
+    CGNS, Triangle and HDF5 files. Use
+    :meth:`~.MeshGeometry.name_subdomain` to assign subdomain names to
+    subdomain ids.
 
     .. note::
 

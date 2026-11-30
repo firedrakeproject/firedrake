@@ -78,10 +78,10 @@ def test_cell_facet_subdomains(square, forms):
     assert np.allclose(part_mat, full_mat)
 
 
-def test_rename_subdomain_appends_and_parse():
+def test_name_subdomain_appends_and_parse():
     mesh = UnitSquareMesh(1, 1)
-    mesh.rename_subdomain(1, 1, "walls")
-    mesh.rename_subdomain(1, [2, 3], "walls")
+    mesh.name_subdomain(1, 1, "walls")
+    mesh.name_subdomain(1, [2, 3], "walls")
 
     assert mesh.topology.subdomain_names[1]["walls"] == [1, 2, 3]
     assert mesh.parse_subdomain_id(1, "walls") == (1, 2, 3)
@@ -94,7 +94,7 @@ def test_rename_subdomain_appends_and_parse():
 
 def test_measure_accepts_subdomain_name_with_domain():
     mesh = UnitSquareMesh(2, 2)
-    mesh.rename_subdomain(1, [1, 2], "vertical")
+    mesh.name_subdomain(1, [1, 2], "vertical")
 
     named = assemble(Constant(1) * ds(domain=mesh, subdomain_id="vertical"))
     ufl_named = assemble(Constant(1) * ufl.Measure("ds", domain=mesh, subdomain_id="vertical"))
@@ -106,7 +106,7 @@ def test_measure_accepts_subdomain_name_with_domain():
 
 def test_measure_accepts_subdomain_name_with_inferred_domain():
     mesh = UnitSquareMesh(2, 2)
-    mesh.rename_subdomain(1, [1, 2], "vertical")
+    mesh.name_subdomain(1, [1, 2], "vertical")
     V = FunctionSpace(mesh, "CG", 1)
     f = Function(V)
     f.assign(1)

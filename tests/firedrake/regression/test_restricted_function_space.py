@@ -638,7 +638,7 @@ def test_restrict_multigrid(degree, relax):
 
 def test_restricted_function_space_accepts_subdomain_name():
     mesh = UnitSquareMesh(2, 2)
-    mesh.rename_subdomain(1, [1, 2], "vertical")
+    mesh.name_subdomain(1, [1, 2], "vertical")
     V = FunctionSpace(mesh, "CG", 1)
 
     assert RestrictedFunctionSpace(V, "vertical").boundary_set == frozenset({1, 2})
