@@ -144,6 +144,34 @@ def test_restricted_solve_homogeneous_bcs_nonzero_guess():
     assert errornorm(*solutions) < 1.e-10
 
 
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("dual, value", [
+    (False, "scalar"),
+    (True, "scalar"),
+    (False, "function"),
+    (True, "function"),
+], ids=("primal-scalar", "dual-scalar", "primal-function", "dual-function"))
+def test_restricted_subset_assign_writes_bc_nodes(dual, value):
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 2)
+    V_res = RestrictedFunctionSpace(V, boundary_set=[1])
+    bc = DirichletBC(V_res, 0, 1)
+    space = V_res.dual() if dual else V_res
+
+    u = Function(space)
+    if value == "scalar":
+        expr = 2.0
+    else:
+        expr = Function(space)
+        expr.dat.data_wo_with_halos[...] = 2
+    u.assign(expr, subset=bc.node_set)
+
+    # The boundary condition nodes of a restricted space are the constrained DoFs
+    data = u.dat.data_ro_with_halos
+    assert np.allclose(data[bc.nodes], 2)
+    assert np.allclose(np.delete(data, bc.nodes), 0)
+
+
 def test_poisson_homogeneous_bcs():
     mesh = UnitSquareMesh(1, 1)
     V = FunctionSpace(mesh, "CG", 2)
@@ -307,7 +335,7 @@ def test_restricted_function_spaces_on_one_mesh(order):
         u, v = TrialFunction(R), TestFunction(R)
         x = SpatialCoordinate(V.mesh())[0]
         uh = Function(R)
-        solve(inner(grad(u), grad(v))*dx == x*v*dx, uh, bcs=DirichletBC(R, 0, b))
+        solve(inner(grad(u), grad(v))*dx == inner(x, v)*dx, uh, bcs=DirichletBC(R, 0, b))
         return assemble(uh*dx)
 
     V = FunctionSpace(UnitSquareMesh(4, 4), "CG", 1)
