@@ -1,8 +1,4 @@
-# Copyright (c) 2026, Imperial College London and others.
-# Please see the AUTHORS file in the main source directory for
-# a full list of copyright holders. All rights reserved.
-
-"""Provides common base classes for cached objects."""
+from __future__ import annotations
 
 import atexit
 import collections
@@ -169,7 +165,7 @@ def default_hashkey(*args, **kwargs) -> tuple[Hashable, ...]:
     return (args_key, kwargs_key)
 
 
-def get_method_cache(obj: Any, func, make_cache: Callable[[], Mapping]) -> None:
+def get_method_cache(obj: Any, func, make_cache: Callable[[], Mapping]) -> _InstrumentedCache:
     cache_name = f"_pyop3_method_cache_{func.__name__}"
     if not hasattr(obj, cache_name):
         # Use object.__setattr__ to get around frozen dataclasses
@@ -190,7 +186,7 @@ def cached_method(
     key : collections.abc.Callable[..., collections.abc.Hashable]
         Callable returning the hashkey from the method arguments. This should
         not take ``self`` as one of the arguments. Default is
-        :func:`cachetools.keys.default_hashkey`.
+        :func:`pyop3.cache.default_hashkey`.
     make_cache : collections.abc.Callable[[], collections.abc.Mapping]
         Callable used to build the cache. Default is a `dict`.
 
@@ -447,12 +443,12 @@ class _InstrumentedCache:
 def print_cache_stats(**kwargs):
     """Print cache statistics."""
     # Cache statistics are split by comm, then by type, then by function
-    data = defaultdict(lambda: defaultdict(dict))
+    data = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     for entry in cache_filter(**kwargs):
         key1 = entry.comm_name
         key2 = f"{entry.cache_type.__module__}.{entry.cache_type.__name__}"
         key3 = f"{entry.func.__module__}.{entry.func.__qualname__}"
-        data[key1][key2][key3] = (entry.nhits, entry.nmisses, entry.size, entry.max_size)
+        data[key1][key2][key3].append((entry.nhits, entry.nmisses, entry.size, entry.max_size))
 
     tab = "  "
     hline = "-"*120
@@ -470,10 +466,11 @@ def print_cache_stats(**kwargs):
         for cache_type, data_per_func in data_per_comm.items():
             cache_title = f"{tab}{cache_type}"
             print(f"|{cache_title:{col[0]}}|{no_stats}|")
-            for entry, info in data_per_func.items():
-                function_title = f"{tab*2}{entry}"
-                stats_row = "|".join(f"{s:{w}}" for s, w in zip(info, stats_col, strict=True))
-                print(f"|{function_title:{col[0]}}|{stats_row:{col[1]}}|")
+            for entry, infos in data_per_func.items():
+                for info in infos:
+                    function_title = f"{tab*2}{entry}"
+                    stats_row = "|".join(f"{s:{w}}" for s, w in zip(info, stats_col, strict=True))
+                    print(f"|{function_title:{col[0]}}|{stats_row:{col[1]}}|")
         print(hline)
 
 
