@@ -1,6 +1,7 @@
 import pytest
 import numpy as np
 import pyop3 as op3
+from pytest_mpi.parallel_assert import parallel_assert
 from firedrake import *
 from firedrake.assemble import TwoFormAssembler
 from firedrake.utils import ScalarType
@@ -191,7 +192,7 @@ def test_assemble_matis(mesh, shape, mat_type, dirichlet_bcs):
 
     aij_ref.axpy(-1, aij)
     ind, iptr, values = aij_ref.getValuesCSR()
-    assert np.allclose(values, 0)
+    parallel_assert(np.allclose(values, 0))
 
 
 @pytest.mark.parallel
@@ -209,7 +210,7 @@ def test_assemble_matis_nest_local_rows(mesh):
     for i in range(len(Z)):
         local_mat = A.getNestSubMatrix(i, i).getISLocalMat()
         indptr, _ = local_mat.getRowIJ()
-        assert np.all(np.diff(indptr) > 0)
+        parallel_assert(np.all(np.diff(indptr) > 0))
 
 
 @pytest.mark.parallel([1, 3])
@@ -227,7 +228,7 @@ def test_assemble_bcs_outside_integral(mesh, mat_type):
     diagonal = aij.getDiagonal().array_r
     # The owned nodes come before the ghost nodes in the local numbering.
     owned_nodes = bc.nodes[bc.nodes < diagonal.size]
-    assert np.allclose(diagonal[owned_nodes], 1)
+    parallel_assert(np.allclose(diagonal[owned_nodes], 1))
 
 
 def test_assemble_diagonal(mesh):
