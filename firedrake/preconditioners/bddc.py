@@ -196,7 +196,7 @@ class BrokenDirichletBC(DirichletBC):
         super().__init__(V, g, bc.sub_domain)
 
     @cached_property
-    def _nodes(self):
+    def nodes(self):
         u = Function(self.bc.function_space())
         self.bc.set(u, 1)
         u = broken_function(u.function_space(), val=u.dat)
