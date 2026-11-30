@@ -18,7 +18,7 @@ from firedrake.cofunction import Cofunction
 from firedrake.function import CoordinatelessFunction, Function
 from firedrake.functionspaceimpl import RestrictedFunctionSpace, WithGeometry, is_mixed, entity_dofs_key, entity_permutations_key
 from firedrake.matrix import Matrix
-from firedrake.mesh import MeshLoopIndex, extract_mesh_topologies
+from firedrake.mesh import MeshLoopIndex
 
 if TYPE_CHECKING:
     from firedrake import *
@@ -196,9 +196,9 @@ def _pack_dat_nonmixed(
 
 
 @op3.cache.cached_on(
-    get_obj=lambda ax, idx, sp: extract_mesh_topologies(sp.mesh()),
-    multi=True,
-    get_version=lambda mesh_topology: mesh_topology._topology_version
+    get_obj=lambda ax, idx, sp: idx.mesh.topology,
+    get_key=lambda ax, idx, sp: (ax, idx, sp, sp.mesh()._topology_version),
+    get_version=lambda topology: topology._topology_version
 )
 def _pack_dat_nonmixed_topological(axes, loop_index, space):
     map_ = _pack_map(loop_index, space.mesh())

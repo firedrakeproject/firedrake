@@ -60,9 +60,16 @@ class gc_disabled(contextlib.ContextDecorator):
             gc.enable()
 
 
-def cached_on(get_obj, get_key: Callable = cachetools.keys.hashkey, *, multi: bool = False, make_cache: Callable[[], Mapping] = dict,
-              get_version: Callable = lambda obj: None):
+def cached_on(
+        get_obj: Callable[..., Any],
+        get_key: Callable[..., Any] = cachetools.keys.hashkey,
+        *,
+        make_cache: Callable[[], Mapping] = dict,
+        get_version: Callable = lambda obj: None) -> Callable:
     """Decorator that caches function results on an object.
+
+    The cache is stored on the object, meaning that the cached results
+    are freed when the object is freed.
 
     Parameters
     ----------
@@ -70,63 +77,45 @@ def cached_on(get_obj, get_key: Callable = cachetools.keys.hashkey, *, multi: bo
         Function returning the object that holds the cache.
     get_key : Callable
         Function returning the cache key.
-    multi : bool
-        Does ``get_obj`` return multiple objects? Default is `False`.
     make_cache : Callable
         Function called to create a new cache.
     get_version : Callable
         Function returning the cache 'version'. If this changes then previous
         caches are discarded. Default is to return `None`.
 
+    Returns
+    --------
+    Callable
+        The decorator.
+
     """
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             obj = get_obj(*args, **kwargs)
-            if multi:
-                objs = obj
-            else:
-                objs = (obj,)
-
-            # Handle the case where we have multiple objects: a cached value is only
-            # valid for the versions of all the objects that is cached on
-            # Need to make versions part of the key so that values computed for different combinations
-            # of versions don't collide
-            versions = tuple(get_version(obj) for obj in objs)
-            key = (versions, get_key(*args, **kwargs))
-
-            caches = []
+            version = get_version(obj)
 
             # Create any missing caches
-            for obj, version in zip(objs, versions):
-                if not hasattr(obj, "_pyop3_cache"):
-                    # Use object.__setattr__ to get around frozen dataclasses
-                    object.__setattr__(obj, "_pyop3_cache", collections.defaultdict(dict))
-                stored_version, cache = obj._pyop3_cache.get(func.__qualname__, (pyop3.constants.NOTHING, None))
-                if stored_version != version:
-                    # Invalidate the cache stored on this object only
-                    # TODO: need to think about the case where we can have multiple meshes hence multiple versions
-                    # how do we avoid retaining stale cached values?
-                    cache = make_cache()
-                    obj._pyop3_cache[func.__qualname__] = (version, cache)
-                caches.append(cache)
+            if not hasattr(obj, "_pyop3_cache"):
+                # Use object.__setattr__ to get around frozen dataclasses
+                object.__setattr__(obj, "_pyop3_cache", collections.defaultdict(dict))
 
-            value = pyop3.constants.NOTHING
-            for cache in caches:
-                if key in cache:
-                    value = cache[key]
-                    break
+            # Compare the object's current version with the stored version,
+            # and invalidate the cached entries if these are not equal.
+            stored_version, cache = obj._pyop3_cache.get(func.__qualname__, (pyop3.constants.NOTHING, None))
+            if stored_version != version:
+                cache = make_cache()
+                obj._pyop3_cache[func.__qualname__] = (version, cache)
 
-            if value is pyop3.constants.NOTHING:
-                value = func(*args, **kwargs)
-
-            for cache in caches:
-                cache.setdefault(key, value)
-
+            # Fetch value from cache or recompute it
+            key = get_key(*args, **kwargs)
+            if key in cache:
+                return cache[key]
+            value = func(*args, **kwargs)
+            cache[key] = value
             return value
         return wrapper
     return decorator
-
 
 def default_hashkey(*args, **kwargs) -> tuple[Hashable, ...]:
     args_key = tuple(utils.freeze(a) for a in args)

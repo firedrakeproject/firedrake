@@ -167,9 +167,9 @@ def entity_permutations_key(entity_permutations):
 def _mesh_cached(hashkey=lambda *a: a):
     def wrapper(func):
         return cached_on(
-            lambda self: extract_mesh_topologies(self.mesh()), multi=True,
+            lambda self: self.mesh().topology,
             get_key=hashkey,
-            get_version=lambda self: self._topology_version
+            get_version=lambda topology: topology._topology_version
         )(func)
     return wrapper
 
