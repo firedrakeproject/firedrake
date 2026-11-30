@@ -3,7 +3,6 @@ import pytest
 
 from firedrake import *
 from firedrake.adjoint import *
-from numpy.testing import assert_approx_equal
 
 
 @pytest.fixture(autouse=True)
@@ -37,30 +36,39 @@ def solve_assembled(a, L, uh, bcs=None, **kwargs):
 
 
 @pytest.mark.skipcomplex
-def test_linear_problem(rg):
+@pytest.mark.parametrize("linear_solve", (solve_variational, solve_lvs, solve_nlvs, solve_assembled))
+@pytest.mark.parametrize("control", ("L", "a"))
+@pytest.mark.parametrize("with_bc", (False, True))
+def test_linear_problem(linear_solve, control, with_bc, rg):
     assert len(get_working_tape()._blocks) == 0
-    mesh = IntervalMesh(10, 0, 1)
-    V = FunctionSpace(mesh, "Lagrange", 1)
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
     R = FunctionSpace(mesh, "R", 0)
-    f = Function(V).assign(1.)
+    X, Y = SpatialCoordinate(mesh)
+
+    f = Function(V).interpolate(1 + X*Y)
+    k = Function(R).assign(2.0)
+    g = Function(R).assign(1.0)
+    bcs = [DirichletBC(V, g, 1)] if with_bc else None
 
     u = TrialFunction(V)
-    u_ = Function(V)
     v = TestFunction(V)
-    bc = DirichletBC(V, Function(R, val=1), "on_boundary")
+    a = k*inner(grad(u), grad(v))*dx + inner(u, v)*dx
+    L = inner(f**2, v)*dx
+    uh = Function(V)
+    linear_solve(a, L, uh, bcs=bcs)
 
-    def J(f):
-        a = inner(grad(u), grad(v))*dx
-        L = f*v*dx
-        solve(a == L, u_, bcs=bc)
-        return assemble(u_**2*dx)
-
-    # this tests a bug in recompute() if bcs= keyword argument is provided in solve
-    J0 = J(f)
-    rf = ReducedFunctional(J0, Control(f))
-    assert_approx_equal(rf(f), J0)
+    J = assemble(uh**4*dx)
+    m = {"L": f, "a": k}[control]
+    rf = ReducedFunctional(J, Control(m))
+    # Replay the tape once at the recorded control.
+    assert np.isclose(rf(m), J, rtol=1e-10)
     assert rf.tape.recompute_count == 1
-    _test_adjoint(J, f, rg)
+
+    # A perturbation of order one keeps the second-order residual above round-off for m in R.
+    h = rg.uniform(m.function_space(), 1.0, 2.0)
+    rates = taylor_to_dict(rf, m, h)
+    assert min(rates["R2"]["Rate"]) > 2.9
 
 
 @pytest.mark.skipcomplex
@@ -479,37 +487,6 @@ def test_linear_problem_interpolate_rhs(linear_solve, rg):
     rates = taylor_to_dict(rf, m, h)
     assert min(rates["R0"]["Rate"]) > 0.9
     assert min(rates["R1"]["Rate"]) > 1.9
-    assert min(rates["R2"]["Rate"]) > 2.9
-
-
-@pytest.mark.skipcomplex
-@pytest.mark.parametrize("linear_solve", (solve_variational, solve_lvs, solve_assembled))
-@pytest.mark.parametrize("control", ("L", "a"))
-@pytest.mark.parametrize("with_bc", (False, True))
-def test_linear_problem_hessian(linear_solve, control, with_bc, rg):
-    mesh = UnitSquareMesh(4, 4)
-    V = FunctionSpace(mesh, "CG", 1)
-    R = FunctionSpace(mesh, "R", 0)
-    X, Y = SpatialCoordinate(mesh)
-
-    f = Function(V).interpolate(1 + X*Y)
-    k = Function(R).assign(2.0)
-    bcs = [DirichletBC(V, 0, 1)] if with_bc else None
-
-    u = TrialFunction(V)
-    v = TestFunction(V)
-    a = k*inner(grad(u), grad(v))*dx + inner(u, v)*dx
-    L = inner(f**2, v)*dx
-    uh = Function(V)
-    linear_solve(a, L, uh, bcs=bcs)
-
-    J = assemble(uh**4*dx)
-    m = {"L": f, "a": k}[control]
-    rf = ReducedFunctional(J, Control(m))
-    assert np.isclose(rf(m), J, rtol=1e-10)
-    # A perturbation of order one keeps the second-order residual above round-off for m in R.
-    h = rg.uniform(m.function_space(), 1.0, 2.0)
-    rates = taylor_to_dict(rf, m, h)
     assert min(rates["R2"]["Rate"]) > 2.9
 
 
