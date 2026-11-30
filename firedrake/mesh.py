@@ -6295,7 +6295,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
         distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
     )
     # Record the overlap that the submesh plex is guaranteed to have, which can
-    # be smaller than the overlap of the parent mesh. ignore_halo leaves out the halo.
+    # be smaller than the overlap of the parent mesh.
     if ignore_halo:
         overlap = PartitionOverlap(DistributedMeshOverlapType.NONE, 0)
     else:
