@@ -1957,8 +1957,8 @@ class MixedFunctionSpace(AbstractFunctionSpace):
 
             if duplicate_labels:
                 firedrake.logging.info(
-                    "Subspaces with the same name found in the mixed function "
-                    f"space, the new labels are: {_labels}"
+                    "Subspaces with the same name have been used to build a "
+                    f"mixed space. The axis labels have been uniquified to: {_labels}."
                 )
         else:
             _labels = tuple(_labels)
