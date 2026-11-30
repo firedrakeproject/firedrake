@@ -111,8 +111,10 @@ RUN if [ "${BRANCH}" != "main" ]; then \
     fi; \
     git clone --depth 1 ${CLONE_ARGS} https://gitlab.com/petsc/petsc.git /opt/petsc \
     && cd /opt/petsc \
-    && python3 /opt/firedrake-configure --arch $ARCH --show-petsc-configure-options | \
-        sed "s/-march=native -mtune=native/-mtune=generic/g" | \
+    && python3 /opt/firedrake-configure --arch $ARCH --show-petsc-configure-options \
+        -- --COPTFLAGS="-O2 -mtune=generic" \
+           --CXXOPTFLAGS="-O2 -mtune=generic" \
+           --FOPTFLAGS="-O2 -mtune=generic" | \
         xargs -L1 ./configure --with-make-np=8 --download-slepc ${PETSC_CONFIGURE_OPTIONS} ${PETSC_EXTRA_ARGS} \
     && make; \
     if [ $? -eq 1 ]; then \
@@ -136,7 +138,7 @@ ENV PATH="$PETSC_DIR/$PETSC_ARCH/bin:$PATH"
 
 ENV HDF5_MPI=ON
 ENV MPICC=mpicc
-ENV CFLAGS="-O1 -mtune=generic -fno-fast-math" CPPFLAGS="-O1 -mtune=generic -fno-fast-math"
+ENV CFLAGS="-O2 -mtune=generic" CPPFLAGS="-O2 -mtune=generic"
 
 # Install Firedrake
 # - If installing 'main' then petsc4py and slepc4py are installed from source,
@@ -171,7 +173,7 @@ RUN git clone --branch ${BRANCH} \
     fi
 
 # Force '-mtune=generic' for JIT-ed code
-ENV PYOP2_CFLAGS=$CFLAGS
+ENV PYOP3_EXTRA_CFLAGS=$CFLAGS
 
 # Run the smoke tests.
 RUN cd /opt/firedrake/ \
