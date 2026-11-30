@@ -1,15 +1,14 @@
 from os.path import abspath, dirname, join
 import pytest
 from firedrake import *
-from petsctools import get_external_packages
+
+pytestmark = pytest.mark.skipexodusii
 
 cwd = abspath(dirname(__file__))
 
 
 @pytest.fixture
 def exodus_mesh() -> MeshGeometry:
-    if "exodusii" not in get_external_packages():
-        pytest.skip("PETSc was built without ExodusII support")
     return Mesh(join(cwd, "..", "meshes", "brick.e"))
 
 

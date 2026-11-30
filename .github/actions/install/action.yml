@@ -117,7 +117,9 @@ runs:
           xargs -L1 ./configure \
             $EXTRA_CONFIGURE_OPTIONS \
             --with-make-np=$NPROCS \
-            --download-slepc
+            --download-slepc \
+            --download-exodusii \
+            --download-cgns
         make
         make check
 
