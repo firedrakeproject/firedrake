@@ -440,17 +440,34 @@ def test_real_space_assign(shape):
     assert np.allclose(g.dat.global_data.reshape(shape), np.full(shape, 8.0))
 
 
-def test_real_assign_cross_mesh():
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("shape", ["scalar", "vector", "tensor"])
+@pytest.mark.parametrize("scalar_real", [True, False])
+@pytest.mark.parametrize("dest_is_real", [True, False])
+def test_real_assign_cross_mesh(shape, scalar_real, dest_is_real):
     mesh1 = UnitIntervalMesh(3)
-    R1 = FunctionSpace(mesh1, "R", 0)
-    f1 = Function(R1).assign(666)
-
     mesh2 = UnitIntervalMesh(5)
-    R2 = FunctionSpace(mesh2, "R", 0)
-    f2 = Function(R2)
 
-    f2.assign(f1)
-    assert float(f2) == 666
+    elem = ("R", 0) if dest_is_real else ("CG", 2)
+    if shape == "scalar":
+        V1 = FunctionSpace(mesh1, "R", 0)
+        V2 = FunctionSpace(mesh2, *elem)
+    elif shape == "vector":
+        if scalar_real:
+            V1 = FunctionSpace(mesh1, "R", 0)
+        else:
+            V1 = VectorFunctionSpace(mesh1, "R", 0, 2)
+        V2 = VectorFunctionSpace(mesh2, *elem, 2)
+    else:
+        if scalar_real:
+            V1 = FunctionSpace(mesh1, "R", 0)
+        else:
+            V1 = TensorFunctionSpace(mesh1, "R", 0, (2, 2))
+        V2 = TensorFunctionSpace(mesh2, *elem, (2, 2))
+
+    f1 = Function(V1).assign(666)
+    f2 = Function(V2).assign(f1)
+    assert (f2.dat.data_ro == 666).all()
 
 
 @pytest.mark.skipcomplex

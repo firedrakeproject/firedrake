@@ -175,12 +175,15 @@ class Tensor(TerminalExpression, abc.ABC):
 
             .. code-block:: python
 
-               op3.loop(p, dat[p].assign(x))
+               assignment = dat[subset].assign(x)
+               assignment()
 
-            this will lead to invalid references since ``dat[p]`` is only a
+            this will lead to invalid references since ``dat[subset]`` is only a
             temporary object and will die without a strong reference.
 
-            ``_weakref`` is only valid for symbolic (non-eager) assignments.
+            The option is only accepted when the assignment can be compiled,
+            which means that ``eager`` is :data:`False` or ``eager_strategy``
+            is ``"compile"``.
 
         Returns
         -------

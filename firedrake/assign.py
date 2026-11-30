@@ -45,7 +45,11 @@ class AssignExprBuilder(DAGTraverser):
     @process.register
     def _(self, func: Function | Cofunction, /) -> op3.Dat:
         if func.ufl_element().family() == "Real":
-            if self.loop_index is None:
+            if not func.ufl_shape:
+                # Scalars can be broadcast to vector/tensor-valued spaces, so
+                # we don't care about axes in that case.
+                return op3.Scalar(func.dat.global_data.item()), False
+            elif self.loop_index is None:
                 # Doing assignment using arrays, assignee_axes is not packed and
                 # cannot be used.
                 axes = op3.AxisTree.from_iterable(func.function_space().shape or (1,))
