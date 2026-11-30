@@ -455,11 +455,11 @@ class Function(pyop3.obj.Object):
             The function name.
         c_code : str
             The C code for the function body.
-        args : iterable of tuple
+        args : collections.abc.Iterable[tuple]
             The name, dtype, access intent, and shape of each argument. If the
             shape is omitted, it will be inferred from the size of the argument
             when the function is called.
-        preambles : iterable of tuple, optional
+        preambles : collections.abc.Iterable[tuple] | None
             The identifiers and C code for declarations before the function.
         **kwargs
             Additional keyword arguments for :class:`Function`.

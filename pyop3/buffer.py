@@ -1021,7 +1021,7 @@ class OpaqueObject(ConcreteBuffer):
         The opaque C type of the object.
     comm : mpi4py.MPI.Comm
         The communicator on which the object is used.
-    name, prefix : str, optional
+    name, prefix : str | None
         The name for this buffer, or a prefix from which a name can be generated.
 
     Notes
