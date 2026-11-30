@@ -99,6 +99,11 @@ runs:
           exit 1
         fi
 
+        : # DROP BEFORE MERGE
+        rm -rf petsc
+        git clone --depth 1 --branch pbrubeck/matis-fix-structurally-empty \
+          https://gitlab.com/petsc/petsc.git
+
         if [ ${{ inputs.os }} = 'linux' ]; then
           NPROCS=8
         elif [ ${{ inputs.os }} = 'macos' ]; then
