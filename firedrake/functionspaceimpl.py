@@ -9,6 +9,7 @@ import abc
 import collections
 import dataclasses
 import functools
+import itertools
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, Sequence, Set
@@ -34,6 +35,7 @@ from ufl.cell import CellSequence
 from ufl.duals import is_dual, is_primal
 from pyop3.pyop2_utils import as_tuple
 
+import firedrake.logging
 from firedrake import dmhooks, utils
 from firedrake.cython import dmcommon
 from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, VertexOnlyMeshTopology, extract_mesh_topologies
@@ -1939,14 +1941,29 @@ class MixedFunctionSpace(AbstractFunctionSpace):
             raise RuntimeError(f"len(mesh) ({len(mesh)}) != len(spaces) ({len(spaces)})")
 
         if _labels is None:
-            _labels = tuple(
-                subspace.name or f"functionspace{i}"
-                for i, subspace in enumerate(spaces)
-            )
+            _labels = []
+            duplicate_labels = False
+            for i, subspace in enumerate(spaces):
+                label = subspace.name if subspace.name else f"functionspace{i}"
+                if label in _labels:
+                    duplicate_labels = True
+                    # generate a unique label
+                    for j in itertools.count():
+                        if (label_ := f"{label}_{j}") not in _labels:
+                            label = label_
+                            break
+                _labels.append(label)
+            _labels = tuple(_labels)
+
+            if duplicate_labels:
+                firedrake.logging.info(
+                    "Subspaces with the same name found in the mixed function "
+                    f"space, the new labels are: {_labels}"
+                )
         else:
             _labels = tuple(_labels)
-        if not utils.has_unique_entries(_labels):
-            raise ValueError("_labels must be unique")
+            if not utils.has_unique_entries(_labels):
+                raise ValueError("_labels must be unique")
 
         # If 'layout' isn't provided then build from the subspaces
         if layout is None:
