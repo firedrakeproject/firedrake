@@ -20,6 +20,8 @@ from pyop3.axis_tree.tree import (  # TODO: move this to visitors?
     full_shape,
     replace_exprs,
     create_section_with_arrays,
+    OWNED_REGION_LABEL,
+    GHOST_REGION_LABEL
 )
 from pyop3.cache import memory_cache
 from pyop3.dtypes import IntType
@@ -311,6 +313,30 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
     return layouts, sf
 
 
+def _component_regions_are_trivial(component: AxisComponentLike) -> bool:
+    """True if the regions split into owned/ghost and no rank has ghosts."""
+    if component.sf is None or component.sf.has_leaves:
+        return False
+    labels = set()
+    for region in component.regions:
+        if region.label is None:
+            continue
+        if isinstance(region.label, collections.abc.Set):
+            labels |= set(region.label)
+        else:
+            labels.add(region.label)
+    return labels <= {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
+
+
+def _subtree_has_regions_needing_tabulation(subtree: AxisTree) -> bool:
+    return any(
+        region.label is not None and not _component_regions_are_trivial(component)
+        for axis in subtree.axes
+        for component in axis.components
+        for region in component.regions
+    )
+
+
 def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate, tabulated, parent_axes) -> idict:
     """Traverse the axis tree and compute the layout functions.
 
@@ -340,13 +366,21 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
 
         if not subtree.is_empty:
             # NOTE: THis is really confusing, _all_region_labels will drop nones
-            subtree_has_non_trivial_regions = len(subtree._all_region_labels) > 0
+            # subtree_has_non_trivial_regions = len(subtree._all_region_labels) > 0
+            subtree_has_non_trivial_regions = _subtree_has_regions_needing_tabulation(subtree)
         else:
             subtree_has_non_trivial_regions = False
 
         # NOTE: we need to keep region information here so we can loop over it in _tabulate_regions
         linear_axis = axis.linearize(component.label)
         parent_axes_ = parent_axes + (linear_axis,)
+
+        # Drop the SF if regions are trivial
+        formula_axis = (
+            linear_axis.regionless()
+            if _component_regions_are_trivial(component)
+            else linear_axis
+        )
 
         # The subtree contains regions so we cannot have a layout function here.
         if subtree_has_non_trivial_regions:
@@ -355,7 +389,12 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
             layouts[path_acc_] = NaN()
 
         # At the bottom region - now can compute layouts involving all regions
-        elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
+        # elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
+        elif (
+            component.has_non_trivial_regions
+            and not _component_regions_are_trivial(component)
+            and not subtree_has_non_trivial_regions
+        ):
             offset_axes = AxisTree.from_iterable(parent_axes_)
             if subtree:
                 offset_dat, steps = _tabulate_regions(offset_axes, subtree.size, axis_tree.comm)
@@ -398,16 +437,16 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
 
         # At leaves the layout function is trivial
         elif subtree.is_empty:
-            layout_expr_acc_ = layout_expr_acc + AxisVar(linear_axis) + start
+            layout_expr_acc_ = layout_expr_acc + AxisVar(formula_axis) + start
             layouts[path_acc_] = layout_expr_acc_
 
         # Tabulate
         else:
-            step_expr = _accumulate_step_sizes(subtree.size, linear_axis, axis_tree.comm)
+            step_expr = _accumulate_step_sizes(subtree.size, formula_axis, axis_tree.comm)
 
             # if linear_axis not in utils.just_one(get_shape(step_expr)).nodes:
-            if linear_axis.label not in {n.label for n in utils.just_one(get_shape(step_expr)).nodes}:
-                step_expr = AxisVar(linear_axis) * step_expr
+            if formula_axis.label not in {n.label for n in utils.just_one(get_shape(step_expr)).nodes}:
+                step_expr = AxisVar(formula_axis) * step_expr
 
             layout_expr_acc_ = layout_expr_acc + step_expr + start
             layouts[path_acc_] = layout_expr_acc_
