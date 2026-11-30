@@ -26,6 +26,7 @@ from pyop3.cc import load
 from pyop3.mpi import COMM_SELF
 from pyop3.pyop2_utils import as_tuple
 from pyop3.cache import serial_cache
+from pyop3.compile.loopy import LOOPY_LANG_VERSION, LOOPY_TARGET
 from tsfc.ufl_utils import extract_firedrake_constants
 from firedrake.tsfc_interface import compile_form
 
@@ -411,20 +412,46 @@ class FDMPC(PCBase):
         kernels = {V0: K0, V1: K1}
         comm = self.comm
         loop_index = V0.mesh().iter("cell")
-        args = [self.coefficients["cell"], V0.mesh().coordinates, *J00.coefficients(), *extract_firedrake_constants(J00)]
-        packed_args = [pack(arg, loop_index) for arg in args]
+        cell_coefficients = pack(self.coefficients["cell"], loop_index)
+        form_args = [V0.mesh().coordinates, *J00.coefficients(), *extract_firedrake_constants(J00)]
+        packed_form_args = [pack(arg, loop_index) for arg in form_args]
         for Vsub in V:
             K = kernels[Vsub]
             x = Function(Vsub)
             y = Function(Vsub)
             sizes = (Vsub.template_vec.getSizes(),) * 2
+            cell_x = pack(x, loop_index)
+            cell_y = pack(y, loop_index)
+            # Use TSFC's shapes for the form arguments because the size of a
+            # packed Constant can be symbolic.
+            loopy_args = [
+                loopy.ValueArg("ksp", dtype=op3.dtypes.OpaqueType("KSP")),
+                loopy.GlobalArg("coefficients", dtype=ScalarType, shape=(cell_coefficients.size,)),
+                *K.ctx_args,
+                loopy.GlobalArg("input", dtype=ScalarType, shape=(cell_x.size,)),
+                loopy.GlobalArg("output", dtype=ScalarType, shape=(cell_y.size,)),
+            ]
+            insn = loopy.CInstruction(
+                (), K.code, read_variables=frozenset(arg.name for arg in loopy_args), assignees=("output",),
+            )
+            loopy_kernel = loopy.make_kernel(
+                [], [insn], loopy_args, name=K.name, target=LOOPY_TARGET, lang_version=LOOPY_LANG_VERSION,
+                preambles=[
+                    ("20_petscksp", "#include <petscksp.h>"),
+                    ("50_preambles", MAT_SET_VALUES_ARRAY),
+                    ("60_matmult", K.matmult_struct),
+                ],
+            )
+            intents = (op3.READ,) * (len(loopy_args) - 1) + (op3.INC,)
+            kernel = op3.Function(loopy_kernel, intents, libraries=(op3.cc.LIBPETSC,))
             parloop = op3.loop(
                 loop_index,
-                K.kernel()(
+                kernel(
                     *K.make_args(comm=comm),
-                    *packed_args,
-                    pack(x, loop_index),
-                    pack(y, loop_index),
+                    cell_coefficients,
+                    *packed_form_args,
+                    cell_x,
+                    cell_y,
                 ),
             )
             ctx = PythonMatrixContext(parloop, x, y, bcs=bcs)
@@ -1391,29 +1418,11 @@ class InteriorSolveKernel(ElementKernel):
             PetscCallVoid(MatSetValuesArray(C, coefficients));
             PetscCallVoid(MatProductNumeric(B));
             PetscCallVoid(MatGetSize(B, &m, NULL));
-            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, y, &Y));
-            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, x, &X));
+            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, input, &Y));
+            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, output, &X));
             PetscCallVoid(KSPSolve(ksp, Y, X));
             PetscCallVoid(VecDestroy(&X));
             PetscCallVoid(VecDestroy(&Y));""")
-
-    def kernel(self) -> op3.Function:
-        """Return the local kernel that solves the interior block."""
-        args = [
-            ("ksp", op3.dtypes.OpaqueType("KSP"), op3.READ),
-            ("coefficients", ScalarType, op3.READ),
-            *((arg.name, ScalarType, op3.READ, arg.shape) for arg in self.ctx_args),
-            ("y", ScalarType, op3.READ),
-            ("x", ScalarType, op3.INC),
-        ]
-        preambles = [
-            ("20_petscksp", "#include <petscksp.h>"),
-            ("50_preambles", MAT_SET_VALUES_ARRAY),
-            ("60_matmult", self.matmult_struct),
-        ]
-        return op3.Function.from_c_string(
-            self.name, self.code, args, preambles=preambles, libraries=(op3.cc.LIBPETSC,),
-        )
 
 
 class ImplicitSchurComplementKernel(ElementKernel):
@@ -1464,10 +1473,10 @@ class ImplicitSchurComplementKernel(ElementKernel):
             PetscCallVoid(MatSetValuesArray(C, coefficients));
             PetscCallVoid(MatProductNumeric(B));
 
-            // x[fdofs] = x1; y = A * x;
+            // x[fdofs] = input; y = A * x;
             for (i = 0; i < {size:d}; i++) y[i] = 0.0;
             for (i = 0; i < {size:d}; i++) x[i] = 0.0;
-            for (i = 0; i < {fsize:d}; i++) x[fdofs[i]] = xf[i];
+            for (i = 0; i < {fsize:d}; i++) x[fdofs[i]] = input[i];
             {A_call("x", "y")}
 
             // x[idofs] = -inv(Aii) * y[idofs];
@@ -1479,28 +1488,10 @@ class ImplicitSchurComplementKernel(ElementKernel):
             PetscCallVoid(VecDestroy(&Y));
             for (i = 0; i < {isize:d}; i++) x[idofs[i]] = -xi[i];
 
-            // y = A * x; y1 += y[fdofs];
+            // y = A * x; output += y[fdofs];
             for (i = 0; i < {size:d}; i++) y[i] = 0.0;
             {A_call("x", "y")}
-            for (i = 0; i < {fsize:d}; i++) yf[i] += y[fdofs[i]];""")
-
-    def kernel(self) -> op3.Function:
-        """Return the local kernel that applies the Schur complement."""
-        args = [
-            ("ksp", op3.dtypes.OpaqueType("KSP"), op3.READ),
-            ("coefficients", ScalarType, op3.READ),
-            *((arg.name, ScalarType, op3.READ, arg.shape) for arg in self.ctx_args),
-            ("xf", ScalarType, op3.READ),
-            ("yf", ScalarType, op3.INC),
-        ]
-        preambles = [
-            ("20_petscksp", "#include <petscksp.h>"),
-            ("50_preambles", MAT_SET_VALUES_ARRAY),
-            ("60_matmult", self.matmult_struct),
-        ]
-        return op3.Function.from_c_string(
-            self.name, self.code, args, preambles=preambles, libraries=(op3.cc.LIBPETSC,),
-        )
+            for (i = 0; i < {fsize:d}; i++) output[i] += y[fdofs[i]];""")
 
 
 class PythonMatrixContext:
