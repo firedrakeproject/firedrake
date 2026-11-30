@@ -188,7 +188,6 @@ def _curve_netgen_mesh(mesh, order, cg_field=None):
     curved_mesh.netgen_flags = mesh.netgen_flags
     curved_mesh.sfBC = mesh.sfBC
     curved_mesh.sfBC_orig = mesh.sfBC_orig
-    curved_mesh._distribution_parameters = mesh._distribution_parameters
     curved_mesh._did_reordering = mesh._did_reordering
     return curved_mesh
 

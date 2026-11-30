@@ -168,6 +168,12 @@ def test_partition_overlap_at_least_facet(overlap, expected):
     assert (PartitionOverlap(FACET, 1) <= PartitionOverlap(*overlap)) == expected
 
 
+@pytest.mark.parametrize("overlap", [(RIDGE, 1), PartitionOverlap(RIDGE, 1)])
+def test_partition_overlap_from_distribution_parameters(overlap):
+    mesh = UnitSquareMesh(2, 2, distribution_parameters={"overlap_type": overlap})
+    assert mesh.partition_overlap == PartitionOverlap(RIDGE, 1)
+
+
 @pytest.mark.parallel([2, 3])
 def test_interior_facet_none_overlap_raises():
     mesh = UnitSquareMesh(4, 4, distribution_parameters={"overlap_type": (NONE, 0)})

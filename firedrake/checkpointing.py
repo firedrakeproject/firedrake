@@ -4,10 +4,11 @@ from petsc4py.PETSc import ViewerHDF5
 import finat.ufl
 from pyop3.mpi import COMM_WORLD, MPI
 from petsctools import OptionsManager
+from immutabledict import immutabledict as idict
 from firedrake.cython import hdf5interface as h5i
 from firedrake.cython import dmcommon
 from firedrake.petsc import PETSc
-from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType
+from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType, PartitionOverlap
 from firedrake.functionspace import FunctionSpace
 from firedrake import functionspaceimpl as impl
 from firedrake.function import Function, CoordinatelessFunction
@@ -1369,6 +1370,15 @@ class CheckpointFile:
             permutation_name, = self.h5pyfile[path].keys()
             distribution_parameters = distribution_parameters_noop
             reorder = reorder_noop
+            # Files that do not store the overlap get the default (FACET, 1).
+            path = self._path_to_distribution(tmesh_name, distribution_name)
+            if self.has_attr(path, PREFIX + "_overlap_type"):
+                saved_overlap = PartitionOverlap(
+                    DistributedMeshOverlapType[self.get_attr(path, PREFIX + "_overlap_type")],
+                    int(self.get_attr(path, PREFIX + "_overlap_size")),
+                )
+            else:
+                saved_overlap = PartitionOverlap(DistributedMeshOverlapType.FACET, 1)
         else:
             # Here mimic what Mesh function does.
             if reorder is None:
@@ -1421,17 +1431,9 @@ class CheckpointFile:
                              distribution_name=distribution_name, permutation_name=permutation_name,
                              comm=self.comm)
         if load_distribution_permutation:
-            # The loaded plex already has the halo of the saved mesh. Passing its
-            # overlap to MeshTopology would grow that halo again, so the overlap
-            # is set after construction. Files that do not store the overlap get
-            # the default (FACET, 1).
-            path = self._path_to_distribution(tmesh_name, distribution_name)
-            if self.has_attr(path, PREFIX + "_overlap_type"):
-                overlap_type = DistributedMeshOverlapType[self.get_attr(path, PREFIX + "_overlap_type")]
-                overlap_size = int(self.get_attr(path, PREFIX + "_overlap_size"))
-            else:
-                overlap_type, overlap_size = DistributedMeshOverlapType.FACET, 1
-            tmesh._distribution_parameters["overlap_type"] = (overlap_type, overlap_size)
+            # The loaded plex already carries the halo of the saved overlap, and
+            # distribution_parameters_noop stops MeshTopology from adding another.
+            tmesh._distribution_parameters = idict({**tmesh._distribution_parameters, "overlap_type": saved_overlap})
         return tmesh
 
     @PETSc.Log.EventDecorator("LoadFunctionSpace")
