@@ -29,7 +29,7 @@ class AssignExprBuilder(DAGTraverser):
     def __init__(
         self,
         function_space: firedrake.functionspaceimpl.WithGeometry,
-        assignee_axes: op3.IndexedAxisTree,
+        assignee_axes: op3.IndexedAxisTree | op3.UnitIndexedAxisTree | op3.AxisForest,
         loop_index: op3.LoopIndex | None,
     ) -> None:
         self.function_space = function_space
