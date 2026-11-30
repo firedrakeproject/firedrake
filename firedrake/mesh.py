@@ -227,16 +227,14 @@ def _from_triangle(filename, dim, comm):
 
     with temp_internal_comm(comm) as icomm:
         if icomm.rank == 0:
-            try:
-                facetfile = open(basename+".face")
-                tdim = 3
-            except FileNotFoundError:
-                try:
-                    facetfile = open(basename+".edge")
-                    tdim = 2
-                except FileNotFoundError:
-                    facetfile = None
-                    tdim = 1
+            with open(basename+".ele") as elefile:
+                header = np.fromfile(elefile, dtype=np.int32, count=2, sep=' ')
+                elecount = header[0]
+                eledim = header[1]
+                eles = np.loadtxt(elefile, usecols=list(range(1, eledim+1)), dtype=np.int32, skiprows=1, ndmin=2)
+                assert elecount == eles.shape[0]
+            # Each cell is a simplex with tdim + 1 vertices.
+            tdim = eledim - 1
             if dim is None:
                 dim = tdim
             icomm.bcast(tdim, root=0)
@@ -249,13 +247,6 @@ def _from_triangle(filename, dim, comm):
                 coordinates = np.loadtxt(nodefile, usecols=list(range(1, dim+1)), skiprows=1, dtype=np.double)
                 assert nodecount == coordinates.shape[0]
 
-            with open(basename+".ele") as elefile:
-                header = np.fromfile(elefile, dtype=np.int32, count=2, sep=' ')
-                elecount = header[0]
-                eledim = header[1]
-                eles = np.loadtxt(elefile, usecols=list(range(1, eledim+1)), dtype=np.int32, skiprows=1, ndmin=2)
-                assert elecount == eles.shape[0]
-
             cells = list(map(lambda c: c-1, eles))
         else:
             tdim = icomm.bcast(None, root=0)
@@ -265,14 +256,15 @@ def _from_triangle(filename, dim, comm):
 
         # Apply boundary IDs
         if icomm.rank == 0:
+            # Triangle (2D) and TetGen (3D) write the optional facet file.
+            facetfilename = basename + {2: ".edge", 3: ".face"}[tdim]
             facets = None
-            try:
-                header = np.fromfile(facetfile, dtype=np.int32, count=2, sep=' ')
-                edgecount = header[0]
-                facets = np.loadtxt(facetfile, usecols=list(range(1, tdim+2)), dtype=np.int32, skiprows=0, ndmin=2)
-                assert edgecount == facets.shape[0]
-            finally:
-                facetfile.close()
+            if os.path.isfile(facetfilename):
+                with open(facetfilename) as facetfile:
+                    header = np.fromfile(facetfile, dtype=np.int32, count=2, sep=' ')
+                    edgecount = header[0]
+                    facets = np.loadtxt(facetfile, usecols=list(range(1, tdim+2)), dtype=np.int32, skiprows=0, ndmin=2)
+                    assert edgecount == facets.shape[0]
 
             if facets is not None:
                 vStart, vEnd = plex.getDepthStratum(0)   # vertices
