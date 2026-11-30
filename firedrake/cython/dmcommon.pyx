@@ -10,6 +10,7 @@ from typing import Iterator
 import cython
 import numpy as np
 from mpi4py import MPI
+import petsctools
 
 import firedrake
 from firedrake.petsc import PETSc
@@ -3594,9 +3595,11 @@ def orient_cohesive_surfaces(PETSc.DM dm, str label_name, surfaces: Sequence[Seq
                     for closure_index in range(closure_size):
                         CHKERR(DMLabelSetValue(junction, closure[2 * closure_index], 1))
                     CHKERR(DMPlexRestoreTransitiveClosure(dm.dm, junctions[i], PETSC_TRUE, &closure_size, &closure))
-            # Mark the sides of the surface. PETSc leaves the junctions in
-            # the label and the points where the surface ends unsplit.
-            CHKERR(DMPlexLabelCohesiveComplete(dm.dm, cohesive, junction, 1, PETSC_FALSE, NULL))
+            with petsctools.inserted_options(
+                parameters={"dm_plex_cohesive_preserve_split_edges": True},
+                options_prefix=dm.getOptionsPrefix() or "",
+            ):
+                CHKERR(DMPlexLabelCohesiveComplete(dm.dm, cohesive, junction, 1, PETSC_FALSE, NULL))
         yield
     finally:
         if cone_size:
