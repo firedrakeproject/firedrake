@@ -1443,6 +1443,13 @@ class PetscMatBuffer(ConcreteBuffer):
             local_preallocator = preallocator.getISLocalMat()
             local_template = template.getISLocalMat()
             self._preallocate(local_preallocator, local_template)
+            # The local matrix has a row and a column for every owned and
+            # ghost degree of freedom, also for those that the loops on this
+            # rank do not use. We ask PETSc to remove the rows and columns
+            # without allocated entries in the final assembly. The entries are
+            # all zero here, so PETSc must look at the allocation and not at
+            # the values.
+            template.fixISLocalStructurallyEmpty(True)
         elif template.type == PETSc.Mat.Type.PYTHON:
             pass
         else:
