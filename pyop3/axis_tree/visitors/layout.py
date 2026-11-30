@@ -283,8 +283,8 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
                 if i != j:
                     starts[j] = starts[j] + step_size
 
-    # Construct the star forest for the axis tree
-    if to_tabulate:
+    # Construct the star forest for the axis tree.
+    if any(offset_pt_sf.has_leaves for *_, offset_pt_sf in to_tabulate):
         # sf stuff
         offset_sfs = []
         for _, offset_dat, sizes, offset_pt_sf in to_tabulate:
@@ -298,6 +298,9 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
             new_sf = pyop3.sf.create_petsc_section_sf(offset_pt_sf.sf, section)
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
+    elif to_tabulate:
+        # there are offsets to tabulate, but no process has leaves -> return an SF without leaves
+        sf = pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
     else:
         sf = pyop3.sf.NullStarForest(axis_tree.local_size)
 
@@ -378,7 +381,7 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
 
-            if component_sf is not None:
+            if component_sf is not None and component_sf.has_leaves:
                 # Now get the section and build the new star forest. By default the
                 # section will drop values for all but the first region but here we
                 # don't want this to happen
