@@ -1619,7 +1619,7 @@ class AbstractMeshTopology(abc.ABC):
             "Orientable submeshes do not have standalone closure permutations"
         if self.extruded:
             return self._flat_cell_closure_perms_extruded
-        elif self.ufl_cell() == ufl.hexahedron or self.submesh_parent:
+        elif self.ufl_cell() == ufl.hexahedron:
             return None
         else:
             return self._flat_cell_closures_and_perms[1]
