@@ -135,6 +135,14 @@ def solve(*args, **kwargs):
     hand side, you can do so by using the ``transpose_nullspace``
     keyword argument.
 
+    If the solve is annotated for the adjoint, the adjoint solve uses
+    ``transpose_nullspace`` as its nullspace and ``nullspace`` as its
+    transpose nullspace. If ``transpose_nullspace`` is not given, an
+    annotated solve takes it to be equal to ``nullspace`` for the adjoint
+    solve, which is correct for a symmetric operator. For a nonsymmetric
+    singular operator, pass ``transpose_nullspace``, or the adjoint
+    nullspace is wrong.
+
     In the same fashion you can add the near nullspace using the
     ``near_nullspace`` keyword argument.
 
@@ -234,6 +242,9 @@ def _la_solve(A, x, b, **kwargs):
         An optional basis spanning the null space of the operator.
     transpose_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to make the right hand side consistent.
+        If it is not given, an annotated solve takes it to be equal to the
+        nullspace for the adjoint solve. For a nonsymmetric singular operator,
+        pass it, or the adjoint nullspace is wrong.
     near_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to add the near nullspace.
     options_prefix : str

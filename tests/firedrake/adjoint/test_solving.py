@@ -124,14 +124,16 @@ def test_singular_nonsymmetric_linear_problem(solver_type, rg):
     assert taylor_test(rf, f, h) > 1.95
 
 
-def _singular_symmetric_problem(solver_type, ksp):
-    """Return a functional of the solution of a pure Neumann Poisson problem.
+def _singular_symmetric_problem(solver_type, ksp, nullspaces="nullspace"):
+    """Return a pure Neumann Poisson problem with a functional of its solution.
 
-    Only ``nullspace`` is given. The right-hand side (grad f, grad v) is
-    orthogonal to the constants for every f, so the forward problem is
-    consistent. The functional J = (u - g)^2 dx has g with a nonzero mean, so
-    the adjoint right-hand side has a component along the constants. The
-    adjoint solve must remove this component with its transpose null space.
+    The right-hand side (grad f, grad v) is orthogonal to the constants for
+    every f, so the forward problem is consistent. The functional
+    J = (u - g)^2 dx has g with a nonzero mean, so the adjoint right-hand side
+    has a large component along the constants. The adjoint solve must remove
+    this component with its transpose null space. With ``nullspaces="nullspace"``
+    only ``nullspace`` is given, and the adjoint takes the transpose null space
+    to be equal to it. With ``nullspaces="both"`` both are given.
     """
     mesh = UnitSquareMesh(8, 8)
     x, y = SpatialCoordinate(mesh)
@@ -142,14 +144,21 @@ def _singular_symmetric_problem(solver_type, ksp):
     v = TestFunction(V)
     a = inner(k*grad(u), grad(v))*dx
     solver_parameters = {
+        # ICNTL(24) makes MUMPS detect and fix the null pivot of the singular
+        # matrix, so that the factorisation does not depend on a pivot of
+        # round-off size. The threshold is CNTL(3) times the infinity norm of
+        # the matrix.
         "direct": {"ksp_type": "preonly", "pc_type": "lu",
-                   "pc_factor_mat_solver_type": "mumps"},
+                   "pc_factor_mat_solver_type": "mumps",
+                   "mat_mumps_icntl_24": 1, "mat_mumps_cntl_3": 1e-12},
         "cg": {"ksp_type": "cg", "pc_type": "sor", "ksp_rtol": 1e-12},
     }[ksp]
-    kwargs = {"nullspace": VectorSpaceBasis(constant=True, comm=mesh.comm),
-              "solver_parameters": solver_parameters}
+    nullspace = VectorSpaceBasis(constant=True, comm=mesh.comm)
+    kwargs = {"nullspace": nullspace, "solver_parameters": solver_parameters}
+    if nullspaces == "both":
+        kwargs["transpose_nullspace"] = nullspace
 
-    def J(f):
+    def forward(f):
         uh = Function(V)
         L = inner(grad(f), grad(v))*dx
         if solver_type == "solve":
@@ -159,11 +168,19 @@ def _singular_symmetric_problem(solver_type, ksp):
         else:
             F = action(a, uh) - L
             NonlinearVariationalSolver(NonlinearVariationalProblem(F, uh), **kwargs).solve()
-        return assemble((uh - g)**2*dx)
+        return uh
+
+    def J(f):
+        return assemble((forward(f) - g)**2*dx)
+
+    def adjoint_rhs(f):
+        with stop_annotating():
+            uh = forward(f)
+            return assemble(derivative((uh - g)**2*dx, uh))
 
     f = Function(V).interpolate(sin(3*x) + cos(2*y))
     f1 = Function(V).interpolate(cos(x) - y**2)
-    return J, f, f1
+    return J, adjoint_rhs, f, f1
 
 
 @pytest.mark.skipcomplex
@@ -171,7 +188,7 @@ def _singular_symmetric_problem(solver_type, ksp):
 @pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
 def test_singular_symmetric_linear_problem_replay(solver_type):
     """Check the replay of a singular solve that is given only a null space."""
-    J, f, f1 = _singular_symmetric_problem(solver_type, "direct")
+    J, _, f, f1 = _singular_symmetric_problem(solver_type, "direct")
     J0 = J(f)
     rf = ReducedFunctional(J0, Control(f))
     assert np.isclose(rf(f), J0, rtol=1e-10)
@@ -182,16 +199,26 @@ def test_singular_symmetric_linear_problem_replay(solver_type):
 
 @pytest.mark.skipcomplex
 @pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("nullspaces", ("nullspace", "both"))
 @pytest.mark.parametrize("ksp", ("direct", "cg"))
 @pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
-def test_singular_symmetric_linear_problem_gradient(solver_type, ksp, rg):
+def test_singular_symmetric_linear_problem_gradient(solver_type, ksp, nullspaces, rg):
     """Check that the adjoint solve uses the null space as its transpose null space.
 
     Without a transpose null space, the adjoint right-hand side keeps its
     component along the constants. The gradient is then wrong with a direct
-    solver, and the conjugate gradient solver does not converge.
+    solver, and the conjugate gradient solver does not converge. The "both"
+    case gives the transpose null space explicitly, so it does not use the
+    default that takes it to be equal to the null space.
     """
-    J, f, _ = _singular_symmetric_problem(solver_type, ksp)
+    J, adjoint_rhs, f, _ = _singular_symmetric_problem(solver_type, ksp, nullspaces)
+    # The test is only meaningful if the adjoint right-hand side is far from
+    # consistent, that is, if its component along the constants is large.
+    with adjoint_rhs(f).dat.vec_ro as b:
+        ones = b.duplicate()
+        ones.set(1)
+        assert abs(b.dot(ones)) > 0.5*b.norm()*ones.norm()
+
     rf = ReducedFunctional(J(f), Control(f))
     h = rg.uniform(f.function_space())
     assert taylor_test(rf, f, h) > 1.95
