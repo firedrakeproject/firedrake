@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import abc
 import numbers
-from functools import cached_property
+from functools import cached_property, wraps
 from typing import Any, Self
 
 import numpy as np
@@ -109,9 +109,10 @@ class StarForest(AbstractStarForest):
     """Debugging attribute, turn exchanges into errors."""
     # only for root values, bcasting is fine I think
 
-    def __init__(self, sf, comm) -> None:
+    def __init__(self, sf: PETSc.SF, comm: MPI.Comm, has_leaves: bool | None = None) -> None:
         object.__setattr__(self, "sf", sf)
         object.__setattr__(self, "_comm", comm)
+        self._has_leaves = has_leaves
 
     # }}}
 
@@ -204,10 +205,28 @@ class StarForest(AbstractStarForest):
 
     @cached_property
     def has_leaves(self) -> bool:
-        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
-            return icomm.allreduce(self.nleaves, op=MPI.MAX) > 0
-
+        if (has := self._has_leaves) is None:
+            # if not known, work out if the SF has links collectively
+            with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
+                has = icomm.allreduce(self.nleaves, op=MPI.MAX) > 0
+        elif pyop3.config.debug_checks:
+            # check against real answer if pyop3's debug checks are turned on
+            with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
+                actual = icomm.allreduce(self.nleaves, op=MPI.MAX) > 0
+                assert has == actual, (
+                    f"has_leaves was given as {has} but the SF actuall actually "
+                    f"{"has" if actual else "has no"} leaves."
+                )
+        return has
     # }}}
+
+    def _skip_if_no_leaves(func):
+        @wraps(func)
+        def wrapper(self, *args):
+            if not self.has_leaves:
+                return
+            return func(self, *args)
+        return wrapper
 
     @property
     def size(self):
@@ -239,11 +258,13 @@ class StarForest(AbstractStarForest):
         self.broadcast_end(*args)
 
     # @_check_poison
+    @_skip_if_no_leaves
     def broadcast_begin(self, *args):
         bcast_args = self._prepare_args(*args)
         self.sf.bcastBegin(*bcast_args)
 
     # @_check_poison
+    @_skip_if_no_leaves
     def broadcast_end(self, *args):
         bcast_args = self._prepare_args(*args)
         self.sf.bcastEnd(*bcast_args)
@@ -254,11 +275,13 @@ class StarForest(AbstractStarForest):
         self.reduce_end(*args)
 
     @_check_poison
+    @_skip_if_no_leaves
     def reduce_begin(self, *args):
         reduce_args = self._prepare_args(*args)
         self.sf.reduceBegin(*reduce_args)
 
     @_check_poison
+    @_skip_if_no_leaves
     def reduce_end(self, *args):
         reduce_args = self._prepare_args(*args)
         self.sf.reduceEnd(*reduce_args)
