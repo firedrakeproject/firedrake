@@ -9,6 +9,7 @@ import abc
 import collections
 import dataclasses
 import functools
+import itertools
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, Sequence, Set
@@ -34,6 +35,7 @@ from ufl.cell import CellSequence
 from ufl.duals import is_dual, is_primal
 from pyop3.pyop2_utils import as_tuple
 
+import firedrake.logging
 from firedrake import dmhooks, utils
 from firedrake.cython import dmcommon
 from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, VertexOnlyMeshTopology
