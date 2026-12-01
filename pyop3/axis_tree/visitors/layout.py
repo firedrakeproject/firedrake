@@ -313,7 +313,7 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
     return layouts, sf
 
 
-def _component_regions_are_trivial(component: AxisComponentLike) -> bool:
+def _component_regions_are_trivial(component: AxisComponent) -> bool:
     """True if the regions split into owned/ghost and no rank has ghosts."""
     if component.sf is None or component.sf.has_leaves:
         return False
