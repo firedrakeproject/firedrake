@@ -253,7 +253,7 @@ def _from_triangle(filename, dim, comm):
                 header = np.fromfile(elefile, dtype=np.int32, count=2, sep=' ')
                 elecount = header[0]
                 eledim = header[1]
-                eles = np.loadtxt(elefile, usecols=list(range(1, eledim+1)), dtype=np.int32, skiprows=1)
+                eles = np.loadtxt(elefile, usecols=list(range(1, eledim+1)), dtype=np.int32, skiprows=1, ndmin=2)
                 assert elecount == eles.shape[0]
 
             cells = list(map(lambda c: c-1, eles))
@@ -269,7 +269,7 @@ def _from_triangle(filename, dim, comm):
             try:
                 header = np.fromfile(facetfile, dtype=np.int32, count=2, sep=' ')
                 edgecount = header[0]
-                facets = np.loadtxt(facetfile, usecols=list(range(1, tdim+2)), dtype=np.int32, skiprows=0)
+                facets = np.loadtxt(facetfile, usecols=list(range(1, tdim+2)), dtype=np.int32, skiprows=0, ndmin=2)
                 assert edgecount == facets.shape[0]
             finally:
                 facetfile.close()
