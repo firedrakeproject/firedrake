@@ -24,9 +24,6 @@ Ideally we have a nicer way of dealing with this in future
 All is_temporary checks happen in this file as a result 
 """
 
-SHARED_DATA = "shared"
-"""The `data` of a temporary in the shared memory of the block of an `gem.impero.ItemBatch`"""
-
 
 # TODO: Reduce the number of helper functions.
 # This has ballooned and feels really wrong. Many of these are just to maintain a single-source-of-truth
@@ -47,9 +44,9 @@ def num_points(indices: tuple[gem.Index, ...]) -> int:
     return int(np.prod([static_extent(i) for i in indices], dtype=int))
 
 
-def temporary(name: str, shape: tuple, dtype, *, shared: bool = False) -> gem.Variable:
-    """A kernel temporary, in the shared memory of the block of an `gem.impero.ItemBatch` if `shared`"""
-    return gem.Variable(name, shape, dtype=dtype, data=SHARED_DATA if shared else TEMPORARY_DATA)
+def temporary(name: str, shape: tuple, dtype) -> gem.Variable:
+    """A kernel temporary"""
+    return gem.Variable(name, shape, dtype=dtype, data=TEMPORARY_DATA)
 
 
 def as_index(index: Any) -> int | gem.IndexBase:
@@ -83,31 +80,8 @@ def value_temporaries(statements, names: utils.UniqueNameGenerator, prefix: str,
 
 
 def is_temporary(variable: gem.Node) -> bool:
-    """Whether `variable` is a kernel temporary, in shared memory or not"""
-    return isinstance(variable, gem.Variable) and isinstance(variable.data, str) and variable.data in (TEMPORARY_DATA, SHARED_DATA)
-
-
-def is_shared(variable: gem.Node) -> bool:
-    """Whether `variable` is a kernel temporary in shared memory"""
-    return is_temporary(variable) and variable.data == SHARED_DATA
-
-
-SHARED_ALIGNMENT = 16
-"""The bytes that each shared variable is aligned to, so that LLVM can combine adjacent loads into 16-byte vector loads"""
-
-
-def shared_layout(variables) -> tuple[dict[str, int], int]:
-    """The byte offset of each shared variable, by name, in the shared memory of a block, and the bytes in total.
-
-    The variables do not overlap, and each starts on a `SHARED_ALIGNMENT` boundary.
-    """
-    offsets, total = {}, 0
-    for variable in variables:
-        if variable.name not in offsets:
-            offsets[variable.name] = total
-            nbytes = int(np.prod(variable.shape)) * np.dtype(variable.dtype or ScalarType).itemsize
-            total += utils.ceildiv(nbytes, SHARED_ALIGNMENT) * SHARED_ALIGNMENT
-    return offsets, total
+    """Whether `variable` is a kernel temporary"""
+    return isinstance(variable, gem.Variable) and isinstance(variable.data, str) and variable.data == TEMPORARY_DATA
 
 
 def is_item_loop(node: imp.Node) -> bool:

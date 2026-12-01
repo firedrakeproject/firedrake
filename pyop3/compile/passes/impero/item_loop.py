@@ -109,8 +109,7 @@ def batch_items(tree: imp.Block) -> imp.Block:
     This is single-cell-per-thread (SCPT) parallelism, which achieves better performance for lower
     order elements (where memory per thread is less) 
 
-    The loop becomes an `gem.impero.ItemBatch` with one
-    `gem.impero.ThreadLoop` over the item only, whose body is the loop body.
+    The loop becomes an `gem.impero.ItemBatch` whose body is the loop body.
     """
 
     # Confirming that there is only a single item-loop in the Impero tree.
@@ -122,8 +121,6 @@ def batch_items(tree: imp.Block) -> imp.Block:
     def batch(node: imp.Node) -> imp.Node:
         if not is_item_loop(node):
             return node
-        local = gem.Index(name="local", extent=ITEMS_PER_BLOCK)
-        loop = imp.ThreadLoop((), node.statement)
-        return imp.ItemBatch(node.index, local, batch_size=ITEMS_PER_BLOCK, block_size=ITEMS_PER_BLOCK, statement=imp.Block([loop]))
+        return imp.ItemBatch(node.index, batch_size=ITEMS_PER_BLOCK, statement=node.statement)
 
     return imp.Block(map(batch, tree.children))

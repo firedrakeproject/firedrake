@@ -39,9 +39,6 @@ class CompilerParameters:
     compress_indirection_maps: bool = False
     interleave_comp_comm: bool = False
 
-    thread_transposition: bool = False
-    """ Option to apply thread-transposition as GPU optimisation """ 
-
     # }}}
 
     # {{{ profiling options

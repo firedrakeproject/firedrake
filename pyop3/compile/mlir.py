@@ -13,12 +13,9 @@ from pyop3 import utils
 from pyop3.buffer import NullBuffer, ArrayBuffer, IndexedBuffer
 from pyop3.device import Device, HOST_DEVICE, get_current_device
 from pyop3.compile.passes.mlir.atomics import ATOMIC_RMW_KIND_ADDF, ATOMIC_RMW_KIND_ADDI
-from pyop3.compile.passes.impero.utils import is_shared, is_temporary, shared_layout, static_extent
-from pyop3.compile.passes.mlir.gpu_ext import WORKGROUP_ADDRESS_SPACE, DynamicSharedMemoryOp
-from pyop3.compile.passes.mlir.thread_loops import THREAD_LOOP
+from pyop3.compile.passes.impero.utils import is_temporary
 
 from gem import gem, impero as imp
-from gem.impero_utils import gem_nodes
 from gem.node import pre_traversal
 
 from xdsl.dialects import arith, func, gpu, memref, scf
@@ -33,7 +30,7 @@ from xdsl.dialects.builtin import (
     IndexType,
     IntegerAttr,
     FloatAttr,
-    i1, i32, i64, f32, f64,
+    i1, i64, f32, f64,
     MemRefType,
     ModuleOp,
     NoneAttr,
@@ -371,14 +368,11 @@ class MLIRBuilder:
         iteration (each GPU thread) gets its own copy of the temporary, in the
         private address space of the device. The allocation is not initialised,
         so each entry must be written before it is read.
-
-        Shared temporaries are declared by `process_item_batch`.
         """
-        assert not is_shared(node), f"Shared temporary {node.name!r} outside an ItemBatch"
         if not is_temporary(node):
             raise ValueError(f"{node.name!r} is neither a temporary nor a kernel argument")
 
-        # Non-shared threads should be private/per-thread temporaries on GPU 
+        # Temporaries inside the item loop are private to each GPU thread
         space = get_current_device().private_address_space if self._in_item_loop else None
         memory_space = NoneAttr() if space is None else IntegerAttr(space, i64)
         return self.insert_at_entry(memref.AllocaOp.get(get_mlir_type(node.dtype), shape=node.shape, memory_space=memory_space))
@@ -552,61 +546,31 @@ class MLIRBuilder:
 
     @_process.register(imp.ItemBatch)
     def process_item_batch(self, batch):
-        """Launch one block of `batch.block_size` threads per batch of items.
+        """Launch one block of `batch.batch_size` threads per batch of items, one thread per item.
 
         At least one block is launched, so that the grid is valid when there are no items.
-        Each ThreadLoop of the batch runs over the items of the
-        batch and its domain, and skips the items past the end.
-
-        The shared temporaries are views of the dynamic shared memory of the launch, laid out by
-        `shared_layout`. They do not overlap, so the barriers of
-        `pyop3.compile.passes.mlir.thread_loops`, which track each memref, see every dependence.
+        The threads past the last item do nothing.
         """
-        shared = {v.name: v for v in gem_nodes(batch) if is_shared(v)}
-        offsets, shared_bytes = shared_layout(shared.values())
-
         extent = batch.index.extent
         self.declare_runtime_expr_on_host(extent)
         num_items = self.get_index_ssa(extent)
         one = self._const(1, INDEX_TYPE)
 
-        num_blocks = self.insert(arith.CeilDivUIOp(num_items, self._const(batch.batch_size, INDEX_TYPE)))
+        batch_size = self._const(batch.batch_size, INDEX_TYPE)
+        num_blocks = self.insert(arith.CeilDivUIOp(num_items, batch_size))
         num_blocks = self.insert(arith.MaxUIOp(num_blocks, one))
-        block_size = self._const(batch.block_size, INDEX_TYPE)
 
         # The arguments are the block ids, thread ids, grid sizes and block sizes, each (x, y, z)
         body = Block(arg_types=[INDEX_TYPE] * 12)
-        self.insert(gpu.LaunchOp(
-            Region(body), [num_blocks, one, one], [block_size, one, one],
-            dynamicSharedMemorySize=self._const(shared_bytes, i32),
-        ))
+        self.insert(gpu.LaunchOp(Region(body), [num_blocks, one, one], [batch_size, one, one]))
 
-        block_id = body.args[0]
+        block_id, thread_id = body.args[0], body.args[3]
         with self._item_loop(body):
-            # Placing tables into dynamic shared memory - static shared memory capped at 48kb 
-            dynamic = self.insert(DynamicSharedMemoryOp()) if shared else None
-            for name, v in shared.items():
-                view_type = MemRefType(get_mlir_type(v.dtype), v.shape, memory_space=WORKGROUP_ADDRESS_SPACE)
-                offset = self._const(offsets[name], INDEX_TYPE)
-                self._buffers[self._entry, name] = self.insert(memref.ViewOp(dynamic, offset, [], view_type))
-
-            # Each child of ItemBatch is a ThreadLoop. Each loop does not iterate but assigns steps to threads
-            for loop in batch.statement.children:
-                with self.thread_loop([batch.batch_size, *map(static_extent, loop.domain)]) as (local, *indices):
-
-                    first = self.insert(arith.MuliOp(block_id, self._const(batch.batch_size, INDEX_TYPE)))
-                    item = self.insert(arith.AddiOp(first, local))
-
-                    # Making sure that only threads less than extent do compute 
-                    with self._if(self.insert(arith.CmpiOp(item, num_items, "ult"))):
-                        # Defining cell and local thread index 
-                        self.symbol_table.define(batch.index, item)
-                        self.symbol_table.define(batch.local_index, local)
-
-                        for index, value in zip(loop.domain, indices, strict=True):
-                            self.symbol_table.define(index, value)
-                        
-                        self.process(loop.statement)
+            first = self.insert(arith.MuliOp(block_id, batch_size))
+            item = self.insert(arith.AddiOp(first, thread_id))
+            with self._if(self.insert(arith.CmpiOp(item, num_items, "ult"))):
+                self.symbol_table.define(batch.index, item)
+                self.process(batch.statement)
 
             self.insert(gpu.TerminatorOp())
 
@@ -927,23 +891,6 @@ class MLIRBuilder:
         with self._item_loop(body):
             self.symbol_table.define(index, body.args[0])
             yield
-            self.insert(scf.ReduceOp())
-
-    @contextlib.contextmanager
-    def thread_loop(self, extents: list[int]):
-        """Open an `scf.parallel` over `extents`, marked for the passes in
-        `pyop3.compile.passes.mlir.thread_loops`, and yield its indices."""
-        zero, one = self._const(0, INDEX_TYPE), self._const(1, INDEX_TYPE)
-        body = Block(arg_types=[INDEX_TYPE] * len(extents))
-
-        loop_op = scf.ParallelOp(
-            [zero] * len(extents), [self._const(e, INDEX_TYPE) for e in extents], [one] * len(extents), Region(body)
-        )
-        loop_op.attributes[THREAD_LOOP] = UnitAttr()
-        self.insert(loop_op)
-
-        with self._scope(body):
-            yield body.args
             self.insert(scf.ReduceOp())
 
     @contextlib.contextmanager
