@@ -508,3 +508,19 @@ def test_immerse_mesh():
     # end_immerse
 
     new_mesh  # Variable reference to silence linter.
+
+
+def make_plex():
+    return PETSc.DMPlex().createBoxMesh((2, 2), simplex=False)
+
+
+def make_coordinates():
+    mesh = UnitSquareMesh(2, 2)
+    return Function(mesh.coordinates)
+
+
+@pytest.mark.parametrize("make_meshfile", [make_plex, make_coordinates])
+def test_mesh_rejects_unknown_keyword(make_meshfile):
+    meshfile = make_meshfile()
+    with pytest.raises(TypeError):
+        Mesh(meshfile, toleranse=0.01)
