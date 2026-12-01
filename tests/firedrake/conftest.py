@@ -107,7 +107,7 @@ def _skip_test_dependency(dependency):
         return dependency not in get_external_packages()
 
     else:
-        raise ValueError("Unrecognised dependency to check: {dependency = }")
+        raise ValueError(f"Unrecognised dependency to check: {dependency}")
 
 
 dependency_skip_markers_and_reasons = (
