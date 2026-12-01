@@ -279,7 +279,7 @@ def _from_triangle(filename, dim, comm):
                 for facet in facets:
                     bid = facet[-1]
                     vertices = list(map(lambda v: v + vStart - 1, facet[:-1]))
-                    join = plex.getJoin(vertices)
+                    join = plex.getFullJoin(vertices)
                     plex.setLabelValue(dmcommon.FACE_SETS_LABEL, join[0], bid)
 
     return plex
