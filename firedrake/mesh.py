@@ -2510,9 +2510,9 @@ values from f.)"""
             "There is no need to manually clear the rtree after changing the mesh coordinates;"
             "the rtree will be automatically rebuilt.", FutureWarning
         )
-        # `cached_property_until` stores the cached rtree in self._rtree_cache
-        # setting it to None will force the rtree to be rebuilt on next access.
-        self._rtree_cache = None
+        # Empty the map from a tolerance to its rtree, so that the next access
+        # will build a new rtree.
+        self._rtrees.clear()
 
     @cached_property_until(lambda self: self.coordinates.dat.dat_version)
     @PETSc.Log.EventDecorator()
@@ -2595,24 +2595,38 @@ values from f.)"""
         coords_max = mesh._order_data_by_cell_index(column_list, coords_max.dat.data_ro_with_halos)
         return coords_min, coords_max
 
-    @cached_property_until(lambda self: (self.coordinates.dat.dat_version, self.tolerance))
-    @PETSc.Log.EventDecorator()
+    @cached_property_until(lambda self: self.coordinates.dat.dat_version)
+    def _rtrees(self) -> dict:
+        """Return a map from a tolerance to the rtree built with it.
+
+        The map is replaced with an empty map when the mesh coordinates change.
+        """
+        return {}
+
+    @property
     def rtree(self):
-        """Builds an rtree from bounding box coordinates, expanding
-        the bounding boxes by the mesh tolerance.
+        """The rtree of the cell bounding boxes, expanded by the mesh :attr:`tolerance`."""
+        return self._rtree(self.tolerance)
+
+    @PETSc.Log.EventDecorator()
+    def _rtree(self, tolerance: float):
+        """Return an rtree of the cell bounding boxes, expanded by a tolerance.
+
+        Parameters
+        ----------
+        tolerance : float
+            The relative tolerance, as defined on the reference cell. The
+            bounding boxes are expanded by this tolerance, so that points just
+            outside the mesh, within tolerance, can be found.
 
         Returns
         -------
         :class:`~.rtree.RTree`
-
-        Notes
-        -----
-        If this mesh has a :attr:`tolerance` property, which
-        should be a float, this tolerance is added to the extrema of the
-        rtree so that points just outside the mesh, within tolerance,
-        can be found.
+            The rtree. It is cached until the mesh coordinates change.
 
         """
+        if tolerance in self._rtrees:
+            return self._rtrees[tolerance]
         # Change min and max to refer to an n-hypercube, where n is the
         # geometric dimension of the mesh, centred on the midpoint of the
         # bounding box. Its side length is the L1 diameter of the bounding box.
@@ -2622,22 +2636,19 @@ values from f.)"""
         # cases.
         # We also push max and min out so we can find points on the boundary
         # within the mesh tolerance.
-        # NOTE: getattr doesn't work here due to the inheritance games that are
-        # going on in getattr.
         coords_min, coords_max = self.bounding_box_coords
         if self.geometric_dimension == 1:
             coords_min = coords_min.reshape(-1, 1)
             coords_max = coords_max.reshape(-1, 1)
 
-        tolerance = self.tolerance if hasattr(self, "tolerance") else 0.0
         coords_mid = (coords_max + coords_min)/2
         d = np.max(coords_max - coords_min, axis=1)[:, None]
         coords_min = coords_mid - (tolerance + 0.5)*d
         coords_max = coords_mid + (tolerance + 0.5)*d
 
         with PETSc.Log.Event("rtree_build"):
-            self._rtree = rtree.build_from_aabb(coords_min, coords_max)
-        return self._rtree
+            tree = rtree.build_from_aabb(coords_min, coords_max)
+        return self._rtrees.setdefault(tolerance, tree)
 
     @PETSc.Log.EventDecorator()
     def locate_cell(self, x, tolerance=None, cell_ignore=None):
@@ -2645,9 +2656,9 @@ values from f.)"""
 
         :arg x: point coordinates
         :kwarg tolerance: Tolerance for checking if a point is in a cell.
-            Default is this mesh's :attr:`tolerance` property. Changing
-            this from default will cause the rtree to be rebuilt which
-            can take some time.
+            Default is this mesh's :attr:`tolerance` property, which is
+            not changed. The first call with a new tolerance will build a
+            new rtree, which can take some time.
         :kwarg cell_ignore: Cell number to ignore in the search.
         :returns: cell number (int), or None (if the point is not
             in the domain)
@@ -2660,9 +2671,9 @@ values from f.)"""
 
         :arg x: point coordinates
         :kwarg tolerance: Tolerance for checking if a point is in a cell.
-            Default is this mesh's :attr:`tolerance` property. Changing
-            this from default will cause the rtree to be rebuilt which
-            can take some time.
+            Default is this mesh's :attr:`tolerance` property, which is
+            not changed. The first call with a new tolerance will build a
+            new rtree, which can take some time.
         :kwarg cell_ignore: Cell number to ignore in the search.
         :returns: reference coordinates within cell (numpy array) or
             None (if the point is not in the domain)
@@ -2675,9 +2686,9 @@ values from f.)"""
 
         :arg x: point coordinates
         :kwarg tolerance: Tolerance for checking if a point is in a cell.
-            Default is this mesh's :attr:`tolerance` property. Changing
-            this from default will cause the rtree to be rebuilt which
-            can take some time.
+            Default is this mesh's :attr:`tolerance` property, which is
+            not changed. The first call with a new tolerance will build a
+            new rtree, which can take some time.
         :kwarg cell_ignore: Cell number to ignore in the search.
         :returns: tuple either
             (cell number, reference coordinates) of type (int, numpy array),
@@ -2699,9 +2710,9 @@ values from f.)"""
 
         :arg xs: 1 or more point coordinates of shape (npoints, gdim)
         :kwarg tolerance: Tolerance for checking if a point is in a cell.
-            Default is this mesh's :attr:`tolerance` property. Changing
-            this from default will cause the rtree to be rebuilt which
-            can take some time.
+            Default is this mesh's :attr:`tolerance` property, which is
+            not changed. The first call with a new tolerance will build a
+            new rtree, which can take some time.
         :kwarg cells_ignore: Cell numbers to ignore in the search for each
             point in xs. Shape should be (npoints, n_ignore_pts). Each column
             corresponds to a single coordinate in xs. To not ignore any cells,
@@ -2719,8 +2730,6 @@ values from f.)"""
             raise NotImplementedError("Cell location not implemented for variable layers")
         if tolerance is None:
             tolerance = self.tolerance
-        else:
-            self.tolerance = tolerance
         # `xs` are the physical coordinates we query the rtree with.
         # libspatialindex requires these to be of type double
         xs = np.asarray(xs).real.astype(np.float64, order="C")
@@ -2744,7 +2753,7 @@ values from f.)"""
         xs_data = xs.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
         Xs_data = Xs.ctypes.data_as(ctypes.POINTER(as_ctypes(RealType)))
         with PETSc.Log.Event("c_locator_run"):
-            err = run_c(self.coordinates._ctypes, xs_data, Xs_data, ref_cells_dists, cells_data, npoints, cells_ignore.shape[1], cells_ignore)
+            err = run_c(self.coordinates._ctypes(tolerance), xs_data, Xs_data, ref_cells_dists, cells_data, npoints, cells_ignore.shape[1], cells_ignore)
         if err != 0:
             raise RuntimeError(f"C locator failed with error code {err}")
         return cells, Xs, ref_cell_dists_l1
@@ -3659,9 +3668,9 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
         considered to be in the cell. Note that this tolerance uses an L1
         distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
         will scale with the dimension of the mesh. The default is the parent
-        mesh's ``tolerance`` property. Changing this from default will
-        cause the parent mesh's rtree to be rebuilt which can take some
-        time.
+        mesh's ``tolerance`` property, which is not changed. The first call
+        with a new tolerance will build a new rtree of the parent mesh, which
+        can take some time.
     :kwarg redundant: If True, the mesh will be built using just the vertices
         which are specified on rank 0. If False, the mesh will be built using
         the vertices specified by each rank. Care must be taken when using
@@ -3694,8 +3703,6 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
 
     if tolerance is None:
         tolerance = mesh.tolerance
-    else:
-        mesh.tolerance = tolerance
     vertexcoords = np.asarray(vertexcoords, dtype=RealType)
     if reorder is None:
         reorder = parameters["reorder_meshes"]
@@ -3852,9 +3859,9 @@ def _pic_swarm_in_mesh(
         considered to be in the cell. Note that this tolerance uses an L1
         distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
         will scale with the dimension of the mesh. The default is the parent
-        mesh's ``tolerance`` property. Changing this from default will
-        cause the parent mesh's rtree to be rebuilt which can take some
-        time.
+        mesh's ``tolerance`` property, which is not changed. The first call
+        with a new tolerance will build a new rtree of the parent mesh, which
+        can take some time.
     :kwarg redundant: If True, the DMSwarm will be created using only the
         points specified on MPI rank 0.
     :kwarg exclude_halos: If True, the DMSwarm will not contain any points in
@@ -3937,8 +3944,6 @@ def _pic_swarm_in_mesh(
 
     if tolerance is None:
         tolerance = parent_mesh.tolerance
-    else:
-        parent_mesh.tolerance = tolerance
 
     # Check coords
     coords = np.asarray(coords, dtype=RealType)
@@ -4332,9 +4337,9 @@ def _parent_mesh_embedding(
         the cell. Note that this tolerance uses an L1
         distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
         will scale with the dimension of the mesh. The default is the parent
-        mesh's ``tolerance`` property. Changing this from default will
-        cause the parent mesh's rtree to be rebuilt which can take some
-        time.
+        mesh's ``tolerance`` property, which is not changed. The first call
+        with a new tolerance will build a new rtree of the parent mesh, which
+        can take some time.
     redundant : ``bool``
         If True, the embedding will be done using only the points specified on
         MPI rank 0.
