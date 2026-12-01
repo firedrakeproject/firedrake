@@ -498,3 +498,17 @@ def test_solve_mixed_bcs_restrict():
     solve(a == L, w, bcs=bc, restrict=True)
     assert np.allclose(w.subfunctions[0].dat.data_ro, 1)
     assert np.allclose(w.subfunctions[1].dat.data_ro, 2)
+
+
+def test_dirichletbc_facet_subdomain_names():
+    # [test_dirichletbc_facet_subdomain_names 1]
+    mesh = UnitSquareMesh(2, 2, facet_subdomain_names={"vertical": [1, 2], "horizontal": [3, 4]})
+    # [test_dirichletbc_facet_subdomain_names 2]
+    V = FunctionSpace(mesh, "CG", 1)
+    # [test_dirichletbc_facet_subdomain_names 3]
+    bc_vertical = DirichletBC(V, 0, "vertical")
+    bc_horizontal = DirichletBC(V, 1, "horizontal")
+    # [test_dirichletbc_facet_subdomain_names 4]
+
+    assert np.array_equal(bc_vertical.nodes, DirichletBC(V, 0, [1, 2]).nodes)
+    assert np.array_equal(bc_horizontal.nodes, DirichletBC(V, 1, [3, 4]).nodes)

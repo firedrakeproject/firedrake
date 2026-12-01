@@ -182,28 +182,63 @@ def _generate_default_mesh_topology_permutation_name(reorder):
     return "_".join(["firedrake", "default", str(reorder)])
 
 
+def _named_subdomain_labels(plex: PETSc.DMPlex) -> list[str]:
+    """Return the names of the labels that describe individual subdomains."""
+    standard_labels = {
+        "depth", "celltype", "marker",
+        dmcommon.VERTEX_SETS_LABEL, dmcommon.EDGE_SETS_LABEL,
+        dmcommon.FACE_SETS_LABEL, dmcommon.CELL_SETS_LABEL,
+    }
+    names = (plex.getLabelName(i) for i in range(plex.getNumLabels()))
+    return [name for name in names if name not in standard_labels]
+
+
+def _subdomain_names(
+    plex: PETSc.DMPlex, names: Sequence[str], dimensions: Sequence[int],
+) -> list[tuple[int, int, str]]:
+    """Return the dimension, subdomain id, and name of each subdomain stratum."""
+    depth_strata = [plex.getDepthStratum(dim) for dim in dimensions]
+    subdomain_names = []
+    for name in names:
+        for subdomain_id in plex.getLabelIdIS(name).indices:
+            points = plex.getStratumIS(name, subdomain_id)
+            if points:
+                # PETSc sorts these points. A label can span several dimensions
+                # if groups of different dimensions share a name.
+                indices = points.array
+                offsets = np.searchsorted(indices, depth_strata)
+                for dim, (start, end) in zip(dimensions, offsets):
+                    if start < end:
+                        subdomain_names.append((dim, int(subdomain_id), name))
+    return subdomain_names
+
+
+def _pop_subdomain_names(plex: PETSc.DMPlex) -> list[tuple[int, int, str]]:
+    """Return the subdomain names of every entity dimension and remove their labels."""
+    names = _named_subdomain_labels(plex)
+    subdomain_names = _subdomain_names(plex, names, range(plex.getDimension() + 1))
+    # Remove per-group labels before distribution and before Firedrake creates its labels.
+    for name in names:
+        plex.removeLabel(name)
+    return subdomain_names
+
+
 @PETSc.Log.EventDecorator()
-def _from_gmsh(filename, comm=None):
-    """Read a Gmsh .msh file from `filename`.
-
-    :kwarg comm: Optional communicator to build the mesh on (defaults to
-        COMM_WORLD).
-    """
-    comm = comm or COMM_WORLD
-    gmsh_plex = PETSc.DMPlex().createFromFile(filename, comm=comm)
-
-    return gmsh_plex
+def _from_gmsh(filename: str, comm: MPI.Comm, geometric_dim: int | None) -> tuple[PETSc.DMPlex, list[tuple[int, int, str]]]:
+    """Read the mesh and physical names from a Gmsh file."""
+    options = {"dm_plex_gmsh_use_regions": True, "dm_plex_gmsh_use_generic": True}
+    if geometric_dim is not None:
+        options["dm_plex_gmsh_spacedim"] = geometric_dim
+    with OptionsManager(options, "").inserted_options():
+        plex = PETSc.DMPlex().createFromFile(filename, comm=comm)
+    return plex, _pop_subdomain_names(plex)
 
 
 @PETSc.Log.EventDecorator()
-def _from_exodus(filename, comm):
-    """Read an Exodus .e or .exo file from `filename`.
-
-    :arg comm: communicator to build the mesh on.
-    """
+def _from_exodus(filename: str, comm: MPI.Comm) -> tuple[PETSc.DMPlex, list[tuple[int, int, str]]]:
+    """Read the mesh and side set names from an Exodus file."""
     plex = PETSc.DMPlex().createExodusFromFile(filename, comm=comm)
-
-    return plex
+    return plex, _subdomain_names(plex, _named_subdomain_labels(plex), (plex.getDimension() - 1,))
 
 
 @PETSc.Log.EventDecorator()
@@ -495,6 +530,8 @@ class AbstractMeshTopology(abc.ABC):
         self._max_work_functions = {}
         # Cell subsets for integration over subregions
         self._subsets = {}
+        # Human-readable subdomain names, keyed by topological entity dimension.
+        self.subdomain_names = {}
         # A set of weakrefs to meshes that are explicitly labelled as being
         # parallel-compatible for interpolation/projection/supermeshing
         # To set, do e.g.
@@ -2895,6 +2932,9 @@ class ExtrudedMeshTopology(MeshTopology):
         # AbstractMeshTopology.__init__
         self._shared_data_cache = defaultdict(dict)
         self._max_work_functions = {}
+        # Subdomain names are set on the extruded mesh itself, because the
+        # entity dimensions differ from those of the base mesh
+        self.subdomain_names = {}
 
         # needed because we don't call super().__init__
         self._uid = f"mesh_{next(self.counter)}"
@@ -4556,6 +4596,55 @@ values from f.)"""
         current = super(MeshGeometry, self).__dir__()
         return list(OrderedDict.fromkeys(dir(self.topology) + current))
 
+    _reserved_subdomain_names = frozenset({"on_boundary", "everywhere", "otherwise", "top", "bottom"})
+
+    def _check_entity_dimension(self, dim):
+        dim = int(dim)
+        mesh_dim = self.topological_dimension
+        if not 0 <= dim <= mesh_dim:
+            raise ValueError(f"Invalid entity dimension {dim} for mesh of dimension {mesh_dim}")
+        return dim
+
+    def parse_subdomain_id(self, dim: int, subdomain_id: Any) -> Any:
+        """Resolve subdomain names for an entity dimension.
+
+        Expand names in the outer collection and keep names that resolve to
+        several ids grouped inside intersections.
+
+        Parameters
+        ----------
+        dim
+            The topological dimension of the entities.
+        subdomain_id
+            An integer id, a name, or a collection of ids and names.
+
+        Returns
+        -------
+        object
+            The resolved id or collection of ids.
+        """
+        dim = self._check_entity_dimension(dim)
+        names = self.topology.subdomain_names.get(dim, {})
+
+        def resolve(value: Any, *, top: bool = False) -> Any:
+            if isinstance(value, str) and value not in self._reserved_subdomain_names:
+                ids = names.get(value)
+                if ids is None:
+                    raise ValueError(f"Subdomain {value!r} not found in dimension {dim}. Available names: {sorted(names)}")
+                return utils.as_tuple(ids)
+            items = utils.as_tuple(value)
+            if len(items) == 1 and items[0] is value:
+                return value
+
+            resolved = []
+            for item in items:
+                ids = resolve(item)
+                expand = isinstance(item, str) and isinstance(ids, tuple) and (top or len(ids) == 1)
+                resolved.extend(ids if expand else (ids,))
+            return tuple(resolved)
+
+        return resolve(subdomain_id, top=True)
+
     def mark_entities(self, f, label_value, label_name=None):
         """Mark selected entities.
 
@@ -4946,67 +5035,105 @@ def Mesh(meshfile, **kwargs):
     Meshes may either be created by reading from a mesh file, or by
     providing a PETSc DMPlex object defining the mesh topology.
 
-    :param meshfile: the mesh file name, a DMPlex object or a Netgen mesh object defining
-           mesh topology.  See below for details on supported mesh
-           formats.
-    :param name: optional name of the mesh object.
-    :param dim: optional specification of the geometric dimension
-           of the mesh (ignored if not reading from mesh file).
-           If not supplied the geometric dimension is deduced from
-           the topological dimension of entities in the mesh.
-    :param reorder: optional flag indicating whether to reorder
-           meshes for better cache locality.  If not supplied the
-           default value in ``parameters["reorder_meshes"]``
-           is used.
-    :param distribution_parameters:  an optional dictionary of options for
-           parallel mesh distribution.  Supported keys are:
+    Parameters
+    ----------
+    meshfile : str | pathlib.Path | PETSc.DMPlex | ``netgen.meshing.Mesh`` | firedrake.function.Function | firedrake.function.CoordinatelessFunction
+        The mesh file name, a DMPlex object or a Netgen mesh object defining
+        mesh topology.  See below for details on supported mesh
+        formats.
 
-             - ``"partition"``: which may take the value ``None`` (use
-                 the default choice), ``False`` (do not) ``True``
-                 (do), or a 2-tuple that specifies a partitioning of
-                 the cells (only really useful for debugging).
-             - ``"partitioner_type"``: which may take ``"chaco"``,
-                 ``"ptscotch"``, ``"parmetis"``, or ``"shell"``.
-             - ``"overlap_type"``: a 2-tuple indicating how to grow
-                 the mesh overlap.  The first entry should be a
-                 :class:`DistributedMeshOverlapType` instance, the
-                 second the number of levels of overlap.
+    Other Parameters
+    ----------------
+    name : str
+        Optional name of the mesh object.
+    dim : int | None
+        Optional specification of the geometric dimension
+        of the mesh (ignored if not reading from mesh file).
+        If not supplied the geometric dimension is deduced from
+        the topological dimension of entities in the mesh.
+    reorder : bool | None
+        Optional flag indicating whether to reorder
+        meshes for better cache locality.  If not supplied the
+        default value in ``parameters["reorder_meshes"]``
+        is used.
+    distribution_parameters : dict | None
+        An optional dictionary of options for parallel mesh distribution.
+        Supported keys are
 
-    :param distribution_name: the name of parallel distribution used
-           when checkpointing; if not given, the name is automatically
-           generated.
+        - ``"partition"``, which may take the value ``None`` (use
+          the default choice), ``False`` (do not), ``True``
+          (do), or a 2-tuple that specifies a partitioning of
+          the cells (only really useful for debugging).
+        - ``"partitioner_type"``, which may take ``"chaco"``,
+          ``"ptscotch"``, ``"parmetis"``, or ``"shell"``.
+        - ``"overlap_type"``, a 2-tuple indicating how to grow
+          the mesh overlap.  The first entry should be a
+          :class:`DistributedMeshOverlapType` instance, and the
+          second the number of levels of overlap.
+    distribution_name : str | None
+        The name of parallel distribution used when checkpointing.
+        If not given, the name is automatically generated.
+    permutation_name : str | None
+        The name of entity permutation (reordering) used when checkpointing.
+        If not given, the name is automatically generated.
+    comm : mpi4py.MPI.Comm
+        The communicator to use when creating the mesh.  If
+        not supplied, then the mesh will be created on COMM_WORLD.
+        If ``meshfile`` is a DMPlex object, the communicator must be identical
+        to or congruent with the DMPlex communicator.
+    tolerance : float
+        The relative tolerance (i.e. as defined on the reference
+        cell) for the distance a point can be from a cell and still be
+        considered to be in the cell. Defaults to 0.5. Increase
+        this if point at mesh boundaries (either rank local or global) are
+        reported as being outside the mesh, for example when creating a
+        :class:`VertexOnlyMesh`. Note that this tolerance uses an L1
+        distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
+        will scale with the dimension of the mesh.
+    netgen_flags : dict
+        The dictionary of flags to be passed to ngsPETSc.
+    cell_subdomain_names : collections.abc.Mapping[str, int | collections.abc.Sequence[int]] | None
+        A map from a name to the cell subdomain id, or ids, that the name
+        will refer to. For example, ``{"fluid": 1, "solid": [2, 3]}`` lets
+        ``dx("solid")`` integrate over the cells with subdomain id 2 or 3.
+    facet_subdomain_names : collections.abc.Mapping[str, int | collections.abc.Sequence[int]] | None
+        A map from a name to the facet subdomain id, or ids, that the name
+        will refer to. For example, ``{"walls": [1, 2]}`` lets
+        ``DirichletBC(V, 0, "walls")`` apply on the facets with subdomain id
+        1 or 2.
 
-    :param permutation_name: the name of entity permutation (reordering) used
-           when checkpointing; if not given, the name is automatically
-           generated.
+    Returns
+    -------
+    MeshGeometry
+        The mesh.
 
-    :param comm: the communicator to use when creating the mesh.  If
-           not supplied, then the mesh will be created on COMM_WORLD.
-           If ``meshfile`` is a DMPlex object then must be indentical
-           to or congruent with the DMPlex communicator.
-
-    :param tolerance: The relative tolerance (i.e. as defined on the reference
-           cell) for the distance a point can be from a cell and still be
-           considered to be in the cell. Defaults to 0.5. Increase
-           this if point at mesh boundaries (either rank local or global) are
-           reported as being outside the mesh, for example when creating a
-           :class:`VertexOnlyMesh`. Note that this tolerance uses an L1
-           distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
-           will scale with the dimension of the mesh.
-
-    :param netgen_flags: The dictionary of flags to be passed to ngsPETSc.
-
+    Notes
+    -----
     When the mesh is read from a file the following mesh formats
     are supported (determined, case insensitively, from the
     filename extension):
 
-    * GMSH: with extension `.msh`
+    * Gmsh: with extension `.msh`
     * Exodus: with extension `.e`, `.exo`
     * CGNS: with extension `.cgns`
     * Triangle: with extension `.node`
     * HDF5: with extension `.h5`, `.hdf5`
       (Can only load HDF5 files created by
       :meth:`~.CheckpointFile.save_mesh` method.)
+
+    Subdomain names are loaded from Gmsh physical groups and Netgen regions
+    for all entity dimensions. Subdomain names are loaded from Exodus side
+    sets for facets only. Currently, subdomain names are not loaded from
+    CGNS, Triangle and HDF5 files. Use ``cell_subdomain_names`` and
+    ``facet_subdomain_names`` to assign more subdomain names. If a name is
+    loaded from the file and also given in these arguments, the name refers
+    to the ids from both.
+
+    When ``meshfile`` is a coordinate field, the mesh shares the mesh
+    topology of the coordinate field. If ``meshfile`` is the coordinate
+    field of an existing mesh, :func:`.Mesh` returns that mesh. Subdomain
+    names are stored on the mesh topology, thus the names also apply to
+    the meshes that share it.
 
     .. note::
 
@@ -5025,105 +5152,119 @@ def Mesh(meshfile, **kwargs):
     distribution_parameters = kwargs.get("distribution_parameters", None)
     if distribution_parameters is None:
         distribution_parameters = {}
+    cell_subdomain_names = kwargs.get("cell_subdomain_names") or {}
+    facet_subdomain_names = kwargs.get("facet_subdomain_names") or {}
     if isinstance(meshfile, Path):
         meshfile = str(meshfile)
+    tolerance = kwargs.get("tolerance", 0.5)
+    # The dimension, subdomain id and name of each named subdomain
+    subdomain_names = []
     if isinstance(meshfile, str) and \
        any(meshfile.lower().endswith(ext) for ext in ['.h5', '.hdf5']):
         from firedrake.output import CheckpointFile
 
         with CheckpointFile(meshfile, 'r', comm=user_comm) as afile:
-            return afile.load_mesh(name=name, reorder=reorder,
+            mesh = afile.load_mesh(name=name, reorder=reorder,
                                    distribution_parameters=distribution_parameters)
-    elif isinstance(meshfile, function.Function):
-        coordinates = meshfile.topological
-    elif isinstance(meshfile, function.CoordinatelessFunction):
-        coordinates = meshfile
+    elif isinstance(meshfile, (function.Function, function.CoordinatelessFunction)):
+        mesh = make_mesh_from_coordinates(meshfile.topological, name, tolerance=tolerance)
     else:
-        coordinates = None
-    if coordinates is not None:
-        return make_mesh_from_coordinates(coordinates, name)
+        from_netgen = netgen and isinstance(meshfile, netgen.libngpy._meshing.Mesh)
 
-    tolerance = kwargs.get("tolerance", 0.5)
+        # We don't need to worry about using a user comm in these cases as
+        # they all immediately call a petsc4py which in turn uses a PETSc
+        # internal comm
+        geometric_dim = kwargs.get("dim", None)
+        if isinstance(meshfile, PETSc.DMPlex):
+            plex = meshfile
+            if MPI.Comm.Compare(user_comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
+                raise ValueError("Communicator used to create `plex` must be at least congruent to the communicator used to create the mesh")
+        elif from_netgen:
+            from firedrake.netgen import FiredrakeMesh
 
-    from_netgen = netgen and isinstance(meshfile, netgen.libngpy._meshing.Mesh)
+            petsctools.cite("Betteridge2024")
+            netgen_flags = kwargs.get("netgen_flags", {"quad": False, "transform": None, "purify_to_tets": False})
+            netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, user_comm)
+            plex = netgen_firedrake_mesh.meshMap.petscPlex
+            plex.setName(_generate_default_mesh_topology_name(name))
+            subdomain_names = _pop_subdomain_names(plex)
 
-    # We don't need to worry about using a user comm in these cases as
-    # they all immediately call a petsc4py which in turn uses a PETSc
-    # internal comm
-    geometric_dim = kwargs.get("dim", None)
-    if isinstance(meshfile, PETSc.DMPlex):
-        plex = meshfile
-        if MPI.Comm.Compare(user_comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
-            raise ValueError("Communicator used to create `plex` must be at least congruent to the communicator used to create the mesh")
-    elif from_netgen:
-        from firedrake.netgen import FiredrakeMesh
-
-        petsctools.cite("Betteridge2024")
-        netgen_flags = kwargs.get("netgen_flags", {"quad": False, "transform": None, "purify_to_tets": False})
-        netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, user_comm)
-        plex = netgen_firedrake_mesh.meshMap.petscPlex
-        plex.setName(_generate_default_mesh_topology_name(name))
-
-    else:
-        basename, ext = os.path.splitext(meshfile)
-        if ext.lower() in ['.e', '.exo']:
-            plex = _from_exodus(meshfile, user_comm)
-        elif ext.lower() == '.cgns':
-            plex = _from_cgns(meshfile, user_comm)
-        elif ext.lower() == '.msh':
-            if geometric_dim is not None:
-                opts = {"dm_plex_gmsh_spacedim": geometric_dim}
-            else:
-                opts = {}
-            opts = OptionsManager(opts, "")
-            with opts.inserted_options():
-                plex = _from_gmsh(meshfile, user_comm)
-        elif ext.lower() == '.node':
-            plex = _from_triangle(meshfile, geometric_dim, user_comm)
         else:
-            raise RuntimeError(f"Mesh file {meshfile} has unknown format '{ext[1:]}'.")
-        plex.setName(_generate_default_mesh_topology_name(name))
-    # Create mesh topology
-    submesh_parent = kwargs.get("submesh_parent", None)
-    topology = MeshTopology(plex, name=plex.getName(), reorder=reorder,
-                            distribution_parameters=distribution_parameters,
-                            distribution_name=kwargs.get("distribution_name"),
-                            permutation_name=kwargs.get("permutation_name"),
-                            submesh_parent=submesh_parent.topology if submesh_parent else None,
-                            comm=user_comm)
-    mesh = make_mesh_from_mesh_topology(topology, name)
+            basename, ext = os.path.splitext(meshfile)
+            if ext.lower() in ['.e', '.exo']:
+                plex, subdomain_names = _from_exodus(meshfile, user_comm)
+            elif ext.lower() == '.cgns':
+                plex = _from_cgns(meshfile, user_comm)
+            elif ext.lower() == '.msh':
+                plex, subdomain_names = _from_gmsh(meshfile, user_comm, geometric_dim)
+            elif ext.lower() == '.node':
+                plex = _from_triangle(meshfile, geometric_dim, user_comm)
+            else:
+                raise RuntimeError(f"Mesh file {meshfile} has unknown format '{ext[1:]}'.")
+            plex.setName(_generate_default_mesh_topology_name(name))
+        # Create mesh topology
+        submesh_parent = kwargs.get("submesh_parent", None)
+        topology = MeshTopology(plex, name=plex.getName(), reorder=reorder,
+                                distribution_parameters=distribution_parameters,
+                                distribution_name=kwargs.get("distribution_name"),
+                                permutation_name=kwargs.get("permutation_name"),
+                                submesh_parent=submesh_parent.topology if submesh_parent else None,
+                                comm=user_comm)
+        mesh = make_mesh_from_mesh_topology(topology, name)
 
-    if from_netgen:
-        mesh.netgen_mesh = netgen_firedrake_mesh.meshMap.ngMesh
-        mesh.netgen_flags = netgen_flags
+        if from_netgen:
+            mesh.netgen_mesh = netgen_firedrake_mesh.meshMap.ngMesh
+            mesh.netgen_flags = netgen_flags
 
-        # Curve the mesh, if requested
-        degree = netgen_flags.get("degree", 1)
-        if degree != 1:
-            permutation_tol = netgen_flags.get("permutation_tol", None)
-            cg = netgen_flags.get("cg", None)
-            coordinates = mesh.curve_field(
-                order=degree,
-                permutation_tol=permutation_tol,
-                cg_field=cg,
-            )
-            # Do not redistribute the mesh
-            reorder_noop = None
-            temp = Mesh(coordinates,
-                        reorder=reorder_noop,
-                        perm_is=mesh._dm_renumbering,
-                        distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
-                        comm=mesh.comm)
-            temp.netgen_mesh = mesh.netgen_mesh
-            temp.netgen_flags = mesh.netgen_flags
-            temp.sfBC = mesh.sfBC
-            temp.sfBC_orig = mesh.sfBC_orig
-            temp._distribution_parameters = mesh._distribution_parameters
-            temp._did_reordering = mesh._did_reordering
-            mesh = temp
+            # Curve the mesh, if requested
+            degree = netgen_flags.get("degree", 1)
+            if degree != 1:
+                permutation_tol = netgen_flags.get("permutation_tol", None)
+                cg = netgen_flags.get("cg", None)
+                coordinates = mesh.curve_field(
+                    order=degree,
+                    permutation_tol=permutation_tol,
+                    cg_field=cg,
+                )
+                # Do not redistribute the mesh
+                reorder_noop = None
+                temp = Mesh(coordinates,
+                            reorder=reorder_noop,
+                            perm_is=mesh._dm_renumbering,
+                            distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
+                            comm=mesh.comm)
+                temp.netgen_mesh = mesh.netgen_mesh
+                temp.netgen_flags = mesh.netgen_flags
+                temp.sfBC = mesh.sfBC
+                temp.sfBC_orig = mesh.sfBC_orig
+                temp._distribution_parameters = mesh._distribution_parameters
+                temp._did_reordering = mesh._did_reordering
+                mesh = temp
 
-    mesh.submesh_parent = submesh_parent
-    mesh._tolerance = tolerance
+        # Each rank only reads the names of its own subdomains. Sort the union
+        # over all ranks so that every rank names the subdomains in the same order.
+        with temp_internal_comm(mesh.comm) as icomm:
+            subdomain_names = sorted(set().union(*icomm.allgather(subdomain_names)))
+
+        mesh.submesh_parent = submesh_parent
+        mesh._tolerance = tolerance
+
+    tdim = mesh.topological_dimension
+    for dim, names in ((tdim, cell_subdomain_names), (tdim - 1, facet_subdomain_names)):
+        for subdomain_name, subdomain_id in names.items():
+            if not isinstance(subdomain_name, str):
+                raise TypeError(f"Expected a string subdomain name, got {subdomain_name!r}")
+            for sid in utils.as_tuple(subdomain_id):
+                if not isinstance(sid, numbers.Integral):
+                    raise TypeError(f"Expected an integer subdomain id for {subdomain_name!r}, got {sid!r}")
+                subdomain_names.append((dim, int(sid), subdomain_name))
+    for dim, subdomain_id, subdomain_name in subdomain_names:
+        named_ids = mesh.topology.subdomain_names.setdefault(dim, {}).setdefault(subdomain_name, [])
+        # A mesh made from a coordinate field shares the mesh topology, and
+        # thus the subdomain names, of the mesh of that field. Skip the ids
+        # that the name already refers to, so that each id occurs once.
+        if subdomain_id not in named_ids:
+            named_ids.append(subdomain_id)
     return mesh
 
 
@@ -6169,6 +6310,9 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     elif isinstance(mesh.topology, VertexOnlyMeshTopology):
         raise NotImplementedError("Can not create a submesh of a ``VertexOnlyMesh``")
 
+    if subdomain_id is not None:
+        entity_dim = mesh.topological_dimension if subdim is None else subdim
+        subdomain_id = mesh.parse_subdomain_id(entity_dim, subdomain_id)
     subplex = dmcommon.submesh_create(mesh.topology_dm, subdim, label_name, subdomain_id, ignore_halo, comm=comm)
 
     comm = comm or mesh.comm

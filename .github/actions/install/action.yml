@@ -117,7 +117,9 @@ runs:
           xargs -L1 ./configure \
             $EXTRA_CONFIGURE_OPTIONS \
             --with-make-np=$NPROCS \
-            --download-slepc
+            --download-slepc \
+            --download-exodusii \
+            --download-cgns
         make
         make check
 
@@ -161,6 +163,10 @@ runs:
           echo "Unrecognised 'base_ref' input: '${{ inputs.base_ref }}"
           exit 1
         fi
+
+        : # DROP BEFORE MERGE
+        pip install -v --ignore-installed --no-deps \
+          git+https://github.com/NGSolve/ngsPETSc.git@pbrubeck/feature/region-labels
 
         pip install --verbose $EXTRA_PIP_FLAGS \
           --no-binary h5py \

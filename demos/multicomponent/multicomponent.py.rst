@@ -556,7 +556,7 @@ mathematically valid to do this):
            The location of the finite element DOF nearest to bc_point is actually used.
        '''
        def __init__(self, V, g, bc_point):
-           super().__init__(V, g, bc_point)
+           super().__init__(V, g, tuple(bc_point))
 
        @functools.cached_property
        def nodes(self):

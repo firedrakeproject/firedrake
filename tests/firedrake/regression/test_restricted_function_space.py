@@ -662,3 +662,12 @@ def test_restrict_multigrid(degree, relax):
     solver.solve()
 
     assert errornorm(u_exact, u) < 1E-10
+
+
+def test_restricted_function_space_accepts_subdomain_name():
+    mesh = UnitSquareMesh(2, 2, facet_subdomain_names={"vertical": [1, 2]})
+    V = FunctionSpace(mesh, "CG", 1)
+
+    assert RestrictedFunctionSpace(V, "vertical").boundary_set == frozenset({1, 2})
+    nested = RestrictedFunctionSpace(RestrictedFunctionSpace(V, [3]), "vertical")
+    assert nested.boundary_set == frozenset({1, 2, 3})

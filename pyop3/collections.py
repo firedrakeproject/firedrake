@@ -3,7 +3,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import pprint
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Iterator, Mapping, Set
 from typing import Any, Self
 
 import numpy as np
@@ -165,16 +165,32 @@ _dict_items_type = type({}.items())
 _ordered_sequence_types = (
     list,
     tuple,
+    range,
     _dict_keys_type,
     _dict_values_type,
     _dict_items_type,
     np.ndarray,
     AbstractOrderedSet,
 )
+_unordered_sequence_types = (Set, Iterator)
+_sequence_types = _ordered_sequence_types + _unordered_sequence_types
 
 
 def as_tuple(item: Any) -> tuple[Any, ...]:
-    if isinstance(item, _ordered_sequence_types):
+    """Convert a collection to a tuple or wrap a single item.
+
+    Parameters
+    ----------
+    item : typing.Any
+        An ordered sequence, a set, an iterator, or a single item.
+
+    Returns
+    -------
+    tuple
+        The elements in iteration order, or a tuple that contains only the
+        single item.
+    """
+    if isinstance(item, _sequence_types):
         return tuple(item)
     else:
         return (item,)

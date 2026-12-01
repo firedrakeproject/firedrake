@@ -1,6 +1,7 @@
 from firedrake import *
 import pytest
 import numpy as np
+import ufl
 from functools import reduce
 
 
@@ -75,3 +76,37 @@ def test_cell_facet_subdomains(square, forms):
     full_mat = assemble(full).M.values
     part_mat = reduce(add, map(lambda x: assemble(x).M.values, forms))
     assert np.allclose(part_mat, full_mat)
+
+
+def test_parse_subdomain_id_expands_facet_subdomain_names():
+    mesh = UnitSquareMesh(1, 1, facet_subdomain_names={"walls": [1, 2, 3]})
+
+    assert mesh.parse_subdomain_id(1, "walls") == (1, 2, 3)
+    assert mesh.parse_subdomain_id(1, ["walls", 4]) == (1, 2, 3, 4)
+    assert mesh.parse_subdomain_id(1, "on_boundary") == "on_boundary"
+
+    with pytest.raises(ValueError, match="Subdomain 'missing'"):
+        mesh.parse_subdomain_id(1, "missing")
+
+
+def test_measure_accepts_subdomain_name_with_domain():
+    mesh = UnitSquareMesh(2, 2, facet_subdomain_names={"vertical": [1, 2]})
+
+    named = assemble(Constant(1) * ds(domain=mesh, subdomain_id="vertical"))
+    ufl_named = assemble(Constant(1) * ufl.Measure("ds", domain=mesh, subdomain_id="vertical"))
+    target = assemble(Constant(1) * ds(1, domain=mesh)) + assemble(Constant(1) * ds(2, domain=mesh))
+
+    assert named == pytest.approx(target)
+    assert ufl_named == pytest.approx(target)
+
+
+def test_measure_accepts_subdomain_name_with_inferred_domain():
+    mesh = UnitSquareMesh(2, 2, facet_subdomain_names={"vertical": [1, 2]})
+    V = FunctionSpace(mesh, "CG", 1)
+    f = Function(V)
+    f.assign(1)
+
+    named = assemble(f * ds("vertical"))
+    target = assemble(f * ds(1)) + assemble(f * ds(2))
+
+    assert named == pytest.approx(target)
