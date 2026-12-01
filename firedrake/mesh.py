@@ -5187,10 +5187,9 @@ def Mesh(meshfile, **kwargs):
         coordinates = meshfile
     else:
         coordinates = None
-    if coordinates is not None:
-        return make_mesh_from_coordinates(coordinates, name)
-
     tolerance = kwargs.get("tolerance", 0.5)
+    if coordinates is not None:
+        return make_mesh_from_coordinates(coordinates, name, tolerance=tolerance)
 
     from_netgen = netgen and isinstance(meshfile, netgen.libngpy._meshing.Mesh)
     subdomain_names = None
