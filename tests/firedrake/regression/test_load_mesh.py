@@ -195,3 +195,17 @@ def test_gmsh_subdomain_names_are_loaded(use_path_object: bool) -> None:
         assert assemble(Constant(1) * ds(subdomain_id, domain=mesh)) == pytest.approx(1.0)
     for subdomain_id in ("left wall", 1):
         assert assemble(Constant(1) * dx(subdomain_id, domain=mesh)) == pytest.approx(1.0)
+
+
+@pytest.mark.parallel([1, 2])
+def test_cell_subdomain_names_name_cell_subdomain_ids() -> None:
+    mesh = Mesh(join(path, "square.msh"), cell_subdomain_names={"interior": 1})
+
+    assert assemble(Constant(1) * dx("interior", domain=mesh)) == pytest.approx(1.0)
+
+
+@pytest.mark.parallel([1, 2])
+def test_facet_subdomain_names_name_facet_subdomain_ids() -> None:
+    mesh = Mesh(join(path, "square.msh"), facet_subdomain_names={"walls": [1, 2]})
+
+    assert assemble(Constant(1) * ds("walls", domain=mesh)) == pytest.approx(2.0)
