@@ -103,7 +103,7 @@ def _skip_test_dependency(dependency):
         except ImportError:
             return skip
 
-    elif dependency in ("mumps", "hypre"):
+    elif dependency in ("mumps", "hypre", "exodusii", "cgns"):
         return dependency not in get_external_packages()
 
     else:
@@ -113,6 +113,8 @@ def _skip_test_dependency(dependency):
 dependency_skip_markers_and_reasons = (
     ("mumps", "skipmumps", "MUMPS not installed with PETSc"),
     ("hypre", "skiphypre", "hypre not installed with PETSc"),
+    ("exodusii", "skipexodusii", "ExodusII not installed with PETSc"),
+    ("cgns", "skipcgns", "CGNS not installed with PETSc"),
     ("slepc", "skipslepc", "SLEPc is not installed"),
     ("pytorch", "skiptorch", "PyTorch is not installed"),
     ("jax", "skipjax", "JAX is not installed"),
@@ -138,6 +140,14 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "skiphypre: mark as skipped unless hypre is installed"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skipexodusii: mark as skipped unless ExodusII is installed"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skipcgns: mark as skipped unless CGNS is installed"
     )
     config.addinivalue_line(
         "markers",
