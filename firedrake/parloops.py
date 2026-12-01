@@ -8,7 +8,6 @@ from cachetools import LRUCache
 
 import loopy
 import pyop3 as op3
-from pyop3.cache import heavy_caches
 from pyop3 import READ, WRITE, RW, INC, MIN_RW, MIN_WRITE, MAX_RW, MAX_WRITE
 from ufl.indexed import Indexed
 from ufl.domain import join_domains
@@ -251,43 +250,42 @@ def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
     kernel_domains, instructions = kernel
     function = _form_loopy_kernel(kernel_domains, instructions, measure, args, **kernel_kwargs)
 
-    with heavy_caches([mesh.topology]):
-        if measure is direct:
-            iterset = None
-            for (func, _) in args.values():
-                func = _extract_subfunction(func)
+    if measure is direct:
+        iterset = None
+        for (func, _) in args.values():
+            func = _extract_subfunction(func)
 
-                if (
-                    isinstance(func, Constant)
-                    or func.function_space().ufl_element().family() == "Real"
-                ):
-                    continue
+            if (
+                isinstance(func, Constant)
+                or func.function_space().ufl_element().family() == "Real"
+            ):
+                continue
 
-                if iterset is None:
-                    iterset = func.function_space().nodal_axes
-                else:
-                    if func.function_space().nodal_axes != iterset:
-                        raise ValueError("Cannot mix node sets in direct loop")
             if iterset is None:
-                raise TypeError("No functions passed to direct loop")
+                iterset = func.function_space().nodal_axes
+            else:
+                if func.function_space().nodal_axes != iterset:
+                    raise ValueError("Cannot mix node sets in direct loop")
+        if iterset is None:
+            raise TypeError("No functions passed to direct loop")
 
-            loop_index = iterset.iter()
-            packed_args = []
-            for (func, _) in args.values():
-                func = _extract_subfunction(func)
-                if isinstance(func, Constant):
-                    packed_args.append(func.dat)
-                else:
-                    packed_args.append(func.dat[loop_index])
+        loop_index = iterset.iter()
+        packed_args = []
+        for (func, _) in args.values():
+            func = _extract_subfunction(func)
+            if isinstance(func, Constant):
+                packed_args.append(func.dat)
+            else:
+                packed_args.append(func.dat[loop_index])
 
-        else:
-            loop_index = mesh.iter(measure.integral_type(), measure.subdomain_id())
-            packed_args = []
-            for func, _ in args.values():
-                func = _extract_subfunction(func)
-                packed_args.append(pack(func, loop_index))
+    else:
+        loop_index = mesh.iter(measure.integral_type(), measure.subdomain_id())
+        packed_args = []
+        for func, _ in args.values():
+            func = _extract_subfunction(func)
+            packed_args.append(pack(func, loop_index))
 
-        op3.loop(loop_index, function(*packed_args), eager=True)
+    op3.loop(loop_index, function(*packed_args), eager=True)
 
 
 def _extract_subfunction(func):

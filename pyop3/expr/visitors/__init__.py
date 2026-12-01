@@ -419,7 +419,7 @@ def materialize_composite_dat(
     return pyop3.visitors.relabel(materialized, relabeler.inverse_relabel_map, allow_missing=True)
 
 
-@memory_cache(heavy=True)
+@memory_cache(make_cache=lambda: pyop3.cache.LRUCache(10))
 @pyop3.mpi.collective
 def _materialize_composite_dat_cached(
     composite_dat: pyop3.expr.CompositeDat,

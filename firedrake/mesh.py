@@ -9,7 +9,7 @@ import ctypes
 from contextlib import contextmanager
 import os
 import sys
-from pyop3.cache import cached_on, RebuiltInPlace
+from pyop3.cache import cached_on
 import ufl
 import finat.ufl
 import FIAT
@@ -18,7 +18,7 @@ from collections import OrderedDict, defaultdict
 from collections.abc import Sequence, Generator, Callable
 from ufl.classes import ReferenceGrad
 from ufl.cell import CellSequence
-from ufl.domain import extract_unique_domain, extract_domains
+from ufl.domain import extract_unique_domain
 import enum
 import numbers
 from functools import cached_property
@@ -35,7 +35,7 @@ from typing import Literal
 from pyop3.mpi import (
     MPI, COMM_WORLD, temp_internal_comm, collective
 )
-from pyop3.cache import with_self_heavy_cache, cached_method, cached_property_until, cached_method_until
+from pyop3.cache import cached_method, cached_property_until, cached_method_until
 import pyop3 as op3
 from pyop3.utils import readonly
 from finat.element_factory import as_fiat_cell
@@ -516,12 +516,6 @@ class AbstractMeshTopology(abc.ABC):
     def dimension(self):
         pass
 
-    @property
-    def _pyop3_heavy_cache_version(self):
-        """The version of this object against which pyop3 heavy caches are stashed.
-        Cached entries are discarded when this version changes i.e., when the mesh topology is rebuilt."""
-        return self._topology_version
-
     @abc.abstractmethod
     def _distribute(self):
         """Distribute the mesh toplogy."""
@@ -638,7 +632,6 @@ class AbstractMeshTopology(abc.ABC):
     def points(self):
         return self.flat_points[self._strata_slice]
 
-    @with_self_heavy_cache
     def _entity_axes(
         self,
         _selector: str | int | tuple[int, ...] | None = None,
@@ -1484,7 +1477,6 @@ class AbstractMeshTopology(abc.ABC):
         })
 
     @cached_property_until_topology_changes
-    @with_self_heavy_cache
     def _closure_map(self) -> op3.Map:
         closure_arrayss = {self.cell_label: self._fiat_cell_closures_localized}
 
@@ -3380,7 +3372,7 @@ class ExtrudedMeshTopology(MeshTopology):
 
 # TODO: Could this be merged with MeshTopology given that dmcommon.pyx
 # now covers DMSwarms and DMPlexes?
-class VertexOnlyMeshTopology(AbstractMeshTopology, RebuiltInPlace):
+class VertexOnlyMeshTopology(AbstractMeshTopology):
     """
     Representation of a vertex-only mesh topology immersed within
     another mesh.
@@ -6518,34 +6510,6 @@ class MeshSequenceTopology:
         function
             The function to record.
         """
-
-
-def get_mesh_topologies(expr) -> frozenset[AbstractMeshTopology]:
-    """Return all `AbstractMeshTopology` objects associated with the expression.
-
-    This valuable as we often like to use the mesh topologies as 'heavy' caches.
-
-    """
-    # FIXME: This isn't valid for certain inputs (e.g. ZeroBaseForm) but this
-    # is a very heavy-handed way to fix that
-    try:
-        return op3.collections.OrderedFrozenSet([d_.topology for d in extract_domains(expr) for d_ in d])
-    except:  # noqa: E722
-        return ()
-
-
-def extract_mesh_topologies(mesh) -> frozenset[MeshTopology]:
-    if isinstance(mesh, MeshSequenceTopology | MeshSequenceGeometry):
-        return op3.collections.OrderedFrozenSet([m.topology for m in mesh])
-    else:
-        return op3.collections.OrderedFrozenSet([mesh.topology])
-
-
-# def mesh_cached(func):
-#     return cached_on(lambda self: extract_mesh_topologies(self))(func)
-#
-#
-# with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_topologies(self.mesh()))
 
 
 # Helper functions to reduce boilerplate

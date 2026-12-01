@@ -21,7 +21,7 @@ from ufl.core.interpolate import Interpolate as UFLInterpolate
 from ufl.corealg.dag_traverser import DAGTraverser
 
 import pyop3 as op3
-from pyop3.cache import cached_on, with_heavy_caches
+from pyop3.cache import cached_on
 from pyop3.dtypes import get_mpi_dtype
 
 from finat.ufl import TensorElement, VectorElement, MixedElement, FiniteElementBase
@@ -34,7 +34,7 @@ from firedrake.mesh import MissingPointsBehaviour, VertexOnlyMeshTopology, MeshG
 from firedrake.ufl_expr import Argument, Coargument, TrialFunction, TestFunction, action, extract_domains
 from firedrake.petsc import PETSc
 from firedrake.functionspaceimpl import WithGeometry
-from firedrake.mesh import get_mesh_topologies, MeshLoopIndex
+from firedrake.mesh import MeshLoopIndex
 from firedrake.matrix import ImplicitMatrix, MatrixBase, Matrix
 from firedrake.matrix_free.operators import ImplicitMatrixContext
 from firedrake.bcs import DirichletBC
@@ -264,7 +264,6 @@ class Interpolate(UFLInterpolate):
 
 
 @PETSc.Log.EventDecorator()
-@with_heavy_caches(lambda expr, *a, **kw: get_mesh_topologies(expr))
 def interpolate(expr: Expr, V: WithGeometry | BaseForm, **kwargs) -> Interpolate:
     """Returns a UFL expression for the interpolation operation of ``expr`` into ``V``.
 

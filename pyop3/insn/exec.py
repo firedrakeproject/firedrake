@@ -248,7 +248,6 @@ class InstructionExecutionContext:
     @memory_cache(
         hashkey=lambda self: self._executor_cache_key,
         get_comm=lambda self: self.comm,
-        heavy=True,
         make_cache=lambda: cachetools.LRUCache(100),
     )
     def _compile(self) -> CompiledCodeExecutor:
