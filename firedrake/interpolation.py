@@ -20,7 +20,7 @@ from ufl.form import ZeroBaseForm, BaseForm
 from ufl.core.interpolate import Interpolate as UFLInterpolate
 
 import pyop3 as op3
-from pyop3.cache import cached_on, with_heavy_caches
+from pyop3.cache import cached_on
 from pyop3.dtypes import get_mpi_dtype
 
 from finat.ufl import TensorElement, VectorElement, MixedElement, FiniteElementBase
@@ -33,7 +33,7 @@ from firedrake.mesh import MissingPointsBehaviour, VertexOnlyMeshTopology, MeshG
 from firedrake.ufl_expr import Argument, Coargument, TrialFunction, TestFunction, action, extract_domains
 from firedrake.petsc import PETSc
 from firedrake.functionspaceimpl import WithGeometry
-from firedrake.mesh import get_mesh_topologies, MeshLoopIndex
+from firedrake.mesh import MeshLoopIndex
 from firedrake.matrix import ImplicitMatrix, MatrixBase, Matrix
 from firedrake.matrix_free.operators import ImplicitMatrixContext
 from firedrake.bcs import DirichletBC
@@ -101,6 +101,33 @@ class InterpolateOptions:
     allow_missing_dofs: bool = False
     default_missing_val: float | None = None
 
+
+# class NestedInterpolateLowerer(DAGTraverser):
+#     """Lower nested Interpolate nodes to placeholder Functions."""
+
+#     def __init__(self):
+#         super().__init__()
+#         self.subs = {}  # placeholder Function -> interpolator
+
+#     @singledispatchmethod
+#     def process(self, o: Expr) -> Expr:
+#         return super().process(o)
+
+#     @process.register(Expr)
+#     @process.register(BaseForm)
+#     def _(self, o: Expr | BaseForm) -> Expr | BaseForm:
+#         return self.reuse_if_untouched(o)
+
+#     @process.register(UFLInterpolate)
+#     @DAGTraverser.postorder
+#     def _(self, o: UFLInterpolate, operand: Expr) -> Expr:
+#         # from firedrake.assemble import assemble
+#         # return as_ufl(assemble(o._ufl_expr_reconstruct_(operand)))
+
+#         inner_node = o._ufl_expr_reconstruct_(operand)
+#         fn = Function(o.ufl_function_space())
+#         self.subs[fn] = get_interpolator(inner_node)
+#         return as_ufl(fn)
 
 class Interpolate(UFLInterpolate):
 
@@ -187,12 +214,18 @@ class Interpolate(UFLInterpolate):
             An appropriate :class:`Interpolator` subclass for this
             interpolation expression.
         """
+        operand, = self.ufl_operands
+        # Check for nested Interpolates first
+        # lowerer = NestedInterpolateLowerer()
+        # lowered_operand = lowerer(operand)
+        # if lowered_operand is not operand:
+        #     # return get_interpolator(self._ufl_expr_reconstruct_(lowered_operand))
+        #     return CompositeInterpolator(self._ufl_expr_reconstruct_(lowered_operand), lowerer.subs)
+
         arguments = self.arguments()
         has_mixed_arguments = any(len(arg.function_space()) > 1 for arg in arguments)
 
-        operand, = self.ufl_operands
         target_mesh = self.target_space.mesh()
-
         try:
             source_mesh = extract_unique_domain(operand) or target_mesh
         except ValueError:
@@ -230,7 +263,6 @@ class Interpolate(UFLInterpolate):
 
 
 @PETSc.Log.EventDecorator()
-@with_heavy_caches(lambda expr, *a, **kw: get_mesh_topologies(expr))
 def interpolate(expr: Expr, V: WithGeometry | BaseForm, **kwargs) -> Interpolate:
     """Returns a UFL expression for the interpolation operation of ``expr`` into ``V``.
 
@@ -1433,3 +1465,32 @@ class MixedInterpolator(Interpolator):
     @property
     def _allowed_mat_types(self):
         return {"aij", "nest", "matfree", None}
+
+
+# class CompositeInterpolator(Interpolator):
+#     """
+#     An interpolator for expressions containing nested interpolations (possibly defined across different meshes).
+#     """
+
+#     def __init__(self, outer_expr, subs):
+#         super().__init__(outer_expr)
+#         self.subs = subs # {Function: Interpolator} returned by NestedInterpolateLowerer
+#         self._outer = get_interpolator(outer_expr)
+
+#     def _get_callable(self, tensor=None, bcs=None, **kwargs):
+#         inner_callables = [
+#             interp._get_callable(tensor=fn)
+#             for fn, interp in self.subs.items()
+#         ]
+#         outer_callable = self._outer._get_callable(tensor=tensor, bcs=bcs)
+
+#         def callable():
+#             for c in inner_callables:
+#                 c()
+#             return outer_callable()
+
+#         return callable
+
+#     @property
+#     def _allowed_mat_types(self):
+#         return self._outer._allowed_mat_types

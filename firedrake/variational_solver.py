@@ -5,12 +5,8 @@ from contextlib import ExitStack
 from types import MappingProxyType
 from petsctools import OptionsManager, flatten_parameters
 
-import pyop3 as op3
-from pyop3.cache import with_heavy_caches
-
 from firedrake import dmhooks, slate, solving, solving_utils, ufl_expr
 from firedrake.petsc import PETSc, DEFAULT_KSP_PARAMETERS, DEFAULT_SNES_PARAMETERS
-from firedrake.ufl_expr import extract_domains
 from firedrake.function import Function
 from firedrake.interpolation import interpolate
 from firedrake.matrix import MatrixBase
@@ -182,20 +178,6 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
     @cached_property
     def dm(self):
         return self.u_restrict.function_space().dm
-
-    @cached_property
-    def _mesh_topologies(self) -> frozenset:
-        """Return all mesh topologies associated with the variational problem.
-
-        These are used as 'heavy' caches.
-
-        """
-        # TODO: This breaks for certain inputs (e.g. FormSum) but this
-        # is a very heavy-handed way to fix that
-        try:
-            return op3.collections.OrderedFrozenSet([d.topology for d in extract_domains(self.F)])
-        except:  # noqa: E722
-            return ()
 
     def rediscretise(self,
                      F: ufl.BaseForm | slate.TensorBase | None = None,
@@ -555,7 +537,6 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
 
     @PETSc.Log.EventDecorator()
     @NonlinearVariationalSolverMixin._ad_annotate_solve
-    @with_heavy_caches(lambda self, *a, **kw: self._problem._mesh_topologies)
     def solve(self, bounds=None):
         r"""Solve the variational problem.
 

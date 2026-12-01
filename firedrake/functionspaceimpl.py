@@ -9,7 +9,6 @@ import abc
 import collections
 import dataclasses
 import functools
-import itertools
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, Sequence, Set
@@ -27,7 +26,7 @@ import pyop3 as op3
 import ufl
 from pyop3 import mpi
 from pyop3.utils import single_valued
-from pyop3.cache import cached_on, with_heavy_caches, cached_method, cached_property_until, cached_method_until
+from pyop3.cache import cached_on, cached_method, cached_property_until, cached_method_until
 from pyop3.device import on_host
 from finat.quadrature import QuadratureRule
 
@@ -35,10 +34,9 @@ from ufl.cell import CellSequence
 from ufl.duals import is_dual, is_primal
 from pyop3.pyop2_utils import as_tuple
 
-import firedrake.logging
 from firedrake import dmhooks, utils
 from firedrake.cython import dmcommon
-from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, VertexOnlyMeshTopology, extract_mesh_topologies
+from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, VertexOnlyMeshTopology
 from firedrake.mesh import MeshGeometry, MeshSequenceTopology, MeshSequenceGeometry
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType
@@ -182,9 +180,6 @@ def _dof_dset_cached(func):
         return (self,)
 
     return _mesh_cached(hashkey)(func)
-
-
-_with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_topologies(self.mesh()))
 
 
 @functools.lru_cache()
@@ -979,7 +974,6 @@ class AbstractFunctionSpace:
         return self.interior_facet_node_map_dat.data_ro
 
     @cached_method_until_mesh_topology_changes
-    @_with_mesh_heavy_cache
     def _iterset_to_node_map_dat(
         self,
         iter_type: Literal["cell", "exterior_facet", "interior_facet"],
@@ -1295,7 +1289,6 @@ class FunctionSpace(AbstractFunctionSpace):
 
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
-    @_with_mesh_heavy_cache
     def dm_axis_constraints(self) -> tuple[AxisConstraint, ...]:
         if self._is_real_tensor_product:
             # TODO: introduce 'mesh._product_meshes'
@@ -1399,7 +1392,6 @@ class FunctionSpace(AbstractFunctionSpace):
         else:
             return self._make_plex_axes_default()
 
-    @_with_mesh_heavy_cache
     def _make_plex_axes_default(self) -> op3.IndexedAxisTree:
         strata_slice = self._mesh._strata_slice
         index_tree = op3.IndexTree(strata_slice)
@@ -1425,7 +1417,6 @@ class FunctionSpace(AbstractFunctionSpace):
                 index_tree = index_tree.add_subtree(path | {subslice.label: None}, shape_slices)
         return self.dm_axes[index_tree]
 
-    @_with_mesh_heavy_cache
     def _make_plex_axes_real_tensor_product(self, mode: Literal["plex", "nodal"]) -> op3.IndexedAxisTree:
         # Very similar to what we do for purely Real function spaces except
         # the base mesh exists.
@@ -1544,7 +1535,6 @@ class FunctionSpace(AbstractFunctionSpace):
         return op3.Axis([op3.AxisComponent(regions, sf=scalar_axis_tree.sf, size=scalar_axis_tree.size)], "layoutnodes")
 
     @cached_property_until_mesh_topology_changes
-    @_with_mesh_heavy_cache
     def nodal_axes(self) -> op3.IndexedAxisTree:
         if self._is_real_tensor_product:
             return self._make_plex_axes_real_tensor_product("nodal")
@@ -1815,7 +1805,6 @@ class FunctionSpace(AbstractFunctionSpace):
 
     # TODO: `on_host` decorator only exists while `compile` strategy does not work on device
     @on_host
-    @_with_mesh_heavy_cache
     def make_dat(self, val=None, valuetype=None, name=None):
         """Return a new Dat storing DoFs for the function space."""
         if val is not None:
@@ -1941,29 +1930,14 @@ class MixedFunctionSpace(AbstractFunctionSpace):
             raise RuntimeError(f"len(mesh) ({len(mesh)}) != len(spaces) ({len(spaces)})")
 
         if _labels is None:
-            _labels = []
-            duplicate_labels = False
-            for i, subspace in enumerate(spaces):
-                label = subspace.name if subspace.name else f"functionspace{i}"
-                if label in _labels:
-                    duplicate_labels = True
-                    # generate a unique label
-                    for j in itertools.count():
-                        if (label_ := f"{label}_{j}") not in _labels:
-                            label = label_
-                            break
-                _labels.append(label)
-            _labels = tuple(_labels)
-
-            if duplicate_labels:
-                firedrake.logging.info(
-                    "Subspaces with the same name have been used to build a "
-                    f"mixed space. The axis labels have been uniquified to: {_labels}."
-                )
+            _labels = tuple(
+                subspace.name or f"functionspace{i}"
+                for i, subspace in enumerate(spaces)
+            )
         else:
             _labels = tuple(_labels)
-            if not utils.has_unique_entries(_labels):
-                raise ValueError("_labels must be unique")
+        if not utils.has_unique_entries(_labels):
+            raise ValueError("_labels must be unique")
 
         # If 'layout' isn't provided then build from the subspaces
         if layout is None:
@@ -2221,7 +2195,6 @@ class MixedFunctionSpace(AbstractFunctionSpace):
         return tuple(ises)
 
     # NOTE: This function is exactly the same as make_dat for a non-mixed space
-    @_with_mesh_heavy_cache
     def make_dat(self, val=None, valuetype=None, name=None):
         """Return a newly allocated :class:`pyop3.Dat` for this space."""
         if val is not None and val.size != self.axes.local_size:
@@ -2280,7 +2253,6 @@ class ProxyFunctionSpace(FunctionSpace):
         """
         return FunctionSpace(self.mesh(), self.ufl_element(), name=self.name)
 
-    @_with_mesh_heavy_cache
     def make_dat(self, *args, **kwargs):
         r"""Create a :class:`pyop3.Dat`.
 
@@ -2339,7 +2311,6 @@ class ProxyRestrictedFunctionSpace(RestrictedFunctionSpace):
         return RestrictedFunctionSpace(self.function_space.collapse(),
                                        boundary_set=self.boundary_set)
 
-    @_with_mesh_heavy_cache
     def make_dat(self, *args, **kwargs):
         r"""Create a :class:`pyop3.Dat`.
 

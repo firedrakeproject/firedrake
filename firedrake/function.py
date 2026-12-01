@@ -19,7 +19,7 @@ from mpi4py import MPI
 
 import pyop3 as op3
 from pyop3.dtypes import get_mpi_dtype
-from pyop3.cache import with_heavy_caches, cached_property_until
+from pyop3.cache import cached_property_until
 import petsctools
 
 from finat.ufl import MixedElement
@@ -30,7 +30,7 @@ from firedrake.cofunction import Cofunction, RieszMap
 from firedrake.adjoint_utils import FunctionMixin
 from firedrake.petsc import PETSc
 from firedrake.functionspaceimpl import parse_component_indices, is_mixed
-from firedrake.mesh import MeshGeometry, VertexOnlyMesh, VertexOnlyMeshTopology, extract_mesh_topologies
+from firedrake.mesh import MeshGeometry, VertexOnlyMesh, VertexOnlyMeshTopology
 from firedrake.functionspace import FunctionSpace, VectorFunctionSpace, TensorFunctionSpace
 from firedrake.exceptions import PointNotInDomainError
 
@@ -45,9 +45,6 @@ class _CFunction(ctypes.Structure):
                 ("f", c_void_p),
                 ("f_map", POINTER(as_ctypes(IntType))),
                 ("rtree", c_void_p)]
-
-
-_with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_topologies(self.function_space().mesh()))
 
 
 class CoordinatelessFunction(ufl.Coefficient):
@@ -489,7 +486,6 @@ class Function(ufl.Coefficient, FunctionMixin):
 
     @PETSc.Log.EventDecorator()
     @FunctionMixin._ad_annotate_assign
-    @_with_mesh_heavy_cache
     def assign(self, expr, subset=None, allow_missing_dofs=False):
         """Set value to the pointwise value of expr.
 

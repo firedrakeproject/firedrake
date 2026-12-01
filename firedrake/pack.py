@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from firedrake import *
 
 
-@op3.cache.with_heavy_caches(lambda t, li, *a, **kw: [li.mesh.topology])
 def pack(tensor: Any, index: MeshLoopIndex, *args, **kwargs) -> op3.Tensor:
     """Prepare a tensor for use inside a pyop3 expression."""
     return _pack(tensor, index, *args, **kwargs)
@@ -525,7 +524,7 @@ def _static_node_perm_slice_hashkey(nodal_axis, space, depth):
 @op3.cache.memory_cache(
     hashkey=_static_node_perm_slice_hashkey,
     get_comm=lambda na, s, d: s.comm,
-    heavy=True,
+    make_cache=lambda: pyop3.cache.LRUCache(10)
 )
 def _static_node_permutation_slice(nodal_axis, space: WithGeometry, depth) -> tuple[op3.AxisTree, tuple]:
     permutation = _node_permutation_from_element(space.finat_element)
