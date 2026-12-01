@@ -1930,14 +1930,29 @@ class MixedFunctionSpace(AbstractFunctionSpace):
             raise RuntimeError(f"len(mesh) ({len(mesh)}) != len(spaces) ({len(spaces)})")
 
         if _labels is None:
-            _labels = tuple(
-                subspace.name or f"functionspace{i}"
-                for i, subspace in enumerate(spaces)
-            )
+            _labels = []
+            duplicate_labels = False
+            for i, subspace in enumerate(spaces):
+                label = subspace.name if subspace.name else f"functionspace{i}"
+                if label in _labels:
+                    duplicate_labels = True
+                    # generate a unique label
+                    for j in itertools.count():
+                        if (label_ := f"{label}_{j}") not in _labels:
+                            label = label_
+                            break
+                _labels.append(label)
+            _labels = tuple(_labels)
+
+            if duplicate_labels:
+                firedrake.logging.info(
+                    "Subspaces with the same name have been used to build a "
+                    f"mixed space. The axis labels have been uniquified to: {_labels}."
+                )
         else:
             _labels = tuple(_labels)
-        if not utils.has_unique_entries(_labels):
-            raise ValueError("_labels must be unique")
+            if not utils.has_unique_entries(_labels):
+                raise ValueError("_labels must be unique")
 
         # If 'layout' isn't provided then build from the subspaces
         if layout is None:

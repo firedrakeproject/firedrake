@@ -313,9 +313,6 @@ class _InstrumentedCache(_AbstractInstrumentedCache):
         self.hit = 0
         self.miss = 0
 
-        # Record the version of the lifetime object that this cache was created for
-        self.version = None
-
         super().__init__(cidx, comm_name, func)
 
     def __str__(self) -> str:
