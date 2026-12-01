@@ -75,7 +75,6 @@ FP64_LATENCY = 8  # cycles of an FP64 FMA on Volta to Ada
 SHARED_LATENCY = 30  # cycles of a shared load on Volta to Ada 
 GLOBAL_LATENCY = 200  # cycles of an L2 hit (same sources), as most global loads are cached maps, coordinates, tables
 LSU_ACCESSES_PER_CYCLE = 16  # 64-bit accesses per SM per cycle: 32 banks of 4 bytes, 2 cycles per warp access
-ISSUE_PER_CYCLE = 128  # thread instructions issued per SM per cycle: 4 schedulers, one warp instruction each
 
 REGISTER_BASE = 24  # registers of a thread besides the values of a phase: indices, addresses, loop counters
 MAX_REGISTERS_PER_THREAD = 255  # NVIDIA since Volta, as are the two below
@@ -442,8 +441,9 @@ def choose_parameters(
     #
     # with n_k the width of phase k, W the warp size and B the resident blocks
     # per SM. r_k is the cycles of a point on the busiest unit of the SM:
-    # FP64 (operations), load/store (global, shared and table accesses) or issue
-    # (all of them). l_k is the latency of a point. A barrier ends each phase, so
+    # FP64 (operations) or load/store (global, shared and table accesses). Instruction
+    # issue (128 per SM per cycle) is not a term, as it cannot bind while the FP64 rate is at most 64
+    # per SM per cycle, as on every GPU in `pyop3.device.FP32_LANES_PER_SM`. l_k is the latency of a point. A barrier ends each phase, so
     # one block runs its phases one after the other. Blocks do not share barriers, so
     # when an SM holds more than one block, the latency of the phases of one block is hidden by
     # the work of the others. Every SM is assumed to hold B blocks, which the registers of a thread also limit.
@@ -477,7 +477,7 @@ def choose_parameters(
     ops, glob, sh, tab = np.array(counts, dtype=float).reshape(len(phases), 4).T[:, :, None, None]
     points = n * width
     accesses = glob + sh + tab
-    rate = np.maximum.reduce([ops / fp64, accesses / LSU_ACCESSES_PER_CYCLE, (ops + accesses) / ISSUE_PER_CYCLE])
+    rate = np.maximum(ops / fp64, accesses / LSU_ACCESSES_PER_CYCLE)
     work = blocks * -(-points // w) * w * rate
     path = -(-points // t) * (ops * FP64_LATENCY + sh * SHARED_LATENCY + glob * GLOBAL_LATENCY + tab * table_latency)
     cycles = np.where(blocks == 1, np.maximum(work, path).sum(0), np.maximum(work.sum(0), path.sum(0)))
