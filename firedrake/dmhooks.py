@@ -43,7 +43,7 @@ from functools import partial
 
 import firedrake
 from firedrake.petsc import PETSc
-from firedrake.mesh import MeshSequenceGeometry, MeshSequenceTopology
+from firedrake.mesh import MeshSequenceGeometry
 
 
 @PETSc.Log.EventDecorator()
@@ -62,8 +62,7 @@ def get_function_space(dm):
         mesh, = meshes
     else:
         topology = topologyref()
-        if topology is None:
-            topology = MeshSequenceTopology([m.topology for m in meshes])
+        assert topology is not None, "The topology of this mesh could not be found, this should never happen"
         mesh = MeshSequenceGeometry(meshes, topology)
     V = firedrake.FunctionSpace(mesh, element, name=name, _labels=labels)
     if any(boundary_sets):
