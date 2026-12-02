@@ -836,6 +836,11 @@ def translate_argument(terminal, mt, ctx):
 
         # Change from FIAT to UFL arrangement
         square = fiat_to_ufl(filtered_dict, mt.local_derivatives)
+        # Contract the packed derivatives, so that the factors shared by every
+        # derivative, such as the Delta of a TensorFiniteElement, stay outside
+        # the ListTensor.
+        indices = tuple(gem.Index(extent=extent) for extent in square.shape)
+        square = gem.ComponentTensor(gem.optimise.contraction(gem.Indexed(square, indices)), indices)
 
         # A numerical hack that FFC used to apply on FIAT tables still
         # lives on after ditching FFC and switching to FInAT.
