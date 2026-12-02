@@ -1629,7 +1629,11 @@ class AbstractMeshTopology(abc.ABC):
     @property
     def _is_globally_orientable(self) -> bool:
         """Whether the mesh can be given a globally consistent orientation."""
-        return self.ufl_cell() != ufl.hexahedron
+        # We can't orient periodic or hex meshes
+        return not (
+            self.topology_dm.getCoordinatesLocalized()
+            or self.ufl_cell() == ufl.hexahedron
+        )
 
     @cached_method_until_topology_changes()
     def _flat_dm_closures_oriented(self, dim: DimT) -> np.ndarray:
