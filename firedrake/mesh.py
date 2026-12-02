@@ -2082,22 +2082,34 @@ class AbstractMeshTopology(abc.ABC):
         # permutations permute the entities of the extruded cell. For instance, if
         # we permute two of the base vertices we swap 2 pairs of vertices in the
         # extruded mesh.
-        # For an extruded interval the following code will produce the mapping:
-        #
-        #   {
-        #     (0, 0): [[0, 1], [2, 3]],
-        #     (0, 1): [[0], [1]]],
-        #     (1, 0): [[0, 1]],
-        #     (1, 1): [[0]],
-        #   }
-        cell_perms = {}
-        for base_dim, nb in self._base_mesh._closure_sizes[self._base_mesh.cell_label].items():
-            for extr_dim, ne in enumerate([2, 1]):
-                idxs = np.arange(nb*ne, dtype=IntType)
-                cell_perms[base_dim, extr_dim] = idxs.reshape((nb, ne))
-
+        if self._base_mesh.ufl_cell() == ufl.interval:
+            cell_perms = {
+                (0, 0): [[0, 1], [2, 3]],
+                (0, 1): [[0], [1]],
+                (1, 0): [[0, 1]],
+                (1, 1): [[0]],
+            }
+        elif self._base_mesh.ufl_cell() == ufl.triangle:
+            cell_perms = {
+                (0, 0): [[0, 1], [2, 3], [4, 5]],
+                (0, 1): [[0], [1], [2]],
+                (1, 0): [[0, 3], [1, 4], [2, 5]],
+                (1, 1): [[0], [1], [2]],
+                (2, 0): [[0, 1]],
+                (2, 1): [[0]],
+            }
+        else:
+            assert self._base_mesh.ufl_cell() == ufl.quadrilateral
+            cell_perms = {
+                (0, 0): [[0, 1], [2, 3], [4, 5], [6, 7]],
+                (0, 1): [[0], [1], [2], [3]],
+                (1, 0): [[0, 4], [1, 5], [2, 6], [3, 7]],
+                (1, 1): [[0], [1], [2], [3]],
+                (2, 0): [[0, 1]],
+                (2, 1): [[0]],
+            }
+        cell_perms = {d: np.asarray(p, dtype=IntType) for d, p in cell_perms.items()}
         base_perms = self._base_mesh._cell_closure_perms
-
         perms = {}
         for base_dim, nb in self._base_mesh._closure_sizes[self._base_mesh.cell_label].items():
             for extr_dim in range(2):
@@ -2782,9 +2794,13 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def entity_orientations(self):
-        return dmcommon.entity_orientations(
-            self, self._flat_dm_closures(self.cell_label)
-        )[self._new_to_old_cell_numbering]
+        # TODO: If the thing is orientable we shouldn't need to compute this
+        if self._is_globally_orientable:
+            closures = self._flat_dm_closures_oriented(self.cell_label)
+        else:
+            closures = self._flat_dm_closures(self.cell_label)
+        # TODO: rewrite entity_orientations to stop us needing this permutation
+        return dmcommon.entity_orientations(self, closures)[self._new_to_old_cell_numbering]
 
     @cached_property
     def entity_orientations_dat(self):
