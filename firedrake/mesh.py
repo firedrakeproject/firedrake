@@ -6226,13 +6226,15 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
 class MeshSequenceGeometry(ufl.MeshSequence):
     """A representation of mixed mesh geometry."""
 
-    def __init__(self, meshes, set_hierarchy=True):
+    def __init__(self, meshes: Sequence[MeshGeometry], topology: MeshSequenceTopology, set_hierarchy=True):
         """Initialise.
 
         Parameters
         ----------
         meshes : tuple or list
             `MeshGeometry`s to make `MeshSequenceGeometry` with.
+        topology: MeshSequenceTopology
+            The sequence of the topologies of ``meshes``.
         set_hierarchy : bool
             Flag for making hierarchy.
 
@@ -6240,15 +6242,14 @@ class MeshSequenceGeometry(ufl.MeshSequence):
         for m in meshes:
             if not isinstance(m, MeshGeometry):
                 raise ValueError(f"Got {type(m)}")
+        if tuple(topology) != tuple(m.topology for m in meshes):
+            raise ValueError("The topology of this mesh sequence must correspond to the topologies of the component meshes.")
         super().__init__(meshes)
         self.comm = meshes[0].comm
+        self.topology = topology
         # Only set hierarchy at top level.
         if set_hierarchy:
             self.set_hierarchy()
-
-    @cached_property
-    def topology(self):
-        return MeshSequenceTopology([m.topology for m in self._meshes])
 
     @property
     def topological(self):
@@ -6317,7 +6318,9 @@ class MeshSequenceGeometry(ufl.MeshSequence):
             if ilevel == level:
                 result.append(self)
             else:
-                result.append(MeshSequenceGeometry([hierarchy[ilevel] for hierarchy in hierarchy_list], set_hierarchy=False))
+                meshes = [hierarchy[ilevel] for hierarchy in hierarchy_list]
+                topology = MeshSequenceTopology([m.topology for m in meshes])
+                result.append(MeshSequenceGeometry(meshes, topology, set_hierarchy=False))
         result = tuple(result)
         for i, m in enumerate(result):
             set_level(m, result, i)
