@@ -103,6 +103,13 @@ at those degrees of freedom by default:
 Integrating across a parent mesh and a submesh
 ----------------------------------------------
 
+In an integral over a submesh, expressions defined on the parent mesh are
+implicitly restricted to the submesh.  For example, on the exterior-facet
+submesh ``boundary``, ``FacetNormal(mesh)`` gives the outward normal of the
+parent mesh on those facets.  The same implicit restriction applies to the
+operand when interpolating a parent-mesh expression into a function space on
+the submesh.
+
 To assemble a form that contains arguments from both meshes, define an
 intersection measure for each integration domain.  Here ``dx_parent`` uses
 the parent mesh as its primary domain and makes the submesh measure available
@@ -135,13 +142,6 @@ facet mesh.  For example, using the ``boundary`` submesh constructed above:
    u_boundary = Function(V_boundary).interpolate(u)
    ds_parent = ds(mesh, intersect_measures=(dx(boundary),))
    boundary_integral = assemble(u * u_boundary * ds_parent)
-
-In an integral over a submesh, expressions defined on the parent mesh are
-implicitly restricted to the submesh.  For example, an integral over
-``boundary`` can use ``FacetNormal(mesh)`` to evaluate the parent mesh's
-outward normal on those facets.  The same implicit restriction applies to the
-operand when interpolating a parent-mesh expression into a function space on
-the submesh, as in ``Function(V_boundary).interpolate(u)`` above.
 
 For an interior-facet submesh, use ``dS`` on the parent mesh instead of
 ``ds``.
