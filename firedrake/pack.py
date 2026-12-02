@@ -120,24 +120,11 @@ def _get_src_path(
     # loop_index is still a MeshLoopIndex (i.e. it hasn't gone through a
     # map yet).
     iter_owned = isinstance(loop_index, MeshLoopIndex) and not loop_index.include_ghosts
-
-    if integral_type == "cell":
-        # We use the 'points' axis for cells
-        axis_label = mesh._uid
-        cpt_label = mesh.cell_label
-    elif "facet" in integral_type:
-        # Different facet types have axis labels that match integral_type, and
-        # a single component (labelled None)
-        axis_label = integral_type
-        cpt_label = None
-    else:
-        raise ValueError(f"Unexpected integral type: {integral_type}")
-
-    # In parallel, only-owned and all points have different axis labels
-    if iter_owned and mesh.comm.size > 1:
-        axis_label = f"{axis_label}_owned"
-
-    return idict({axis_label: cpt_label})
+    iterset = mesh.topology._entity_axes(integral_type)  # the axis tree that the mesh map takes as input
+    if iter_owned:
+        iterset = iterset.owned
+    axis = iterset.as_axis()
+    return idict({axis.label: axis.component.label})
 
 
 @_pack.register(op3.Dat)

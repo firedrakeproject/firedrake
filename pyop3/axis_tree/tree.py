@@ -324,10 +324,11 @@ class AxisComponent(LabeledNodeComponent):
         sf: AbstractStarForest | None = None,
         size: Any = None,
     ) -> None:
-        from pyop3 import evaluate
+        from pyop3 import evaluate, Scalar
 
         regions = _parse_regions(regions)
-        if sf is not None:
+        # Build the owned/ghost split only if the component sf has leaves on at least one rank
+        if sf is not None and sf.has_leaves:
             if any(
                 _region_label_matches(region, label_)
                 for region in regions
@@ -346,6 +347,13 @@ class AxisComponent(LabeledNodeComponent):
                 assert evaluate(num_owned) == sf.num_owned and evaluate(num_ghost) == sf.num_ghost
             else:
                 regions = _partition_regions(regions, sf)
+        elif sf is not None:
+            # This handles the case where the component SF is local
+            # i.e., no rank has ghost points. In this case, we skip the owned/ghost split as it doesn't make sense to have one.
+            # But now each rank holds a different number of entries (component size)
+            # we need to ensure this gets passed as an argument to the kernels rather than
+            # a litteral otherwise the generated code differs between ranks.
+            regions = tuple(AxisComponentRegion(Scalar(region.local_size, constant=True), region.label) for region in regions)
 
         object.__setattr__(self, "regions", regions)
         object.__setattr__(self, "_size", size)

@@ -20,8 +20,6 @@ from pyop3.axis_tree.tree import (  # TODO: move this to visitors?
     full_shape,
     replace_exprs,
     create_section_with_arrays,
-    OWNED_REGION_LABEL,
-    GHOST_REGION_LABEL
 )
 from pyop3.cache import memory_cache
 from pyop3.dtypes import IntType
