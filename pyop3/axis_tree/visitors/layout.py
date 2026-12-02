@@ -359,11 +359,10 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
         # elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
         elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
             offset_axes = AxisTree.from_iterable(parent_axes_)
-            with PETSc.Log.Event("prepare_layouts: tabulate regions"):
-                if subtree:
-                    offset_dat, steps = _tabulate_regions(offset_axes, subtree.size, axis_tree.comm)
-                else:
-                    offset_dat, steps = _tabulate_regions(offset_axes, 1, axis_tree.comm)
+            if subtree:
+                offset_dat, steps = _tabulate_regions(offset_axes, subtree.size, axis_tree.comm)
+            else:
+                offset_dat, steps = _tabulate_regions(offset_axes, 1, axis_tree.comm)
 
             # At this point we have a star forest that relates entries in a
             # specific component to corresponding entries on other ranks. Since
@@ -384,15 +383,14 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
 
-            with PETSc.Log.Event("prepare_layouts: build SFs"):
-                if component_sf is not None and component_sf.has_leaves:
-                    # Now get the section and build the new star forest. By default the
-                    # section will drop values for all but the first region but here we
-                    # don't want this to happen
-                    component_sf_sec = offset_axes.regionless().section(component_sf_path)
-                    offset_sf = component_sf.with_section(component_sf_sec)
-                else:
-                    offset_sf = pyop3.sf.local_sf(offset_axes.local_size, offset_axes.comm)
+            if component_sf is not None and component_sf.has_leaves:
+                # Now get the section and build the new star forest. By default the
+                # section will drop values for all but the first region but here we
+                # don't want this to happen
+                component_sf_sec = offset_axes.regionless().section(component_sf_path)
+                offset_sf = component_sf.with_section(component_sf_sec)
+            else:
+                offset_sf = pyop3.sf.local_sf(offset_axes.local_size, offset_axes.comm)
 
             to_tabulate.append((offset_axes, offset_dat, steps, offset_sf))
 
