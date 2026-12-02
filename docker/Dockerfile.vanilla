@@ -140,7 +140,8 @@ ENV PATH="$PETSC_DIR/$PETSC_ARCH/bin:$PATH"
 
 ENV HDF5_MPI=ON
 ENV MPICC=mpicc
-ENV CFLAGS="-O2 -mtune=generic" CPPFLAGS="-O2 -mtune=generic"
+# -O2 breaks some complex-mode tests
+ENV CFLAGS="-O1 -mtune=generic" CPPFLAGS="-O1 -mtune=generic"
 
 # Install Firedrake
 # - If installing 'main' then petsc4py and slepc4py are installed from source,
