@@ -188,6 +188,15 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
     if axis_tree.is_empty:
         return idict({idict(): None}), pyop3.sf.NullStarForest(0)
 
+    # If the tree has SFs but no rank has leaves then every ghost region of every component
+    # is empty. Ordering the entries "owned before ghost" is the same as the ordering without the split.
+    # The layout of such tree can be obtained by removing those regions.
+    sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
+    if sfs and not any(sf.has_leaves for sf in sfs):
+        # NOTE: localized tree has no SFs so recursion runs only once.
+        layouts, _ = _compute_layouts_cached(axis_tree.localize())
+        return layouts, pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
+
     # First traverse the axis tree and compute everything we can.
     to_tabulate = []
     tabulated = {}
@@ -349,7 +358,6 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
 
         # NOTE: we need to keep region information here so we can loop over it in _tabulate_regions
         linear_axis = axis.linearize(component.label)
-        formula_axis = linear_axis.regionless()  # drop region information when computing offsets
         parent_axes_ = parent_axes + (linear_axis,)
 
         # The subtree contains regions so we cannot have a layout function here.
@@ -403,16 +411,16 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
 
         # At leaves the layout function is trivial
         elif subtree.is_empty:
-            layout_expr_acc_ = layout_expr_acc + AxisVar(formula_axis) + start
+            layout_expr_acc_ = layout_expr_acc + AxisVar(linear_axis) + start
             layouts[path_acc_] = layout_expr_acc_
 
         # Tabulate
         else:
-            step_expr = _accumulate_step_sizes(subtree.size, formula_axis, axis_tree.comm)
+            step_expr = _accumulate_step_sizes(subtree.size, linear_axis, axis_tree.comm)
 
             # if linear_axis not in utils.just_one(get_shape(step_expr)).nodes:
-            if formula_axis.label not in {n.label for n in utils.just_one(get_shape(step_expr)).nodes}:
-                step_expr = AxisVar(formula_axis) * step_expr
+            if linear_axis.label not in {n.label for n in utils.just_one(get_shape(step_expr)).nodes}:
+                step_expr = AxisVar(linear_axis) * step_expr
 
             layout_expr_acc_ = layout_expr_acc + step_expr + start
             layouts[path_acc_] = layout_expr_acc_
