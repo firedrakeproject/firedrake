@@ -16,7 +16,7 @@ Manual
    r-space
    extruded-meshes
    mesh-coordinates
-   submeshes
+   submesh
    duals
    interpolation
    point-evaluation

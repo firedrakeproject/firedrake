@@ -136,5 +136,12 @@ facet mesh.  For example, using the ``boundary`` submesh constructed above:
    ds_parent = ds(mesh, intersect_measures=(dx(boundary),))
    boundary_integral = assemble(u * u_boundary * ds_parent)
 
+In an integral over a submesh, expressions defined on the parent mesh are
+implicitly restricted to the submesh.  For example, an integral over
+``boundary`` can use ``FacetNormal(mesh)`` to evaluate the parent mesh's
+outward normal on those facets.  The same implicit restriction applies to the
+operand when interpolating a parent-mesh expression into a function space on
+the submesh, as in ``Function(V_boundary).interpolate(u)`` above.
+
 For an interior-facet submesh, use ``dS`` on the parent mesh instead of
 ``ds``.
