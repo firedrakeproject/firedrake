@@ -281,7 +281,7 @@ def MixedFunctionSpace(spaces, name=None, mesh=None, _labels=None):
         :class:`finat.ufl.mixedelement.MixedElement`, ignored otherwise.
 
     """
-    from firedrake.mesh import MeshSequenceGeometry
+    from firedrake.mesh import MeshSequenceGeometry, MeshSequenceTopology
 
     if isinstance(spaces, finat.ufl.FiniteElementBase):
         # Build the spaces if we got a mixed element
@@ -318,8 +318,8 @@ def MixedFunctionSpace(spaces, name=None, mesh=None, _labels=None):
             continue
         else:
             raise ValueError(f"Can't make mixed space with {type(space)}")
-
-    mixed_mesh_geometry = MeshSequenceGeometry(meshes)
+    topology = MeshSequenceTopology([m.topology for m in meshes])
+    mixed_mesh_geometry = MeshSequenceGeometry(meshes, topology)
     new = impl.MixedFunctionSpace(spaces, mixed_mesh_geometry.topology, name=name, _labels=_labels)
     return cls(new, mixed_mesh_geometry)
 

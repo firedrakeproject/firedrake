@@ -510,7 +510,9 @@ class WithGeometryBase:
         # Create a new abstract (Mixed/Real)FunctionSpace, these are neither primal nor dual.
         if type(element) is finat.ufl.MixedElement:
             if isinstance(mesh, MeshGeometry):
-                mesh = MeshSequenceGeometry([mesh for _ in element.sub_elements])
+                meshes = [mesh for _ in element.sub_elements]
+                topology = MeshSequenceTopology([m.topology for m in meshes])
+                mesh = MeshSequenceGeometry(meshes, topology)
                 topology = mesh.topology
             else:
                 if not isinstance(mesh, MeshSequenceGeometry):

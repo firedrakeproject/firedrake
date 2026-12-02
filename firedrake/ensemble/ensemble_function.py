@@ -8,7 +8,7 @@ from firedrake.ensemble.ensemble_functionspace import (
 from firedrake.adjoint_utils import EnsembleFunctionMixin
 from firedrake.function import Function
 from firedrake.functionspaceimpl import WithGeometry, FiredrakeDualSpace, MixedFunctionSpace
-from firedrake.mesh import MeshSequenceGeometry
+from firedrake.mesh import MeshSequenceGeometry, MeshSequenceTopology
 from firedrake.norms import norm
 
 
@@ -88,7 +88,9 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
                 tV = subspaces[0]
                 subdat = self._full_local_function.dat[labels[0]]
             else:
-                mesh = MeshSequenceGeometry([self._fs.mesh().unique()] * len(subspaces))
+                meshes = [self._fs.mesh().unique()] * len(subspaces)
+                topology = MeshSequenceTopology([m.topology for m in meshes])
+                mesh = MeshSequenceGeometry(meshes, topology)
                 tV = MixedFunctionSpace(subspaces, mesh.topological, _labels=labels)
                 subdat = self._full_local_function.dat[labels]
             if isinstance(self, EnsembleFunction):

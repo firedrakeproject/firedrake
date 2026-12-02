@@ -43,7 +43,7 @@ from functools import partial
 
 import firedrake
 from firedrake.petsc import PETSc
-from firedrake.mesh import MeshSequenceGeometry
+from firedrake.mesh import MeshSequenceGeometry, MeshSequenceTopology
 
 
 @PETSc.Log.EventDecorator()
@@ -54,13 +54,17 @@ def get_function_space(dm):
     :raises RuntimeError: if no function space was found.
     """
     info = dm.getAttr("__fs_info__")
-    meshref_tuple, element, indices, (name, names), boundary_sets, labels = info
-    if len(meshref_tuple) == 1:
-        mesh = meshref_tuple[0]()
-    else:
-        mesh = MeshSequenceGeometry([meshref() for meshref in meshref_tuple])
-    if mesh is None:
+    meshref_tuple, topologyref, element, indices, (name, names), boundary_sets, labels = info
+    meshes = [meshref() for meshref in meshref_tuple]
+    if any(m is None for m in meshes):
         raise RuntimeError("Somehow your mesh was collected, this should never happen")
+    if len(meshes) == 1:
+        mesh, = meshes
+    else:
+        topology = topologyref()
+        if topology is None:
+            topology = MeshSequenceTopology([m.topology for m in meshes])
+        mesh = MeshSequenceGeometry(meshes, topology)
     V = firedrake.FunctionSpace(mesh, element, name=name, _labels=labels)
     if any(boundary_sets):
         V = firedrake.bcs.restricted_function_space(V, boundary_sets)
@@ -102,7 +106,7 @@ def set_function_space(dm, V):
         labels = None
     element = V.ufl_element()
     boundary_sets = tuple(V_.boundary_set for V_ in V)
-    info = (tuple(weakref.ref(m) for m in mesh), element, tuple(reversed(indices)), (V.name, names), boundary_sets, labels)
+    info = (tuple(weakref.ref(m) for m in mesh), weakref.ref(mesh.topology), element, tuple(reversed(indices)), (V.name, names), boundary_sets, labels)
     dm.setAttr("__fs_info__", info)
 
 
