@@ -337,6 +337,19 @@ def test_diagonal(mass, matrix_mixed_nofacet):
     assert np.allclose(ref3, np.diag(res3), rtol=1e-14)
 
 
+def test_diagonal_of_diagonal_tensor():
+    mesh = UnitIntervalMesh(3)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(u, v)*dx
+
+    D = DiagonalTensor(Tensor(a))
+    res = assemble(DiagonalTensor(D)).M.values
+    ref = np.diag(np.diag(assemble(a).M.values))
+    assert np.allclose(res, ref, rtol=1e-14)
+
+
 def test_reciprocal(mesh):
     function_space = FunctionSpace(mesh, "DG", 0)
     # test reciprocal of vector built from diagonal
