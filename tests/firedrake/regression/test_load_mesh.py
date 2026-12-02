@@ -33,67 +33,53 @@ def test_load_mesh(filename, use_path_object):
 # --- Triangle meshes ---
 
 
-@pytest.fixture
-def triangle_mesh_files(tmp_path):
+def load_triangle_mesh(tmp_path, *, with_edge_file):
     # Split the unit square into two triangles.
     (tmp_path / "square.node").write_text("4 2 0 0\n1 0 0\n2 1 0\n3 1 1\n4 0 1\n")
     (tmp_path / "square.ele").write_text("2 3 0\n1 1 2 3\n2 1 3 4\n")
-    return tmp_path / "square.node"
+    if with_edge_file:
+        # Mark side k of the square with boundary id k, counterclockwise from
+        # the side on y = 0.
+        (tmp_path / "square.edge").write_text("4 1\n1 1 2 1\n2 2 3 2\n3 3 4 3\n4 4 1 4\n")
+    return Mesh(tmp_path / "square.node")
 
 
-@pytest.fixture
-def triangle_mesh(triangle_mesh_files):
-    # Mark side k of the square with boundary id k, counterclockwise from the
-    # side on y = 0.
-    triangle_mesh_files.with_suffix(".edge").write_text("4 1\n1 1 2 1\n2 2 3 2\n3 3 4 3\n4 4 1 4\n")
-    return Mesh(triangle_mesh_files)
-
-
-def test_load_triangle_mesh_volume(triangle_mesh):
-    assert np.isclose(assemble(1*dx(domain=triangle_mesh)), 1)
-
-
-def test_load_triangle_mesh_without_edge_file(triangle_mesh_files):
-    mesh = Mesh(triangle_mesh_files)
+@pytest.mark.parametrize("with_edge_file", [True, False], ids=["with-edge-file", "without-edge-file"])
+def test_load_triangle_mesh_volume(tmp_path, with_edge_file):
+    mesh = load_triangle_mesh(tmp_path, with_edge_file=with_edge_file)
     assert np.isclose(assemble(1*dx(domain=mesh)), 1)
 
 
 @pytest.mark.parametrize("subdomain_id", [1, 2, 3, 4])
-def test_load_triangle_mesh_boundary_ids(triangle_mesh, subdomain_id):
-    assert np.isclose(assemble(1*ds(subdomain_id, domain=triangle_mesh)), 1)
+def test_load_triangle_mesh_boundary_ids(tmp_path, subdomain_id):
+    mesh = load_triangle_mesh(tmp_path, with_edge_file=True)
+    assert np.isclose(assemble(1*ds(subdomain_id, domain=mesh)), 1)
 
 
 # --- TetGen meshes ---
 
 
-@pytest.fixture
-def tetgen_mesh_files(tmp_path):
+def load_tetgen_mesh(tmp_path, *, with_face_file):
     # Write one tetrahedron with vertices at the origin and at the unit
     # vectors.
     (tmp_path / "tet.node").write_text("4 3 0 0\n1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n")
     (tmp_path / "tet.ele").write_text("1 4 0\n1 1 2 3 4\n")
-    return tmp_path / "tet.node"
+    if with_face_file:
+        # Mark the face opposite vertex k with boundary id k.
+        (tmp_path / "tet.face").write_text("4 1\n1 2 3 4 1\n2 1 3 4 2\n3 1 2 4 3\n4 1 2 3 4\n")
+    return Mesh(tmp_path / "tet.node")
 
 
-@pytest.fixture
-def tetgen_mesh(tetgen_mesh_files):
-    # Mark the face opposite vertex k with boundary id k.
-    tetgen_mesh_files.with_suffix(".face").write_text("4 1\n1 2 3 4 1\n2 1 3 4 2\n3 1 2 4 3\n4 1 2 3 4\n")
-    return Mesh(tetgen_mesh_files)
-
-
-def test_load_tetgen_mesh_volume(tetgen_mesh):
-    assert np.isclose(assemble(1*dx(domain=tetgen_mesh)), 1/6)
-
-
-def test_load_tetgen_mesh_without_face_file(tetgen_mesh_files):
-    mesh = Mesh(tetgen_mesh_files)
+@pytest.mark.parametrize("with_face_file", [True, False], ids=["with-face-file", "without-face-file"])
+def test_load_tetgen_mesh_volume(tmp_path, with_face_file):
+    mesh = load_tetgen_mesh(tmp_path, with_face_file=with_face_file)
     assert np.isclose(assemble(1*dx(domain=mesh)), 1/6)
 
 
 @pytest.mark.parametrize("subdomain_id, area", [(1, np.sqrt(3)/2), (2, 1/2), (3, 1/2), (4, 1/2)])
-def test_load_tetgen_mesh_boundary_ids(tetgen_mesh, subdomain_id, area):
-    assert np.isclose(assemble(1*ds(subdomain_id, domain=tetgen_mesh)), area)
+def test_load_tetgen_mesh_boundary_ids(tmp_path, subdomain_id, area):
+    mesh = load_tetgen_mesh(tmp_path, with_face_file=True)
+    assert np.isclose(assemble(1*ds(subdomain_id, domain=mesh)), area)
 
 
 # --- CGNS meshes ---
