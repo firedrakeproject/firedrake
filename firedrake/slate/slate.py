@@ -1539,11 +1539,33 @@ class Solve(BinaryOp):
 
 
 class DiagonalTensor(UnaryOp):
-    """An abstract Slate class representing the diagonal of a tensor.
+    """An abstract Slate class representing a diagonal matrix.
 
-    .. warning::
+    As with :func:`numpy.diag`, the operand can be a matrix or a vector.
+    For a square rank-2 tensor, this is the matrix that keeps only the
+    diagonal entries of the operand. For a rank-1 tensor that is defined on
+    the function space ``V``, this is the matrix from ``V`` to the dual of
+    ``V`` that has the entries of the operand on its diagonal. For example, if
+    ``m`` is a :class:`~.Cofunction` that holds the row sums of a mass matrix,
+    then ``DiagonalTensor(AssembledVector(m))`` is the lumped mass matrix.
 
-       This class will raise an error if the tensor is not square.
+    .. note::
+
+       A bare assembly of a DiagonalTensor built from an
+       :class:`AssembledVector` follows the same rule as
+       :class:`AssembledVector`: each cell gets the global values of the
+       vector. Thus use it in a product with a tensor that is assembled cell
+       by cell, for example ``DiagonalTensor(AssembledVector(m)).inv * Tensor(a)``.
+
+    Parameters
+    ----------
+    A : TensorBase
+        A square rank-2 tensor or a rank-1 tensor.
+
+    Raises
+    ------
+    ValueError
+        If ``A`` is not a square rank-2 tensor or a rank-1 tensor.
     """
     diagonal = True
 
@@ -1554,10 +1576,11 @@ class DiagonalTensor(UnaryOp):
 
     def __init__(self, A):
         """Constructor for the Diagonal class."""
-        assert A.rank == 2, "The tensor must be rank 2."
-        assert A.shape[0] == A.shape[1], (
-            "The diagonal can only be computed on square tensors."
-        )
+        if A.rank == 2:
+            if A.shape[0] != A.shape[1]:
+                raise ValueError(f"Expecting a square matrix, not a matrix with shape {A.shape}.")
+        elif A.rank != 1:
+            raise ValueError(f"Expecting a tensor of rank 1 or 2, not of rank {A.rank}.")
 
         super(DiagonalTensor, self).__init__(A)
 
@@ -1566,12 +1589,14 @@ class DiagonalTensor(UnaryOp):
         """Returns a tuple of function spaces that the tensor
         is defined on.
         """
-        tensor, = self.operands
-        return tuple(arg.function_space() for arg in tensor.arguments())
+        return tuple(arg.function_space() for arg in self.arguments())
 
     def arguments(self):
         """Returns a tuple of arguments associated with the tensor."""
         tensor, = self.operands
+        if tensor.rank == 1:
+            arg, = tensor.arguments()
+            return (arg, arg.reconstruct(number=arg.number()+1))
         return tensor.arguments()
 
     def _output_string(self, prec=None):
