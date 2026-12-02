@@ -310,7 +310,6 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
     elif to_tabulate:
-        # No rank has ghost points: use a sf with no leaves
         sf = pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
     else:
         sf = pyop3.sf.NullStarForest(axis_tree.local_size)
