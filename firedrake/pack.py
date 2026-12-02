@@ -118,6 +118,7 @@ def _pack_dat_nonmixed(
     space: WithGeometry,
     *,
     permutation: collections.abc.Iterable | None = None,
+    dual: bool = False,
 ) -> op3.Dat:
     if isinstance(space.topological, RestrictedFunctionSpace):
         space = space.function_space
@@ -136,7 +137,7 @@ def _pack_dat_nonmixed(
     else:
         depth = [axis.label for axis in packed_dat.axes.axes].index("closure")
 
-    return transform_packed_cell_closure_dat(packed_dat, space, cell_index, depth=depth, permutation=permutation)
+    return transform_packed_cell_closure_dat(packed_dat, space, cell_index, depth=depth, permutation=permutation, dual=dual)
 
 
 @_pack.register(op3.Mat)
@@ -145,6 +146,8 @@ def _(
     loop_info: MeshLoopIndex,
     row_space: WithGeometry,
     column_space: WithGeometry,
+    *,
+    dual_rows: bool = False,
 ):
     if isinstance(row_space.topological, RestrictedFunctionSpace):
         row_space = row_space.function_space
@@ -156,6 +159,7 @@ def _(
         for ic, (column_index, column_subspace) in enumerate(iter_space(column_space)):
             packed_mats[ir, ic] = _pack_mat_nonmixed(
                 mat[row_index, column_index], loop_info, row_subspace, column_subspace,
+                dual_rows=dual_rows,
             )
 
     if packed_mats.size == 1:
@@ -169,6 +173,8 @@ def _pack_mat_nonmixed(
     loop_info: MeshLoopIndex,
     row_space: WithGeometry,
     column_space: WithGeometry,
+    *,
+    dual_rows: bool = False,
 ):
     row_map = _pack_map(loop_info, row_space.mesh())
     column_map = _pack_map(loop_info, column_space.mesh())
@@ -194,6 +200,7 @@ def _pack_mat_nonmixed(
         column_map.index,
         row_depth=row_depth,
         column_depth=column_depth,
+        dual_rows=dual_rows,
     )
 
 
@@ -204,6 +211,7 @@ def transform_packed_cell_closure_dat(
     *,
     depth: int = 0,
     permutation=None,
+    dual: bool = False,
 ) -> op3.Dat:
     # Do this before the DoF transformations because this occurs at the level of entities, not nodes
     # TODO: In current Firedrake we apply this universally when 'entity_permutations' is
@@ -213,7 +221,7 @@ def transform_packed_cell_closure_dat(
     # leaving as is for now because we otherwise get small inconsistencies between the
     # old and new 'cell_node_list's which I want to avoid.
 
-    transform_in_kernel, transform_out_kernel = fuse_orientations([space])
+    transform_in_kernel, transform_out_kernel = fuse_orientations([space], (dual,))
 
     if transform_in_kernel and transform_out_kernel and packed_dat.dtype == utils.IntType:
         warnings.warn("Int Type dats cannot be transformed using fuse transforms, using old rules")
@@ -272,11 +280,12 @@ def transform_packed_cell_closure_mat(
     *,
     row_depth: int = 0,
     column_depth: int = 0,
+    dual_rows: bool = False,
 ) -> op3.Mat:
     row_element = row_space.finat_element
     column_element = column_space.finat_element
 
-    transform_in_kernel, transform_out_kernel = fuse_orientations([row_space, column_space])
+    transform_in_kernel, transform_out_kernel = fuse_orientations([row_space, column_space], (dual_rows, False))
     if transform_in_kernel and transform_out_kernel and packed_mat.dtype == utils.IntType:
         warnings.warn("Int Type mats cannot be transformed using fuse transforms, using old rules")
         packed_mat = _orient_dofs(
@@ -945,8 +954,40 @@ def check_fuse_enriched(element):
         raise NotImplementedError("Enriched element matrices should be combined at a fuse level")
     return any(fuse), any(matrix), any(apply), None, None
 
-@op3.cache.memory_cache(heavy=True, get_comm=lambda ss: ss[0].comm)
-def fuse_orientations(spaces: list[WithGeometry]):
+def _transposed(matrices):
+    """``{dim: {entity: {key: M.T}}}`` for ``{dim: {entity: {key: M}}}``."""
+    return {dim: {e: {o: np.ascontiguousarray(m.T) for o, m in by_key.items()} for e, by_key in by_entity.items()}
+            for dim, by_entity in matrices.items()}
+
+
+@op3.cache.memory_cache(heavy=True, get_comm=lambda ss, *_: ss[0].comm)
+def fuse_orientations(spaces: list[WithGeometry], duals: tuple[bool, ...] | None = None):
+    """Kernels moving packed cell data into and out of FUSE's reference basis.
+
+    A FUSE element's orientation matrices ``M`` (``matrices``) and their
+    inverses (``reversed_matrices``) describe how a cell's reference basis
+    relates to the global basis: ``phi_global = M.T phi_reference``. What a
+    packed tensor needs depends on whether it holds *primal* or *dual*
+    quantities along each index:
+
+    * primal (Function DOF values, interpolation results, matrix columns):
+      ``c_ref = M c``, so ``in = M`` and ``out = M^-1``;
+    * dual (assembled residuals, the rows of assembled bilinear forms):
+      ``b = M.T b_ref``, so ``out = M.T`` and ``in = M^-T``.
+
+    The two agree when ``M`` is a signed permutation. For non-orthogonal
+    blocks (e.g. moment DOFs on tet faces at degree >= 2) using the primal
+    rule for dual data assembles rows with inconsistent weights across cells.
+
+    ``duals[i]`` says whether index ``i`` is dual; only the row index (0)
+    may be. Matrix columns are right-multiplied, so their kernel already
+    applies ``M`` on the way out.
+    """
+    if duals is None:
+        duals = (False,) * len(spaces)
+    duals = tuple(duals)
+    if len(spaces) > 1 and duals[1]:
+        raise NotImplementedError("Dual matrix columns are not supported")
     fuse_defined_spaces, fuse_matrix_spaces, fuse_needs_matrices, mat_list, reversed_mat_list = list(zip(*[check_fuse(space.ufl_element()) for space in spaces]))
 
     if not all(fuse_defined_spaces):
@@ -960,10 +1001,16 @@ def fuse_orientations(spaces: list[WithGeometry]):
         ns = tuple()
         for i, space in enumerate(spaces):
             fs = space
-            if i == 0:
+            if i == 0 and duals[0]:
+                # Dual rows: in with M^-T, out with M.T.
+                mats += [_transposed(reversed_mat_list[i])]
+                reversed_mats += [_transposed(mat_list[i])]
+            elif i == 0:
+                # Primal: in with M, out with M^-1.
                 mats += [mat_list[i]]
                 reversed_mats += [reversed_mat_list[i]]
             elif i == 1:
+                # Columns (right-multiplied): in with M^-1, out with M.
                 mats += [reversed_mat_list[i]]
                 reversed_mats += [mat_list[i]]
             t_dim = space._mesh.cell_dimension()
