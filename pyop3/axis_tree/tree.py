@@ -465,9 +465,8 @@ class AxisComponent(LabeledNodeComponent):
             merged_region = AxisComponentRegion(sum(r.size for r in self.regions), label=None)
             return self.record_new(regions=(merged_region,), sf=None)
         else:
-            assert self.sf is None
-            return self
-
+            # drop the SF
+            return self.record_new(sf=None)
 
 @pyop3.record.frozenrecord()
 class Axis(LoopContextFreeAxisTreeLike, MultiComponentLabeledNode):
