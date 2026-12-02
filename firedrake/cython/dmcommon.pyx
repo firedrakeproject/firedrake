@@ -1294,28 +1294,48 @@ def entity_orientations(mesh, np.ndarray cell_closure):
 
 
 def get_boundary_set_points(dm: PETSc.DM, boundary_set: Iterable, extruded: bool) -> PETSc.IS:
-    """Return the points in the DM that match the boundary set."""
-    points = PETSc.IS().createGeneral(np.empty(0, dtype=IntType), comm=MPI.COMM_SELF)
-    for marker in boundary_set:
-        if marker == "on_boundary":
-            if extruded:
-                marker_pointss = [dm.getStratumIS("base_exterior_facets", 1)]
-            else:
-                marker_pointss = [dm.getStratumIS("exterior_facets", 1)]
-        elif marker == "top":
-            assert extruded
-            marker_pointss = [dm.getStratumIS("exterior_facets_top", 1)]
-        elif marker == "bottom":
-            assert extruded
-            marker_pointss = [dm.getStratumIS("exterior_facets_bottom", 1)]
-        elif isinstance(marker, tuple | list):
-            marker_pointss = [dm.getStratumIS(FACE_SETS_LABEL, i) for i in marker]
-        else:
-            marker_pointss = [dm.getStratumIS(FACE_SETS_LABEL, marker)]
+    """Return the points in the DM that match the boundary set.
 
-        for marker_points in marker_pointss:
-            if marker_points:
-                points = points.union(marker_points)
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DMPlex of the mesh topology. Its facet labels include the closure
+        of each facet, as set by :func:`complete_facet_labels`.
+    boundary_set : collections.abc.Iterable
+        The subdomains to combine by union. Each subdomain is a facet marker,
+        or a tuple of facet markers that selects the intersection of the
+        closures of these facets.
+    extruded : bool
+        Whether the mesh is extruded.
+
+    Returns
+    -------
+    petsc4py.PETSc.IS
+        The local points that match the boundary set.
+    """
+    points = PETSc.IS().createGeneral(np.empty(0, dtype=IntType), comm=MPI.COMM_SELF)
+    for subdomain in boundary_set:
+        markers = subdomain if isinstance(subdomain, tuple | list) else (subdomain,)
+        intersection = None
+        for marker in markers:
+            if marker == "on_boundary":
+                label = "base_exterior_facets" if extruded else "exterior_facets"
+                marker_points = dm.getStratumIS(label, 1)
+            elif marker == "top":
+                assert extruded
+                marker_points = dm.getStratumIS("exterior_facets_top", 1)
+            elif marker == "bottom":
+                assert extruded
+                marker_points = dm.getStratumIS("exterior_facets_bottom", 1)
+            else:
+                marker_points = dm.getStratumIS(FACE_SETS_LABEL, marker)
+
+            if not marker_points:
+                intersection = None
+                break
+            intersection = marker_points if intersection is None else intersection.intersect(marker_points)
+        if intersection is not None:
+            points = points.union(intersection)
     return points
 
 
@@ -1441,8 +1461,10 @@ def facet_closure_nodes(V, sub_domain):
         np.ndarray points
         np.ndarray nodes
 
-    # Identify the facets we want to mark
-    points_is = get_boundary_set_points(dm, [sub_domain], V.extruded)
+    # Pass each entry of sub_domain as a separate subdomain, because a
+    # DirichletBC takes the union of the entries of its sub_domain.
+    markers = sub_domain if isinstance(sub_domain, tuple | list) else (sub_domain,)
+    points_is = get_boundary_set_points(dm, markers, V.extruded)
 
     if points_is.size == 0:
         return np.empty(0, dtype=IntType)
