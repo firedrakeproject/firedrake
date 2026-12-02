@@ -1526,13 +1526,21 @@ class FunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     def _nodes_axis(self) -> op3.Axis:
         scalar_axis_tree = self.dm_axes.blocked(self.shape)
-        # Read the region sets from the axis tree
+
+        if self.boundary_set:
+            region_sets = [
+                {a, b}
+                for a in ["owned", "ghost"]
+                for b in ["unconstrained", "constrained"]
+            ]
+        else:
+            region_sets = [{"owned"}, {"ghost"}]
+
         regions = []
-        for region_set in scalar_axis_tree.region_sets:
+        for region_set in region_sets:
             region_size = scalar_axis_tree.with_region_labels(region_set).size
-            # A tree without region labels has one empty region set. We give that
-            # region no label so that the component has no regions to tabulate
-            regions.append(op3.AxisComponentRegion(region_size, region_set or None))
+            regions.append(op3.AxisComponentRegion(region_size, frozenset(region_set)))
+
         return op3.Axis([op3.AxisComponent(regions, sf=scalar_axis_tree.sf, size=scalar_axis_tree.size)], "layoutnodes")
 
     @cached_property_until_mesh_topology_changes
