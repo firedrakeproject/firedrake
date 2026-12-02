@@ -324,11 +324,10 @@ class AxisComponent(LabeledNodeComponent):
         sf: AbstractStarForest | None = None,
         size: Any = None,
     ) -> None:
-        from pyop3 import evaluate, Scalar
+        from pyop3 import evaluate
 
         regions = _parse_regions(regions)
-        # Build the owned/ghost split only if the component sf has leaves on at least one rank
-        if sf is not None and sf.has_leaves:
+        if sf is not None:
             if any(
                 _region_label_matches(region, label_)
                 for region in regions
@@ -347,13 +346,6 @@ class AxisComponent(LabeledNodeComponent):
                 assert evaluate(num_owned) == sf.num_owned and evaluate(num_ghost) == sf.num_ghost
             else:
                 regions = _partition_regions(regions, sf)
-        elif sf is not None:
-            # This handles the case where the component SF is local
-            # i.e., no rank has ghost points. In this case, we skip the owned/ghost split as it doesn't make sense to have one.
-            # But now each rank holds a different number of entries (component size)
-            # we need to ensure this gets passed as an argument to the kernels rather than
-            # a litteral otherwise the generated code differs between ranks.
-            regions = tuple(AxisComponentRegion(Scalar(region.local_size, constant=True), region.label) for region in regions)
 
         object.__setattr__(self, "regions", regions)
         object.__setattr__(self, "_size", size)
@@ -429,23 +421,35 @@ class AxisComponent(LabeledNodeComponent):
     # TODO: not used any more?
     @cached_method()
     def localize(self) -> AxisComponent:
-        if self.sf is None:
-            return self
         # Region labels are ("owned", "ghost)
         # Want to combine them into a single unlabelled region
-        # OR
+        # TODO: implementation is simplified if region labels are always frozensets
+        if self.region_labels == (OWNED_REGION_LABEL, GHOST_REGION_LABEL):
+            new_region = AxisComponentRegion(sum(r.size for r in self.regions), label=None)
+            return self.record_new(regions=(new_region,), sf=None)
+
         # Region labels are ({"owned", "X"}, {"owned", "Y"}, {"ghost", "X"}, {"ghost", "Y"})
         # Want to combine them into two regions ("X", "Y")
-        merged_regions = collections.defaultdict(list)
-        for region in self.regions:
-            merged_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
-            merged_regions[merged_label].append(region)
+        elif utils.strictly_all(
+            isinstance(label, frozenset)
+            and (OWNED_REGION_LABEL in label or GHOST_REGION_LABEL in label)
+            for label in self.region_labels
+        ):
+            split_regions = collections.defaultdict(list)
+            for region in self.regions:
+                new_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
+                split_regions[new_label].append(region)
 
-        new_regions = tuple(
-            AxisComponentRegion(sum(r.size for r in regions), label=label or None)
-            for label, regions in merged_regions.items()
-        )
-        return self.record_new(regions=new_regions, sf=None)  # drop the SF
+            new_regions = []
+            for new_label, regions in split_regions.items():
+                new_region = AxisComponentRegion(sum(r.size for r in regions), label=new_label)
+                new_regions.append(new_region)
+            new_regions = tuple(new_regions)
+            return self.record_new(regions=new_regions, sf=None)
+
+        else:
+            assert self.sf is None
+            return self
 
     @cached_method()
     def regionless(self) -> AxisComponent:
@@ -453,8 +457,8 @@ class AxisComponent(LabeledNodeComponent):
             merged_region = AxisComponentRegion(sum(r.size for r in self.regions), label=None)
             return self.record_new(regions=(merged_region,), sf=None)
         else:
-            # drop the SF
-            return self.record_new(sf=None)
+            assert self.sf is None
+            return self
 
 
 @pyop3.record.frozenrecord()

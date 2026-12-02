@@ -309,11 +309,10 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
             new_sf = pyop3.sf.create_petsc_section_sf(offset_pt_sf.sf, section)
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
-    elif any(component.sf is not None for axis in axis_tree.axes for component in axis.components):
+    elif to_tabulate:
         # No rank has ghost points: use a sf with no leaves
         sf = pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
     else:
-        # The tree has no regions and/or no sf
         sf = pyop3.sf.NullStarForest(axis_tree.local_size)
 
     # Lastly 'freeze' the offset dats so they can no longer be modified
@@ -367,7 +366,6 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
             layouts[path_acc_] = NaN()
 
         # At the bottom region - now can compute layouts involving all regions
-        # elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
         elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
             offset_axes = AxisTree.from_iterable(parent_axes_)
             if subtree:
