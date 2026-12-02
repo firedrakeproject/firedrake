@@ -468,6 +468,7 @@ class AxisComponent(LabeledNodeComponent):
             # drop the SF
             return self.record_new(sf=None)
 
+
 @pyop3.record.frozenrecord()
 class Axis(LoopContextFreeAxisTreeLike, MultiComponentLabeledNode):
 
