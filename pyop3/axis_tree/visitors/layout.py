@@ -285,6 +285,8 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
 
     # Construct the star forest for the axis tree.
     if any(offset_pt_sf.has_leaves for *_, offset_pt_sf in to_tabulate):
+        # At least one rank has ghost points: compose the sf of each component with its offsets
+        # so we can relate offsets across ranks
         # sf stuff
         offset_sfs = []
         for _, offset_dat, sizes, offset_pt_sf in to_tabulate:
@@ -298,10 +300,11 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
             new_sf = pyop3.sf.create_petsc_section_sf(offset_pt_sf.sf, section)
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
-    elif to_tabulate:
-        # there are offsets to tabulate, but no process has leaves -> return an SF without leaves
+    elif any(component.sf is not None for axis in axis_tree.axes for component in axis.components):
+        # No rank has ghost points: use a sf with no leaves
         sf = pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
     else:
+        # The tree has no regions and/or no sf
         sf = pyop3.sf.NullStarForest(axis_tree.local_size)
 
     # Lastly 'freeze' the offset dats so they can no longer be modified
