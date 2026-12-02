@@ -311,30 +311,6 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
     return layouts, sf
 
 
-def _component_regions_are_trivial(component: AxisComponent) -> bool:
-    """True if the regions split into owned/ghost and no rank has ghosts."""
-    if component.sf is None or component.sf.has_leaves:
-        return False
-    labels = set()
-    for region in component.regions:
-        if region.label is None:
-            continue
-        if isinstance(region.label, collections.abc.Set):
-            labels |= set(region.label)
-        else:
-            labels.add(region.label)
-    return labels <= {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
-
-
-def _subtree_has_regions_needing_tabulation(subtree: AxisTree) -> bool:
-    return any(
-        region.label is not None and not _component_regions_are_trivial(component)
-        for axis in subtree.axes
-        for component in axis.components
-        for region in component.regions
-    )
-
-
 def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate, tabulated, parent_axes) -> idict:
     """Traverse the axis tree and compute the layout functions.
 
@@ -364,21 +340,14 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
 
         if not subtree.is_empty:
             # NOTE: THis is really confusing, _all_region_labels will drop nones
-            # subtree_has_non_trivial_regions = len(subtree._all_region_labels) > 0
-            subtree_has_non_trivial_regions = _subtree_has_regions_needing_tabulation(subtree)
+            subtree_has_non_trivial_regions = len(subtree._all_region_labels) > 0
         else:
             subtree_has_non_trivial_regions = False
 
         # NOTE: we need to keep region information here so we can loop over it in _tabulate_regions
         linear_axis = axis.linearize(component.label)
+        formula_axis = linear_axis.regionless()  # drop region information when computing offsets
         parent_axes_ = parent_axes + (linear_axis,)
-
-        # Drop the SF if regions are trivial
-        formula_axis = (
-            linear_axis.regionless()
-            if _component_regions_are_trivial(component)
-            else linear_axis
-        )
 
         # The subtree contains regions so we cannot have a layout function here.
         if subtree_has_non_trivial_regions:
@@ -388,16 +357,13 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
 
         # At the bottom region - now can compute layouts involving all regions
         # elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
-        elif (
-            component.has_non_trivial_regions
-            and not _component_regions_are_trivial(component)
-            and not subtree_has_non_trivial_regions
-        ):
+        elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
             offset_axes = AxisTree.from_iterable(parent_axes_)
-            if subtree:
-                offset_dat, steps = _tabulate_regions(offset_axes, subtree.size, axis_tree.comm)
-            else:
-                offset_dat, steps = _tabulate_regions(offset_axes, 1, axis_tree.comm)
+            with PETSc.Log.Event("prepare_layouts: tabulate regions"):
+                if subtree:
+                    offset_dat, steps = _tabulate_regions(offset_axes, subtree.size, axis_tree.comm)
+                else:
+                    offset_dat, steps = _tabulate_regions(offset_axes, 1, axis_tree.comm)
 
             # At this point we have a star forest that relates entries in a
             # specific component to corresponding entries on other ranks. Since
@@ -418,14 +384,15 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
 
-            if component_sf is not None and component_sf.has_leaves:
-                # Now get the section and build the new star forest. By default the
-                # section will drop values for all but the first region but here we
-                # don't want this to happen
-                component_sf_sec = offset_axes.regionless().section(component_sf_path)
-                offset_sf = component_sf.with_section(component_sf_sec)
-            else:
-                offset_sf = pyop3.sf.local_sf(offset_axes.local_size, offset_axes.comm)
+            with PETSc.Log.Event("prepare_layouts: build SFs"):
+                if component_sf is not None and component_sf.has_leaves:
+                    # Now get the section and build the new star forest. By default the
+                    # section will drop values for all but the first region but here we
+                    # don't want this to happen
+                    component_sf_sec = offset_axes.regionless().section(component_sf_path)
+                    offset_sf = component_sf.with_section(component_sf_sec)
+                else:
+                    offset_sf = pyop3.sf.local_sf(offset_axes.local_size, offset_axes.comm)
 
             to_tabulate.append((offset_axes, offset_dat, steps, offset_sf))
 
