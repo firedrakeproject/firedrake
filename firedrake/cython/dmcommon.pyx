@@ -410,33 +410,33 @@ def local_facet_number(mesh, facet_type):
         np.ndarray closure_facets
 
     plex = mesh.topology_dm
-    cell_numbering = mesh._plex_to_entity_numbering_sec(stratum=mesh.dimension)
+    cell_numbering = mesh._dm_to_entity_numbering_sec(stratum=mesh.dimension)
 
     if facet_type == "exterior":
         closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_label].data_ro_with_halos
         ncells_per_facet = 1
         facets = mesh._entity_dm_indices("exterior_facet")
-        facet_numbering = mesh._plex_to_entity_numbering_sec(dim=mesh.dimension-1)
-        specific_numbering = mesh._plex_to_entity_numbering_sec("exterior_facet")
+        facet_numbering = mesh._dm_to_entity_numbering_sec(dim=mesh.dimension-1)
+        specific_numbering = mesh._dm_to_entity_numbering_sec("exterior_facet")
     elif facet_type == "interior":
         closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_label].data_ro_with_halos
         ncells_per_facet = 2
         facets = mesh._entity_dm_indices("interior_facet")
-        facet_numbering = mesh._plex_to_entity_numbering_sec(dim=mesh.dimension-1)
-        specific_numbering = mesh._plex_to_entity_numbering_sec("interior_facet")
+        facet_numbering = mesh._dm_to_entity_numbering_sec(dim=mesh.dimension-1)
+        specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet")
     elif facet_type == "exterior_vert":
         closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_vert_label].data_ro_with_halos
         ncells_per_facet = 1
         facets = mesh._entity_dm_indices("exterior_facet_vert")
-        facet_numbering = mesh._plex_to_entity_numbering_sec("facet_vert")
-        specific_numbering = mesh._plex_to_entity_numbering_sec("exterior_facet_vert")
+        facet_numbering = mesh._dm_to_entity_numbering_sec("facet_vert")
+        specific_numbering = mesh._dm_to_entity_numbering_sec("exterior_facet_vert")
     else:
         assert facet_type == "interior_vert"
         closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_vert_label].data_ro_with_halos
         ncells_per_facet = 2
         facets = mesh._entity_dm_indices("interior_facet_vert")
-        facet_numbering = mesh._plex_to_entity_numbering_sec("facet_vert")
-        specific_numbering = mesh._plex_to_entity_numbering_sec("interior_facet_vert")
+        facet_numbering = mesh._dm_to_entity_numbering_sec("facet_vert")
+        specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_vert")
 
     nfacets_in_closure = closure_facets.shape[1]
     nfacets = len(facets)
@@ -855,7 +855,7 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
     cell_closure = np.empty((ncells, 9), dtype=IntType)
     closure_perms = np.empty_like(cell_closure)
     for c in range(cStart, cEnd):
-        cell = mesh._plex_to_entity_numbering_sec("cell").getOffset(c)
+        cell = mesh._dm_to_entity_numbering_sec("cell").getOffset(c)
         get_transitive_closure(plex.dm, c, PETSC_TRUE, &nclosure, &closure)
 
         # Here we assume that DMPlex gives entities in the order:
@@ -2996,7 +2996,7 @@ def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orient
 
     for c in range(cStart, cEnd):
         if cell_ranks[c - cStart] < 0:
-            cell = mesh._plex_to_entity_numbering_sec("cell").getOffset(c)
+            cell = mesh._dm_to_entity_numbering_sec("cell").getOffset(c)
 
             CHKERR(DMPlexGetCone(plex.dm, c, &cone))
             CHKERR(DMPlexGetConeOrientation(plex.dm, c, &cone_orient))
