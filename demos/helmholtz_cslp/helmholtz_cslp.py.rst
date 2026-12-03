@@ -17,7 +17,7 @@ that satisfies
     -\Delta u - k^2 u = f \quad \text{in } \Omega.
 
 We impose :math:`u=0` on the top and bottom boundaries and the impedance
-condition :math:`\partial u/\partial n + \mathrm{i}ku=0` on the left and
+condition :math:`\partial u/\partial n - \mathrm{i}ku=0` on the left and
 right boundaries. The source :math:`f` is one on the square
 :math:`[0.4,0.6]^2` and zero elsewhere. We use :math:`k=20`.
 
@@ -43,7 +43,7 @@ Firedrake's ``inner`` conjugates its second argument, which gives the complex we
 
 .. code-block:: python
 
-    a = inner(grad(u), grad(v))*dx - k**2 * inner(u, v)*dx + inner(1j*k*u, v)*ds((1,2))
+    a = inner(grad(u), grad(v))*dx - k**2 * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
 
     f = (conditional(ge(x, 0.4), 1, 0)
          *conditional(le(x, 0.6), 1, 0)
@@ -58,8 +58,8 @@ Firedrake's ``inner`` conjugates its second argument, which gives the complex we
 
 The preconditioner uses the same bilinear form and boundary conditions, but shifts
 :math:`k^2` to :math:`k^2 + \mathrm{i}\epsilon` which corresponds to artifical damping.
-The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon=\mathcal{O}(1)` 
-as :math:`k` increase, so we set :math:`\epsilon=1` and define the auxiliary operator:
+The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon=\mathcal{O}(1)`
+as :math:`k` increases, so we set :math:`\epsilon=1` and define the auxiliary operator:
 
 .. code-block:: python
 
@@ -68,7 +68,7 @@ as :math:`k` increase, so we set :math:`\epsilon=1` and define the auxiliary ope
     class CSLP(AuxiliaryOperatorPC):
         def form(self, pc, v, u):
             V = u.function_space()
-            a = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps) * inner(u, v)*dx + inner(1j*k*u, v)*ds((1,2))
+            a = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
             bcs = DirichletBC(V, 0, (3,4))
             return (a, bcs)
 
@@ -86,7 +86,11 @@ Finally, we solve the waveguide problem with an LU factorization of the complex-
     LVS = LinearVariationalSolver(LVP, solver_parameters=sp)
     LVS.solve()
 
-The solver converges in 4 preconditioned GMRES iterations.
+The solver converges in 4 preconditioned GMRES iterations. The benefit of the complex-shifted Laplacian preconditioner
+is that the shifted operator is more amenable to multigrid methods, e.g. see :cite:`cotter2025shifted`.
+
+A Python script version of this demo can be found :demo:`here
+<helmholtz_cslp.py>`.
 
 .. rubric:: References
 
