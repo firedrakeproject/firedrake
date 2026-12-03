@@ -108,7 +108,6 @@ class AuxiliaryOperatorSNES(SNESBase):
             near_nullspace=ctx._near_nullspace,
             appctx=ctx.appctx,
             options_prefix=prefix,
-            pre_apply_bcs=ctx.pre_apply_bcs,
         )
 
         # indent monitor outputs
