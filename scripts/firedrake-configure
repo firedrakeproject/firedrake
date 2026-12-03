@@ -2,10 +2,8 @@
 
 """Script for preparing an environment to install Firedrake into."""
 
-# To avoid the pitfalls inherent in having executable configuration files
-# this script is intentionally extremely dumb. All configure options are set
-# in advance and the only run-time logic that happens is dispatching on the
-# right package manager and arch.
+# Keep the configuration tables declarative so that the script can list
+# dependencies before they have been installed.
 
 import sys
 import time
@@ -53,6 +51,7 @@ import enum
 import os
 import platform
 import shlex
+import subprocess
 from collections.abc import Mapping, Sequence
 
 
@@ -340,6 +339,13 @@ class Arch:
             print_and_stop(" ".join(packages))
 
     def show_petsc_configure_options(self, extra_options: Sequence[str] = ()) -> None:
+        """Print options for PETSc configure and exit.
+
+        Parameters
+        ----------
+        extra_options : collections.abc.Sequence[str]
+            Options to append to those for this configuration.
+        """
         include_dirs = " ".join(f"-I{idir}" for idir in self.include_dirs)
         library_dirs = " ".join(f"-L{ldir}" for ldir in self.library_dirs)
         dir_flags = " ".join((include_dirs, library_dirs))
@@ -353,8 +359,19 @@ class Arch:
             f"--FOPTFLAGS='{' '.join(self.foptflags)}'",
             *self.common_petsc_configure_options,
             *self.extra_petsc_configure_options,
-            *(shlex.quote(option) for option in extra_options),
         ]
+        if "libnetcdf-pnetcdf-dev" in (self.system_packages or ()):
+            # The package prefix contains the headers and library for parallel NetCDF.
+            try:
+                netcdf_prefix = subprocess.check_output(
+                    ["pkg-config", "--variable=prefix", "netcdf-pnetcdf"], text=True,
+                ).strip()
+            except (FileNotFoundError, subprocess.CalledProcessError):
+                error("Install pkg-config and libnetcdf-pnetcdf-dev to configure PETSc")
+            if not netcdf_prefix:
+                error("pkg-config did not report the prefix of netcdf-pnetcdf")
+            opts.append(shlex.quote(f"--with-netcdf-dir={netcdf_prefix}"))
+        opts.extend(shlex.quote(option) for option in extra_options)
         print_and_stop(" ".join(opts))
 
     def show_url(self, extra_options: Sequence[str] = ()) -> None:
@@ -489,7 +506,6 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hypre",
             "--with-metis",
             "--with-mumps",
-            "--with-netcdf-dir=/usr/lib/x86_64-linux-gnu/netcdf/pnetcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -552,7 +568,6 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hwloc",
             "--with-metis",
             "--with-mumps",
-            "--with-netcdf-dir=/usr/lib/x86_64-linux-gnu/netcdf/pnetcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -609,7 +624,6 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--download-hypre",
             "--download-metis",
             "--download-mumps",
-            "--with-netcdf-dir=/usr/lib/x86_64-linux-gnu/netcdf/pnetcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -675,7 +689,6 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hypre",
             "--with-metis",
             "--with-mumps",
-            "--with-netcdf-dir=/usr/lib/aarch64-linux-gnu/netcdf/pnetcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -738,7 +751,6 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hwloc",
             "--with-metis",
             "--with-mumps",
-            "--with-netcdf-dir=/usr/lib/aarch64-linux-gnu/netcdf/pnetcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -810,7 +822,6 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hwloc",
             "--with-metis",
             "--with-mumps",
-            "--with-netcdf-dir=/usr/lib/x86_64-linux-gnu/netcdf/pnetcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
