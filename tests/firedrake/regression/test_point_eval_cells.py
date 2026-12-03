@@ -11,7 +11,12 @@ cwd = abspath(dirname(__file__))
 def mesh1d(request):
     periodic = request.param
     if periodic:
-        return PeriodicUnitIntervalMesh(16)
+        mesh = PeriodicUnitIntervalMesh(16)
+        coords = mesh.coordinates.dat.data
+        for cell in range(mesh.num_cells() - 1):
+            i = 2 * cell
+            coords[i:i + 2] = coords[i:i + 2][::-1]
+        return mesh
     else:
         return UnitIntervalMesh(16)
 
@@ -53,7 +58,7 @@ def sphere_mesh(request):
 
 @pytest.fixture
 def func1d(mesh1d):
-    V = FunctionSpace(mesh1d, "CG", 2)
+    V = FunctionSpace(mesh1d, "CG", 5)
     x = SpatialCoordinate(mesh1d)
     f = Function(V).interpolate(x[0]*(1.0 - x[0]))
     return f

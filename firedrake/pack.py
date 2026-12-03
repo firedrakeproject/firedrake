@@ -342,12 +342,7 @@ def _orient_dat_dofs(
         i_dof -> perm[ort[i_cell, i_edge], i_dof]
 
     """
-    try:
-        space.finat_element.entity_permutations  # noqa: F401
-    except NotImplementedError:
-        return packed_axes
-
-    if space.mesh().dimension == 0:  # i.e. a VoM
+    if space.mesh()._is_globally_orientable:
         return packed_axes
     else:
         return _orient_axis_tree(packed_axes, space, cell_index, depth=depth)
