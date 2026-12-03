@@ -152,14 +152,27 @@ def assert_matfree_matches_aij(Mmf, Maij):
 
 
 @pytest.mark.parallel(nprocs=[1, 3])
-@pytest.mark.parametrize("case", ["component", "mixed", "mixed_equationbc"])
+@pytest.mark.parametrize("case", ["component", "mixed", "mixed_equationbc",
+                                  "equationbc_nested"])
 def test_matrixfree_action_transpose_blocks(case):
     # mult and multTranspose of the matrix-free operator, and of each
     # field block from createSubMatrix, must match the aij matrix with the
     # same bcs. The advection term makes the operator nonsymmetric.
     mesh = UnitSquareMesh(4, 4)
     b = Constant([1.0, 0.5])
-    if case == "component":
+    if case == "equationbc_nested":
+        # Build an EquationBC on side 1 with DirichletBCs at the end points of
+        # side 1, as in linear_poisson_bbc in test_equation_bcs.py.
+        V = FunctionSpace(mesh, "CG", 2)
+        u = TrialFunction(V)
+        v = TestFunction(V)
+        a = inner(grad(u), grad(v)) * dx + inner(dot(grad(u), b), v) * dx
+        t = as_vector([0, 1])
+        a1 = (-inner(dot(grad(u), t), dot(grad(v), t)) + inner(u, v)) * ds(1)
+        ebc = EquationBC(a1 == inner(Constant(0), v) * ds(1), Function(V), 1,
+                         bcs=[DirichletBC(V, 0, ((1, 3), (1, 4)))])
+        bcs = [ebc.extract_form("J")]
+    elif case == "component":
         V = VectorFunctionSpace(mesh, "CG", 2)
         u = TrialFunction(V)
         v = TestFunction(V)
