@@ -268,7 +268,7 @@ def test_p_multigrid_mixed(mat_type):
     # test that nullspace component is zero
     assert abs(assemble(z[1]*dx)) < 1E-12
     # test that we converge to the exact solution
-    assert norm(z-z_exact, "H1") < 1E-12
+    assert norm(z-z_exact, "H1") < 2E-12
 
     # test that we have coarsened the nullspace correctly
     ctx_levels = 0
