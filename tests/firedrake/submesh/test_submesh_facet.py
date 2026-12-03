@@ -139,8 +139,6 @@ def test_submesh_facet_all_facets():
 
 
 def _make_cube(overlap_type=None):
-    # The simple partitioner makes the partition independent of the
-    # installed partitioners.
     distribution_parameters = {"partitioner_type": "simple"}
     if overlap_type is not None:
         distribution_parameters["overlap_type"] = (overlap_type, 1)
