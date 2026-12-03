@@ -1,48 +1,57 @@
 Plate Bending with Nonconforming Elements and Interpolation Operators
 =====================================================================
 
-This demo computes the deflection of a thin elastic plate with three finite
-element methods. A conforming method for the Kirchhoff plate needs an
-:math:`H^2`-conforming element, such as the quintic Argyris element with 21
-degrees of freedom on each triangle. The three methods in this demo use
-cheaper, nonconforming spaces instead. In one term of the variational form,
-each method replaces a function by its interpolant into a second finite element
-space.
+.. rst-class:: emphasis
 
-In Firedrake, we write the interpolation operator with :py:func:`~.interpolate`
-inside the variational form, as a :doc:`symbolic interpolation
-<../interpolation>`. Both spaces are on the same mesh, so the form compiler
-applies the interpolation inside each element kernel. Firedrake does not
-assemble a global interpolation matrix.
+    This demo computes the deflection of a thin elastic plate with three finite
+    element methods. A conforming method for the Kirchhoff plate needs an
+    :math:`H^2`-conforming element, such as the quintic
+    `Argyris element <https://defelement.org/elements/argyris.html>`__ with 21
+    degrees of freedom on each triangle. The three methods in this demo use
+    cheaper, nonconforming spaces instead. In one term of the variational form,
+    each method replaces a function by its interpolant into a second finite
+    element space.
+
+    The demo was contributed by Pablo Brubeck.
+
+Firedrake allows :doc:`symbolic interpolation <../interpolation>` inside
+variational forms. When both the source and target spaces are on the same mesh,
+the form compiler applies the interpolation inside each element kernel.
+Firedrake does not assemble a global interpolation matrix.
 
 The demo uses the canonical interpolation operators of three spaces. The
-canonical interpolant of a function :math:`v` is the function in the space
-that has the same degrees of freedom as :math:`v`:
+canonical interpolant of a function :math:`v` is obtained by matching degrees
+of freedom.
 
 * :math:`\Pi_h^P v` is the interpolant into the linear Lagrange space
-  :math:`P_h`. It has the same values as :math:`v` at the vertices.
+  :math:`P_h`. It matches the values of :math:`v` at the vertices :math:`x_i`,
+  with :math:`(\Pi_h^P v)(x_i) = v(x_i)`.
 * :math:`\Pi_h^N \boldsymbol{v}` is the interpolant into the lowest-order
   Nédélec space :math:`\boldsymbol{N}_h`. On each edge :math:`e` with unit
-  tangent :math:`\boldsymbol{\tau}`, it has the same tangential moment
-  :math:`\int_e \boldsymbol{v} \cdot \boldsymbol{\tau} \, \mathrm{d}s` as
-  :math:`\boldsymbol{v}`.
+  tangent :math:`\boldsymbol{\tau}`, it matches the tangential moment of
+  :math:`\boldsymbol{v}`, with :math:`\int_e (\Pi_h^N \boldsymbol{v}) \cdot
+  \boldsymbol{\tau} \, \mathrm{d}s = \int_e \boldsymbol{v} \cdot
+  \boldsymbol{\tau} \, \mathrm{d}s`.
 * :math:`\Pi_h^\Theta \boldsymbol{v}` is the interpolant into the rotated
-  Bernardi--Raugel space :math:`\boldsymbol{\Theta}_h`. It has the same values
-  as :math:`\boldsymbol{v}` at the vertices and the same tangential moment as
-  :math:`\boldsymbol{v}` on each edge.
+  Bernardi--Raugel space :math:`\boldsymbol{\Theta}_h`. It matches the values
+  of :math:`\boldsymbol{v}` at the vertices, with
+  :math:`(\Pi_h^\Theta \boldsymbol{v})(x_i) = \boldsymbol{v}(x_i)`, and the
+  tangential moment of :math:`\boldsymbol{v}` on each edge, with
+  :math:`\int_e (\Pi_h^\Theta \boldsymbol{v}) \cdot \boldsymbol{\tau} \,
+  \mathrm{d}s = \int_e \boldsymbol{v} \cdot \boldsymbol{\tau} \, \mathrm{d}s`.
 
 The three methods differ in the quantity that they interpolate, and thus in the
-order of ``interpolate`` and ``grad`` in the form:
+order of :py:func:`~.interpolate` and ``grad`` in the form:
 
-1. **The MITC method** (mixed interpolation of tensorial components) for the
-   Reissner--Mindlin plate interpolates the shear strain,
-   ``interpolate(grad(w) - beta, N)``. Brezzi, Bathe and Fortin
-   :cite:`Brezzi:1989` call :math:`\Pi_h^N` the *reduction operator*.
-2. **The modified Morley method** for a Kirchhoff plate under in-plane tension
-   interpolates the deflection in the membrane term,
+1. **The MITC method** (mixed interpolation of tensorial components)
+   :cite:`Bathe:1985,Brezzi:1989` for the Reissner--Mindlin plate interpolates
+   the shear strain, ``interpolate(grad(w) - beta, N)``. Brezzi, Bathe and
+   Fortin :cite:`Brezzi:1989` call :math:`\Pi_h^N` the *reduction operator*.
+2. **The modified Morley method** :cite:`Wang:2006` for a Kirchhoff plate
+   under in-plane tension interpolates the deflection in the membrane term,
    ``grad(interpolate(w, P))``.
-3. **The discrete Kirchhoff triangle** for the same plate interpolates the
-   gradient of the deflection in the bending term,
+3. **The discrete Kirchhoff triangle** :cite:`Batoz:1980` for the same plate
+   interpolates the gradient of the deflection in the bending term,
    ``grad(interpolate(grad(w), Theta))``. The interpolated gradient is a
    *discrete gradient* of the deflection. This method uses the same membrane
    term as the modified Morley method.
@@ -52,14 +61,14 @@ At the end, we compare the convergence rates of the three methods.
 The Clamped Plate
 -----------------
 
-All three methods compute the transverse deflection :math:`w` of a plate with
-mid-surface :math:`\Omega = (0, 1)^2` under a transverse load :math:`f`. The
-two Kirchhoff methods clamp the plate, that is, :math:`w` and its normal
+All three methods compute the transverse **deflection** :math:`w` of a plate
+with mid-surface :math:`\Omega = (0, 1)^2` under a transverse load :math:`f`.
+The two Kirchhoff methods clamp the plate, that is, :math:`w` and its normal
 derivative are zero on the boundary :math:`\partial \Omega`. The MITC method
 uses the boundary deflection of its manufactured solution, which we derive in
 the MITC section.
 
-The rotation :math:`\boldsymbol{\beta}` describes how the normals to the
+The **rotation** :math:`\boldsymbol{\beta}` describes how the normals to the
 mid-surface turn. The bending energy is
 
 .. math::
@@ -95,8 +104,7 @@ All three methods use the bending form below, with trial rotation
 :math:`\boldsymbol{\beta}` and test rotation :math:`\boldsymbol{\theta}`. The
 methods differ only in what they substitute for the two rotations:
 
-* MITC uses rotations that are unknowns independent of the trial and test
-  deflections :math:`w` and :math:`v`.
+* MITC discretises the rotation as an independent unknown.
 * The modified Morley method uses :math:`\boldsymbol{\beta} = \nabla w` and
   :math:`\boldsymbol{\theta} = \nabla v`.
 * The discrete Kirchhoff triangle uses
@@ -124,10 +132,10 @@ method calculates the load from :math:`w_K` symbolically.
 Each method calculates an approximation :math:`\boldsymbol{\beta}_h` of the
 rotation, so we compare the methods by the error in the broken :math:`H^1`
 seminorm,
-:math:`\| \nabla (\boldsymbol{\beta} - \boldsymbol{\beta}_h) \|_{L^2(\Omega)}`,
-where we calculate the gradient on each cell. The exact rotation is
-:math:`\boldsymbol{\beta} = \nabla w_K`. The squared error is a polynomial of high degree, so
-we integrate it with a quadrature rule of degree 14.
+:math:`\| \nabla_h (\boldsymbol{\beta} - \boldsymbol{\beta}_h) \|_{L^2(\Omega)}`,
+where :math:`\nabla_h` is the broken gradient. The exact rotation is
+:math:`\boldsymbol{\beta} = \nabla w_K`. The squared error is a polynomial of
+high degree, so we integrate it with a quadrature rule of degree 14.
 
 .. code-block:: python
 
@@ -158,10 +166,9 @@ constraint :math:`\boldsymbol{\beta} = \nabla w`. Low-order spaces cannot
 satisfy this constraint exactly, so a standard discretisation *locks*: the
 deflection tends to zero instead of to the Kirchhoff solution.
 
-The MITC method
-:cite:`Bathe:1985,Brezzi:1989` prevents locking. It replaces the shear strain by
-its interpolant into the :math:`H(\mathrm{curl})`-conforming Nédélec space
-:math:`\boldsymbol{N}_h`:
+The MITC method :cite:`Bathe:1985,Brezzi:1989` prevents locking. It replaces
+the shear strain by its interpolant into the
+:math:`H(\mathrm{curl})`-conforming Nédélec space :math:`\boldsymbol{N}_h`:
 
 .. math::
 
@@ -240,9 +247,9 @@ Kirchhoff Plate with the Modified Morley Method
 -----------------------------------------------
 
 The second and third methods discretise the Kirchhoff model. To show how an
-interpolation operator can make a method robust in a singular limit, we also apply
-a uniform in-plane tension :math:`T` per unit length to the plate. The tension
-adds a membrane term to the total potential energy:
+interpolation operator can make a method robust in a singular limit, we also
+apply a uniform in-plane tension :math:`T` per unit length to the plate. The
+tension adds a membrane term to the total potential energy:
 
 .. math::
 
@@ -267,17 +274,14 @@ The Morley element :cite:`Morley:1968` is the smallest triangular element for
 the bending term. Let :math:`V_h` be the space of piecewise quadratic Morley
 functions on the triangulation of :math:`\Omega`. A Morley function is
 continuous at the vertices, and the mean of its normal derivative on each edge
-is the same on both sides of the edge. For the clamped plate, the values
-at the boundary vertices and the mean normal derivatives on the boundary edges
-are zero.
+is the same on both sides of the edge.
 
 The Morley element converges for the biharmonic equation, but not for
-second-order equations :cite:`Nilssen:2001`. Morley functions are not
-continuous across edges, and below we show that the Morley method does not converge in the membrane limit. The
-modified Morley method of Wang, Xu and Hu :cite:`Wang:2006` uses the Morley
-element in the bending term. In the membrane term and in the load, it replaces
-:math:`w_h` by its interpolant :math:`\Pi_h^P w_h` into the linear Lagrange
-space :math:`P_h`:
+second-order equations :cite:`Nilssen:2001`, so it does not converge in the
+membrane limit. The modified Morley method of Wang, Xu and Hu
+:cite:`Wang:2006` uses the Morley element in the bending term. In the membrane
+term and in the load, it replaces :math:`w_h` by its interpolant
+:math:`\Pi_h^P w_h` into the linear Lagrange space :math:`P_h`:
 
 .. math::
 
@@ -286,14 +290,13 @@ space :math:`P_h`:
   + \int_\Omega T \, \nabla \Pi_h^P w_h \cdot \nabla \Pi_h^P v_h \, \mathrm{d}x
   = \int_\Omega f \, \Pi_h^P v_h \, \mathrm{d}x \qquad \forall v_h \in V_h,
 
-where we calculate the gradients of the Morley functions on each cell. As
+where :math:`\nabla` is the broken gradient of the Morley functions. As
 :math:`t \to 0`, the bending term becomes small relative to the membrane term,
 and the form divided by :math:`T` depends only on :math:`\Pi_h^P w_h`. In this
 limit, the method is the linear Lagrange discretisation of the membrane
 equation: the scaled interpolant :math:`T \Pi_h^P w_h` tends to the linear
-Lagrange solution of :math:`-\Delta u = f`. Many Morley functions have the same
-interpolant, so the limiting form is singular on :math:`V_h`, but the limit of
-the interpolant is unique.
+Lagrange solution of :math:`-\Delta u = f`. The limiting matrix on :math:`V_h`
+is singular because :math:`\Pi_h^P` has a nontrivial nullspace.
 
 .. image:: morley_elements.svg
    :align: center
@@ -302,14 +305,10 @@ the interpolant is unique.
   space :math:`V_h`. Its degrees of freedom are the values at the vertices and
   the mean normal derivatives on the edges, which the arrows show.
 * `P1 <https://defelement.org/elements/lagrange.html>`__: the space
-  :math:`P_h` of the interpolated deflection. The interpolant of a Morley
-  function into :math:`P_h` uses only its values at the vertices, not its
-  normal derivatives.
+  :math:`P_h` of the interpolated deflection.
 
-The Morley degrees of freedom on the boundary are the values at the boundary
-vertices and the mean normal derivatives on the boundary edges. The boundary
-condition on :math:`V_h` sets these degrees of freedom to zero, and this clamps
-the plate. With ``modified=False``, the function below omits :math:`\Pi_h^P` and
+We clamp the plate by setting the boundary degrees of freedom of :math:`V_h`
+to zero. With ``modified=False``, the function below omits :math:`\Pi_h^P` and
 gives the standard Morley discretisation, which we use for comparison.
 
 .. code-block:: python
@@ -339,9 +338,9 @@ gives the standard Morley discretisation, which we use for comparison.
 We first check the membrane limit with the uniform load :math:`f = 1`. We
 calculate the linear Lagrange solution of :math:`-\Delta u = f` once, and we
 compare it with :math:`T \Pi_h^P w_h` for decreasing thickness. The tension
-:math:`T` is an expression of the ``Constant`` :math:`t`, so one solver can
-solve the plate problem for all thicknesses. We store the original thickness,
-so that we can restore it for the convergence study.
+:math:`T` is an expression of the :py:class:`~.Constant` :math:`t`, so one
+solver can solve the plate problem for all thicknesses. We store the original
+thickness, so that we can restore it for the convergence study.
 
 .. code-block:: python
 
@@ -366,8 +365,8 @@ so that we can restore it for the convergence study.
 
       scaled_w_h = assemble(interpolate(T * w_h, P))
       difference = errornorm(w_membrane, scaled_w_h).real / membrane_norm
-      print(f"Modified Morley: t = {thickness:.0e}, "
-            f"relative difference from the membrane = {difference:.2e}")
+      print(f"Modified Morley: t = {thickness:.0e}, relative difference "
+            f"from the membrane solution = {difference:.2e}")
 
 For small :math:`t`, the difference decreases as :math:`O(t^2)`.
 
@@ -375,16 +374,16 @@ For small :math:`t`, the difference decreases as :math:`O(t^2)`.
 
   assert difference < 1e-3
 
-Without :math:`\Pi_h^P`, the Morley method does not converge in the
-membrane limit. A Morley function is continuous at the vertices, so its jump
-across an interior edge is a quadratic that is zero at the two vertices. Such
+We now show why the Morley method does not converge in the membrane limit. A
+Morley function is continuous at the vertices, so its jump across an interior
+edge is a quadratic that is zero at the two vertices. Such
 a quadratic does not have zero mean. Thus the Morley discretisation of the
 membrane term has a consistency error that does not decrease as the mesh is
 refined :cite:`Nilssen:2001`. To show this, we set :math:`t = 10^{-4}`. This
 thickness is much smaller than the mesh size, so the membrane term dominates
 the energy. We use the manufactured solution :math:`w_K` with the load
-:math:`f = D \Delta^2 w_K - T \Delta w_K`, and we measure the error in the
-gradient of the deflection on each cell.
+:math:`f = D \Delta^2 w_K - T \Delta w_K`, and we measure the deflection error
+in the broken :math:`H^1` seminorm.
 
 .. code-block:: python
 
@@ -411,7 +410,7 @@ gradient of the deflection on each cell.
 
 The demo prints the following errors and rates:
 
-.. table:: Gradient errors at :math:`t = 10^{-4}`
+.. table:: Deflection errors in the broken :math:`H^1` seminorm at :math:`t = 10^{-4}`
    :align: center
    :class: column-pairs
    :widths: 1 3 2 3 2
@@ -437,8 +436,8 @@ two methods differ only in the interpolation operator :math:`\Pi_h^P`, so
 
 For the convergence study, we restore the original thickness. We keep the load
 :math:`f = D \Delta^2 w_K - T \Delta w_K`, so the exact solution is still
-:math:`w_K`. The rotation of the Morley method is :math:`\nabla w_h`, so the gradient
-of its rotation is the Hessian of :math:`w_h` on each cell.
+:math:`w_K`. The rotation of the Morley method is :math:`\nabla_h w_h`, so the
+broken gradient of its rotation is the broken Hessian of :math:`w_h`.
 
 .. code-block:: python
 
@@ -454,7 +453,7 @@ of its rotation is the Hessian of :math:`w_h` on each cell.
 Kirchhoff Plate with Discrete Kirchhoff Triangles
 -------------------------------------------------
 
-The modified Morley method uses the cellwise gradient :math:`\nabla w_h` as
+The modified Morley method uses the broken gradient :math:`\nabla_h w_h` as
 the rotation in the bending term. The discrete Kirchhoff triangle (DKT) of
 Batoz, Bathe and Ho :cite:`Batoz:1980` uses a continuous rotation instead. It
 replaces :math:`\nabla w_h` by the discrete gradient
@@ -462,8 +461,8 @@ replaces :math:`\nabla w_h` by the discrete gradient
 continuous rotated Bernardi--Raugel space :math:`\boldsymbol{\Theta}_h`. The
 deflection :math:`w_h` is in the reduced Hermite space :math:`W_h`, which we
 describe below. For the membrane term and the load, DKT uses the same
-interpolant :math:`\Pi_h^P w_h` as the modified Morley method. The DKT energy with
-the membrane term is
+interpolant :math:`\Pi_h^P w_h` as the modified Morley method. The DKT energy
+with the membrane term is
 
 .. math::
 
@@ -494,8 +493,9 @@ contains ``grad(interpolate(w, P))``.
 * **Reduced Hermite**: the deflection space :math:`W_h`. Its degrees of
   freedom are the values (dots) and the gradients (circles) at the vertices.
   The cubic `Hermite <https://defelement.org/elements/hermite.html>`__
-  element also has the value at the barycentre. One constraint on the cubic
-  polynomials removes this degree of freedom.
+  element also has the value at the barycentre. The reduced element
+  determines this value from the values and gradients at the vertices, so that
+  :math:`W_h` still contains the quadratic polynomials.
 * **Rotated Bernardi--Raugel**: the rotation space
   :math:`\boldsymbol{\Theta}_h`. It contains the vector linear Lagrange
   functions and, on each edge, one quadratic tangential edge bubble.
@@ -505,13 +505,14 @@ contains ``grad(interpolate(w, P))``.
   element for Stokes flow has normal edge bubbles instead.
 
 The gradient of a reduced Hermite function is single-valued at the vertices,
-and its tangential component on an edge is the same on the two neighbouring cells.
+and its tangential component on an edge is the same on the two neighbouring
+cells.
 :math:`\Pi_h^\Theta` uses only these quantities, so the discrete gradient is
 continuous across the edges.
 
-The boundary condition on :math:`W_h` sets the values and the gradients at the
-boundary vertices to zero. The discrete gradient of the solution is then zero
-on the boundary, and this clamps the plate.
+We clamp the plate by setting the boundary degrees of freedom of :math:`W_h`
+to zero. Then :math:`w_h = 0` and :math:`\nabla_h^\Theta w_h = 0` on
+:math:`\partial \Omega`.
 
 .. code-block:: python
 
@@ -544,8 +545,8 @@ Convergence Rates
 -----------------
 
 We solve the three problems on a sequence of uniformly refined meshes. For
-each method, we print the rotation errors in the broken :math:`H^1` seminorm and the rates
-of convergence between successive meshes.
+each method, we print the rotation errors in the broken :math:`H^1` seminorm
+and the rates of convergence between successive meshes.
 
 .. code-block:: python
 
