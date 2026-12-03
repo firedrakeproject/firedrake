@@ -223,22 +223,7 @@ def reconstruct_equation_bc(ebc, self, coefficient_mapping=None):
 def reconstruct_equation_bc_split(
     ebc: EquationBCSplit, self: Callable, coefficient_mapping: dict | None = None,
 ) -> EquationBCSplit:
-    """Rebuild a boundary form and its boundary conditions on the target mesh level.
-
-    Parameters
-    ----------
-    ebc
-        The boundary form on the original mesh level.
-    self
-        The dispatch function for the target mesh level.
-    coefficient_mapping
-        The map from the original coefficients to their reconstructed values.
-
-    Returns
-    -------
-    EquationBCSplit
-        The boundary form and its nested boundary conditions on the target mesh level.
-    """
+    """Rebuild an :class:`.EquationBCSplit` and its nested boundary conditions on the target mesh level."""
     form = self(ebc.f, self, coefficient_mapping=coefficient_mapping)
     u = self(ebc.u, self, coefficient_mapping=coefficient_mapping)
     V = self(ebc.function_space(), self, coefficient_mapping=coefficient_mapping)

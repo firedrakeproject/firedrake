@@ -660,17 +660,6 @@ class EquationBC:
             return EquationBC(_F, _J, _Jp, Jp_eq_J=self.Jp_eq_J, is_linear=is_linear)
 
     def rediscretise(self, V, coefficient_mapping, form_transform=None, homogenize_bcs=False):
-        """Reconstruct this boundary condition on a new function space.
-
-        Reconstruct the boundary forms for `F`, `J`, and `Jp` with
-        :meth:`EquationBCSplit.rediscretise`. See
-        :meth:`BCBase.rediscretise` for the parameters.
-
-        Returns
-        -------
-        EquationBC
-            The reconstructed boundary condition.
-        """
         splits = (self.extract_form(form_type).rediscretise(V, coefficient_mapping,
                                                             form_transform=form_transform,
                                                             homogenize_bcs=homogenize_bcs)
