@@ -142,8 +142,11 @@ def solve(*args, **kwargs):
     :class`.RestrictedFunctionSpace`, set the ``restrict`` keyword
     argument to be True.
 
-    To linearise around the initial guess before imposing boundary
-    conditions, set the ``pre_apply_bcs`` keyword argument to be False.
+    If ``restrict`` is False, the solver linearises around the initial guess
+    before it imposes the :class:`.DirichletBC` s, also those nested inside an
+    :class:`.EquationBC`. To apply the :class:`.DirichletBC` s to the initial
+    guess before the linearisation, set the deprecated ``pre_apply_bcs``
+    keyword argument to True.
 
     Returns
     -------
@@ -303,7 +306,7 @@ def _extract_linear_solver_args(*args, **kwargs):
     nullspace_T = kwargs.get("transpose_nullspace", None)
     near_nullspace = kwargs.get("near_nullspace", None)
     options_prefix = kwargs.get("options_prefix", None)
-    pre_apply_bcs = kwargs.get("pre_apply_bcs", True)
+    pre_apply_bcs = kwargs.get("pre_apply_bcs", False)
 
     appctx = kwargs.get("appctx", None)
     if "appctx" in solver_parameters:
@@ -379,7 +382,7 @@ def _extract_args(*args, **kwargs):
     solver_parameters = kwargs.get("solver_parameters", {})
     options_prefix = kwargs.get("options_prefix", None)
     restrict = kwargs.get("restrict", False)
-    pre_apply_bcs = kwargs.get("pre_apply_bcs", True)
+    pre_apply_bcs = kwargs.get("pre_apply_bcs", False)
     marking_callback = kwargs.get("marking_callback", None)
 
     return eq, u, bcs, J, Jp, objective, form_compiler_parameters, \
