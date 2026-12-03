@@ -145,14 +145,18 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
             if J.has_bcs:
                 # Use the bcs from the assembled Jacobian
                 bcs = J.bcs
-        if bcs and any(isinstance(bc, EquationBC) for bc in bcs):
-            restrict = False
-        self.restrict = restrict and bool(bcs)
+        bcs = solving._extract_bcs(bcs)
+        # Restrict the function space to exclude the nodes of every DirichletBC,
+        # also those nested inside an EquationBC.
+        dirichlet_bcs = tuple(dbc for bc in bcs for dbc in bc.dirichlet_bcs())
+        self.restrict = restrict and bool(dirichlet_bcs)
 
         if self.restrict:
-            V_res = restricted_function_space(V, extract_subdomain_ids(bcs))
-            bcs = [bc.reconstruct(V=V_res, indices=bc._indices) for bc in bcs]
+            V_res = restricted_function_space(V, extract_subdomain_ids(dirichlet_bcs))
             self.u_restrict = Function(V_res)
+            bcs = [bc.rediscretise(V_res, {u: self.u_restrict},
+                                   form_transform=lambda form, _: _restrict_form(form, u, self.u_restrict))
+                   for bc in bcs]
 
             self.F = _restrict_form(self.F, self.u, self.u_restrict)
             self.J = _restrict_form(self.J, self.u, self.u_restrict)
@@ -163,7 +167,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
         else:
             self.u_restrict = u
 
-        self.bcs = solving._extract_bcs(bcs)
+        self.bcs = bcs
         # Check form style consistency
         self.is_linear = is_linear
         is_form_consistent(self.is_linear, self.bcs)

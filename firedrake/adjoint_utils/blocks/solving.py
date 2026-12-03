@@ -576,8 +576,9 @@ def solve_init_params(self, args, kwargs, varform):
                     "Annotation of adaptive solves not implemented."
                 )
             # The adjoint solves do not use the application context or the
-            # callbacks of the forward solver.
-            for key in ("appctx", "pre_jacobian_callback", "post_jacobian_callback",
+            # callbacks of the forward solver, and a solve with an assembled
+            # matrix does not take the restrict option.
+            for key in ("restrict", "appctx", "pre_jacobian_callback", "post_jacobian_callback",
                         "pre_function_callback", "post_function_callback",
                         "marking_callback"):
                 self.adj_kwargs.pop(key, None)
