@@ -1608,7 +1608,7 @@ class AbstractMeshTopology(abc.ABC):
         if self.extruded:
             return self._flat_cell_closures_extruded
         elif self.ufl_cell() == ufl.hexahedron:
-            return dmcommon.flat_cell_closures_hex(self)
+            return dmcommon.flat_cell_closures_hex(self.topology_dm)
         else:
             return self._flat_cell_closures_and_perms[0]
 
