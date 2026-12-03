@@ -832,7 +832,7 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
         PetscInt c, cStart, cEnd, cell
         PetscInt fStart, fEnd, vStart, vEnd
         PetscInt ncells
-        PetscInt nclosure, p, vi, fi, i
+        PetscInt nclosure, p, vi, vj, fi, fj, i
         PetscInt start_v, off
         PetscInt *closure = NULL
         PetscInt closure_tmp[2*9]
@@ -842,17 +842,20 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
         PetscInt vertices[4]
         PetscInt facets[4]
         const PetscInt *cell_cone = NULL
+        PetscInt vert_perm[4]
+        PetscInt facet_perm[4]
 
     plex = mesh.topology_dm
     get_height_stratum(plex.dm, 0, &cStart, &cEnd)
     get_height_stratum(plex.dm, 1, &fStart, &fEnd)
     get_depth_stratum(plex.dm, 0, &vStart, &vEnd)
 
+    # Vertex and facet permutations, see below
+    vert_perm[:] = [0, 1, 3, 2]
+    facet_perm[:] = [0, 3, 1, 2]
+
     # Is the mesh one cell thick in either direction?
     (_, horiz_per), (_, vert_per) = _get_periodicity(plex)
-    voff_fiat = 0
-    foff_fiat = 4
-    coff_fiat = 8
 
     ncells = cEnd - cStart
     cell_closure = np.empty((ncells, 9), dtype=IntType)
@@ -1025,52 +1028,58 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
         #   o--2--o
         #
         # So let us permute.
-        for vi in range(4):
-            if c_vertices[vi] == vertices[0]:
-                # closure_perms[c, voff_fiat+vi] = 0
-                closure_perms[c, voff_fiat+0] = vi
-                break
-        for vi in range(4):
-            if c_vertices[vi] == vertices[1]:
-                closure_perms[c, voff_fiat+1] = vi
-                break
-        for vi in range(4):
-            if c_vertices[vi] == vertices[2]:
-                closure_perms[c, voff_fiat+3] = vi
-                break
-        for vi in range(4):
-            if c_vertices[vi] == vertices[3]:
-                closure_perms[c, voff_fiat+2] = vi
-                break
-        for fi in range(4):
-            if c_facets[fi] == facets[0]:
-                closure_perms[c, foff_fiat+0] = fi
-                break
-        for fi in range(4):
-            if c_facets[fi] == facets[1]:
-                closure_perms[c, foff_fiat+3] = fi
-                break
-        for fi in range(4):
-            if c_facets[fi] == facets[2]:
-                closure_perms[c, foff_fiat+1] = fi
-                break
-        for fi in range(4):
-            if c_facets[fi] == facets[3]:
-                closure_perms[c, foff_fiat+2] = fi
-                break
-
-        closure_perms[c, coff_fiat] = 0
-
-
         # for vi in range(4):
         #     if c_vertices[vi] == vertices[0]:
         #         closure_perms[c, 0] = vi
+        #         break
+        # for vi in range(4):
         #     if c_vertices[vi] == vertices[1]:
         #         closure_perms[c, 1] = vi
+        #         break
+        # for vi in range(4):
         #     if c_vertices[vi] == vertices[2]:
         #         closure_perms[c, 3] = vi
+        #         break
+        # for vi in range(4):
         #     if c_vertices[vi] == vertices[3]:
         #         closure_perms[c, 2] = vi
+        #         break
+        for fi in range(4):
+            if c_facets[fi] == facets[0]:
+                closure_perms[c, 4+0] = fi
+                break
+        for fi in range(4):
+            if c_facets[fi] == facets[1]:
+                closure_perms[c, 4+3] = fi
+                break
+        for fi in range(4):
+            if c_facets[fi] == facets[2]:
+                closure_perms[c, 4+1] = fi
+                break
+        for fi in range(4):
+            if c_facets[fi] == facets[3]:
+                closure_perms[c, 4+2] = fi
+                break
+
+        # closure_perms[c, 8] = 0
+
+
+        # for i, iv in enumerate(vmap):
+        #     for vi in range(4):
+        #         if c_vertices[vi] == vertices[i]:
+        #             closure_perms[c, iv] = vi
+        #             break
+        for vi in range(4):
+            for vj in range(4):
+                if c_vertices[vj] == vertices[vi]:
+                    closure_perms[c, vert_perm[vi]] = vj
+                    break
+            # if c_vertices[vi] == vertices[1]:
+            #     closure_perms[c, 1] = vi
+            # if c_vertices[vi] == vertices[2]:
+            #     closure_perms[c, 3] = vi
+            # if c_vertices[vi] == vertices[3]:
+            #     closure_perms[c, 2] = vi
         # for fi in range(4):
         #     if c_facets[fi] == facets[0]:
         #         closure_perms[c, 4+0] = fi
@@ -1080,7 +1089,8 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
         #         closure_perms[c, 4+1] = fi
         #     if c_facets[fi] == facets[3]:
         #         closure_perms[c, 4+2] = fi
-        # closure_perms[c, 8] = 0
+        closure_perms[c, 8] = 0
+        print(closure_perms)
 
     CHKERR(PetscFree(closure))
 
