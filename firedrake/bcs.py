@@ -1,5 +1,7 @@
 # A module implementing strong (Dirichlet) boundary conditions.
+from __future__ import annotations
 
+from collections.abc import Callable
 from functools import partial, reduce, cached_property
 import itertools
 
@@ -298,6 +300,37 @@ class BCBase:
         # Return boundary condition objects actually used in assembly.
         raise NotImplementedError("Method to extract form objects not implemented.")
 
+    def rediscretise(self,
+                     V: firedrake.functionspaceimpl.WithGeometry,
+                     coefficient_mapping: dict,
+                     form_transform: Callable | None = None,
+                     homogenize_bcs: bool = False) -> BCBase:
+        """Reconstruct this boundary condition on a new function space.
+
+        Parameters
+        ----------
+        V
+            The function space of the new solution. If this boundary
+            condition is on a subspace, the new boundary condition is on
+            the same subspace of `V`.
+        coefficient_mapping
+            A dict mapping coefficients of the original boundary condition
+            into those of the reconstructed one. It must map the solution
+            of each :class:`.EquationBC`.
+        form_transform
+            An optional callable ``form_transform(form, coefficient_mapping)``
+            used instead of :func:`firedrake.replace` to reconstruct the form
+            of each :class:`.EquationBC`.
+        homogenize_bcs
+            Whether to homogenize the :class:`.DirichletBC` values.
+
+        Returns
+        -------
+        BCBase
+            The reconstructed boundary condition.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not implement rediscretise.")
+
 
 class DirichletBC(BCBase, DirichletBCMixin):
     r'''Implementation of a strong Dirichlet boundary condition.
@@ -370,6 +403,17 @@ class DirichletBC(BCBase, DirichletBCMixin):
            sub_domain == self.sub_domain:
             return self
         return type(self)(V, g, sub_domain)
+
+    def rediscretise(self, V, coefficient_mapping, form_transform=None, homogenize_bcs=False):
+        if homogenize_bcs:
+            g = 0
+        else:
+            g = self._original_arg
+            # Replace the coefficients only in a UFL expression, because other
+            # values, for example a tuple of numbers, have no coefficients.
+            if isinstance(g, ufl.core.expr.Expr):
+                g = ufl.replace(g, coefficient_mapping)
+        return self.reconstruct(V=V, indices=self._indices, g=g)
 
     @function_arg.setter
     @DirichletBCMixin._ad_annotate_function_arg
@@ -615,6 +659,24 @@ class EquationBC:
         if all([_F is not None, _J is not None, _Jp is not None]):
             return EquationBC(_F, _J, _Jp, Jp_eq_J=self.Jp_eq_J, is_linear=is_linear)
 
+    def rediscretise(self, V, coefficient_mapping, form_transform=None, homogenize_bcs=False):
+        """Reconstruct this boundary condition on a new function space.
+
+        Reconstruct the boundary forms for `F`, `J`, and `Jp` with
+        :meth:`EquationBCSplit.rediscretise`. See
+        :meth:`BCBase.rediscretise` for the parameters.
+
+        Returns
+        -------
+        EquationBC
+            The reconstructed boundary condition.
+        """
+        splits = (self.extract_form(form_type).rediscretise(V, coefficient_mapping,
+                                                            form_transform=form_transform,
+                                                            homogenize_bcs=homogenize_bcs)
+                  for form_type in ("F", "J", "Jp"))
+        return type(self)(*splits, is_linear=self.is_linear, Jp_eq_J=self.Jp_eq_J)
+
     def _as_nonlinear_variational_problem_arg(self, is_linear=False):
         return self
 
@@ -750,6 +812,17 @@ class EquationBCSplit(BCBase):
                 if bc_temp is not None:
                     ebc.add(bc_temp)
         return ebc
+
+    def rediscretise(self, V, coefficient_mapping, form_transform=None, homogenize_bcs=False):
+        if form_transform is None:
+            form_transform = firedrake.replace
+        W = V
+        for index in self._indices:
+            W = W.sub(index)
+        bcs = [bc.rediscretise(V, coefficient_mapping, form_transform=form_transform, homogenize_bcs=homogenize_bcs)
+               for bc in self.bcs]
+        form = form_transform(self.f, coefficient_mapping)
+        return type(self)(form, coefficient_mapping[self.u], self.sub_domain, bcs=bcs, V=W)
 
     def _as_nonlinear_variational_problem_arg(self, is_linear=False):
         # NonlinearVariationalProblem expects EquationBC, not EquationBCSplit.

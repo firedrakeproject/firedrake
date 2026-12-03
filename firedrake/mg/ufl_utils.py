@@ -2,8 +2,10 @@ import ufl
 from ufl.corealg.dag_traverser import DAGTraverser
 from ufl.domain import extract_unique_domain, as_domain
 
+from collections.abc import Callable
 from functools import singledispatch, singledispatchmethod, partial
 import firedrake
+from firedrake.bcs import EquationBCSplit
 from firedrake.petsc import PETSc
 from firedrake.solving_utils import _SNESContext
 from firedrake.dmhooks import (get_transfer_manager, get_appctx, push_appctx, pop_appctx,
@@ -211,17 +213,37 @@ def reconstruct_bc(bc, self, coefficient_mapping=None):
 
 @_reconstruct.register(firedrake.EquationBC)
 def reconstruct_equation_bc(ebc, self, coefficient_mapping=None):
-    J = self(ebc._J.f, self, coefficient_mapping=coefficient_mapping)
-    Jp = self(ebc._Jp.f, self, coefficient_mapping=coefficient_mapping)
-    u = self(ebc._F.u, self, coefficient_mapping=coefficient_mapping)
-    sub_domain = ebc._F.sub_domain
-    bcs = [self(bc, self, coefficient_mapping=coefficient_mapping)
-           for bc in ebc.dirichlet_bcs()]
-    V = self(ebc._F.function_space(), self, coefficient_mapping=coefficient_mapping)
-    lhs = self(ebc.eq.lhs, self, coefficient_mapping=coefficient_mapping)
-    rhs = self(ebc.eq.rhs, self, coefficient_mapping=coefficient_mapping)
+    """Rebuild an :class:`.EquationBC` on the target mesh level."""
+    splits = (self(ebc.extract_form(form_type), self, coefficient_mapping=coefficient_mapping)
+              for form_type in ("F", "J", "Jp"))
+    return type(ebc)(*splits, is_linear=ebc.is_linear, Jp_eq_J=ebc.Jp_eq_J)
 
-    return type(ebc)(lhs == rhs, u, sub_domain, V=V, bcs=bcs, J=J, Jp=Jp)
+
+@_reconstruct.register(EquationBCSplit)
+def reconstruct_equation_bc_split(
+    ebc: EquationBCSplit, self: Callable, coefficient_mapping: dict | None = None,
+) -> EquationBCSplit:
+    """Rebuild a boundary form and its boundary conditions on the target mesh level.
+
+    Parameters
+    ----------
+    ebc
+        The boundary form on the original mesh level.
+    self
+        The dispatch function for the target mesh level.
+    coefficient_mapping
+        The map from the original coefficients to their reconstructed values.
+
+    Returns
+    -------
+    EquationBCSplit
+        The boundary form and its nested boundary conditions on the target mesh level.
+    """
+    form = self(ebc.f, self, coefficient_mapping=coefficient_mapping)
+    u = self(ebc.u, self, coefficient_mapping=coefficient_mapping)
+    V = self(ebc.function_space(), self, coefficient_mapping=coefficient_mapping)
+    bcs = [self(bc, self, coefficient_mapping=coefficient_mapping) for bc in ebc.bcs]
+    return type(ebc)(form, u, ebc.sub_domain, bcs=bcs, V=V)
 
 
 @_reconstruct.register(firedrake.functionspaceimpl.WithGeometryBase)
