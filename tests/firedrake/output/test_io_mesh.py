@@ -195,8 +195,8 @@ def test_io_mesh_default_overlap_submesh_interior_facet_raises(tmpdir):
     f = _save_and_load_cube_face(tmpdir, {"partitioner_type": "simple"})
     try:
         assemble(f('-') * dS)
-    except ValueError as e:
-        raised = "overlap" in str(e)
+    except InvalidMeshOverlapError:
+        raised = True
     else:
         raised = False
     parallel_assert(raised)

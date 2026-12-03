@@ -179,8 +179,8 @@ def test_interior_facet_none_overlap_raises():
     mesh = UnitSquareMesh(4, 4, distribution_parameters={"overlap_type": (NONE, 0)})
     try:
         assemble(Constant(1) * dS(domain=mesh))
-    except ValueError as e:
-        raised = "overlap" in str(e)
+    except InvalidMeshOverlapError:
+        raised = True
     else:
         raised = False
     parallel_assert(raised)

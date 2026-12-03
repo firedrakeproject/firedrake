@@ -179,8 +179,8 @@ _codim2_dS = 80.
 def _raises_overlap_error(f):
     try:
         assemble(f('-') * dS)
-    except ValueError as e:
-        return "overlap" in str(e)
+    except InvalidMeshOverlapError:
+        return True
     return False
 
 

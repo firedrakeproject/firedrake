@@ -52,7 +52,7 @@ from firedrake.logging import logger
 from firedrake.parameters import parameters
 from firedrake.petsc import PETSc, DEFAULT_PARTITIONER
 from firedrake.adjoint_utils import MeshGeometryMixin
-from firedrake.exceptions import VertexOnlyMeshMissingPointsError, NonUniqueMeshSequenceError, FunctionMigrationError
+from firedrake.exceptions import VertexOnlyMeshMissingPointsError, NonUniqueMeshSequenceError, FunctionMigrationError, InvalidMeshOverlapError
 import gem
 
 try:
@@ -1369,7 +1369,7 @@ class AbstractMeshTopology(abc.ABC):
         if integral_type in {"interior_facet", "interior_facet_vert"} and self.comm.size > 1:
             overlap = self.partition_overlap
             if not PartitionOverlap(DistributedMeshOverlapType.FACET, 1) <= overlap:
-                raise ValueError(
+                raise InvalidMeshOverlapError(
                     "Interior facet integrals in parallel need a partition overlap of at least "
                     f"(FACET, 1), but this mesh only has ({overlap.overlap_type.name}, {overlap.size}). "
                     "For a codim-1 Submesh, construct the parent mesh with distribution_parameters="
@@ -6234,8 +6234,9 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     ridges (entities of co-dim 2) to be contained in the submesh are
     shared by at most two facets. A submesh of co-dimension 2, made as a
     submesh of a submesh, needs ``VERTEX`` for interior facet integration.
-    In parallel, interior facet integration raises a ``ValueError`` if
-    the ``partition_overlap`` of the submesh is not at least ``(FACET, 1)``.
+    In parallel, interior facet integration raises an
+    `~.InvalidMeshOverlapError` if the ``partition_overlap`` of the
+    submesh is not at least ``(FACET, 1)``.
 
     Currently, to make a quadrilateral submesh from a hexahedral mesh,
     the facets of the hex mesh must have been labeled such that the

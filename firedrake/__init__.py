@@ -71,7 +71,7 @@ from firedrake.exceptions import (  # noqa: F401
     FiredrakeException, ConvergenceError, MismatchingDomainError,
     VertexOnlyMeshMissingPointsError, DofNotDefinedError, DofTypeError,
     CommMismatchError, SerialExecutionOnlyError, PointNotInDomainError,
-    MismatchingFunctionSpaceError,
+    MismatchingFunctionSpaceError, InvalidMeshOverlapError,
 )
 from firedrake.function import (  # noqa: F401
     Function, CoordinatelessFunction, PointEvaluator
