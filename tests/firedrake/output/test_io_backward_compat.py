@@ -274,7 +274,8 @@ def test_io_backward_compat_timestepping_append(version, tmpdir):
 
 @pytest.mark.parallel(3)
 def test_io_backward_compat_interior_facet_load():
-    # This file stores a distribution on 3 processes but not its overlap.
+    # This file stores a distribution for 3 processes without its overlap, so
+    # load_mesh gives the mesh the default (FACET, 1) overlap.
     filename = join(filedir, "_".join([basename, "2024_01_27", "tetrahedron.h5"]))
     with CheckpointFile(filename, "r") as afile:
         mesh = afile.load_mesh(mesh_name)

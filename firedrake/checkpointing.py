@@ -1431,9 +1431,14 @@ class CheckpointFile:
                              distribution_name=distribution_name, permutation_name=permutation_name,
                              comm=self.comm)
         if load_distribution_permutation:
-            # The loaded plex already carries the halo of the saved overlap, and
-            # distribution_parameters_noop stops MeshTopology from adding another.
-            tmesh._distribution_parameters = idict({**tmesh._distribution_parameters, "overlap_type": saved_overlap})
+            # MeshTopology got no-op distribution parameters so that it does not
+            # redistribute the loaded plex or grow its halo. Attach the parameters
+            # of the loaded distribution, which has the saved overlap.
+            tmesh._distribution_parameters = idict({
+                "partition": False,
+                "partitioner_type": None,
+                "overlap_type": saved_overlap,
+            })
         return tmesh
 
     @PETSc.Log.EventDecorator("LoadFunctionSpace")

@@ -161,14 +161,14 @@ def test_io_mesh_default_mesh_name(tmpdir):
         comm.Free()
 
 
-def _save_and_load_cube_face(tmpdir, distribution_parameters):
+def _save_and_load_cube_face(tmpdir, distribution_parameters, load_distribution_parameters=None):
     fname = os.path.join(str(tmpdir), "test_io_mesh_cube_face_dump.h5")
     fname = COMM_WORLD.bcast(fname, root=0)
     mesh = UnitCubeMesh(4, 4, 4, distribution_parameters=distribution_parameters, name=mesh_name)
     with CheckpointFile(fname, "w", comm=COMM_WORLD) as afile:
         afile.save_mesh(mesh)
     with CheckpointFile(fname, "r", comm=COMM_WORLD) as afile:
-        mesh = afile.load_mesh(name=mesh_name)
+        mesh = afile.load_mesh(name=mesh_name, distribution_parameters=load_distribution_parameters)
     # The y = 1 face as a codim-1 submesh.
     subm = Submesh(mesh, mesh.topological_dimension - 1, 4)
     x, y, z = SpatialCoordinate(subm)
@@ -200,3 +200,14 @@ def test_io_mesh_default_overlap_submesh_interior_facet_raises(tmpdir):
     else:
         raised = False
     parallel_assert(raised)
+
+
+@pytest.mark.parallel(nprocs=2)
+def test_io_mesh_load_with_ridge_overlap_submesh_interior_facet(tmpdir):
+    # Distribution parameters given to load_mesh make a new partition with their overlap.
+    load_distribution_parameters = {
+        "partitioner_type": "simple",
+        "overlap_type": (DistributedMeshOverlapType.RIDGE, 1),
+    }
+    f = _save_and_load_cube_face(tmpdir, {"partitioner_type": "simple"}, load_distribution_parameters)
+    assert np.isclose(assemble(f('-') * dS), 30. + 20. * np.sqrt(2.))
