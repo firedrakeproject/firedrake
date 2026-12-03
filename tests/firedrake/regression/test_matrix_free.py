@@ -153,7 +153,7 @@ def assert_matfree_matches_aij(Mmf, Maij):
 
 @pytest.mark.parallel(nprocs=[1, 3])
 @pytest.mark.parametrize("case", ["component", "mixed", "mixed_equationbc",
-                                  "equationbc_nested"])
+                                  "equationbc_nested", "mixed_equationbc_nested"])
 def test_matrixfree_action_transpose_blocks(case):
     # mult and multTranspose of the matrix-free operator, and of each
     # field block from createSubMatrix, must match the aij matrix with the
@@ -196,6 +196,14 @@ def test_matrixfree_action_transpose_blocks(case):
             ebc = EquationBC(inner(dot(grad(u), n) - p * n, v) * ds(2) == inner(Constant((0, 0)), v) * ds(2),
                              Function(V), 2, V=V.sub(0))
             bcs = [ebc.extract_form("J"), DirichletBC(V.sub(1), 0, 2), DirichletBC(V.sub(0), 0, 1)]
+        elif case == "mixed_equationbc_nested":
+            # The velocity EquationBC has a DirichletBC on one velocity
+            # component at the end points of side 2. The other component
+            # keeps the EquationBC rows at these nodes.
+            n = FacetNormal(mesh)
+            ebc = EquationBC(inner(dot(grad(u), n) - p * n, v) * ds(2) == inner(Constant((0, 0)), v) * ds(2),
+                             Function(V), 2, V=V.sub(0), bcs=[DirichletBC(V.sub(0).sub(1), 0, ((2, 3), (2, 4)))])
+            bcs = [ebc.extract_form("J"), DirichletBC(V.sub(0), 0, 1)]
 
     Mmf = assemble(a, bcs=bcs, mat_type="matfree").petscmat
     Maij = assemble(a, bcs=bcs, mat_type="aij").petscmat
