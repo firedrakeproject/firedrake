@@ -1432,8 +1432,8 @@ class CheckpointFile:
                              comm=self.comm)
         if load_distribution_permutation:
             # MeshTopology got no-op distribution parameters so that it does not
-            # redistribute the loaded plex or grow its halo. Attach the parameters
-            # of the loaded distribution, which has the saved overlap.
+            # redistribute the loaded plex or grow its halo. The loaded plex was not
+            # partitioned here, and its overlap comes from the file.
             tmesh._distribution_parameters = idict({
                 "partition": False,
                 "partitioner_type": None,
