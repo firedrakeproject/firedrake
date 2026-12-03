@@ -234,13 +234,13 @@ def transform_packed_cell_closure_dat(
         def transform_in(untransformed, transformed):
             return _transform_per_cell(
                 transform_in_kernel, [orientations[cell_index]], [mat_work_array], untransformed, transformed,
-                [_cell_loop(packed_dat.axes, depth)], gather=True,
+                [_packed_cell_loop(packed_dat.axes, depth)], gather=True,
             )
 
         def transform_out(transformed, untransformed):
             return _transform_per_cell(
                 transform_out_kernel, [orientations[cell_index]], [mat_work_array], transformed, untransformed,
-                [_cell_loop(packed_dat.axes, depth)], gather=False,
+                [_packed_cell_loop(packed_dat.axes, depth)], gather=False,
             )
 
         transform = op3.OutOfPlaceCallableTensorTransform(transform_in, transform_out, packed_dat.transform)
@@ -307,17 +307,17 @@ def transform_packed_cell_closure_mat(
         cell_orientations = [orientations[row_cell_index], orientations_c[column_cell_index]]
         work_arrays = [mat_work_array_row, mat_work_array_col]
 
-        def cell_loops():
-            return [_cell_loop(packed_mat.row_axes, row_depth), _cell_loop(packed_mat.column_axes, column_depth)]
+        def packed_cell_loops():
+            return [_packed_cell_loop(packed_mat.row_axes, row_depth), _packed_cell_loop(packed_mat.column_axes, column_depth)]
 
         def transform_in(untransformed, transformed):
             return _transform_per_cell(
-                transform_in_kernel, cell_orientations, work_arrays, untransformed, transformed, cell_loops(), gather=True,
+                transform_in_kernel, cell_orientations, work_arrays, untransformed, transformed, packed_cell_loops(), gather=True,
             )
 
         def transform_out(transformed, untransformed):
             return _transform_per_cell(
-                transform_out_kernel, cell_orientations, work_arrays, transformed, untransformed, cell_loops(), gather=False,
+                transform_out_kernel, cell_orientations, work_arrays, transformed, untransformed, packed_cell_loops(), gather=False,
             )
 
         transform = op3.OutOfPlaceCallableTensorTransform(transform_in, transform_out, packed_mat.transform)
@@ -347,9 +347,10 @@ def transform_packed_cell_closure_mat(
     return packed_mat
 
 
-def _cell_loop(axes, depth: int) -> op3.LoopIndex | None:
-    """A loop over the cells packed in ``axes``, i.e. over the axes above the
-    closure, or ``None`` if ``axes`` hold the closure of a single cell."""
+def _packed_cell_loop(axes, depth: int) -> op3.LoopIndex | None:
+    """If multiple cells are packed in the axes object, this returns a loop
+    over those cells, i.e. over the axes above the closure.
+    If they hold a single cell, it returns ``None``"""
     if depth == 0:
         return None
     if isinstance(axes, op3.AxisForest):
@@ -357,33 +358,34 @@ def _cell_loop(axes, depth: int) -> op3.LoopIndex | None:
     return op3.AxisTree.from_iterable(axes.axes[:depth]).iter()
 
 
-def _transform_per_cell(kernel, orientations, work_arrays, source, target, cell_loops, *, gather: bool) -> tuple:
-    """Instructions applying ``kernel``, which transforms the closure of one
-    cell, from ``source`` to ``target``.
+def _transform_per_cell(kernel, orientations, work_arrays, source, target, packed_cell_loops, *, gather: bool) -> tuple:
+    """Constructs the instructions to apply the ``kernel``, which transforms the closure of one
+    cell, from ``source`` to ``target``. Applies it to each cell in packed_cell_loops.
 
-    ``orientations`` and ``cell_loops`` have one entry per tensor dimension,
-    the latter from `_cell_loop`. Where several cells are packed, as for
-    interior facets, the kernel is applied to each cell (or pair of cells)
-    in turn. The packed global tensor cannot be indexed by cell, so it is
-    copied through a temporary: before the loop if it is ``source``
-    (``gather``), after it if it is ``target``.
+    ``orientations`` and ``packed_cell_loops`` have one entry per tensor
+    dimension: one for a Dat, row then column for a Mat.
+
+    Workaround: the packed tensor is already indexed by the mesh loop, and
+    pyop3 cannot lower a second loop over its cells. So the kernel is applied
+    to a temporary of the same shape, which is filled from the packed tensor
+    before the loops (``gather``) or copied back into it afterwards.
     """
-    if all(loop is None for loop in cell_loops):
+    if all(loop is None for loop in packed_cell_loops):
         return (kernel(*orientations, *work_arrays, source, target),)
 
-    local = (target if gather else source).materialize()
+    temporary = (target if gather else source).materialize()
     if gather:
-        copy, source = local.assign(source), local
+        copy_insn, source = temporary.assign(source), temporary
     else:
-        copy, target = target.assign(local), local
+        copy_insn, target = target.assign(temporary), temporary
 
-    index = tuple(slice(None) if loop is None else loop for loop in cell_loops)
-    cell_orientations = (o if loop is None else o[loop] for o, loop in zip(orientations, cell_loops))
+    index = tuple(slice(None) if loop is None else loop for loop in packed_cell_loops)
+    cell_orientations = (o if loop is None else o[loop] for o, loop in zip(orientations, packed_cell_loops))
     insn = kernel(*cell_orientations, *work_arrays, source[index], target[index])
-    for loop in reversed(cell_loops):
+    for loop in reversed(packed_cell_loops):
         if loop is not None:
             insn = op3.loop(loop, insn)
-    return (copy, insn) if gather else (insn, copy)
+    return (copy_insn, insn) if gather else (insn, copy_insn)
 
 
 @functools.singledispatch
@@ -744,10 +746,7 @@ class FuseMatrixApplyBuilder(object):
 
     def construct_switch_statement(self, mats: dict, idx: int) -> str:
         # The matrices are declared ``static`` inside the C code itself, so
-        # they live in the data segment, initialised once, not on the stack:
-        # a degree 4 hex needs ~16MB of them per switch. Loopy temporaries
-        # can't do this here: LOCAL/PRIVATE ones are stack arrays, and loopy
-        # only emits file-scope GLOBAL ones in entrypoint kernels.
+        # they live in the data segment, initialised once
         var_list = []
         args = []
         string = []
@@ -962,26 +961,23 @@ def _transposed(matrices):
 
 @op3.cache.memory_cache(heavy=True, get_comm=lambda ss, *_: ss[0].comm)
 def fuse_orientations(spaces: list[WithGeometry], duals: tuple[bool, ...] | None = None):
-    """Kernels moving packed cell data into and out of FUSE's reference basis.
+    """Return ``(transform_in, transform_out)`` kernels moving packed cell
+    data from the global basis into FUSE's reference basis and back, or
+    ``(None, None)`` if the spaces need no FUSE transform.
 
-    A FUSE element's orientation matrices ``M`` (``matrices``) and their
-    inverses (``reversed_matrices``) describe how a cell's reference basis
-    relates to the global basis: ``phi_global = M.T phi_reference``. What a
-    packed tensor needs depends on whether it holds *primal* or *dual*
-    quantities along each index:
+    FUSE's ``matrices`` ``M`` act on DOF values, ``c_ref = M c``, and
+    ``reversed_matrices`` are their inverses. ``M`` is therefore the
+    transpose of the usual basis transform: ``phi_global = M.T phi_ref``.
 
-    * primal (Function DOF values, interpolation results, matrix columns):
-      ``c_ref = M c``, so ``in = M`` and ``out = M^-1``;
-    * dual (assembled residuals, the rows of assembled bilinear forms):
-      ``b = M.T b_ref``, so ``out = M.T`` and ``in = M^-T``.
+    The kernels apply, per index of the packed tensor:
 
-    The two agree when ``M`` is a signed permutation. For non-orthogonal
-    blocks (e.g. moment DOFs on tet faces at degree >= 2) using the primal
-    rule for dual data assembles rows with inconsistent weights across cells.
+    * primal (DOF values): in ``M``, out ``M^-1``;
+    * dual (assembled 1-forms, matrix rows): in ``M^-T``, out ``M.T``;
+    * matrix columns, which are right-multiplied: in ``M^-1``, out ``M``.
 
-    ``duals[i]`` says whether index ``i`` is dual; only the row index (0)
-    may be. Matrix columns are right-multiplied, so their kernel already
-    applies ``M`` on the way out.
+    ``duals[i]`` marks index ``i`` as dual; only rows (index 0) may be.
+    The primal and dual rules only differ where ``M`` is not a signed
+    permutation, e.g. moment DOFs on tet faces at degree >= 2.
     """
     if duals is None:
         duals = (False,) * len(spaces)

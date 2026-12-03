@@ -1976,11 +1976,8 @@ class ParloopBuilder:
             V, = Vs
             dat = OneFormAssembler._as_pyop3_type(tensor, self._indices)
 
-            # An assembled 1-form is a dual quantity: FUSE elements map it to
-            # the global basis with the transpose of their orientation
-            # matrices, not the inverse used for Function values.
-            # TODO: the diagonal of a 2-form is neither: diag(M.T A M) is not
-            # a transform of diag(A) unless M is a signed permutation.
+            # An assembled 1-form is a dual quantity and this must be accounted
+            # for when applying orientation transformations
             return pack(dat, index, V, dual=(rank == 1))
         elif rank == 2:
             mat = ExplicitMatrixAssembler._as_pyop3_type(tensor, self._indices)
