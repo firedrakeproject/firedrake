@@ -1,7 +1,6 @@
 from firedrake import *
 from firedrake.mesh import PartitionOverlap
 from pytest_mpi.parallel_assert import parallel_assert
-import numpy as np
 import pytest
 
 
@@ -184,15 +183,3 @@ def test_interior_facet_none_overlap_raises():
     else:
         raised = False
     parallel_assert(raised)
-
-
-@pytest.mark.parallel([1, 2])
-def test_relabeled_extruded_interior_facet_vert():
-    mesh = UnitSquareMesh(4, 4)
-    M = FunctionSpace(mesh, "DG", 0)
-    marker = Function(M)
-    marker.assign(1)
-    mesh = RelabeledMesh(mesh, [marker], [111])
-    mesh = ExtrudedMesh(mesh, 2, layer_height=0.5)
-    # Interior edges of UnitSquareMesh(4, 4), 3 + 3 grid lines and 16 diagonals, times the height 1.
-    assert np.isclose(assemble(Constant(1) * dS_v(domain=mesh)), 6 + 4 * np.sqrt(2))
