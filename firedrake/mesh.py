@@ -174,8 +174,10 @@ class PartitionOverlap:
             return PartitionOverlap(DistributedMeshOverlapType.NONE, 0)
         elif entity_codim == 1:
             return PartitionOverlap(DistributedMeshOverlapType.FACET, self.size)
-        else:
+        elif entity_codim == 2:
             return PartitionOverlap(DistributedMeshOverlapType.RIDGE, self.size)
+        else:
+            raise NotImplementedError(f"No overlap type shares entities of codimension {entity_codim}")
 
 
 cached_property_until_topology_changes = cached_property_until(
