@@ -1627,22 +1627,9 @@ class AbstractMeshTopology(abc.ABC):
         )
 
     @property
-    def _is_simply_periodic(self) -> bool:
-        # DMPlex has a simplistic view of periodicity where it assumes that the
-        # periodic boundaries are axis-aligned. More complicated periodicity is
-        # of course possible - it's just a different topology - but we don't know
-        # how to permute cell closures to be able to orient them without
-        # transformations, like hexes.
-        return any(c >= 0 for c, _, _ in self.topology_dm.getPeriodicity())
-
-    @property
     def _is_globally_orientable(self) -> bool:
         """Whether the mesh can be given a globally consistent orientation."""
-        # We can't orient complex periodic or hex meshes
-        return not (
-            (self.topology_dm.getCoordinatesLocalized() and not self._is_simply_periodic)
-            or self.ufl_cell() == ufl.hexahedron
-        )
+        return self.ufl_cell() != ufl.hexahedron
 
     @cached_method_until_topology_changes()
     def _flat_dm_closures_oriented(self, dim: DimT) -> np.ndarray:
