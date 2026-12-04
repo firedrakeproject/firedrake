@@ -86,6 +86,10 @@ runs:
         : # Clone PETSc
         if [ ${{ inputs.base_ref }} = 'main' ]; then
           git clone --depth 1 https://gitlab.com/petsc/petsc.git
+          : # DROP BEFORE MERGE: use PETSc MR !9904
+          git -C petsc fetch --depth 1 origin refs/merge-requests/9904/head
+          git -C petsc checkout --detach FETCH_HEAD
+          git -C petsc log -1 --format='PETSc commit %H'
           EXTRA_CONFIGURE_OPTIONS=""
         elif [ ${{ inputs.base_ref }} = 'release' ]; then
           git clone --depth 1 \
