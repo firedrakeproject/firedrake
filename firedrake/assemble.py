@@ -21,6 +21,7 @@ from firedrake.ufl_expr import extract_domains
 from firedrake.bcs import DirichletBC, EquationBC, EquationBCSplit
 from firedrake.exceptions import MismatchingFunctionSpaceError
 from firedrake.matrix import MatrixBase, Matrix, ImplicitMatrix
+from firedrake.diagonal_inverse import DiagonalInverseMatrix
 from firedrake.functionspaceimpl import is_mixed
 from firedrake.interpolation import get_interpolator, get_runtime_tabulation_coordinates, SameMeshInterpolator
 from firedrake.pack import pack, modified_lgmaps
@@ -626,6 +627,9 @@ class BaseFormAssembler(AbstractFormAssembler):
                 raise TypeError("Not enough operands for Action")
             lhs, rhs = args
             return self.contract(expr, lhs, rhs, tensor=tensor, bcs=bcs, options_prefix=self._options_prefix)
+        elif isinstance(expr, DiagonalInverseMatrix):
+            operand, = args
+            return self._assemble_diagonal_inverse(expr, operand, tensor, bcs)
         elif isinstance(expr, ufl.FormSum):
             if len(args) != len(expr.weights()):
                 raise TypeError("Mismatching weights and operands in FormSum")
@@ -762,6 +766,58 @@ class BaseFormAssembler(AbstractFormAssembler):
         else:
             raise TypeError(f"Unrecognised BaseForm instance: {expr}")
 
+    def _assemble_diagonal_inverse(self, expr: DiagonalInverseMatrix,
+                                   operand: firedrake.Cofunction | MatrixBase,
+                                   tensor: MatrixBase | None, bcs) -> MatrixBase:
+        """Assemble the matrix of a :class:`~.DiagonalInverseMatrix`.
+
+        Parameters
+        ----------
+        expr : firedrake.diagonal_inverse.DiagonalInverseMatrix
+            Diagonal inverse to assemble.
+        operand : firedrake.cofunction.Cofunction or firedrake.matrix.MatrixBase
+            Assembled form of ``expr``: a linear form gives the diagonal, and
+            the diagonal or the row sums of a bilinear form are taken.
+        tensor : firedrake.matrix.MatrixBase or None
+            Existing matrix in which to store the result.
+        bcs : Sequence[DirichletBC]
+            Boundary conditions associated with a newly allocated output matrix.
+
+        Returns
+        -------
+        firedrake.matrix.MatrixBase
+            Matrix with the pseudoinverse of the diagonal.
+        """
+        V = expr.function_space()
+        diagonal = firedrake.Cofunction(V.dual())
+        if expr.lumped:
+            # Sum the columns that are not boundary condition nodes.
+            ones = firedrake.Function(V)
+            ones.assign(1)
+            for bc in expr.bcs:
+                bc.zero(ones)
+            with ones.dat.vec_ro as x, diagonal.dat.vec_wo as d:
+                operand.petscmat.mult(x, d)
+        elif isinstance(operand, MatrixBase):
+            with diagonal.dat.vec_wo as d:
+                operand.petscmat.getDiagonal(result=d)
+        else:
+            diagonal.assign(operand)
+        for bc in expr.bcs:
+            bc.zero(diagonal)
+        with diagonal.dat.vec_rw as d:
+            # PETSc leaves the zero entries unchanged, which gives the pseudoinverse.
+            d.reciprocal()
+            if tensor is None:
+                result = PETSc.Mat().createAIJ((d.getSizes(), d.getSizes()), nnz=(1, 0), comm=d.comm)
+                result.setDiagonal(d)
+                result.assemble()
+                return Matrix(expr, result, bcs=bcs, options_prefix=self._options_prefix,
+                              fc_params=self._form_compiler_params)
+            tensor.petscmat.setDiagonal(d)
+            tensor.petscmat.assemble()
+            return tensor
+
     @staticmethod
     def base_form_postorder_traversal(expr, visitor, visited=None):
         if visited is None:
@@ -788,7 +844,7 @@ class BaseFormAssembler(AbstractFormAssembler):
 
     @staticmethod
     def base_form_operands(expr):
-        if isinstance(expr, (ufl.FormSum, ufl.Adjoint, ufl.Action)):
+        if isinstance(expr, (ufl.FormSum, ufl.Adjoint, ufl.Action, DiagonalInverseMatrix)):
             return expr.ufl_operands
         if isinstance(expr, slate.TensorBase):
             # A zero tensor wraps no integrals for TSFC to compile.

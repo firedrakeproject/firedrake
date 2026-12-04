@@ -173,6 +173,7 @@ from firedrake.logging import (  # noqa: F401
 from firedrake.matrix import (  # noqa: F401
     MatrixBase, Matrix, ImplicitMatrix, AssembledMatrix
 )
+from firedrake.diagonal_inverse import DiagonalInverseMatrix  # noqa: F401
 
 # Set default log level
 set_log_level(WARNING)

@@ -200,6 +200,19 @@ def reconstruct_formsum(form, self, coefficient_mapping=None):
                         for ci, wi in zip(form.components(), form.weights())])
 
 
+@_reconstruct.register(ufl.Action)
+def reconstruct_action(form, self, coefficient_mapping=None):
+    return ufl.Action(*(self(operand, self, coefficient_mapping=coefficient_mapping)
+                        for operand in form.ufl_operands))
+
+
+@_reconstruct.register(firedrake.DiagonalInverseMatrix)
+def reconstruct_diagonal_inverse(form, self, coefficient_mapping=None):
+    operand = self(form.form(), self, coefficient_mapping=coefficient_mapping)
+    bcs = [self(bc, self, coefficient_mapping=coefficient_mapping) for bc in form.bcs]
+    return firedrake.DiagonalInverseMatrix(operand, bcs=bcs, lumped=form.lumped)
+
+
 @_reconstruct.register(firedrake.DirichletBC)
 def reconstruct_bc(bc, self, coefficient_mapping=None):
     V = self(bc.function_space(), self, coefficient_mapping=coefficient_mapping)
