@@ -10,6 +10,8 @@ from os.path import abspath, basename, dirname, join, splitext
 import pyadjoint
 import pytest
 
+from firedrake.utils import complex_mode
+
 
 Demo = namedtuple("Demo", ["loc", "requirements"])
 
@@ -57,6 +59,7 @@ SERIAL_DEMOS = [
     Demo(('submesh_reaction_diffusion', 'submesh_reaction_diffusion'), ["netgen", "vtk"]),
     Demo(('nonlinear_pc', 'nonlinear_pc_allen_cahn'), []),
     Demo(('reynolds_robust_navier_stokes_hdiv', 'reynolds_robust_navier_stokes_hdiv'), ["vtk"]),
+    Demo(('helmholtz_cslp', 'helmholtz_cslp'), ["complex"]),
 ]
 PARALLEL_DEMOS = [
     Demo(("full_waveform_inversion", "full_waveform_inversion"), ["adjoint"]),
@@ -88,8 +91,13 @@ def test_no_missing_demos():
 
 def _maybe_skip_demo(demo, skip_dependency):
     skip_dep, dependency_skip_markers_and_reasons = skip_dependency
-    # Add pytest skips for missing imports or packages
 
+    if "complex" in demo.requirements and not complex_mode:
+        pytest.skip("Demo requires complex mode")
+    elif complex_mode:
+        pytest.skip("Demo is not designed for complex mode")
+
+    # Add pytest skips for missing imports or packages
     for dep, _, reason in dependency_skip_markers_and_reasons:
         if dep in demo.requirements and skip_dep(dep):
             pytest.skip(reason)
@@ -132,7 +140,6 @@ def _exec_file(py_file):
     sys.path.pop(0)  # cleanup
 
 
-@pytest.mark.skipcomplex
 @pytest.mark.parametrize("demo", SERIAL_DEMOS, ids=["/".join(d.loc) for d in SERIAL_DEMOS])
 def test_serial_demo(demo, env, monkeypatch, tmpdir, skip_dependency):
     _maybe_skip_demo(demo, skip_dependency)
@@ -145,7 +152,6 @@ def test_serial_demo(demo, env, monkeypatch, tmpdir, skip_dependency):
 
 
 @pytest.mark.parallel(2)
-@pytest.mark.skipcomplex
 @pytest.mark.parametrize("demo", PARALLEL_DEMOS, ids=["/".join(d.loc) for d in PARALLEL_DEMOS])
 def test_parallel_demo(demo, env, monkeypatch, tmpdir, skip_dependency):
     _maybe_skip_demo(demo, skip_dependency)
