@@ -88,3 +88,9 @@ class PointNotInDomainError(FiredrakeException):
 
 class FunctionMigrationError(FiredrakeException):
     """Raised when automatic migration of Function data between mesh topology versions fails."""
+
+
+class InvalidMeshOverlapError(FiredrakeException):
+    """Raised when the partition overlap of a mesh is too small for an
+    operation, such as an interior facet integral in parallel.
+    """

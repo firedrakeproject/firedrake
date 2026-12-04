@@ -4,10 +4,11 @@ from petsc4py.PETSc import ViewerHDF5
 import finat.ufl
 from pyop3.mpi import COMM_WORLD, MPI
 from petsctools import OptionsManager
+from immutabledict import immutabledict as idict
 from firedrake.cython import hdf5interface as h5i
 from firedrake.cython import dmcommon
 from firedrake.petsc import PETSc
-from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType
+from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType, PartitionOverlap
 from firedrake.functionspace import FunctionSpace
 from firedrake import functionspaceimpl as impl
 from firedrake.function import Function, CoordinatelessFunction
@@ -937,6 +938,9 @@ class CheckpointFile:
                 topology_dm.distributionSetName(None)
                 topology_dm.labelsView(viewer=self.viewer)
             self.viewer.popFormat()
+            path = self._path_to_distribution(tmesh_name, distribution_name)
+            self.set_attr(path, PREFIX + "_overlap_type", tmesh.partition_overlap.overlap_type.name)
+            self.set_attr(path, PREFIX + "_overlap_size", tmesh.partition_overlap.size)
             path = self._path_to_permutation(tmesh_name, distribution_name, permutation_name)
             self.require_group(path)
             self.viewer.pushGroup(path)
@@ -1246,6 +1250,16 @@ class CheckpointFile:
         firedrake.mesh.MeshGeometry
             the loaded mesh.
 
+        Notes
+        -----
+        If ``reorder`` and ``distribution_parameters`` are not given and the
+        mesh was saved on the same number of processes, the mesh is loaded
+        with its saved distribution and its saved partition overlap. A file
+        that does not store the overlap gives the default ``(FACET, 1)``. To
+        use interior facet integrals on a codim-1 `~firedrake.mesh.Submesh` of
+        such a mesh, pass ``distribution_parameters`` with a ``RIDGE`` or
+        ``VERTEX`` overlap, which makes a new partition.
+
         """
         tmesh_name = self._get_mesh_name_topology_name_map()[name]
         path = self._path_to_topology_extruded(tmesh_name)
@@ -1354,6 +1368,15 @@ class CheckpointFile:
             permutation_name, = self.h5pyfile[path].keys()
             distribution_parameters = distribution_parameters_noop
             reorder = reorder_noop
+            # Files that do not store the overlap get the default (FACET, 1).
+            path = self._path_to_distribution(tmesh_name, distribution_name)
+            if self.has_attr(path, PREFIX + "_overlap_type"):
+                saved_overlap = PartitionOverlap(
+                    DistributedMeshOverlapType[self.get_attr(path, PREFIX + "_overlap_type")],
+                    int(self.get_attr(path, PREFIX + "_overlap_size")),
+                )
+            else:
+                saved_overlap = PartitionOverlap(DistributedMeshOverlapType.FACET, 1)
         else:
             # Here mimic what Mesh function does.
             if reorder is None:
@@ -1405,6 +1428,15 @@ class CheckpointFile:
                              distribution_parameters=distribution_parameters, sfXB=sfXB, perm_is=perm_is,
                              distribution_name=distribution_name, permutation_name=permutation_name,
                              comm=self.comm)
+        if load_distribution_permutation:
+            # MeshTopology got no-op distribution parameters so that it does not
+            # redistribute the loaded plex or grow its halo. The loaded plex was not
+            # partitioned here, and its overlap comes from the file.
+            tmesh._distribution_parameters = idict({
+                "partition": False,
+                "partitioner_type": None,
+                "overlap_type": saved_overlap,
+            })
         return tmesh
 
     @PETSc.Log.EventDecorator("LoadFunctionSpace")
