@@ -507,8 +507,9 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-mumps",
             "--with-pnetcdf",
             "--download-cgns",
-            # On Ubuntu, download Exodus II because the system library does not
-            # provide ex_open_par, which PETSc needs.
+            # Ubuntu 26.04's libexodusii-dev package depends on libexodusii5,
+            # which does not export ex_open_par. PETSc needs this function to
+            # open Exodus II files in parallel.
             "--download-exodusii",
             "--with-ptscotch",
             "--with-ptscotch-lib='-lptesmumps -lptscotch -lptscotcherr -lesmumps -lscotch -lscotcherr'",
