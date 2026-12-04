@@ -113,3 +113,35 @@ def test_linesmoother(mesh, S1family, expected, backend, rhs):
         solver.solve()
         nits.append(solver.snes.ksp.getIterationNumber())
     assert nits == expected
+
+
+@pytest.mark.parametrize("backend", ["petscasm", "tinyasm"])
+def test_linesmoother_mixed_space_solves_column_operator(backend):
+    """On a mixed space, each column patch holds the degrees of freedom of every subspace.
+
+    The operator couples only the cells of a column and the two subspaces in
+    each cell, so the line smoother inverts it exactly.
+    """
+    mesh = ExtrudedMesh(UnitSquareMesh(3, 3, quadrilateral=True), 4)
+    Q = FunctionSpace(mesh, "DQ", 0)
+    W = Q * Q
+    p, r = TrialFunctions(W)
+    q, s = TestFunctions(W)
+    n = FacetNormal(mesh)
+    a = (inner(p, q) + inner(r, s) + inner(p, s) + 2 * inner(r, q)) * dx \
+        + (inner(jump(p, n), jump(q, n)) + inner(jump(r, n), jump(s, n))) * dS_h
+    x = SpatialCoordinate(mesh)
+    L = (inner(x[0] * x[2], q) + inner(x[1], s)) * dx
+    w = Function(W)
+    solver = LinearVariationalSolver(LinearVariationalProblem(a, L, w), solver_parameters={
+        "mat_type": "aij",
+        "ksp_type": "richardson",
+        "ksp_rtol": 1E-12,
+        "pc_type": "python",
+        "pc_python_type": "firedrake.ASMLinesmoothPC",
+        "pc_linesmooth_codims": "0",
+        "pc_linesmooth_backend": backend,
+        "pc_linesmooth_sub_pc_type": "lu",
+    })
+    solver.solve()
+    assert solver.snes.ksp.getIterationNumber() == 1
