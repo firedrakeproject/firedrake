@@ -6223,6 +6223,24 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
     return coords
 
 
+_mesh_sequence_topologies = weakref.WeakValueDictionary()
+
+
+def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSequenceTopology:
+    """Return the unique MeshSequenceTopology for the sequence of topologies in ``topologies``.
+
+    Mixed function spaces defined on the same meshes share one topology, and thus also share the caches
+    that are stored on it.
+    """
+    key = tuple(id(t) for t in topologies)
+    try:
+        return _mesh_sequence_topologies[key]
+    except KeyError:
+        topology = MeshSequenceTopology(topologies)
+        _mesh_sequence_topologies[key] = topology
+        return topology
+
+
 class MeshSequenceGeometry(ufl.MeshSequence):
     """A representation of mixed mesh geometry."""
 
@@ -6319,7 +6337,7 @@ class MeshSequenceGeometry(ufl.MeshSequence):
                 result.append(self)
             else:
                 meshes = [hierarchy[ilevel] for hierarchy in hierarchy_list]
-                topology = MeshSequenceTopology([m.topology for m in meshes])
+                topology = mesh_sequence_topology([m.topology for m in meshes])
                 result.append(MeshSequenceGeometry(meshes, topology, set_hierarchy=False))
         result = tuple(result)
         for i, m in enumerate(result):
