@@ -1990,7 +1990,8 @@ def _set_dg_coordinates(PETSc.DM dm,
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def reordered_coords(PETSc.DM dm, PETSc.Section global_numbering, shape, reference_coord=False):
+# def reordered_coords(PETSc.DM dm, PETSc.Section global_numbering, shape, entity_orientations, entity_dofs, entity_permutations, reference_coord=False):
+def reordered_coords(PETSc.DM dm, PETSc.Section global_numbering, shape, PetscInt[:, :] entity_permutations, PetscInt[:, ::1] entity_orientations, reference_coord=False):
     """Return coordinates for the dm, reordered according to the
     global numbering permutation for the coordinate function space.
 
@@ -2022,11 +2023,15 @@ def reordered_coords(PETSc.DM dm, PETSc.Section global_numbering, shape, referen
             dm_coords, dm_sec = _get_expanded_dm_dg_coords(dm, ndofs)
             coords = np.empty_like(dm_coords)
             for c in range(cStart, cEnd):
+                if entity_orientations is not None:
+                    oo = entity_orientations[c, -1]
+                else:
+                    oo = 0
                 CHKERR(PetscSectionGetOffset(global_numbering.sec, c, &offset))
                 CHKERR(PetscSectionGetOffset(dm_sec.sec, c, &dm_offset))
                 for j in range(ndofs[0]):
                     for i in range(dim):
-                        coords[offset//dim + j, i] = dm_coords[dm_offset//dim + perm[perm_offsets[0] + j], i]
+                        coords[offset//dim + j, i] = dm_coords[dm_offset//dim + entity_permutations[oo, perm[perm_offsets[0] + j]], i]
     elif isinstance(dm, PETSc.DMSwarm):
         # NOTE DMSwarm coords field isn't copied so make sure
         # dm.restoreField is called too!

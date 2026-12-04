@@ -11,12 +11,7 @@ cwd = abspath(dirname(__file__))
 def mesh1d(request):
     periodic = request.param
     if periodic:
-        mesh = PeriodicUnitIntervalMesh(16)
-        coords = mesh.coordinates.dat.data
-        for cell in range(mesh.num_cells() - 1):
-            i = 2 * cell
-            coords[i:i + 2] = coords[i:i + 2][::-1]
-        return mesh
+        return PeriodicUnitIntervalMesh(16)
     else:
         return UnitIntervalMesh(16)
 

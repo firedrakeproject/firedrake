@@ -4983,8 +4983,10 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
     parent_tdim = topology._parent_mesh.ufl_cell().topological_dimension
     if parent_tdim > 0:
         reference_coordinates_fs = functionspace.VectorFunctionSpace(topology, "DG", 0, dim=parent_tdim)
+
+        eperm = _entity_permutations_array(reference_coordinates_fs)
         reference_coordinates_data = dmcommon.reordered_coords(topology.topology_dm, reference_coordinates_fs.dm.getLocalSection(),
-                                                               (topology.num_vertices(), parent_tdim),
+                                                               (topology.num_vertices(), parent_tdim), eperm, topology.entity_orientations,
                                                                reference_coord=True)
         reference_coordinates = function.CoordinatelessFunction(reference_coordinates_fs, name=_generate_default_mesh_reference_coordinates_name(name))
         reference_coordinates.dat.data_wo_with_halos[...] = reference_coordinates_data
@@ -6249,6 +6251,26 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     return submesh
 
 
+def _entity_permutations_array(V):
+    # only needed for DG
+    ee = V.finat_element
+    entity_dofs = ee.entity_dofs()
+    entity_permutations = ee.entity_permutations
+    entity_permutations_list = []
+    dim = V.mesh().cell_label
+    for entity_num in range(len(entity_dofs[dim])):
+        perm = entity_permutations[dim][entity_num]
+        # Remember number of possible orientations for this entity
+        # num_orientations_list.append(len(perm))
+        # Assert orientations are [0, 1, 2, ..., n-1]
+        assert sorted(perm) == list(range(len(perm)))
+        for orient in sorted(perm):
+            # Concatenate all permutation arrays
+            entity_permutations_list.append(perm[orient])
+    eperm = np.asarray(entity_permutations_list, dtype=IntType)
+    return eperm
+
+
 def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl.FiniteElement) -> "CoordinatelessFunction":
     """Convert DMPlex coordinates into Firedrake coordinates.
 
@@ -6274,8 +6296,10 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
 
     (gdim,) = element.reference_value_shape
     coordinates_fs = functionspace.FunctionSpace(topology, element)
+
+    eperm = _entity_permutations_array(coordinates_fs)
     coordinates_data = dmcommon.reordered_coords(topology.topology_dm, coordinates_fs.dm.getLocalSection(),
-                                                 (topology.num_vertices(), gdim))
+                                                 (topology.num_vertices(), gdim), eperm, topology.entity_orientations)
     coords = function.CoordinatelessFunction(coordinates_fs, name=_generate_default_mesh_coordinates_name(topology.name))
     coords.dat.data_wo_with_halos[...] = coordinates_data
     return coords
