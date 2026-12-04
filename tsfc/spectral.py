@@ -11,6 +11,8 @@ from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomi
 from gem.unconcatenate import unconcatenate
 from gem.utils import groupby
 
+from tsfc.coffee import optimise_monomial_sum
+
 
 Integral = namedtuple('Integral', ['expression',
                                    'quadrature_multiindex',
@@ -162,8 +164,6 @@ def delta_elimination(variable, sum_indices, args, rest, index_replacer):
 
 
 def sum_factorise(variable, tail_ordering, monomial_sum):
-    from tsfc.coffee_mode import optimise_monomial_sum
-
     if tail_ordering:
         key_ordering = OrderedDict()
         sub_monosums = defaultdict(MonomialSum)
