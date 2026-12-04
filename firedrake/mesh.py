@@ -1540,8 +1540,8 @@ class AbstractMeshTopology(abc.ABC):
             The mesh entities whose closures are sought. Currently only cell
             closures are supported.
 
-        Return
-        ------
+        Returns
+        -------
         immutabledict.immutabledict
             Mapping from target "dim" (e.g. edge or vertex labels) to
             :class:`pyop3.Dat` containing the per-entity mapping.
@@ -1587,7 +1587,7 @@ class AbstractMeshTopology(abc.ABC):
 
         The returned arrays have been permuted to agree with the FIAT closure
         ordering, but entities have not yet been permuted to ensure a consistent
-        orientation (see :method:`_flat_dm_closures_oriented`), nor have they
+        orientation (see :meth:`_flat_dm_closures_oriented`), nor have they
         been renumbered.
 
         Parameters
@@ -1757,7 +1757,7 @@ class AbstractMeshTopology(abc.ABC):
             )
             return dmcommon.cell_closures_and_perms_quad(self, cell_orientations)
 
-    @cached_property
+    @cached_property_until_topology_changes
     def _cell_closure_perms_extruded(self) -> idict:
         """The permutations that orient the cell closures of an extruded mesh."""
         # To orient an extruded mesh we have to permute the unoriented cell closures

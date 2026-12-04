@@ -547,7 +547,7 @@ def flat_cell_closures_hex(PETSc.DM dm) -> np.ndarray:
     cdef:
         PetscInt c, ncells, nclosure
         PetscInt *dm_closure=NULL
-        PetscInt[:, :] fiat_closure
+        PetscInt[:, ::1] fiat_closure
 
     # UFCHexahedron:            3--19---7     3--19---7
     #                         13.       |   13  25  15|
@@ -633,7 +633,7 @@ def flat_cell_closures_extruded(mesh) -> np.ndarray:
     cdef:
         PETSc.DM dm = mesh.topology_dm
         PetscInt[::1] closure_perm
-        PetscInt[:, :] closures
+        PetscInt[:, ::1] closures
         PetscInt nclosure, cell, i
         PetscInt *closure = NULL
         PetscInt[27] closure_tmp
@@ -642,7 +642,7 @@ def flat_cell_closures_extruded(mesh) -> np.ndarray:
     # To gather the cell closures of an extruded mesh we have to permute the
     # closure ordering given to us by DMPlex into the one expected by FIAT.
     # To determine these permutations you have to: (1) construct a single cell
-    # mesh of the required type and see how DMPlex number the entities, and (2)
+    # mesh of the required type and see how DMPlex numbers the entities, and (2)
     # run `mesh.topology_dm.getTransitiveClosure(0)` to see how the entities
     # are ordered within the closure.
     if mesh._base_mesh.ufl_cell() == ufl.interval:
@@ -723,7 +723,7 @@ def flat_cell_closures_extruded(mesh) -> np.ndarray:
     ncells = c_end - c_start
     nclosure = closure_perm.size
     closures = np.empty((ncells, nclosure), dtype=IntType)
-    for cell in range(ncells):
+    for cell in range(c_start, c_end):
         get_transitive_closure(dm.dm, cell, PETSC_TRUE, &nclosure, &closure)
 
         if xper or yper:
@@ -880,7 +880,7 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
 
     closures = np.empty((ncells, nclosure), dtype=IntType)
     closure_perms = np.empty_like(closures)
-    for cell in range(ncells):
+    for cell in range(c_start, c_end):
         get_transitive_closure(dm.dm, cell, PETSC_TRUE, &nclosure, &closure)
 
         # 1. Order vertices
@@ -3905,7 +3905,7 @@ def submesh_update_facet_labels(PETSc.DM dm, PETSc.DM subdm):
 def cell_closures_oriented_submesh(
     PETSc.DM subdm,
     PETSc.DM dm,
-    np.ndarray cell_closure,
+    const PetscInt[:, ::1] cell_closure,
     np.ndarray entity_per_subcell,
 ):
     """Return the oriented cell closures inherited from the submesh parent.
@@ -3937,7 +3937,7 @@ def cell_closures_oriented_submesh(
         PetscInt nclosure, cl, nsubclosure, subcl, nsupport
         PetscInt *subclosure = NULL
         const PetscInt *support
-        np.ndarray subcell_closure
+        PetscInt[:, ::1] subcell_closure
 
     dim = get_topological_dimension(dm)
     subdim = get_topological_dimension(subdm)
