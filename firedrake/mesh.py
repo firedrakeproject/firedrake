@@ -1635,7 +1635,7 @@ class AbstractMeshTopology(abc.ABC):
         """Return the oriented DM points in the closure of each cell.
 
         In comparison with :method:`_flat_dm_closures`, the closure array
-        has been permuted to ensure that the orientation of shared faces are
+        has been permuted to ensure that the orientations of shared faces are
         globally consistent. This enables one to perform packing without any
         runtime orientation transformations.
 

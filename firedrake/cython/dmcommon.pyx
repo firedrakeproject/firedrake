@@ -529,7 +529,7 @@ cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
 @cython.boundscheck(False)
 @cython.wraparound(False)
 def flat_cell_closures_hex(PETSc.DM dm) -> np.ndarray:
-    """Reorder DMPlex closures to match FIAT entity numbering for hexes.
+    """Gather DMPlex closures and reorder to match FIAT entity numbering for hexes.
 
     Parameters
     ----------
@@ -804,7 +804,7 @@ def flat_cell_closures_extruded(mesh) -> np.ndarray:
 @cython.boundscheck(False)
 @cython.wraparound(False)
 def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
-    """Memoize cell closures and determine orientation permutations.
+    """Collect cell closures and determine orientation permutations.
 
     The reordering is achieved by ordering vertices according to their global
     number and by ordering edges and facets according to a lexicographical
