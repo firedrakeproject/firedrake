@@ -6244,10 +6244,28 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
     return coords
 
 
+_mesh_sequence_topologies = weakref.WeakValueDictionary()
+
+
+def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSequenceTopology:
+    """Return the unique MeshSequenceTopology for the sequence of topologies in ``topologies``.
+
+    Mixed function spaces defined on the same meshes share one topology, and thus also share the caches
+    that are stored on it.
+    """
+    key = tuple(t._uid for t in topologies)
+    try:
+        return _mesh_sequence_topologies[key]
+    except KeyError:
+        topology = MeshSequenceTopology(topologies)
+        _mesh_sequence_topologies[key] = topology
+        return topology
+
+
 class MeshSequenceGeometry(ufl.MeshSequence):
     """A representation of mixed mesh geometry."""
 
-    def __init__(self, meshes, set_hierarchy=True):
+    def __init__(self, meshes: Sequence[MeshGeometry], set_hierarchy=True):
         """Initialise.
 
         Parameters
@@ -6263,13 +6281,10 @@ class MeshSequenceGeometry(ufl.MeshSequence):
                 raise ValueError(f"Got {type(m)}")
         super().__init__(meshes)
         self.comm = meshes[0].comm
+        self.topology = mesh_sequence_topology([m.topology for m in meshes])
         # Only set hierarchy at top level.
         if set_hierarchy:
             self.set_hierarchy()
-
-    @cached_property
-    def topology(self):
-        return MeshSequenceTopology([m.topology for m in self._meshes])
 
     @property
     def topological(self):
@@ -6338,7 +6353,8 @@ class MeshSequenceGeometry(ufl.MeshSequence):
             if ilevel == level:
                 result.append(self)
             else:
-                result.append(MeshSequenceGeometry([hierarchy[ilevel] for hierarchy in hierarchy_list], set_hierarchy=False))
+                meshes = [hierarchy[ilevel] for hierarchy in hierarchy_list]
+                result.append(MeshSequenceGeometry(meshes, set_hierarchy=False))
         result = tuple(result)
         for i, m in enumerate(result):
             set_level(m, result, i)
