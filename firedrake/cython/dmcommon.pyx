@@ -9,6 +9,7 @@ import cython
 import numpy as np
 from mpi4py import MPI
 
+import ufl
 import firedrake
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType, ScalarType
@@ -613,13 +614,13 @@ def flat_cell_closures_hex(PETSc.DM dm) -> np.ndarray:
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def flat_cell_closures_extruded(PETSc.DM dm) -> np.ndarray:
+def flat_cell_closures_extruded(mesh) -> np.ndarray:
     """Reorder DMPlex closures to match FIAT entity numbering for extruded meshes.
 
     Parameters
     ----------
-    dm : PETSc.DMPlex
-        The DMPlex of the mesh topology.
+    mesh : MeshTopology
+        The mesh topology.
 
     Returns
     -------
@@ -630,6 +631,7 @@ def flat_cell_closures_extruded(PETSc.DM dm) -> np.ndarray:
 
     """
     cdef:
+        PETSc.DM dm = mesh.topology_dm
         PetscInt[::1] closure_perm
         PetscInt[:, :] closures
         PetscInt nclosure, cell, i
@@ -643,8 +645,7 @@ def flat_cell_closures_extruded(PETSc.DM dm) -> np.ndarray:
     # mesh of the required type and see how DMPlex number the entities, and (2)
     # run `mesh.topology_dm.getTransitiveClosure(0)` to see how the entities
     # are ordered within the closure.
-    ct = dm.getCellType(0)
-    if ct == PETSc.DM.PolytopeType.SEG_PRISM_TENSOR:  # extruded interval
+    if mesh._base_mesh.ufl_cell() == ufl.interval:
         #      FIAT           DMPlex
         #
         #   1----7----3     5----4----6
@@ -653,7 +654,7 @@ def flat_cell_closures_extruded(PETSc.DM dm) -> np.ndarray:
         #   |         |     |         |
         #   0----6----2     2----1----3
         closure_perm = np.asarray([2, 5, 3, 6, 7, 8, 1, 4, 0], dtype=IntType)
-    elif ct == PETSc.DM.PolytopeType.TRI_PRISM_TENSOR:  # extruded triangle
+    elif mesh._base_mesh.ufl_cell() == ufl.triangle:
         #         FIAT                    DMPlex
         #
         #           5                       14
@@ -681,7 +682,7 @@ def flat_cell_closures_extruded(PETSc.DM dm) -> np.ndarray:
             [5, 12, 6, 13, 7, 14, 18, 19, 20, 2, 3, 4, 9, 10, 11, 15, 16, 17, 1, 8, 0],
             dtype=IntType,
         )
-    elif ct == PETSc.DM.PolytopeType.QUAD_PRISM_TENSOR:  # extruded quad
+    elif mesh._base_mesh.ufl_cell() == ufl.quadrilateral:
         #                 FIAT                                    DMPlex
         #
         #          1---------19----------7               15---------14---------18
@@ -790,14 +791,13 @@ def flat_cell_closures_extruded(PETSc.DM dm) -> np.ndarray:
                 closure_tmp[25] = closure[2*18]
                 closure_tmp[26] = closure[2*17]
             for i in range(27):
-                closure[2*i] = closure_tmp[i]
+                closures[cell, i] = closure_tmp[closure_perm[i]]
 
-        # We now have a fully expanded closure in DMPlex ordering, permute it
-        for i in range(nclosure):
-            closures[cell, i] = closure[2*closure_perm[i]]
-
-    if closure != NULL:
+        else:
+            for i in range(nclosure):
+                closures[cell, i] = closure[2*closure_perm[i]]
         restore_transitive_closure(dm.dm, 0, PETSC_TRUE, &nclosure, &closure)
+
     return np.asarray(closures)
 
 

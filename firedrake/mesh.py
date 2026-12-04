@@ -1605,7 +1605,7 @@ class AbstractMeshTopology(abc.ABC):
         if dim != self.cell_label:
             raise NotImplementedError("Only cell closures currently supported")
         if self.extruded:
-            return dmcommon.flat_cell_closures_extruded(self.topology_dm)
+            return dmcommon.flat_cell_closures_extruded(self)
         elif self.ufl_cell() == ufl.hexahedron:
             return dmcommon.flat_cell_closures_hex(self.topology_dm)
         else:
