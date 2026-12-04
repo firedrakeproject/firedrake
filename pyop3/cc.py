@@ -53,7 +53,6 @@ from typing import Self
 
 import petsctools
 from mpi4py import MPI
-from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 from petsc4py import PETSc
 
@@ -442,7 +441,7 @@ class LinuxGnuCompiler(Compiler):
         cflags = []
         if (
             not self._debug
-            and self._version in SpecifierSet(">=15,<16").to_range()
+            and Version("15") <= self._version < Version("16")
         ):
             # Use less aggressive optimisations for GCC 15 because -O2 causes
             # floating point issues with complex interpolation kernels. Earlier

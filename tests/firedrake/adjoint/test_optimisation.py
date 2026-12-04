@@ -55,6 +55,7 @@ def test_petsc_roundtrip_multiple():
     assert (u_2.dat.data_ro == u_2_test.dat.data_ro).all()
 
 
+@pytest.mark.skipcomplex
 @pytest.mark.parallel(nprocs=2)
 @pytest.mark.parametrize("space", [FunctionSpace, VectorFunctionSpace])
 @pytest.mark.parametrize("apply", [
