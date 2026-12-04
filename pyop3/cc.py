@@ -53,6 +53,7 @@ from typing import Self
 
 import petsctools
 from mpi4py import MPI
+from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 from petsc4py import PETSc
 
@@ -434,6 +435,20 @@ class LinuxGnuCompiler(Compiler):
 
     _optflags = ("-O2", "-march=native")
     _debugflags = ("-O0", "-g")
+
+    @property
+    def bugfix_cflags(self) -> tuple[str, ...]:
+        """Flags to work around bugs in compilers."""
+        cflags = []
+        if (
+            not self._debug
+            and self._version in SpecifierSet(">=15,<16").to_range()
+        ):
+            # Use less aggressive optimisations for GCC 15 because -O2 causes
+            # floating point issues with complex interpolation kernels. Earlier
+            # GCC versions are known to work.
+            cflags.append("-O1")
+        return tuple(cflags)
 
 
 class LinuxClangCompiler(Compiler):
