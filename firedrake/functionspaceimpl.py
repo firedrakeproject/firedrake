@@ -39,7 +39,7 @@ import firedrake.logging
 from firedrake import dmhooks, utils
 from firedrake.cython import dmcommon
 from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, VertexOnlyMeshTopology, extract_mesh_topologies
-from firedrake.mesh import MeshGeometry, mesh_sequence_topology, MeshSequenceTopology, MeshSequenceGeometry
+from firedrake.mesh import MeshGeometry, MeshSequenceTopology, MeshSequenceGeometry
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType
 
@@ -515,9 +515,7 @@ class WithGeometryBase:
         # Create a new abstract (Mixed/Real)FunctionSpace, these are neither primal nor dual.
         if type(element) is finat.ufl.MixedElement:
             if isinstance(mesh, MeshGeometry):
-                meshes = [mesh for _ in element.sub_elements]
-                topology = mesh_sequence_topology([m.topology for m in meshes])
-                mesh = MeshSequenceGeometry(meshes, topology)
+                mesh = MeshSequenceGeometry([mesh for _ in element.sub_elements])
                 topology = mesh.topology
             else:
                 if not isinstance(mesh, MeshSequenceGeometry):

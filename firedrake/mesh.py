@@ -6232,7 +6232,7 @@ def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSe
     Mixed function spaces defined on the same meshes share one topology, and thus also share the caches
     that are stored on it.
     """
-    key = tuple(id(t) for t in topologies)
+    key = tuple(t._uid for t in topologies)
     try:
         return _mesh_sequence_topologies[key]
     except KeyError:
@@ -6244,15 +6244,13 @@ def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSe
 class MeshSequenceGeometry(ufl.MeshSequence):
     """A representation of mixed mesh geometry."""
 
-    def __init__(self, meshes: Sequence[MeshGeometry], topology: MeshSequenceTopology, set_hierarchy=True):
+    def __init__(self, meshes: Sequence[MeshGeometry], set_hierarchy=True):
         """Initialise.
 
         Parameters
         ----------
         meshes : tuple or list
             `MeshGeometry`s to make `MeshSequenceGeometry` with.
-        topology: MeshSequenceTopology
-            The sequence of the topologies of ``meshes``.
         set_hierarchy : bool
             Flag for making hierarchy.
 
@@ -6260,11 +6258,9 @@ class MeshSequenceGeometry(ufl.MeshSequence):
         for m in meshes:
             if not isinstance(m, MeshGeometry):
                 raise ValueError(f"Got {type(m)}")
-        if tuple(topology) != tuple(m.topology for m in meshes):
-            raise ValueError("The topology of this mesh sequence must correspond to the topologies of the component meshes.")
         super().__init__(meshes)
         self.comm = meshes[0].comm
-        self.topology = topology
+        self.topology = mesh_sequence_topology([m.topology for m in meshes])
         # Only set hierarchy at top level.
         if set_hierarchy:
             self.set_hierarchy()
@@ -6337,8 +6333,7 @@ class MeshSequenceGeometry(ufl.MeshSequence):
                 result.append(self)
             else:
                 meshes = [hierarchy[ilevel] for hierarchy in hierarchy_list]
-                topology = mesh_sequence_topology([m.topology for m in meshes])
-                result.append(MeshSequenceGeometry(meshes, topology, set_hierarchy=False))
+                result.append(MeshSequenceGeometry(meshes, set_hierarchy=False))
         result = tuple(result)
         for i, m in enumerate(result):
             set_level(m, result, i)
