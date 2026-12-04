@@ -53,7 +53,7 @@ def sphere_mesh(request):
 
 @pytest.fixture
 def func1d(mesh1d):
-    V = FunctionSpace(mesh1d, "CG", 2)
+    V = FunctionSpace(mesh1d, "CG", 5)
     x = SpatialCoordinate(mesh1d)
     f = Function(V).interpolate(x[0]*(1.0 - x[0]))
     return f
