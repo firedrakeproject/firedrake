@@ -29,7 +29,7 @@ from textwrap import dedent
 from pathlib import Path
 import typing
 import warnings
-from typing import Any, Iterable
+from typing import Iterable
 from typing import Literal
 
 from pyop3.mpi import (
@@ -1522,7 +1522,6 @@ class AbstractMeshTopology(abc.ABC):
                 cpt = op3.TabulatedMapComponent(self._uid, to_dim, owned_closure_dat, label=to_dim)
                 map_components["owned"].append(cpt)
 
-
         closures = {}
         from_path = idict({self._uid: self.cell_label})
         closures[from_path] = [map_components["owned+ghost"]]
@@ -1545,7 +1544,7 @@ class AbstractMeshTopology(abc.ABC):
         ------
         immutabledict.immutabledict
             Mapping from target "dim" (e.g. edge or vertex labels) to
-            :class:`pyop3.Dat`\s containing the per-entity mapping.
+            :class:`pyop3.Dat` containing the per-entity mapping.
 
         Notes
         -----
@@ -1606,7 +1605,7 @@ class AbstractMeshTopology(abc.ABC):
         if dim != self.cell_label:
             raise NotImplementedError("Only cell closures currently supported")
         if self.extruded:
-            return self._flat_cell_closures_extruded
+            return dmcommon.flat_cell_closures_extruded(self.topology_dm)
         elif self.ufl_cell() == ufl.hexahedron:
             return dmcommon.flat_cell_closures_hex(self.topology_dm)
         else:
@@ -1757,322 +1756,6 @@ class AbstractMeshTopology(abc.ABC):
                 self, self._dm_to_entity_numbering_sec("cell"), cell_orientations
             )
             return dmcommon.cell_closures_and_perms_quad(self, cell_orientations)
-
-    @cached_property_until_topology_changes
-    def _flat_cell_closures_extruded(self):
-        assert self.extruded
-        if self._base_mesh.ufl_cell() == ufl.interval:
-            # 5----4----6
-            # |         |
-            # 7    0    8
-            # |         |
-            # 2----1----3
-
-            # and we want things split by entity type (0,0), (0,1) etc:
-            #
-            # 1----7----3
-            # |         |
-            # 4    8    5
-            # |         |
-            # 0----6----2
-            #
-            # this is step 2
-            closure_perm = utils.invert(np.asarray([8, 6, 0, 2, 7, 1, 3, 4, 5], dtype=IntType))
-
-            # copied from mydemo.py
-            # interval x interval
-            
-                        # 2----6----4
-                        # |         |
-                        # 7    0    8
-                        # |         |
-                        # 1----5----3
-            
-                        # and we want things split by entity type (0,0), (0,1) etc:
-                        #
-                        # 1----7----3
-                        # |         |
-                        # 4    8    5
-                        # |         |
-                        # 0----6----2
-
-        elif self._base_mesh.ufl_cell() == ufl.triangle:
-            # I know the PETSc numbering...
-
-            #
-            #           6
-            #          /.\
-            #         / . \
-            #        /  .  \
-            #      17   .  15
-            #      /  (20)   \
-            #     /     8     \
-            #    /      .      \
-            #   2------13-------4
-            #   |       .       |
-            #   | (11) (5) (10) |
-            #   |      . .      |
-            #   |     .   .     |
-            #  18    .  9  .   19
-            #   |  (16)    (14) |
-            #   |  .   (7)   .  |
-            #   | .           . |
-            #   |.             .|
-            #   1------12-------3
-            #
-            #          (cell=0)
-            #
-            # fiat:
-            #           5
-            #          /.\
-            #         / . \
-            #        /  .  \
-            #      14   .  13
-            #      /   (8)   \
-            #     /    19     \
-            #    /      .      \
-            #   1------12-------3
-            #   |       .       |
-            #   | (17) (4) (16) |
-            #   |      . .      |
-            #   |     .   .     |
-            #   6    . 15  .    7
-            #   |  (11)    (10)  |
-            #   |  .  (18)   .  |
-            #   | .           . |
-            #   |.             .|
-            #   0-------9-------2
-            #
-            #          (cell=20)
-            closure_perm = utils.invert(np.asarray([20, 18, 9, 10, 11,  0,  2,  4, 19, 12, 13, 14,  1,  3, 5, 15, 16, 17, 6,7, 8], dtype=IntType))
-
-
-        elif self._base_mesh.ufl_cell() == ufl.quadrilateral:
-            # TODO: update FIAT numbering given DM
-            # FIAT
-            #
-            #          1---------19----------7
-            #         /.                    /|
-            #        / .                   / |
-            #      13  .      25         15  |
-            #      /  (8)      (23)      /   11
-            #     /    .                /    |
-            #    3---------17----------5     |
-            #    |     .               |  21 |
-            #    |(20)(0). . . .(18) . | . . 6
-            #    |    .                |    /
-            #    9   .     22         10   /
-            #    | (12)     (24)       |  14
-            #    | .                   | /
-            #    |.                    |/
-            #    2---------16----------4
-            
-            # (cell=26)
-            #
-            # DMPlex
-            #
-            
-            
-            #          2---------20----------6
-            #         /.                    /|
-            #        / .                   / |
-            #      16  .      10         18  |
-            #      / (23)      (13)      /   25
-            #     /    .                /    |
-            #    4---------22----------8     |
-            #    |     .               |  12 |
-            #    |(11)(1). . . .(19) . | . . 5
-            #    |    .                |    /
-            #   24   .      14         26  /
-            #    | (15)     (9)        |  17
-            #    | .                   | /
-            #    |.                    |/
-            #    3---------21----------7
-            
-            # (cell = 0
-            #
-
-            dm_fiat_pt_map = np.asarray(
-                [
-                    26,  # cell
-                    # 2, 0, 3, 1, 7, 5, 6, 4,  # vertices
-                    # 2, 3, 0, 1, 6, 7, 4, 5,  # vertices
-                    0, 1, 2, 3, 6, 7, 4, 5,  # vertices
-                    24, 25,
-                    20, 22, 23, 21,
-                    # 12, 13, 14, 15, 18, 19, 16, 17,
-                    # 12, 13, 14, 15, 16, 17, 18, 19,
-                    # 12, 16, 15, 19, 13, 17, 14, 18,
-                    12, 16, 14, 18, 15, 19, 13, 17,
-                    8, 9, 11, 10,
-                ], dtype=int)
-
-            dm_cell_closure = np.asarray([0, 9, 15, 21, 17, 19,  1,  3,  7,  5, 10, 16, 22, 18, 20,  2,  4,  8,  6, 11, 14, 12, 13, 23, 24, 26, 25])
-            closure_perm = utils.invert(dm_fiat_pt_map[dm_cell_closure])
-
-        else:
-            raise NotImplementedError("TODO extrusion of this type not yet supported")
-
-        flat_fiat_closures = np.empty((self.num_cells(), sum(self._closure_sizes[self.cell_label].values())), dtype=IntType)
-        for cell in range(self.num_cells()):
-            closure, _ = self.topology_dm.getTransitiveClosure(cell)
-
-            # cython + dispatch on cell type on the outside
-            # TODO: we assume here that we don't get single cell periodic things that aren't quads
-            if self._base_mesh.ufl_cell() == ufl.quadrilateral:
-                # default closure order for extruded quads:
-                #
-                #         15---------14---------18
-                #         /.                    /|
-                #        / .                   / |
-                #      11  .      10         13  |
-                #      / (23)      (22)      /   26
-                #     /    .                /    |
-                #   16---------12---------17     |
-                #    |     .               |  21 |
-                #    |(19)(6). . . . (5) . | . . 9
-                #    |    .                |    /
-                #   24   .      20         25  /
-                #    | (2)      (1)        |  4
-                #    | .                   | /
-                #    |.                    |/
-                #    7----------3----------8
-                # (cell = 0
-
-                if closure.size == 27:
-                    ...
-                elif closure.size == 19:  # bug with duplicate
-                    x_periodicity, y_periodicity, z_periodicity = dmcommon._get_periodicity(self.topology_dm)
-                    (_, x_unit_periodic) = x_periodicity
-                    (_, y_unit_periodic) = y_periodicity
-                    (zp, z_unit_periodic) = z_periodicity
-                    if x_unit_periodic:
-                        # new numbering:
-                        #          2---------11----------2
-                        #         /.                    /|
-                        #        / .                   / |
-                        #      15  .       6         15  |
-                        #      / (16)       (7)      /   16
-                        #     /    .                /    |       (try rotating it)
-                        #    4---------13----------4     |
-                        #    |     .               |  9  |
-                        #    | (9)(1). . . .(10) . | . . 1
-                        #    |    .                |    /
-                        #   17   .      8          17  /
-                        #    |(14)       (5)       |  14
-                        #    | .                   | /
-                        #    |.                    |/
-                        #    3---------12----------3   (cell=0)
-                        # and the closure:
-                        #         11----------8---------11
-                        #         /.                    /|
-                        #        / .                   / |
-                        #       9  .       7          9  |
-                        #      / (15)      (13)      /   15
-                        #     /    .                /    |
-                        #   12---------10---------12     |
-                        #    |     .               |  14 |
-                        #    |(14)(5). . . . (2) . | . . 5
-                        #    |    .                |    /
-                        #   16   .      11         16  /
-                        #    | (3)       (1)       |  3
-                        #    | .                   | /
-                        #    |.                    |/
-                        #    6----------4----------6
-                        new_closure = np.empty(27, dtype=closure.dtype)
-                        # good
-                        new_closure[0] = closure[0]
-                        new_closure[1] = closure[1]
-                        # <bottom edges>
-                        new_closure[2] = closure[2]  # think yes
-                        new_closure[3] = closure[3]  # think no
-                        new_closure[4] = closure[4]
-                        new_closure[5] = closure[3]
-                        # </bottom edges>
-                        # <bottom verts> good
-                        new_closure[6] = closure[5]
-                        new_closure[7] = closure[6]
-                        new_closure[8] = closure[6]
-                        new_closure[9] = closure[5]
-                        # </bottom verts>
-                        # good
-                        new_closure[10] = closure[7]
-                        # <top edges>
-                        new_closure[11] = closure[8]
-                        new_closure[12] = closure[9] # think yes
-                        new_closure[13] = closure[10]
-                        new_closure[14] = closure[9] # think yes
-                        # </top edges>
-                        # <top verts> good
-                        new_closure[15] = closure[11]
-                        new_closure[16] = closure[12]
-                        new_closure[17] = closure[12]
-                        new_closure[18] = closure[11]
-                        # </top verts>
-                        # <vertical facets> good
-                        new_closure[19] = closure[13]
-                        new_closure[20] = closure[14]
-                        new_closure[21] = closure[15]
-                        new_closure[22] = closure[14]
-                        # </vertical facets>
-                        # <vertical edges> good
-                        new_closure[23] = closure[17]
-                        new_closure[24] = closure[18]
-                        new_closure[25] = closure[18]
-                        new_closure[26] = closure[17]
-                        # </vertical edges>
-                        closure = new_closure
-                    elif y_unit_periodic:
-                        new_closure = np.empty(27, dtype=closure.dtype)
-                        new_closure[0] = closure[0]
-                        new_closure[1] = closure[1]
-                        # <bottom edges>
-                        new_closure[2] = closure[2]  # correct
-                        new_closure[3] = closure[3]  # correct?
-                        new_closure[4] = closure[3]
-                        new_closure[5] = closure[4]
-                        # </bottom edges>
-                        # <bottom verts> good
-                        new_closure[6] = closure[5]
-                        new_closure[7] = closure[6]
-                        new_closure[8] = closure[6]
-                        new_closure[9] = closure[5]
-                        # </bottom verts>
-                        # good
-                        new_closure[10] = closure[7]
-                        # <top edges>
-                        new_closure[11] = closure[8]  # correct
-                        new_closure[12] = closure[9]
-                        new_closure[13] = closure[9]
-                        new_closure[14] = closure[10]  # correct
-                        # </top edges>
-                        # <top verts> good
-                        new_closure[15] = closure[11]
-                        new_closure[16] = closure[12]
-                        new_closure[17] = closure[12]
-                        new_closure[18] = closure[11]
-                        # </top verts>
-                        # <vertical facets>
-                        new_closure[19] = closure[13]
-                        new_closure[20] = closure[14]
-                        new_closure[21] = closure[14]
-                        new_closure[22] = closure[16]
-                        # </vertical facets>
-                        # <vertical edges> good
-                        new_closure[23] = closure[17]
-                        new_closure[24] = closure[18]
-                        new_closure[25] = closure[18]
-                        new_closure[26] = closure[17]
-                        # </vertical edges>
-                        closure = new_closure
-                    elif zp and z_unit_periodic:
-                        raise NotImplementedError
-                else:
-                    raise NotImplementedError
-
-            # take along axis...
-            flat_fiat_closures[cell] = closure[closure_perm]
-        return flat_fiat_closures
 
     @cached_property
     def _cell_closure_perms_extruded(self) -> idict:
