@@ -22,21 +22,24 @@ right boundaries. The source :math:`f` is one on the square
 :math:`[0.4,0.6]^2` and zero elsewhere. We use :math:`k=20`.
 
 The demo requires a complex-valued Firedrake installation, see `complex install <https://www.firedrakeproject.org/install.html#prepared-configurations>`_.
-First, we construct a mesh, a continuous piecewise linear space, and
+First, we construct a mesh hierarchy, a continuous piecewise linear space, and
 the trial and test functions:
 
 .. code-block:: python
 
     from firedrake import *
+    from functools import reduce
 
-    mesh = UnitSquareMesh(100, 100)
+    mesh = UnitSquareMesh(10, 10)
+    mesh_hierarchy = MeshHierarchy(mesh, 3)
+    mesh = mesh_hierarchy[-1]
     x, y = SpatialCoordinate(mesh)
 
     V = FunctionSpace(mesh, "CG", 1)
     u = TrialFunction(V)
     v = TestFunction(V)
 
-    k = 20
+    k = Constant(20)
 
 The weak form includes the impedance boundary condition and the Dirichlet boundary condition is enforced strongly.
 Firedrake's ``inner`` conjugates its second argument, which gives the complex weak form.
@@ -45,12 +48,10 @@ Firedrake's ``inner`` conjugates its second argument, which gives the complex we
 
     a = inner(grad(u), grad(v))*dx - k**2 * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
 
-    f = (conditional(ge(x, 0.4), 1, 0)
-         *conditional(le(x, 0.6), 1, 0)
-         *conditional(ge(y, 0.4), 1, 0)
-         *conditional(le(y, 0.6), 1, 0))
+    inside = reduce(And, [ge(x, 0.4), le(x, 0.6), ge(y, 0.4), le(y, 0.6)])
+    f = conditional(inside, 1, 0)
     L = inner(f, v)*dx
-
+    
     bcs = DirichletBC(V, 0, (3,4))
 
     sln = Function(V)
@@ -58,36 +59,49 @@ Firedrake's ``inner`` conjugates its second argument, which gives the complex we
 
 The preconditioner uses the same bilinear form and boundary conditions, but shifts
 :math:`k^2` to :math:`k^2 + \mathrm{i}\epsilon` which corresponds to artifical damping.
-The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon=\mathcal{O}(1)`
-as :math:`k` increases, so we set :math:`\epsilon=1` and define the auxiliary operator:
+The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon=\mathcal{O}(k)`,
+so we set :math:`\epsilon=k` and define the auxiliary operator:
 
 .. code-block:: python
 
-    eps = 1
+    eps = k
 
     class CSLP(AuxiliaryOperatorPC):
-        def form(self, pc, v, u):
-            V = u.function_space()
-            a = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
-            bcs = DirichletBC(V, 0, (3,4))
-            return (a, bcs)
+       def form(self, pc, v, u):
+           a, bcs = super().form(pc, v, u)
+           a -= (1j*eps) * inner(u, v)*dx
+           return (a, bcs)
 
-Finally, we solve the waveguide problem with an LU factorization of the complex-shifted Laplacian preconditioner:
+Finally, we solve the waveguide problem using the complex-shifted Laplacian preconditioner with geometric multigrid:
 
 .. code-block:: python
 
-    sp = {"ksp_type": "gmres",
+    sp_smoother = {"ksp_type": "gmres",
+                   "pc_type": "jacobi",
+                   "ksp_max_it": 5,
+                   }
+
+    sp = {"ksp_type": "fgmres",
+          "ksp_rtol": 1e-8,
           "pc_type": "python",
           "pc_python_type": f"{__name__}.CSLP",
-          "aux_pc_type": "lu",
-          "aux_pc_factor_mat_solver_type": "mumps"
+          "aux_pc_type": "mg",
+          "aux_mg_coarse": sp_smoother,
+          "aux_mg_levels": sp_smoother,
           }
 
     LVS = LinearVariationalSolver(LVP, solver_parameters=sp)
     LVS.solve()
 
-The solver converges in 4 preconditioned GMRES iterations. The benefit of the complex-shifted Laplacian preconditioner
-is that the shifted operator is more amenable to multigrid methods, e.g. see :cite:`cotter2025shifted`.
+The real part of the solution is displayed below:
+   
+.. image:: helmholtz_cslp.png  
+   :width: 50%           
+
+The solver converges in 26 preconditioned FGMRES iterations. The benefit of the complex-shifted Laplacian preconditioner
+is that the shifted operator is more amenable to multigrid methods. However, multigrid methods with standard components
+only become robust when :math:`\epsilon = \mathcal{O}(k^2)`,
+and more advanced techniques are normally needed to bridge this gap, e.g. see :cite:`cotter2025shifted`.
 
 A Python script version of this demo can be found :demo:`here
 <helmholtz_cslp.py>`.
