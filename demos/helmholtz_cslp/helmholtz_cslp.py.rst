@@ -19,7 +19,19 @@ that satisfies
 We impose :math:`u=0` on the top and bottom boundaries and the impedance
 condition :math:`\partial u/\partial n - \mathrm{i}ku=0` on the left and
 right boundaries. The source :math:`f` is one on the square
-:math:`[0.4,0.6]^2` and zero elsewhere. We use :math:`k=20`.
+:math:`[0.4,0.6]^2` and zero elsewhere. We use :math:`k=20`. 
+We derive the weak form by multiplying the Helmholtz equation with a test
+function :math:`v` and integrating by parts
+
+.. math::
+
+    (\nabla u, \nabla v)_\Omega - (\partial u/\partial n, v)_{\partial \Omega} - k^2 (u, v)_\Omega = (f,v)_\Omega.
+
+Including the boundary conditions we obtain
+
+.. math::
+
+    (\nabla u, \nabla v)_\Omega - (\mathrm{i}ku, v)_{\partial \Omega_{\text{left, right}}} - k^2 (u, v)_\Omega = (f,v)_\Omega.
 
 The demo requires a complex-valued Firedrake installation, see `complex install <https://www.firedrakeproject.org/install.html#prepared-configurations>`_.
 First, we construct a mesh hierarchy, a continuous piecewise linear space, and
@@ -72,7 +84,9 @@ so we set :math:`\epsilon=k` and define the auxiliary operator:
            a -= (1j*eps) * inner(u, v)*dx
            return (a, bcs)
 
-Finally, we solve the waveguide problem using the complex-shifted Laplacian preconditioner with geometric multigrid:
+Finally, we solve the waveguide problem using the complex-shifted Laplacian preconditioner with geometric multigrid.
+We employ GMRES smoothers because Richardson iteration requires a complex damping parameter which is not supported 
+in PETSc :cite:`cocquet2017large`.
 
 .. code-block:: python
 
