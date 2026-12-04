@@ -2,8 +2,10 @@
 
 """Script for preparing an environment to install Firedrake into."""
 
-# Keep the configuration tables declarative so that the script can list
-# dependencies before they have been installed.
+# To avoid the pitfalls inherent in having executable configuration files
+# this script is intentionally extremely dumb. All configure options are set
+# in advance and the only run-time logic that happens is dispatching on the
+# right package manager and arch.
 
 import sys
 import time
@@ -457,9 +459,6 @@ class CommunityArch(Arch):
 ArchKey = tuple[OS, ScalarType, IntType, GPUPlatform]
 
 # Configurations with official support that are tested in CI
-#
-# On Ubuntu, download Exodus II because the system library does not provide
-# ex_open_par, which PETSc needs.
 OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
 
     # Ubuntu 26.04 x86
@@ -508,6 +507,8 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-mumps",
             "--with-pnetcdf",
             "--download-cgns",
+            # On Ubuntu, download Exodus II because the system library does not
+            # provide ex_open_par, which PETSc needs.
             "--download-exodusii",
             "--with-ptscotch",
             "--with-ptscotch-lib='-lptesmumps -lptscotch -lptscotcherr -lesmumps -lscotch -lscotcherr'",
