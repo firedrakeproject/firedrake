@@ -501,6 +501,68 @@ def test_interpolate_hessian_nonlinear_expr_multi_cross_mesh(rg):
 
 
 @pytest.mark.skipcomplex  # Taping for complex-valued 0-forms not yet done
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("expr", [
+    pytest.param(lambda m, q: q * m, id="bilinear"),
+    pytest.param(lambda m, q: 3 * m + q, id="linear"),
+    pytest.param(lambda m, q: exp(m) * q, id="exp_times_linear"),
+    pytest.param(lambda m, q: exp(m) * exp(q), id="exp_times_exp"),
+])
+def test_interpolate_hessian_two_controls(expr):
+    """Check the Hessian of an interpolation of an expression in two controls.
+
+    Some second derivatives of the interpolation are zero, and some
+    dependencies have more than one nonzero second derivative.
+    """
+    mesh = UnitSquareMesh(3, 3)
+    x = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "DG", 0)
+    R = FunctionSpace(mesh, "R", 0)
+    m = Function(V).interpolate(0.1 + 0.1 * x[0])
+    q = Function(R).assign(0.2)
+    h_m = Function(V).interpolate(0.3 + 0.2 * x[1])
+    h_q = Function(R).assign(0.5)
+
+    u = Function(Q).interpolate(expr(m, q))
+    J = assemble(u ** 3 * dx)
+    Jhat = ReducedFunctional(J, [Control(m), Control(q)])
+
+    rates = taylor_to_dict(Jhat, [m, q], [h_m, h_q])["R2"]["Rate"]
+    assert min(rates) > 2.9
+
+
+@pytest.mark.skipcomplex  # Taping for complex-valued 0-forms not yet done
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("operand", ["control", "fixed"])
+def test_assemble_hessian_cofunction_dependency(operand):
+    """Check the Hessian of the action of a Cofunction that depends on the controls.
+
+    The Cofunction acts on a control, or on a Function that does not depend
+    on the controls. The second derivative of the action with respect to the
+    Cofunction is a ufl Zero expression, not a ZeroBaseForm. For the fixed
+    Function, this Zero is the only second-derivative term of the block.
+    """
+    mesh = UnitSquareMesh(3, 3)
+    x = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    R = FunctionSpace(mesh, "R", 0)
+    m = Function(V).interpolate(0.1 + 0.2 * x[0])
+    q = Function(R).assign(0.4)
+    h_m = Function(V).interpolate(0.3 - 0.2 * x[1])
+    h_q = Function(R).assign(0.5)
+    with stop_annotating():
+        g = Function(V).interpolate(1 + x[1])
+
+    c = assemble(exp(m * q) * TestFunction(V) * dx)
+    J = assemble(action(c, m if operand == "control" else g)) ** 2
+    Jhat = ReducedFunctional(J, [Control(m), Control(q)])
+
+    rates = taylor_to_dict(Jhat, [m, q], [h_m, h_q])["R2"]["Rate"]
+    assert min(rates) > 2.9
+
+
+@pytest.mark.skipcomplex  # Taping for complex-valued 0-forms not yet done
 def test_ioperator_replay(op, order, power):
     """
     Given source and target functions of some `order`,
