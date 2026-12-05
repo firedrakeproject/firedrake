@@ -8,6 +8,12 @@ from firedrake.adjoint_utils.checkpointing import maybe_disk_checkpoint, \
 from .block_utils import isconstant
 
 
+def _sum_dofs(f: "firedrake.Function | firedrake.Cofunction") -> float | complex:
+    """Return the sum of the values of ``f`` over all ranks."""
+    with f.dat.vec_ro as v:
+        return v.sum()
+
+
 class FunctionAssignBlock(Block):
     def __init__(self, func, other, ad_block_tag=None):
         super().__init__(ad_block_tag=ad_block_tag)
@@ -52,7 +58,7 @@ class FunctionAssignBlock(Block):
             if isinstance(block_variable.output, AdjFloat):
                 try:
                     # Adjoint of a broadcast is just a sum
-                    return adj_inputs[0].dat.data_ro.sum()
+                    return _sum_dofs(adj_inputs[0])
                 except AttributeError:
                     # Catch the case where adj_inputs[0] is just a float
                     return adj_inputs[0]
@@ -96,14 +102,14 @@ class FunctionAssignBlock(Block):
         shape = r.ufl_shape
         if shape == () or shape[0] == 1:
             # Scalar Constant
-            r.dat.data[:] = adj_output.dat.data_ro.sum()
+            r.dat.data[:] = _sum_dofs(adj_output)
         else:
             # We assume the shape of the constant == shape of the output
             # function if not scalar. This assumption is due to FEniCS not
             # supporting products with non-scalar constants in assign.
             values = []
             for i in range(shape[0]):
-                values.append(adj_output.sub(i, deepcopy=True).dat.data_ro.sum())
+                values.append(_sum_dofs(adj_output.sub(i)))
             r.assign(firedrake.Constant(values))
         return r
 
