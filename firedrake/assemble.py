@@ -1460,7 +1460,10 @@ class ExplicitMatrixAssembler(ParloopFormAssembler):
             buffer_spec=mat_spec,
         )
 
-        # not really sure about this
+        # Allocate the diagonal entry of every owned row, because Dirichlet
+        # boundary conditions and PETSc solvers need it. The loops below do
+        # not allocate it for a node that is not used by an integral, for
+        # example a Dirichlet boundary node away from the integration domain.
         if sparsity.row_axes == sparsity.column_axes:
             sparsity.buffer.set_diagonal(666)
 

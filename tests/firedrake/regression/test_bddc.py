@@ -6,9 +6,6 @@ from firedrake import *
 from firedrake.petsc import DEFAULT_DIRECT_SOLVER
 
 
-pytest.skip(allow_module_level=True, reason="pyop3 TODO")
-
-
 @pytest.fixture
 def rg():
     return RandomGenerator(PCG64(seed=123456789))
@@ -335,3 +332,30 @@ def test_create_matis(local_mat_type, cellwise):
         A.convert("aij")
         B.axpy(-1, A)
         assert np.isclose(B.norm(PETSc.NormType.FROBENIUS), 0)
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("cellwise", (True, False))
+@pytest.mark.parametrize("local_mat_type", ("aij", "matfree"))
+def test_create_matis_dirichlet_bc(rg, local_mat_type, cellwise):
+    """Test that the MatIS and the assembled matrix agree on a function that vanishes on the boundary."""
+    from firedrake.preconditioners.bddc import create_matis
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(grad(u), grad(v))*dx
+    bc = DirichletBC(V, 0, "on_boundary")
+    A = assemble(a, bcs=bc, mat_type="matfree").petscmat
+    B = assemble(a, bcs=bc, mat_type="aij").petscmat
+    A, assembler = create_matis(A, local_mat_type, cellwise=cellwise)
+
+    x = rg.uniform(V, -1, 1)
+    bc.zero(x)
+    Ax = A.createVecLeft()
+    Bx = B.createVecLeft()
+    with x.dat.vec_ro as xvec:
+        A.mult(xvec, Ax)
+        B.mult(xvec, Bx)
+    Bx.axpy(-1, Ax)
+    assert np.isclose(Bx.norm(), 0)
