@@ -86,6 +86,8 @@ def _push_diag_scalar_mul(expr, self, diag):
 @_push_diag.register(Solve)
 @_push_diag.register(Mul)
 @_push_diag.register(Tensor)
+@_push_diag.register(AssembledVector)
+@_push_diag.register(Reciprocal)
 def _push_diag_stop(expr, self, diag):
     """Diagonal Tensors cannot be pushed further into this set of nodes."""
     expr = type(expr)(*map(self, expr.children, repeat(False))) if not expr.terminal else expr
@@ -97,16 +99,6 @@ def _push_diag_block(expr, self, diag):
     """Diagonal Tensors cannot be pushed further into this set of nodes."""
     expr = type(expr)(*map(self, expr.children, repeat(False)), expr._indices) if not expr.terminal else expr
     return DiagonalTensor(expr) if diag else expr
-
-
-@_push_diag.register(AssembledVector)
-@_push_diag.register(Reciprocal)
-def _push_diag_vectors(expr, self, diag):
-    """DiagonalTensors should not be pushed onto rank-1 tensors."""
-    if diag:
-        raise AssertionError("It is not legal to define DiagonalTensors on rank-1 tensors.")
-    else:
-        return expr
 
 
 @_push_diag.register(DiagonalTensor)

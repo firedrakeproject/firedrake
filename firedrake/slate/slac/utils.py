@@ -70,9 +70,13 @@ def _slate2gem_block(expr, self):
 def _slate2gem_diagonal(expr, self):
     if not self.matfree:
         A, = map(self, expr.children)
-        assert A.shape[0] == A.shape[1]
-        i, j = (Index(extent=s) for s in A.shape)
-        return ComponentTensor(Product(Indexed(A, (i, i)), Delta(i, j)), (i, j))
+        i, j = (Index(extent=s) for s in expr.shape)
+        # A rank-1 child holds the entries of the diagonal matrix, and a rank-2 child holds them on its diagonal
+        if len(A.shape) == 1:
+            a_ii = Indexed(A, (i,))
+        else:
+            a_ii = Indexed(A, (i, i))
+        return ComponentTensor(Product(a_ii, Delta(i, j)), (i, j))
     else:
         raise NotImplementedError("Diagonals on Slate expressions are \
                                    not implemented in a matrix-free manner yet.")
