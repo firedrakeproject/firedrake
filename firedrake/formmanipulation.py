@@ -138,7 +138,7 @@ class ExtractSubBlock(DAGTraverser):
             return ZeroBaseForm(tuple(self._subspace_argument(a, blocks) for a in o.arguments()))
         if rows != cols:
             raise NotImplementedError("Can only split a DiagonalInverseMatrix into diagonal or off-diagonal blocks.")
-        form = self(o.form(), blocks=(rows,) * len(o.form().arguments()))
+        form = self(o.a, blocks=(rows,) * len(o.a.arguments()))
         W = form.arguments()[0].function_space()
         bcs = (bc.reconstruct(field=rows, V=W, g=bc.function_arg, use_split=True) for bc in o.bcs)
         return DiagonalInverseMatrix(form, bcs=tuple(bc for bc in bcs if bc is not None), lumped=o.lumped)

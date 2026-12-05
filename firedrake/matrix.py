@@ -284,7 +284,7 @@ class AssembledMatrix(MatrixBase):
 
 
 class DiagonalInverseMatrix(ufl.BaseForm):
-    """Represent the pseudoinverse of the diagonal associated with a form.
+    """A representation of the pseudoinverse of the diagonal associated with a form.
 
     For a bilinear form, use its matrix diagonal or, with ``lumped=True``,
     its row sums over unconstrained columns. For a linear form, use its
@@ -297,18 +297,24 @@ class DiagonalInverseMatrix(ufl.BaseForm):
 
     Parameters
     ----------
-    form
+    a
         A bilinear form with equal test and trial spaces, or a linear form.
     bcs
-        Dirichlet boundary conditions on the test space.
+        An optional iterable of Dirichlet boundary conditions on the test space.
+        Empty tuple by default.
     lumped
-        Whether to use the row sums of a bilinear form.
+        Whether to use the row sums of a bilinear form, by default False.
     """
 
-    def __init__(self, form: ufl.BaseForm, bcs: Iterable[DirichletBC] = (), lumped: bool = False):
+    def __init__(
+        self,
+        a: ufl.BaseForm,
+        bcs: Iterable[DirichletBC] = (),
+        lumped: bool = False,
+    ):
         """Initialise a :class:`DiagonalInverseMatrix`."""
         super().__init__()
-        arguments = form.arguments()
+        arguments = a.arguments()
         if len(arguments) not in {1, 2}:
             raise ValueError(f"Expecting a linear or a bilinear form, not a form with {len(arguments)} arguments.")
         if len(arguments) == 2:
@@ -317,48 +323,49 @@ class DiagonalInverseMatrix(ufl.BaseForm):
                 raise ValueError("The test and trial spaces of the bilinear form must be equal.")
         elif lumped:
             raise ValueError("Only a bilinear form can be lumped.")
-        self._form = form
+        self.a = a
+        # Iteration over bcs must be in a parallel consistent order
+        # (so we can't use a set, since the iteration order may differ
+        # on different processes)
         self.bcs = tuple(itertools.chain(*(as_tuple(bc) for bc in bcs)))
         self.lumped = lumped
-        self.ufl_operands = (form,)
+        self.ufl_operands = (a,)
         self._hash = None
 
-    def form(self) -> ufl.BaseForm:
-        """Return the form whose diagonal this matrix inverts."""
-        return self._form
-
-    def _ufl_expr_reconstruct_(self, form):
+    def _ufl_expr_reconstruct_(self, a: ufl.BaseForm) -> DiagonalInverseMatrix:
         """Return the diagonal inverse of another form with the same boundary conditions."""
-        return type(self)(form, bcs=self.bcs, lumped=self.lumped)
+        return type(self)(a, bcs=self.bcs, lumped=self.lumped)
 
     def function_space(self):
-        """Return the space :math:`V` of the diagonal."""
-        return self._form.arguments()[0].function_space()
+        """Return the space of the diagonal."""
+        return self.a.arguments()[0].function_space()
 
     def _analyze_form_arguments(self):
         """Define the arguments as two coarguments on the dual space."""
         dual = self.function_space().dual()
         self._arguments = (Coargument(dual, 0), Coargument(dual, 1))
-        self._coefficients = self._form.coefficients()
+        self._coefficients = self.a.coefficients()
 
     def ufl_domains(self):
         """Return the domains of the form."""
-        return self._form.ufl_domains()
+        return self.a.ufl_domains()
 
-    def equals(self, other):
+    def equals(self, other) -> bool:
         """Return whether ``other`` inverts the diagonal of the same form."""
         if type(other) is not type(self):
             return False
-        return self is other or (bool(self._form == other._form) and self.bcs == other.bcs and self.lumped == other.lumped)
+        if self is other:
+            return True
+        return bool(self.a == other.a) and self.bcs == other.bcs and self.lumped == other.lumped
 
-    def __hash__(self):
-        """Return a hash of the form."""
+    def __hash__(self) -> int:
+        """Return a hash of the form, the boundary conditions and the lumping."""
         if self._hash is None:
-            self._hash = hash((type(self).__name__, hash(self._form), self.lumped))
+            self._hash = hash((type(self).__name__, self.a, self.bcs, self.lumped))
         return self._hash
 
     def __repr__(self):
-        return f"{type(self).__name__}({self._form!r}, bcs={self.bcs!r}, lumped={self.lumped!r})"
+        return f"{type(self).__name__}(a={self.a!r}, bcs={self.bcs!r}, lumped={self.lumped!r})"
 
     def __str__(self):
-        return f"{type(self).__name__}({self._form})"
+        return f"{type(self).__name__}(a={self.a}, bcs={self.bcs}, lumped={self.lumped})"

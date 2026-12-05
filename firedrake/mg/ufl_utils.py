@@ -208,7 +208,7 @@ def reconstruct_action(form, self, coefficient_mapping=None):
 
 @_reconstruct.register(firedrake.DiagonalInverseMatrix)
 def reconstruct_diagonal_inverse(form, self, coefficient_mapping=None):
-    operand = self(form.form(), self, coefficient_mapping=coefficient_mapping)
+    operand = self(form.a, self, coefficient_mapping=coefficient_mapping)
     bcs = [self(bc, self, coefficient_mapping=coefficient_mapping) for bc in form.bcs]
     return firedrake.DiagonalInverseMatrix(operand, bcs=bcs, lumped=form.lumped)
 
