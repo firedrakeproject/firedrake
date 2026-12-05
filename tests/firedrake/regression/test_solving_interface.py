@@ -230,13 +230,8 @@ def mesh(request):
     return UnitIntervalMesh(10)
 
 
-@pytest.mark.parametrize("pre_apply_bcs", (False, True, "restrict"))
-def test_solve_cofunction_rhs(mesh, pre_apply_bcs):
-    restrict = False
-    if pre_apply_bcs == "restrict":
-        pre_apply_bcs = True
-        restrict = True
-
+@pytest.mark.parametrize("restrict", (False, True), ids=("unrestricted", "restricted"))
+def test_solve_cofunction_rhs(mesh, restrict):
     V = FunctionSpace(mesh, "CG", 1)
     x, = SpatialCoordinate(mesh)
 
@@ -251,7 +246,7 @@ def test_solve_cofunction_rhs(mesh, pre_apply_bcs):
     Lold = L.copy()
 
     w = Function(V)
-    solve(a == L, w, bcs=bcs, pre_apply_bcs=pre_apply_bcs, restrict=restrict)
+    solve(a == L, w, bcs=bcs, restrict=restrict)
     assert errornorm(x, w) < 1E-10
     assert np.allclose(L.dat.data, Lold.dat.data)
 

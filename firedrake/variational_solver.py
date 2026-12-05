@@ -17,7 +17,7 @@ from firedrake.interpolation import interpolate
 from firedrake.matrix import MatrixBase
 from firedrake.bcs import DirichletBC, EquationBC, extract_subdomain_ids, restricted_function_space
 from firedrake.adjoint_utils import NonlinearVariationalProblemMixin, NonlinearVariationalSolverMixin
-from ufl import as_ufl, replace, Form, BaseForm
+from ufl import replace, Form, BaseForm
 from functools import cached_property
 from collections.abc import Callable
 
@@ -145,14 +145,18 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
             if J.has_bcs:
                 # Use the bcs from the assembled Jacobian
                 bcs = J.bcs
-        if bcs and any(isinstance(bc, EquationBC) for bc in bcs):
-            restrict = False
-        self.restrict = restrict and bool(bcs)
+        bcs = solving._extract_bcs(bcs)
+        # Restrict the function space to exclude the nodes of every DirichletBC,
+        # also those nested inside an EquationBC.
+        dirichlet_bcs = tuple(dbc for bc in bcs for dbc in bc.dirichlet_bcs())
+        self.restrict = restrict and bool(dirichlet_bcs)
 
         if self.restrict:
-            V_res = restricted_function_space(V, extract_subdomain_ids(bcs))
-            bcs = [bc.reconstruct(V=V_res, indices=bc._indices) for bc in bcs]
+            V_res = restricted_function_space(V, extract_subdomain_ids(dirichlet_bcs))
             self.u_restrict = Function(V_res)
+            bcs = [bc.rediscretise(V_res, {u: self.u_restrict},
+                                   form_transform=lambda form, _: _restrict_form(form, u, self.u_restrict))
+                   for bc in bcs]
 
             self.F = _restrict_form(self.F, self.u, self.u_restrict)
             self.J = _restrict_form(self.J, self.u, self.u_restrict)
@@ -163,7 +167,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
         else:
             self.u_restrict = u
 
-        self.bcs = solving._extract_bcs(bcs)
+        self.bcs = bcs
         # Check form style consistency
         self.is_linear = is_linear
         is_form_consistent(self.is_linear, self.bcs)
@@ -274,28 +278,14 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
                 return form_transform(form, coefficient_mapping)
             return form
 
-        def _reconstruct_bc(bc):
-            if isinstance(bc, DirichletBC):
-                g = 0 if homogenize_bcs else replace(as_ufl(bc._original_arg), coefficient_mapping)
-                return bc.reconstruct(V=function_space, indices=bc._indices, g=g)
-            elif isinstance(bc, EquationBC):
-                sub_domain = bc._F.sub_domain
-                J = _reconstruct_form(bc._J.f)
-                Jp = _reconstruct_form(bc._Jp.f)
-                bcs = [_reconstruct_bc(bc) for bc in bc.dirichlet_bcs()]
-                lhs = _reconstruct_form(bc.lhs)
-                rhs = _reconstruct_form(bc.rhs)
-                u = coefficient_mapping[bc._F.u]
-                return type(bc)(lhs == rhs, u, sub_domain, V=function_space, bcs=bcs, J=J, Jp=Jp)
-            else:
-                raise TypeError(f"Not expecting a BC of type {type(bc).__name__}")
-
         if is_linear is None:
             is_linear = self.is_linear
         if form_compiler_parameters is None:
             form_compiler_parameters = self.form_compiler_parameters
         if bcs is None:
-            bcs = [_reconstruct_bc(bc) for bc in self.bcs]
+            bcs = [bc.rediscretise(function_space, coefficient_mapping,
+                                   form_transform=form_transform, homogenize_bcs=homogenize_bcs)
+                   for bc in self.bcs]
         if objective is None:
             objective = _reconstruct_form(self.E)
         if F is None:

@@ -58,8 +58,9 @@ def test_function():
 
 
 @pytest.mark.skipcomplex
-@pytest.mark.parametrize("control", ["dirichlet-pre", "dirichlet-post", "neumann"])
-def test_wrt_function_dirichlet_boundary(control):
+@pytest.mark.parametrize("restrict", (False, True), ids=("unrestricted", "restricted"))
+@pytest.mark.parametrize("control", ["dirichlet", "neumann"])
+def test_wrt_function_dirichlet_boundary(control, restrict):
     mesh = UnitSquareMesh(10, 10)
 
     V = FunctionSpace(mesh, "CG", 1)
@@ -81,12 +82,11 @@ def test_wrt_function_dirichlet_boundary(control):
     a = inner(grad(u), grad(v))*dx + u**2*v*dx
     L = inner(f, v)*dx + inner(g1, v)*ds(4) + inner(g2, v)*ds(3)
 
-    pre_apply_bcs = (control == "dirichlet-post")
-    solve(a - L == 0, u, bc, pre_apply_bcs=pre_apply_bcs)
+    solve(a - L == 0, u, bc, restrict=restrict)
 
     J = assemble(u**2*dx)
 
-    if control.startswith("dirichlet"):
+    if control == "dirichlet":
         Jhat = ReducedFunctional(J, Control(bc_func))
         g = bc_func
         h = Function(V)

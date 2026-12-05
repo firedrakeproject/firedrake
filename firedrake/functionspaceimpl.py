@@ -1874,23 +1874,16 @@ class RestrictedFunctionSpace(FunctionSpace):
     need to be specified on this space and passed into the function.
     """
     def __init__(self, function_space, boundary_set=frozenset(), name=None):
-        label = ""
-        boundary_set_ = []
+        subdomains = []
+        for subdomain in boundary_set:
+            markers = (subdomain,) if isinstance(subdomain, str) else as_tuple(subdomain)
+            if not markers:
+                raise ValueError("Each tuple in boundary_set must contain at least one facet marker.")
+            subdomains.append(markers[0] if len(markers) == 1 else markers)
+        self.boundary_set = frozenset(subdomains)
         # NOTE: boundary_set must be deterministically ordered here to ensure
         # that the label is consistent between ranks.
-        for boundary_domain in sorted(boundary_set, key=str):
-            if isinstance(boundary_domain, str):
-                boundary_set_.append(boundary_domain)
-            else:
-                # Currently, can not handle intersection of boundaries;
-                # e.g., boundary_set = [(1, 2)], which is different from [1, 2].
-                bd, = as_tuple(boundary_domain)
-                boundary_set_.append(bd)
-        boundary_set = boundary_set_
-        for boundary_domain in boundary_set:
-            label += str(boundary_domain)
-            label += "_"
-        self.boundary_set = frozenset(boundary_set)
+        label = "".join(f"{subdomain}_" for subdomain in sorted(self.boundary_set, key=str))
         super().__init__(function_space._mesh.topology,
                          function_space.ufl_element(), function_space.name)
         self._label = label
