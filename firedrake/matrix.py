@@ -1,16 +1,21 @@
-from typing import Any
+from __future__ import annotations
+
 from collections.abc import Iterable
 import itertools
+from typing import Any, TYPE_CHECKING
 
 import pyop3 as op3
 from pyop3.pyop2_utils import as_tuple
 import ufl
 from firedrake.petsc import PETSc
-from firedrake.bcs import DirichletBC
-from firedrake.matrix_free import ImplicitMatrixContext
 from firedrake.slate import slate
+from firedrake.ufl_expr import Coargument
 
-__all__ = ("MatrixBase", "Matrix", "ImplicitMatrix", "AssembledMatrix")
+if TYPE_CHECKING:
+    from firedrake.bcs import DirichletBC
+    from firedrake.matrix_free import ImplicitMatrixContext
+
+__all__ = ("MatrixBase", "Matrix", "ImplicitMatrix", "AssembledMatrix", "DiagonalInverseMatrix")
 
 
 class DummyOP2Mat:
@@ -22,6 +27,7 @@ class DummyOP2Mat:
 def _get_mat_type(petscmat: PETSc.Mat) -> str:
     """Maps PETSc matrix types to Firedrake notation"""
     from firedrake.interpolation import VomOntoVomMatContext
+    from firedrake.matrix_free import ImplicitMatrixContext
 
     mat_type = petscmat.getType()
     if mat_type == "python":
@@ -275,3 +281,84 @@ class AssembledMatrix(MatrixBase):
 
         # this mimics op2.Mat.handle
         self.M = DummyOP2Mat(self.petscmat)
+
+
+class DiagonalInverseMatrix(ufl.BaseForm):
+    """Represent the pseudoinverse of the diagonal associated with a form.
+
+    For a bilinear form, use its matrix diagonal or, with ``lumped=True``,
+    its row sums over unconstrained columns. For a linear form, use its
+    assembled entries. Take the reciprocal of each nonzero entry and set
+    the entries at boundary condition nodes to zero.
+
+    The matrix maps the dual of the test space to the test space, so it has
+    two :class:`~firedrake.ufl_expr.Coargument` objects as arguments.
+    Assembly with ``mat_type="matfree"`` stores the inverted diagonal in a vector.
+
+    Parameters
+    ----------
+    form
+        A bilinear form with equal test and trial spaces, or a linear form.
+    bcs
+        Dirichlet boundary conditions on the test space.
+    lumped
+        Whether to use the row sums of a bilinear form.
+    """
+
+    def __init__(self, form: ufl.BaseForm, bcs: Iterable[DirichletBC] = (), lumped: bool = False):
+        """Initialise a :class:`DiagonalInverseMatrix`."""
+        super().__init__()
+        arguments = form.arguments()
+        if len(arguments) not in {1, 2}:
+            raise ValueError(f"Expecting a linear or a bilinear form, not a form with {len(arguments)} arguments.")
+        if len(arguments) == 2:
+            test, trial = arguments
+            if test.function_space() != trial.function_space():
+                raise ValueError("The test and trial spaces of the bilinear form must be equal.")
+        elif lumped:
+            raise ValueError("Only a bilinear form can be lumped.")
+        self._form = form
+        self.bcs = tuple(itertools.chain(*(as_tuple(bc) for bc in bcs)))
+        self.lumped = lumped
+        self.ufl_operands = (form,)
+        self._hash = None
+
+    def form(self) -> ufl.BaseForm:
+        """Return the form whose diagonal this matrix inverts."""
+        return self._form
+
+    def _ufl_expr_reconstruct_(self, form):
+        """Return the diagonal inverse of another form with the same boundary conditions."""
+        return type(self)(form, bcs=self.bcs, lumped=self.lumped)
+
+    def function_space(self):
+        """Return the space :math:`V` of the diagonal."""
+        return self._form.arguments()[0].function_space()
+
+    def _analyze_form_arguments(self):
+        """Define the arguments as two coarguments on the dual space."""
+        dual = self.function_space().dual()
+        self._arguments = (Coargument(dual, 0), Coargument(dual, 1))
+        self._coefficients = self._form.coefficients()
+
+    def ufl_domains(self):
+        """Return the domains of the form."""
+        return self._form.ufl_domains()
+
+    def equals(self, other):
+        """Return whether ``other`` inverts the diagonal of the same form."""
+        if type(other) is not type(self):
+            return False
+        return self is other or (bool(self._form == other._form) and self.bcs == other.bcs and self.lumped == other.lumped)
+
+    def __hash__(self):
+        """Return a hash of the form."""
+        if self._hash is None:
+            self._hash = hash((type(self).__name__, hash(self._form), self.lumped))
+        return self._hash
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self._form!r}, bcs={self.bcs!r}, lumped={self.lumped!r})"
+
+    def __str__(self):
+        return f"{type(self).__name__}({self._form})"

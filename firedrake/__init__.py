@@ -171,9 +171,8 @@ from firedrake.logging import (  # noqa: F401
     critical, info_red, info_green, info_blue, RED, GREEN, BLUE
 )
 from firedrake.matrix import (  # noqa: F401
-    MatrixBase, Matrix, ImplicitMatrix, AssembledMatrix
+    MatrixBase, Matrix, ImplicitMatrix, AssembledMatrix, DiagonalInverseMatrix
 )
-from firedrake.diagonal_inverse import DiagonalInverseMatrix  # noqa: F401
 
 # Set default log level
 set_log_level(WARNING)

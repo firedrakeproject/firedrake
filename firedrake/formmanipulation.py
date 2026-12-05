@@ -25,7 +25,7 @@ from firedrake.slate.slate import (
     TensorBase, Transpose, as_slate,
 )
 from firedrake.ufl_expr import Coargument
-from firedrake.diagonal_inverse import DiagonalInverseMatrix
+from firedrake.matrix import DiagonalInverseMatrix
 
 
 def subspace(V, indices):
