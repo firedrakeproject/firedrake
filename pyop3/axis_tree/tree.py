@@ -418,7 +418,6 @@ class AxisComponent(LabeledNodeComponent):
                 flat |= l
         return flat
 
-    # TODO: not used any more?
     @cached_method()
     def localize(self) -> AxisComponent:
         # Merge the owned and ghost regions and drop the SF.
