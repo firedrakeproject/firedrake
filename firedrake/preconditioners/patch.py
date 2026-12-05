@@ -251,7 +251,6 @@ class PatchCallable:
         elif self.kinfo.integral_type == "exterior_facet":
             add_dat(self._mesh.exterior_facet_local_facet_indices, 1)
 
-        # breakpoint()
         return args, names, state_index
 
     @cached_property
@@ -935,7 +934,7 @@ class PatchBase(PCSNESBase):
                     )
 
         patch.setDM(self.plex)
-        patch.setPatchCellNumbering(mesh_unique._plex_to_entity_numbering_sec("cell"))
+        patch.setPatchCellNumbering(mesh_unique._dm_to_entity_numbering_sec("cell"))
 
         dms = [V_.dm for V_ in V]
         cell_dof_maps = [V_.cell_dof_map_dat.data_ro for V_ in V]
