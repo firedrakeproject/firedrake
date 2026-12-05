@@ -105,8 +105,8 @@ def compile_element(expression, coordinates, parameters=None):
         result, = gem.optimise.unroll_indexsum([result], predicate=predicate)
 
     # Translate GEM -> loopy
-    result, = gem.impero_utils.preprocess_gem([result])
-    impero_c = gem.impero_utils.compile_gem([(return_variable, result)], tensor_indices)
+    result, = tsfc.impero_utils.preprocess_gem([result])
+    impero_c = tsfc.impero_utils.compile_gem([(return_variable, result)], tensor_indices)
     loopy_args = [result_arg, point_arg, x_arg, f_arg]
     loopy_kernel, _ = generate_loopy(
         impero_c, loopy_args, utils.ScalarType,

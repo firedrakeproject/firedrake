@@ -1,8 +1,7 @@
 import pytest
 import gem.gem as gem
-from gem.flop_count import count_flops
-from gem.impero_utils import preprocess_gem
-from gem.impero_utils import compile_gem
+from tsfc.flop_count import count_flops
+from tsfc.impero_utils import compile_gem, preprocess_gem
 
 
 def test_count_flops(expression):

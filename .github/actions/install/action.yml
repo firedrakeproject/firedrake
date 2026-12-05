@@ -167,6 +167,9 @@ runs:
           --extra-index-url https://download.pytorch.org/whl/cpu \
           "./firedrake-repo[${{ inputs.deps }}]"
 
+        : # UNDO ME
+        pip install git+https://github.com/firedrakeproject/fiat.git@connorjward/tsfc-move --no-deps --force-reinstall
+
         firedrake-clean
         pip list
 
