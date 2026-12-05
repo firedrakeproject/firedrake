@@ -23,6 +23,7 @@ from firedrake import ufl_expr, slate, solving
 from firedrake.formmanipulation import ExtractSubBlock
 from firedrake.logging import logger
 from firedrake.adjoint_utils.dirichletbc import DirichletBCMixin
+from firedrake.assign import Assigner, AssignmentMode
 from firedrake.petsc import PETSc
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
@@ -492,11 +493,15 @@ class DirichletBC(BCBase, DirichletBCMixin):
             if u:
                 u = u.sub(idx)
         if u:
-            if self.function_arg == 0:
-                bc_residual = u
+            g = self.function_arg
+            if g.ufl_shape == u.ufl_shape:
+                r.assign(u - g, subset=self.node_set)
             else:
-                bc_residual = u - self.function_arg
-            r.assign(bc_residual, subset=self.node_set)
+                # Subtract the scalar value g from every component of u with the
+                # Assigner, because UFL cannot subtract a scalar from a vector.
+                r.assign(u, subset=self.node_set)
+                if g != 0:
+                    Assigner(r, g, subset=self.node_set, mode=AssignmentMode.ISUB).assign()
         else:
             r.assign(self.function_arg, subset=self.node_set)
 
