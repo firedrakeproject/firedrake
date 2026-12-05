@@ -40,7 +40,6 @@ if typing.TYPE_CHECKING:
 
 
 @PETSc.Log.EventDecorator()
-@pyop3.cache.with_self_heavy_cache  # cache on the axis tree
 def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     """Compute the layout functions for an axis tree.
 
@@ -421,7 +420,7 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
     return idict(layouts)
 
 
-@memory_cache(heavy=True)
+@memory_cache(make_cache=lambda: pyop3.cache.LRUCache(10))
 def _accumulate_step_sizes(size_expr: LinearDatBufferExpression, linear_axis: Axis, comm):
     import pyop3.visitors
     from pyop3.expr.visitors import get_shape

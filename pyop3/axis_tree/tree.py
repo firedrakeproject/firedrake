@@ -1542,7 +1542,6 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
         return sf_
 
     @cached_property
-    @pyop3.cache.with_self_heavy_cache
     def _layouts_and_sf(self) -> tuple[idict, pyop3.sf.AbstractStarForest]:
         """Initialise the multi-axis by computing the layout functions."""
         from .visitors import compute_layouts
@@ -1916,7 +1915,6 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
     @cached_method()
     @on_host
     @pyop3.cache.memory_cache(
-        heavy=True,
         hashkey=_buffer_indices_hashkey,
         make_cache=lambda: pyop3.cache.LRUCache(10),
         get_comm=lambda s, **kw: s.comm,

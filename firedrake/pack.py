@@ -18,13 +18,12 @@ from firedrake.cofunction import Cofunction
 from firedrake.function import CoordinatelessFunction, Function
 from firedrake.functionspaceimpl import RestrictedFunctionSpace, WithGeometry, is_mixed, entity_dofs_key, entity_permutations_key
 from firedrake.matrix import Matrix
-from firedrake.mesh import MeshLoopIndex, extract_mesh_topologies
+from firedrake.mesh import MeshLoopIndex
 
 if TYPE_CHECKING:
     from firedrake import *
 
 
-@op3.cache.with_heavy_caches(lambda t, li, *a, **kw: [li.mesh.topology])
 def pack(tensor: Any, index: MeshLoopIndex, *args, **kwargs) -> op3.Tensor:
     """Prepare a tensor for use inside a pyop3 expression."""
     return _pack(tensor, index, *args, **kwargs)
@@ -196,9 +195,9 @@ def _pack_dat_nonmixed(
 
 
 @op3.cache.cached_on(
-    get_obj=lambda ax, idx, sp: extract_mesh_topologies(sp.mesh()),
-    multi=True,
-    get_version=lambda mesh_topology: mesh_topology._topology_version
+    get_obj=lambda ax, idx, sp: idx.mesh.topology,
+    get_key=lambda ax, idx, sp: (ax, idx, sp, sp.mesh()._topology_version),
+    get_version=lambda topology: topology._topology_version
 )
 def _pack_dat_nonmixed_topological(axes, loop_index, space):
     map_ = _pack_map(loop_index, space.mesh())
@@ -525,7 +524,7 @@ def _static_node_perm_slice_hashkey(nodal_axis, space, depth):
 @op3.cache.memory_cache(
     hashkey=_static_node_perm_slice_hashkey,
     get_comm=lambda na, s, d: s.comm,
-    heavy=True,
+    make_cache=lambda: pyop3.cache.LRUCache(10)
 )
 def _static_node_permutation_slice(nodal_axis, space: WithGeometry, depth) -> tuple[op3.AxisTree, tuple]:
     permutation = _node_permutation_from_element(space.finat_element)

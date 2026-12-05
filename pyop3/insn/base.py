@@ -23,10 +23,7 @@ from pyop3.axis_tree import AxisTree
 from pyop3.axis_tree.tree import (
     UNIT_AXIS_TREE,
 )
-from pyop3.cache import (
-    cached_method,
-    with_self_heavy_cache,
-)
+from pyop3.cache import cached_method
 from pyop3.collections import OrderedFrozenSet
 from pyop3.constants import Intent
 from pyop3.exceptions import InvalidScalarTypeException, Pyop3Exception
@@ -121,7 +118,6 @@ class Instruction(Node, abc.ABC):
     def named_terminals(self) -> tuple:
         return tuple(self.named_terminal_intents)
 
-    @with_self_heavy_cache
     def __call__(self, *, compiler_parameters=None, **kwargs) -> None:
         self._get_execution_context(compiler_parameters)(**kwargs)
 

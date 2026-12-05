@@ -60,9 +60,16 @@ class gc_disabled(contextlib.ContextDecorator):
             gc.enable()
 
 
-def cached_on(get_obj, get_key: Callable = cachetools.keys.hashkey, *, multi: bool = False, make_cache: Callable[[], Mapping] = dict,
-              get_version: Callable = lambda obj: None):
+def cached_on(
+        get_obj: Callable[..., Any],
+        get_key: Callable[..., Any] = cachetools.keys.hashkey,
+        *,
+        make_cache: Callable[[], Mapping] = dict,
+        get_version: Callable = lambda obj: None) -> Callable:
     """Decorator that caches function results on an object.
+
+    The cache is stored on the object, meaning that the cached results
+    are freed when the object is freed.
 
     Parameters
     ----------
@@ -70,59 +77,42 @@ def cached_on(get_obj, get_key: Callable = cachetools.keys.hashkey, *, multi: bo
         Function returning the object that holds the cache.
     get_key : Callable
         Function returning the cache key.
-    multi : bool
-        Does ``get_obj`` return multiple objects? Default is `False`.
     make_cache : Callable
         Function called to create a new cache.
     get_version : Callable
         Function returning the cache 'version'. If this changes then previous
         caches are discarded. Default is to return `None`.
 
+    Returns
+    --------
+    Callable
+        The decorator.
+
     """
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             obj = get_obj(*args, **kwargs)
-            if multi:
-                objs = obj
-            else:
-                objs = (obj,)
-
-            # Handle the case where we have multiple objects: a cached value is only
-            # valid for the versions of all the objects that is cached on
-            # Need to make versions part of the key so that values computed for different combinations
-            # of versions don't collide
-            versions = tuple(get_version(obj) for obj in objs)
-            key = (versions, get_key(*args, **kwargs))
-
-            caches = []
+            version = get_version(obj)
 
             # Create any missing caches
-            for obj, version in zip(objs, versions):
-                if not hasattr(obj, "_pyop3_cache"):
-                    # Use object.__setattr__ to get around frozen dataclasses
-                    object.__setattr__(obj, "_pyop3_cache", collections.defaultdict(dict))
-                stored_version, cache = obj._pyop3_cache.get(func.__qualname__, (pyop3.constants.NOTHING, None))
-                if stored_version != version:
-                    # Invalidate the cache stored on this object only
-                    # TODO: need to think about the case where we can have multiple meshes hence multiple versions
-                    # how do we avoid retaining stale cached values?
-                    cache = make_cache()
-                    obj._pyop3_cache[func.__qualname__] = (version, cache)
-                caches.append(cache)
+            if not hasattr(obj, "_pyop3_cache"):
+                # Use object.__setattr__ to get around frozen dataclasses
+                object.__setattr__(obj, "_pyop3_cache", collections.defaultdict(dict))
 
-            value = pyop3.constants.NOTHING
-            for cache in caches:
-                if key in cache:
-                    value = cache[key]
-                    break
+            # Compare the object's current version with the stored version,
+            # and invalidate the cached entries if these are not equal.
+            stored_version, cache = obj._pyop3_cache.get(func.__qualname__, (pyop3.constants.NOTHING, None))
+            if stored_version != version:
+                cache = make_cache()
+                obj._pyop3_cache[func.__qualname__] = (version, cache)
 
-            if value is pyop3.constants.NOTHING:
-                value = func(*args, **kwargs)
-
-            for cache in caches:
-                cache.setdefault(key, value)
-
+            # Fetch value from cache or recompute it
+            key = get_key(*args, **kwargs)
+            if key in cache:
+                return cache[key]
+            value = func(*args, **kwargs)
+            cache[key] = value
             return value
         return wrapper
     return decorator
@@ -411,7 +401,6 @@ def print_cache_stats(*args, **kwargs):
         key2 = (entry.cache_name, entry.cache_loc)
         key3 = (entry.cidx, entry.func_module, entry.func_name)
 
-        # TODO: for heavy caches this is obscure as it aggregates things
         if key3 in data[key1][key2]:
             value = list(data[key1][key2][key3])
             value[0] += entry.hit
@@ -600,7 +589,6 @@ def parallel_cache(
     get_comm: Callable = default_get_comm,
     make_cache: Callable[[], Mapping] = lambda: DEFAULT_CACHE(),
     bcast=False,
-    heavy: bool = False,
 ):
     """Parallel cache decorator.
 
@@ -620,12 +608,6 @@ def parallel_cache(
         to the others. If `False` then values are generated on all ranks.
         This option can only be `True` if the operation can be executed in
         serial; else it will deadlock.
-    heavy :
-        Do the objects stored in the cache have a large memory footprint? If
-        yes then this cache is only used when a 'heavy' cache is set (see the
-        `heavy_cache` context manager) and the lifetime of the objects in the
-        cache are tied to the lifetime of the cache.
-
     """
     # Store a unique integer for each 'parallel_cache' decorator so we can
     # identify the different caches when we wrap a function in multiple of
@@ -638,153 +620,64 @@ def parallel_cache(
         @PETSc.Log.EventDecorator(f"pyop2.caching.parallel_cache.wrapper({func.__qualname__})")
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-
-            if heavy and len(_heavy_caches) == 0:
-                pyop3.log.debug(
-                    f"{func.__qualname__} is heavy cached but no heavy cache has been set"
-                )
-
             with temp_internal_comm(get_comm(*args, **kwargs)) as comm:
-                # Filter the heavy caches to only use those valid for the
-                # provided comm.
-                # As an illustrative example, say we are calling this function
-                # with COMM_SELF. That means that we are only logically
-                # collective on this rank - we have no idea what other ranks are
-                # doing. It is therefore not safe to use a heavy cache (like
-                # the mesh) that has broader parallel semantics (i.e. a larger comm).
-                valid_heavy_caches = [
-                    c for c in _heavy_caches
-                    if pyop3.mpi.comm_is_subset(c.comm, comm)
-                ]
-
-                if heavy and not valid_heavy_caches:
-                    caches = (pyop3.collections.AlwaysEmptyDict(),)
-                    cache_type = pyop3.collections.AlwaysEmptyDict
-                    value = CACHE_MISS
-                else:
-                    def make_instrumented_cache():
-                        cache = make_cache()
-                        return _InstrumentedCache(cache_id, comm, func, cache)
-
-                    comm_caches = get_comm_caches(comm)
-                    if heavy:
-                        if cache_id not in comm_caches:
-                            # This must be a weak key dictionary, where the keys are the
-                            # lifetime objects, to ensure that it does not explode
-                            comm_caches[cache_id] = WeakHeavyObjectCacheStore()
-
-                        caches = []
-                        cache_type = None
-                        for lifetime_obj in valid_heavy_caches:
-                            assert lifetime_obj.comm.size <= comm.size
-                            if pyop3.config.spmd_strict:
-                                # cache access must be collective over lifetime objects
-                                lifetime_obj.comm.barrier()
-
-                            try:
-                                cache = comm_caches[cache_id][lifetime_obj]
-                            except KeyError:
-                                cache = make_instrumented_cache()
-                                comm_caches[cache_id][lifetime_obj] = cache
-
-                            if cache_type is None:
-                                cache_type = type(cache.cache)
-                            caches.append(cache)
-                        caches = tuple(caches)
-                        assert cache_type is not None
-                        assert not issubclass(cache_type, DictLikeDiskAccess), "Disk caches cannot be heavy"
-                    else:
-                        try:
-                            cache = comm_caches[cache_id]
-                        except KeyError:
-                            cache = make_instrumented_cache()
-                            comm_caches[cache_id] = cache
-                        caches = (cache,)
-                        cache_type = type(cache.cache)
+                comm_caches = get_comm_caches(comm)
+                try:
+                    cache = comm_caches[cache_id]
+                except KeyError:
+                    cache = _InstrumentedCache(cache_id, comm, func, make_cache())
+                    comm_caches[cache_id] = cache
 
                 key = hashkey(*args, **kwargs)
+                value = cache.get(key, CACHE_MISS)
 
-                if heavy:
-                    for cache_idx, cache in enumerate(caches):
-                        try:
-                            value = cache[key]
-                            break
-                        except KeyError:
-                            pass
+                if isinstance(cache.cache, DictLikeDiskAccess):
+                    if bcast:
+                        # Since disk caches share state between ranks there are extra
+                        # opportunities for mismatching hit/miss results and hence
+                        # deadlocks. These include:
+                        #
+                        # 1. Race conditions
+                        #
+                        # On CI or with ensemble parallelism other processes not in this
+                        # comm may write to disk, so load imbalances on the current comm
+                        # may result in a hit on some ranks but not others.
+                        #
+                        # 2. Eager writing to disk on rank 0
+                        #
+                        # Since broadcasting is non-blocking for the sending rank (rank 0)
+                        # it is possible for it to have written to disk before other ranks
+                        # begin the cache lookup. These ranks register a cache hit.
+                        #
+                        # If ranks disagree on whether it was a hit or miss then some ranks
+                        # will do a broadcast and others will not, ruining MPI synchronisation.
+                        # To fix this we check to see if any ranks have hit cache and, if so,
+                        # nominate that rank as the root of the subsequent broadcast.
+                        root = comm.rank if value is not CACHE_MISS else -1
+                        root = comm.allreduce(root, op=MPI.MAX)
+                        if root >= 0:
+                            # Found a rank with a cache hit, broadcast 'value' from it
+                            value = comm.bcast(value, root=root)
+
+                        if value is CACHE_MISS:
+                            value = func(*args, **kwargs) if comm.rank == 0 else None
+                            value = comm.bcast(value, root=0)
+                            cache[key] = value
                     else:
-                        cache_idx = None
-                        value = CACHE_MISS
-
+                        if value is CACHE_MISS:
+                            value = func(*args, **kwargs)
+                            cache[key] = value
+                else:
                     # In-memory caches are stashed on the comm and so must always agree
                     # on their contents.
                     if pyop3.config.spmd_strict:
-                        # If we are heavy also send the cache index to assert that
-                        # we are getting a cache hit from the same lifetime object
-                        check_val = (cache_idx, value is not CACHE_MISS)
+                        check_val = value is not CACHE_MISS
                         if not utils.is_single_valued(comm.allgather(check_val)):
                             raise ValueError("Inconsistent cache hit behaviour")
 
                     if value is CACHE_MISS:
                         value = func(*args, **kwargs)
-
-                    # Insert the result into all of the caches
-                    for i, cache in enumerate(caches):
-                        if i != cache_idx:  # don't insert if we already hit
-                            cache[key] = value
-
-                else:
-                    # We only get multiple caches if 'heavy' is true
-                    value = cache.get(key, CACHE_MISS)
-
-                    if issubclass(cache_type, DictLikeDiskAccess):
-                        if bcast:
-                            # Since disk caches share state between ranks there are extra
-                            # opportunities for mismatching hit/miss results and hence
-                            # deadlocks. These include:
-                            #
-                            # 1. Race conditions
-                            #
-                            # On CI or with ensemble parallelism other processes not in this
-                            # comm may write to disk, so load imbalances on the current comm
-                            # may result in a hit on some ranks but not others.
-                            #
-                            # 2. Eager writing to disk on rank 0
-                            #
-                            # Since broadcasting is non-blocking for the sending rank (rank 0)
-                            # it is possible for it to have written to disk before other ranks
-                            # begin the cache lookup. These ranks register a cache hit.
-                            #
-                            # If ranks disagree on whether it was a hit or miss then some ranks
-                            # will do a broadcast and others will not, ruining MPI synchronisation.
-                            # To fix this we check to see if any ranks have hit cache and, if so,
-                            # nominate that rank as the root of the subsequent broadcast.
-                            root = comm.rank if value is not CACHE_MISS else -1
-                            root = comm.allreduce(root, op=MPI.MAX)
-                            if root >= 0:
-                                # Found a rank with a cache hit, broadcast 'value' from it
-                                value = comm.bcast(value, root=root)
-
-                            if value is CACHE_MISS:
-                                value = func(*args, **kwargs) if comm.rank == 0 else None
-                                value = comm.bcast(value, root=0)
-                                cache[key] = value
-
-                        else:
-                            if value is CACHE_MISS:
-                                value = func(*args, **kwargs)
-                                cache[key] = value
-
-                    else:
-                        # In-memory caches are stashed on the comm and so must always agree
-                        # on their contents.
-                        if pyop3.config.spmd_strict:
-                            check_val = value is not CACHE_MISS
-                            if not utils.is_single_valued(comm.allgather(check_val)):
-                                raise ValueError("Inconsistent cache hit behaviour")
-
-                        if value is CACHE_MISS:
-                            value = func(*args, **kwargs)
-                            cache[key] = value
+                        cache[key] = value
 
                 return value
         return wrapper
@@ -815,121 +708,3 @@ def memory_and_disk_cache(*args, cachedir=pyop3.config.cache_dir, **kwargs):
     def decorator(func):
         return memory_cache(*args, **kwargs)(disk_only_cache(*args, cachedir=cachedir, **kwargs)(func))
     return decorator
-
-
-# NOTE: It is safe to reference the object because it is only accessible
-# via a context manager that pops the reference after use.
-_heavy_caches = pyop3.collections.OrderedSet()
-
-_alive_heavy_caches = weakref.WeakSet()
-"""The heavy caches that we have used that haven't yet been cleaned up.
-
-This attribute is useful for debugging possible memory leaks. If its size
-grows over time then references to the heavy cache objects are surviving.
-
-The recommended way to debug such issues is to use objgraph:
-
-    objgraph.get_backrefs(item_in_cache)
-
-"""
-
-
-class heavy_caches:
-    """Context manager that pushes and pops lifetime objects.
-
-    For this to be parallel safe, the contract here is that, by using this
-    decorator, you are guaranteeing that all operations within the context
-    manager are at most collective to the level of the the communicator of
-    the lifetime objects.
-
-    """
-
-    counter = itertools.count()
-
-    def __init__(self, objs: Any) -> None:
-        objs = pyop3.collections.as_tuple(objs)
-        objs = tuple(
-            obj for obj in objs if not isinstance(obj, weakref.ReferenceType)
-        )
-
-        for obj in objs:
-            if not hasattr(obj, "_pyop3_heavy_cache_id"):
-                object.__setattr__(
-                    obj, "_pyop3_heavy_cache_id", next(self.counter)
-                )
-
-        for obj in objs:
-            _alive_heavy_caches.add(obj)
-
-        self._objs = objs
-        # keep track of the objects we inserted ourselves, if they were already
-        # there then we don't want to remove them!
-        self._added_objs = pyop3.collections.OrderedSet()
-
-    def __enter__(self) -> None:
-        for obj in self._objs:
-            if obj not in _heavy_caches:
-                _heavy_caches.add(obj)
-                self._added_objs.add(obj)
-
-    def __exit__(self, *args) -> None:
-        for obj in self._added_objs:
-            _heavy_caches.remove(obj)
-        self._added_objs.clear()
-
-
-def with_heavy_caches(get_obj: Callable) -> Callable:
-    """Function decorator that pushes and pops lifetime objects."""
-    def decorator(func):
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            obj = get_obj(*args, **kwargs)
-            assert pyop3.collections.is_ordered_sequence(obj)
-            with heavy_caches(obj):
-                return func(*args, **kwargs)
-        return wrapper
-    return decorator
-
-
-with_self_heavy_cache = with_heavy_caches(lambda self, *a, **kw: (self,))
-"""Method decorator that sets ``self`` as a heavy cache."""
-
-
-class WeakHeavyObjectCacheStore:
-    """
-    Keys are heavy cache objects, values are caches. If the heavy object dies
-    then the cache must die too.
-
-    WeakKeyDictionary doesn't work because of hashing
-
-    obj1 = myfunc()
-    obj2 = myfunc()
-    obj1 == obj2  # True
-    hash(obj1) == hash(obj2)  # True
-    obj1 is obj2  # False
-
-    weakref.ref(obj1) == weakref.ref(obj2)  # True
-    hash(weakref.ref(obj1)) == hash(weakref.ref(obj2))  # True!!!
-
-    We need a cache that truly works on identity hashing.
-
-    """
-    def __init__(self):
-        self._data = {}
-
-    def __getitem__(self, obj):
-        assert hasattr(obj, "_pyop3_heavy_cache_id")
-        obj_id = obj._pyop3_heavy_cache_id
-        return self._data[obj_id]
-
-    def __setitem__(self, obj, value):
-        assert hasattr(obj, "_pyop3_heavy_cache_id")
-        obj_id = obj._pyop3_heavy_cache_id
-
-        self._data[obj_id] = value
-
-        # When obj dies remove the corresponding cache entry
-        weakref.finalize(obj, self._drop, obj_id)
-
-    def _drop(self, obj_id):
-        self._data.pop(obj_id, None)

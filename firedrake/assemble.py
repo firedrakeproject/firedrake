@@ -9,7 +9,6 @@ from functools import cached_property
 import firedrake
 import numpy
 from pyadjoint.tape import annotate_tape
-from pyop3.cache import with_heavy_caches
 from tsfc import kernel_args
 from tsfc.ufl_utils import extract_firedrake_constants
 import ufl
@@ -25,7 +24,7 @@ from firedrake.functionspaceimpl import is_mixed
 from firedrake.interpolation import get_interpolator, get_runtime_tabulation_coordinates, SameMeshInterpolator
 from firedrake.pack import pack, modified_lgmaps
 from firedrake.petsc import PETSc, local_submat
-from firedrake.mesh import get_mesh_topologies, MeshGeometry, MeshLoopIndex
+from firedrake.mesh import MeshGeometry, MeshLoopIndex
 from firedrake.slate import slac, slate
 from firedrake.slate.slac.kernel_builder import CellFacetKernelArg, LayerCountKernelArg, LayerKernelArg
 from firedrake.utils import ScalarType, tuplify
@@ -219,7 +218,6 @@ class ExprAssembler:
     def __init__(self, expr):
         self._expr = expr
 
-    @with_heavy_caches(lambda self, *a, **kw: get_mesh_topologies(self._expr))
     def assemble(self, tensor=None, current_state=None):
         """Assemble the pointwise expression.
 
@@ -527,7 +525,6 @@ class BaseFormAssembler(AbstractFormAssembler):
         else:
             raise TypeError("Incompatible LHS for contraction.")
 
-    @with_heavy_caches(lambda self, *a, **kw: get_mesh_topologies(self._form))
     def assemble(self, tensor=None, current_state=None):
         """Assemble the form.
 
@@ -943,7 +940,6 @@ class ParloopFormAssembler(FormAssembler):
         self._access = access
         self._parloops = {}
 
-    @with_heavy_caches(lambda self, *a, **kw: get_mesh_topologies(self._form))
     def assemble(self, tensor=None, current_state=None):
         """Assemble the form.
 
@@ -1408,7 +1404,6 @@ class ExplicitMatrixAssembler(ParloopFormAssembler):
         self.weight = weight
         self._allocation_integral_types = allocation_integral_types
 
-    @with_heavy_caches(lambda self: get_mesh_topologies(self._form))
     def allocate(self):
         test, trial = self._form.arguments()
         sparsity = self._make_sparsity(
@@ -1726,7 +1721,6 @@ class MatrixFreeAssembler(AbstractFormAssembler):
             options_prefix=self._options_prefix
         )
 
-    @with_heavy_caches(lambda self, *a, **kw: get_mesh_topologies(self._form))
     def assemble(self, tensor=None, current_state=None):
         if tensor is None:
             tensor = self.allocate()
