@@ -418,26 +418,32 @@ class AxisComponent(LabeledNodeComponent):
                 flat |= l
         return flat
 
-    # TODO: not used any more?
     @cached_method()
     def localize(self) -> AxisComponent:
-        if self.sf is None:
-            return self
-        # Region labels are ("owned", "ghost)
-        # Want to combine them into a single unlabelled region
-        # OR
-        # Region labels are ({"owned", "X"}, {"owned", "Y"}, {"ghost", "X"}, {"ghost", "Y"})
-        # Want to combine them into two regions ("X", "Y")
-        merged_regions = collections.defaultdict(list)
-        for region in self.regions:
-            merged_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
-            merged_regions[merged_label].append(region)
+        # Merge the owned and ghost regions and drop the SF.
+        # Region labels ({"owned"}, {"ghost"}) are merged into a single region with label None
+        # while ({"owned", "X"}, {"owned", "Y"}, {"ghost", "X"}, {"ghost", "Y"} are merged into ("X", "Y")
+        # with labels {"X"} and {"Y"}
+        if utils.strictly_all(
+            isinstance(label, frozenset)
+            and (OWNED_REGION_LABEL in label or GHOST_REGION_LABEL in label)
+            for label in self.region_labels
+        ):
+            merged_regions = collections.defaultdict(list)
+            for region in self.regions:
+                merged_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
+                merged_regions[merged_label].append(region)
 
-        new_regions = tuple(
-            AxisComponentRegion(sum(r.size for r in regions), label=label or None)
-            for label, regions in merged_regions.items()
-        )
-        return self.record_new(regions=new_regions, sf=None)  # drop the SF
+            # Use None for an empty label set to avoid tabulation
+            new_regions = tuple(
+                AxisComponentRegion(sum(r.size for r in regions), label=merged_label or None)
+                for merged_label, regions in merged_regions.items()
+            )
+            return self.record_new(regions=new_regions, sf=None)
+
+        else:
+            assert self.sf is None
+            return self
 
     @cached_method()
     def regionless(self) -> AxisComponent:
