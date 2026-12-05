@@ -20,7 +20,6 @@ from firedrake.adjoint_utils import annotate_assemble
 from firedrake.ufl_expr import extract_domains
 from firedrake.bcs import DirichletBC, EquationBC, EquationBCSplit
 from firedrake.exceptions import MismatchingFunctionSpaceError
-from firedrake.function import Function
 from firedrake.matrix import MatrixBase, Matrix, ImplicitMatrix, DiagonalInverseMatrix
 from firedrake.functionspaceimpl import is_mixed
 from firedrake.interpolation import get_interpolator, get_runtime_tabulation_coordinates, SameMeshInterpolator
@@ -634,7 +633,48 @@ class BaseFormAssembler(AbstractFormAssembler):
             lhs, rhs = args
             return self.contract(expr, lhs, rhs, tensor=tensor, bcs=bcs, options_prefix=self._options_prefix)
         elif isinstance(expr, DiagonalInverseMatrix):
-            return self._assemble_diagonal_inverse(expr, tensor, bcs)
+            if len(args) != 1:
+                raise TypeError("Not enough operands for DiagonalInverseMatrix")
+            operand, = args
+            V = expr.function_space()
+            diagonal = firedrake.Cofunction(V.dual())
+            if isinstance(operand, (firedrake.Cofunction, firedrake.Function)):
+                # The operand is a linear form, or the diagonal of a bilinear form if only the diagonal is assembled.
+                if expr.lumped:
+                    raise NotImplementedError("Cannot assemble only the diagonal of a lumped DiagonalInverseMatrix.")
+                diagonal.assign(operand)
+            elif expr.lumped:
+                ones = firedrake.Function(V)
+                ones.assign(1)
+                for bc in expr.bcs:
+                    bc.zero(ones)
+                with ones.dat.vec_ro as x, diagonal.dat.vec_wo as d:
+                    operand.petscmat.mult(x, d)
+            else:
+                with diagonal.dat.vec_wo as d:
+                    operand.petscmat.getDiagonal(result=d)
+            for bc in expr.bcs:
+                bc.zero(diagonal)
+            with diagonal.dat.vec_rw as d:
+                # PETSc preserves zero entries when it takes reciprocals.
+                d.reciprocal()
+                if self._diagonal:
+                    result = firedrake.Function(V) if tensor is None else tensor
+                    with result.dat.vec_wo as out:
+                        d.copy(out)
+                    return result
+                if tensor is not None:
+                    tensor.petscmat.setDiagonal(d)
+                    tensor.petscmat.assemble()
+                    return tensor
+                if self._mat_type == "matfree" or len(self._form.arguments()) < 2:
+                    result = PETSc.Mat().createDiagonal(d.copy())
+                else:
+                    result = PETSc.Mat().createAIJ((d.getSizes(), d.getSizes()), nnz=(1, 0), comm=d.comm)
+                    result.setDiagonal(d)
+                    result.assemble()
+            return Matrix(expr, result, bcs=bcs, options_prefix=self._options_prefix,
+                          fc_params=self._form_compiler_params)
         elif isinstance(expr, ufl.FormSum):
             if len(args) != len(expr.weights()):
                 raise TypeError("Mismatching weights and operands in FormSum")
@@ -771,92 +811,6 @@ class BaseFormAssembler(AbstractFormAssembler):
         else:
             raise TypeError(f"Unrecognised BaseForm instance: {expr}")
 
-    def _assemble_diagonal_inverse(
-        self,
-        expr: DiagonalInverseMatrix,
-        tensor: MatrixBase | Function | None,
-        bcs: tuple[DirichletBC | EquationBCSplit, ...],
-    ) -> MatrixBase | Function:
-        """Assemble the pseudoinverse of the diagonal of a form.
-
-        Parameters
-        ----------
-        expr : firedrake.matrix.DiagonalInverseMatrix
-            Diagonal inverse to assemble.
-        tensor : firedrake.matrix.MatrixBase | firedrake.function.Function | None
-            Output matrix, or output function when assembling only the diagonal.
-        bcs : tuple[firedrake.bcs.DirichletBC | firedrake.bcs.EquationBCSplit, ...]
-            Boundary conditions of the enclosing assembly.
-
-        Returns
-        -------
-        firedrake.matrix.MatrixBase | firedrake.function.Function
-            Matrix with the inverted diagonal, or the diagonal itself.
-        """
-        V = expr.function_space()
-        form = expr.form()
-        matrix_free = self._mat_type == "matfree"
-        options = {
-            "form_compiler_parameters": self._form_compiler_params,
-            "pyop3_compiler_parameters": self._pyop3_compiler_parameters,
-        }
-        if expr.lumped:
-            ones = firedrake.Function(V)
-            ones.assign(1)
-            for bc in expr.bcs:
-                bc.zero(ones)
-            if bcs:
-                operator = get_assembler(form, bcs=bcs, mat_type="matfree", **options).assemble()
-                diagonal = firedrake.Cofunction(V.dual())
-                with ones.dat.vec_ro as x, diagonal.dat.vec_wo as d:
-                    operator.petscmat.mult(x, d)
-            else:
-                diagonal = get_assembler(firedrake.action(form, ones), mat_type="matfree", **options).assemble()
-        elif len(form.arguments()) == 1:
-            assembled = get_assembler(form, mat_type=self._mat_type, **options).assemble()
-            diagonal = firedrake.Cofunction(V.dual())
-            diagonal.assign(assembled)
-        else:
-            form = self.preprocess_base_form(form)
-            if (isinstance(form, (ufl.Form, ufl.ZeroBaseForm))
-                    and not self.base_form_operands(form)
-                    and not any(isinstance(bc, EquationBCSplit) for bc in bcs)):
-                diagonal = get_assembler(form, bcs=bcs, diagonal=True,
-                                         is_base_form_preprocessed=True, **options).assemble()
-            else:
-                if matrix_free and not isinstance(form, (MatrixBase, DiagonalInverseMatrix)):
-                    raise NotImplementedError(
-                        "Matrix-free point diagonal assembly requires a form with a directly assemblable diagonal "
-                        "or a matrix that provides its diagonal."
-                    )
-                operator = get_assembler(form, bcs=bcs, mat_type=self._mat_type,
-                                         is_base_form_preprocessed=True, **options).assemble()
-                diagonal = firedrake.Cofunction(V.dual())
-                with diagonal.dat.vec_wo as d:
-                    operator.petscmat.getDiagonal(result=d)
-        for bc in expr.bcs:
-            bc.zero(diagonal)
-        with diagonal.dat.vec_rw as d:
-            # PETSc preserves zero entries when it takes reciprocals.
-            d.reciprocal()
-            if self._diagonal and expr is self._form:
-                result = firedrake.Function(V) if tensor is None else tensor
-                with result.dat.vec_wo as out:
-                    d.copy(out)
-                return result
-            if tensor is not None:
-                tensor.petscmat.setDiagonal(d)
-                tensor.petscmat.assemble()
-                return tensor
-            if matrix_free or len(self._form.arguments()) < 2:
-                result = PETSc.Mat().createDiagonal(d.copy())
-            else:
-                result = PETSc.Mat().createAIJ((d.getSizes(), d.getSizes()), nnz=(1, 0), comm=d.comm)
-                result.setDiagonal(d)
-                result.assemble()
-            return Matrix(expr, result, bcs=bcs, options_prefix=self._options_prefix,
-                          fc_params=self._form_compiler_params)
-
     @staticmethod
     def base_form_postorder_traversal(expr, visitor, visited=None):
         if visited is None:
@@ -883,7 +837,7 @@ class BaseFormAssembler(AbstractFormAssembler):
 
     @staticmethod
     def base_form_operands(expr):
-        if isinstance(expr, (ufl.FormSum, ufl.Adjoint, ufl.Action)):
+        if isinstance(expr, (ufl.FormSum, ufl.Adjoint, ufl.Action, DiagonalInverseMatrix)):
             return expr.ufl_operands
         if isinstance(expr, slate.TensorBase):
             # A zero tensor wraps no integrals for TSFC to compile.
