@@ -535,12 +535,19 @@ class Function(ufl.Coefficient, FunctionMixin):
         c_function.f_map = function_space.cell_node_list.ctypes.data_as(POINTER(as_ctypes(IntType)))
         return c_function
 
-    @property
     @PETSc.Log.EventDecorator()
-    def _ctypes(self):
+    def _ctypes(self, tolerance: float):
+        """Return a pointer to the C struct of this function.
+
+        Parameters
+        ----------
+        tolerance : float
+            The tolerance of the mesh rtree that the C struct will hold.
+
+        """
         mesh = extract_unique_domain(self)
         c_function = self._constant_ctypes
-        c_function.rtree = mesh.rtree and mesh.rtree.ctypes
+        c_function.rtree = mesh._rtree(tolerance).ctypes
 
         # Return pointer
         return ctypes.pointer(c_function)
@@ -583,8 +590,8 @@ class Function(ufl.Coefficient, FunctionMixin):
         :kwarg tolerance: Tolerence to use when checking if a point is
             in a cell. Default is the ``tolerance`` provided when
             creating the :func:`~.Mesh` the function is defined on.
-            Changing this from default will cause the rtree to
-            be rebuilt which can take some time.
+            The mesh tolerance is not changed. The first call with a new
+            tolerance will build a new rtree, which can take some time.
         """
         # Shortcut if function space is the R-space
         if self.ufl_element().family() == "Real":
@@ -613,8 +620,6 @@ class Function(ufl.Coefficient, FunctionMixin):
             raise NotImplementedError("Not implemented for general mixed meshes")
         if tolerance is None:
             tolerance = mesh_unique.tolerance
-        else:
-            mesh_unique.tolerance = tolerance
 
         # Handle f._at(0.3)
         if not arg.shape:
@@ -642,7 +647,7 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         def single_eval(x, buf):
             r"""Helper function to evaluate at a single point."""
-            err = self._c_evaluate(tolerance=tolerance)(self._ctypes,
+            err = self._c_evaluate(tolerance=tolerance)(self._ctypes(tolerance),
                                                         x.ctypes.data_as(POINTER(c_double)),
                                                         buf.ctypes.data_as(c_void_p))
             if err == -1:
@@ -723,6 +728,7 @@ class PointEvaluator:
         tolerance : float | None
             Tolerance to use when checking if a point is in a cell.
             If ``None`` (the default), the ``tolerance`` of the ``mesh`` is used.
+            The ``tolerance`` of the ``mesh`` is not changed.
         missing_points_behaviour : str
             Behaviour when a point is not found in the mesh. Options are:
             "error": raise a :class:`~.VertexOnlyMeshMissingPointsError` if a point is not found in the mesh.
@@ -744,8 +750,7 @@ class PointEvaluator:
         self.mesh = mesh
         self.redundant = redundant
         self.missing_points_behaviour = missing_points_behaviour
-        if tolerance is not None:
-            mesh.tolerance = tolerance
+        self.tolerance = tolerance
 
     @cached_property_until(
         lambda self: (self.mesh.coordinates.dat.dat_version, self.mesh.tolerance)
@@ -755,7 +760,7 @@ class PointEvaluator:
         # We invalidate when the parent mesh moves until https://github.com/firedrakeproject/firedrake/issues/4540 is fixed.
         return VertexOnlyMesh(
             self.mesh, self.points, missing_points_behaviour=self.missing_points_behaviour,
-            redundant=self.redundant, tolerance=None
+            redundant=self.redundant, tolerance=self.tolerance
         )
 
     def evaluate(self, function: Function) -> np.ndarray | Tuple[np.ndarray, ...]:
