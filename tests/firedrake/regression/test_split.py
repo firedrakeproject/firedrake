@@ -257,3 +257,25 @@ def test_split_duplicate_mixed_spaces(cofunction):
         residual = assemble(block)
         with residual.dat.vec_ro as vec:
             assert vec.norm() < 1e-10
+
+
+@pytest.mark.parallel([1, 3])
+def test_split_diagonal_inverse_matrix():
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "CG", 2)
+    W = V * Q
+    u, p = TrialFunctions(W)
+    v, q = TestFunctions(W)
+    a = (inner(grad(u), grad(v)) + inner(u, v) + inner(p, q) + inner(u, q)) * dx
+    bcs = [DirichletBC(W.sub(0), 0, 1)]
+    D = DiagonalInverseMatrix(a, bcs=bcs)
+    matrix = assemble(D).petscmat
+    ises = W.field_ises
+    splitter = ExtractSubBlock()
+
+    for i, j in np.ndindex(2, 2):
+        actual = assemble(splitter.split(D, (i, j)), mat_type="aij").petscmat
+        expected = matrix.createSubMatrix(ises[i], ises[j])
+        actual.axpy(-1, expected, structure=PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN)
+        assert actual.norm(PETSc.NormType.NORM_FROBENIUS) < 1e-12
