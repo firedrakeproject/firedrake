@@ -1361,7 +1361,7 @@ RETIRED_ARCHS: Mapping[ArchKey, RetiredArch] = {
 # 'Best effort' configurations that are not tested in CI
 COMMUNITY_ARCHS: Mapping[ArchKey, CommunityArch] = {
 
-    (OS.UBUNTU_2404_X86_64, ScalarType.DEFAULT, GPUPlatform.HIP): CommunityArch(
+    (OS.UBUNTU_2404_X86_64, ScalarType.DEFAULT, IntType.INT32, GPUPlatform.HIP): CommunityArch(
         name="default-hip",
         maintainer="the G-ADOPT team",
         contact="at help@gadopt.org",
