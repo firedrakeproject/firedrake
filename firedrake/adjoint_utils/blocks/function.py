@@ -116,7 +116,9 @@ class FunctionAssignBlock(Block):
     def evaluate_tlm_component(self, inputs, tlm_inputs, block_variable, idx,
                                prepared=None):
         if self.expr is None:
-            return tlm_inputs[0]
+            # Assignment is linear, so its tangent is the input tangent assigned into the output space.
+            dudm = firedrake.Function(block_variable.output.function_space())
+            return dudm.assign(tlm_inputs[0])
 
         expr = prepared
         dudm = firedrake.Function(block_variable.output.function_space())
