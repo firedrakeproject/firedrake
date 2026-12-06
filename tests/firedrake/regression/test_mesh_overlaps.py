@@ -1,4 +1,6 @@
 from firedrake import *
+from firedrake.mesh import PartitionOverlap
+from pytest_mpi.parallel_assert import parallel_assert
 import pytest
 
 
@@ -126,3 +128,78 @@ def test_submesh_distribution_parameters(overlap, reorder):
     submesh = Submesh(rmesh, dim, label)
     assert submesh._distribution_parameters == orig_params
     assert submesh._did_reordering == did_reordering
+
+
+NONE = DistributedMeshOverlapType.NONE
+FACET = DistributedMeshOverlapType.FACET
+RIDGE = DistributedMeshOverlapType.RIDGE
+VERTEX = DistributedMeshOverlapType.VERTEX
+
+
+@pytest.mark.parametrize("overlap,codim,expected", [
+    ((NONE, 0), 0, (NONE, 0)),
+    ((NONE, 0), 1, (NONE, 0)),
+    ((NONE, 0), 2, (NONE, 0)),
+    ((FACET, 1), 0, (FACET, 1)),
+    ((FACET, 1), 1, (NONE, 0)),
+    ((FACET, 1), 2, (NONE, 0)),
+    ((RIDGE, 1), 0, (RIDGE, 1)),
+    ((RIDGE, 1), 1, (FACET, 1)),
+    ((RIDGE, 1), 2, (NONE, 0)),
+    ((VERTEX, 1), 0, (VERTEX, 1)),
+    ((VERTEX, 1), 1, (VERTEX, 1)),
+    ((VERTEX, 1), 2, (VERTEX, 1)),
+])
+def test_partition_overlap_for_codim(overlap, codim, expected):
+    assert PartitionOverlap(*overlap).for_codim(codim) == PartitionOverlap(*expected)
+
+
+@pytest.mark.parametrize("overlap,expected", [
+    ((NONE, 0), False),
+    ((FACET, 0), False),
+    ((RIDGE, 0), False),
+    ((FACET, 1), True),
+    ((RIDGE, 1), True),
+    ((VERTEX, 1), True),
+    ((FACET, 2), True),
+])
+def test_partition_overlap_at_least_facet(overlap, expected):
+    assert (PartitionOverlap(FACET, 1) <= PartitionOverlap(*overlap)) == expected
+
+
+@pytest.mark.parametrize("overlap", [(RIDGE, 1), PartitionOverlap(RIDGE, 1)])
+def test_partition_overlap_from_distribution_parameters(overlap):
+    mesh = UnitSquareMesh(2, 2, distribution_parameters={"overlap_type": overlap})
+    assert mesh.partition_overlap == PartitionOverlap(RIDGE, 1)
+
+
+@pytest.mark.parallel([1, 2])
+def test_asm_star_with_ridge_overlap():
+    mesh = UnitSquareMesh(8, 8, distribution_parameters={"overlap_type": (RIDGE, 1)})
+    V = FunctionSpace(mesh, "CG", 1)
+    u, v = TrialFunction(V), TestFunction(V)
+    a = inner(grad(u), grad(v)) * dx
+    L = v * dx
+    bcs = DirichletBC(V, 0, "on_boundary")
+    u_lu = Function(V)
+    solve(a == L, u_lu, bcs=bcs, solver_parameters={"ksp_type": "preonly", "pc_type": "lu"})
+    u_asm = Function(V)
+    solve(a == L, u_asm, bcs=bcs, solver_parameters={
+        "ksp_type": "cg",
+        "ksp_rtol": 1e-12,
+        "pc_type": "python",
+        "pc_python_type": "firedrake.ASMStarPC",
+    })
+    assert errornorm(u_lu, u_asm) < 1e-8
+
+
+@pytest.mark.parallel([2, 3])
+def test_interior_facet_none_overlap_raises():
+    mesh = UnitSquareMesh(4, 4, distribution_parameters={"overlap_type": (NONE, 0)})
+    try:
+        assemble(Constant(1) * dS(domain=mesh))
+    except InvalidMeshOverlapError:
+        raised = True
+    else:
+        raised = False
+    parallel_assert(raised)
