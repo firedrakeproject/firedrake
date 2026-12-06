@@ -477,6 +477,7 @@ def validate_overlap(mesh, patch_dim, patch_type):
     overlap_depth = mesh.partition_overlap.size
     overlap_dim = {
         DistributedMeshOverlapType.VERTEX: 0,
+        DistributedMeshOverlapType.RIDGE: tdim-2,
         DistributedMeshOverlapType.FACET: tdim-1,
         DistributedMeshOverlapType.NONE: tdim,
     }[overlap_entity]

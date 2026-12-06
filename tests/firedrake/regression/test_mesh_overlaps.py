@@ -173,6 +173,26 @@ def test_partition_overlap_from_distribution_parameters(overlap):
     assert mesh.partition_overlap == PartitionOverlap(RIDGE, 1)
 
 
+@pytest.mark.parallel([1, 2])
+def test_asm_star_with_ridge_overlap():
+    mesh = UnitSquareMesh(8, 8, distribution_parameters={"overlap_type": (RIDGE, 1)})
+    V = FunctionSpace(mesh, "CG", 1)
+    u, v = TrialFunction(V), TestFunction(V)
+    a = inner(grad(u), grad(v)) * dx
+    L = v * dx
+    bcs = DirichletBC(V, 0, "on_boundary")
+    u_lu = Function(V)
+    solve(a == L, u_lu, bcs=bcs, solver_parameters={"ksp_type": "preonly", "pc_type": "lu"})
+    u_asm = Function(V)
+    solve(a == L, u_asm, bcs=bcs, solver_parameters={
+        "ksp_type": "cg",
+        "ksp_rtol": 1e-12,
+        "pc_type": "python",
+        "pc_python_type": "firedrake.ASMStarPC",
+    })
+    assert errornorm(u_lu, u_asm) < 1e-8
+
+
 @pytest.mark.parallel([2, 3])
 def test_interior_facet_none_overlap_raises():
     mesh = UnitSquareMesh(4, 4, distribution_parameters={"overlap_type": (NONE, 0)})
