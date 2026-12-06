@@ -228,22 +228,6 @@ class Tensor(TerminalExpression, abc.ABC):
             raise ValueError("Compiler parameters can only be passed to eager operations")
 
         if eager:
-            # Have we already compiled code for this assignment? If so then reuse it
-            # regardless of 'eager_strategy' (it will be faster).
-            try:
-                cache = self._pyop3_method_cache__symbolic_assign
-            except AttributeError:
-                pass
-            else:
-                cache_key = self._symbolic_assign.cache_key(self, other, mode, **kwargs)
-                try:
-                    assign_insn = cache[cache_key]
-                except KeyError:
-                    pass
-                else:
-                    assign_insn(compiler_parameters=compiler_parameters)
-                    return
-
             if eager_strategy is None:
                 try:
                     self._array_assign(other, mode, **kwargs)
