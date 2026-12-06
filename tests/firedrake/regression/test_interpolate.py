@@ -1,3 +1,4 @@
+import gc
 from os.path import abspath, dirname, join
 import numpy as np
 import pytest
@@ -116,6 +117,26 @@ def test_subset_adjoint_interpolation():
             A.petscmat.multTranspose(x, y)
         result = assemble(interpolate(TestFunction(V), u, subdomain_id=subdomain_id))
         assert np.allclose(result.dat.data_ro, expected.dat.data_ro)
+
+
+def test_adjoint_interpolation_into_real_with_garbage_collection():
+    mesh = UnitSquareMesh(1, 1)
+    R = FunctionSpace(mesh, "R", 0)
+    v = TestFunction(R)
+    w = assemble(v * dx)
+
+    # Collect every generation after each allocation. The freeze empties the
+    # oldest generation, which CPython otherwise collects only rarely.
+    threshold = gc.get_threshold()
+    gc.freeze()
+    gc.set_threshold(1, 1, 1)
+    try:
+        result = assemble(interpolate(Constant(1.0), w))
+    finally:
+        gc.set_threshold(*threshold)
+        gc.unfreeze()
+    # w applied to the constant 1 is the area of the unit square.
+    assert np.isclose(result, 1.0)
 
 
 @pytest.mark.skipcomplex

@@ -782,9 +782,13 @@ class SameMeshInterpolator(Interpolator):
         """
         target_mesh = self.target_mesh.unique()
         for fk in f.subfunctions:
+            # Hold the temporary indexed dat strongly. For a Real space it has
+            # no loop index, so by default the assignment keeps only a weak
+            # reference and the garbage collector can free the dat before the
+            # loop runs.
             op3.loop(
                 c := self._loop_index,
-                fk.dat[target_mesh.closure(c)].assign(value, mode),
+                fk.dat[target_mesh.closure(c)].assign(value, mode, _weakref=False),
                 eager=True,
             )
 
