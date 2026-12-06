@@ -161,8 +161,10 @@ class Tensor(TerminalExpression, abc.ABC):
             If performing the assignment eagerly, should the operations be done
             using numpy-style array operations or via the compiler? The former
             can be faster since it avoids code generation overhead, but cannot
-            account for complex data access patterns. Default behaviour is
-            ``"array"``.
+            account for complex data access patterns. If :data:`None` and the
+            mode is ``"write"``, reuse the compiled code of the same
+            assignment if it already ran, otherwise use ``"array"``. Default
+            is :data:`None`.
         compiler_parameters : pyop3.types.CompilerParametersT | None
             Compiler parameters to pass to the compiler. Only valid for eager
             assignments with ``eager_strategy`` ``"compile"``.
@@ -228,16 +230,19 @@ class Tensor(TerminalExpression, abc.ABC):
             raise ValueError("Compiler parameters can only be passed to eager operations")
 
         if eager:
-            # Have we already compiled code for this assignment? If so then reuse it
-            # regardless of 'eager_strategy' (it will be faster).
-            try:
-                cache = self._pyop3_method_cache__symbolic_assign
-            except AttributeError:
-                pass
-            else:
-                cache_key = self._symbolic_assign.cache_key(self, other, mode, **kwargs)
+            if eager_strategy is None and mode == "write" and not kwargs:
+                # Reuse the compiled code of a cached assignment that already ran
+                # with these compiler parameters. Do not compile code here.
+                # Exclude "inc": in parallel, the compiled "inc" also visits the
+                # ghost entries and sync_roots then adds them to their owners,
+                # which the array assignment does not do.
                 try:
-                    assign_insn = cache[cache_key]
+                    assign_insn = pyop3.cache.get_cached_method_value(
+                        self, "_symbolic_assign_cached", other, mode
+                    )
+                    pyop3.cache.get_cached_method_value(
+                        assign_insn, "_get_execution_context", compiler_parameters
+                    )
                 except KeyError:
                     pass
                 else:

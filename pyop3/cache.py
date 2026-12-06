@@ -134,14 +134,58 @@ def default_hashkey(*args, **kwargs) -> tuple[Hashable, ...]:
     return (args_key, kwargs_key)
 
 
-def get_method_cache(obj: Any, func, cache_id, make_cache: Callable[[], Mapping]) -> None:
-    cache_name = f"_pyop3_method_cache_{func.__name__}"
+def _method_cache_name(method_name: str) -> str:
+    """Return the name of the attribute that holds the cache of a `cached_method`."""
+    return f"_pyop3_method_cache_{method_name}"
+
+
+def get_method_cache(obj: Any, func, cache_id, make_cache: Callable[[], Mapping]) -> "_InstrumentedCache":
+    cache_name = _method_cache_name(func.__name__)
     if not hasattr(obj, cache_name):
         # Use object.__setattr__ to get around frozen dataclasses
         cache = make_cache()
         icache = _InstrumentedCache(cache_id, obj.comm, func, cache)
         object.__setattr__(obj, cache_name, icache)
     return getattr(obj, cache_name)
+
+
+def get_cached_method_value(obj: Any, method_name: str, /, *args: Any, **kwargs: Any) -> Any:
+    """Return the value that a cached method stored on an object for the given arguments.
+
+    In contrast to a call of the method, this function does not create the
+    cache, does not compute a missing value and does not bind the method to
+    ``obj``. With cachetools 7 and later, a bound cached method puts ``obj``
+    in a reference cycle.
+
+    Parameters
+    ----------
+    obj
+        The object that holds the cache.
+    method_name
+        The name of a method that `cached_method` decorates with the default key.
+    *args
+        The positional arguments of the method, without ``self``.
+    **kwargs
+        The keyword arguments of the method. Pass each argument in the same
+        form (positional or keyword) as the calls that fill the cache,
+        because the form changes the key.
+
+    Returns
+    -------
+    typing.Any
+        The cached value.
+
+    Raises
+    ------
+    KeyError
+        If ``obj`` holds no value for these arguments.
+
+    """
+    try:
+        cache = getattr(obj, _method_cache_name(method_name))
+    except AttributeError:
+        raise KeyError(method_name) from None
+    return cache[default_hashkey(*args, **kwargs)]
 
 
 def cached_method(key=default_hashkey, make_cache: Callable[[], Mapping] = dict) -> Callable:
