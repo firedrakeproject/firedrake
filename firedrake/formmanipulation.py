@@ -5,7 +5,7 @@ import functools
 
 from ufl import as_tensor, as_vector, split
 from ufl.classes import (
-    Form, Zero, ListTensor, ZeroBaseForm, BaseForm, Action, Adjoint,
+    Form, Zero, ZeroBaseForm, BaseForm, Action, Adjoint,
     Expr, CoefficientDerivative, MultiIndex, Argument, Matrix,
     Interpolate, FormSum,
 )
@@ -14,11 +14,10 @@ from ufl.algorithms.analysis import has_type
 from ufl.algorithms import expand_derivatives
 from ufl.corealg.dag_traverser import DAGTraverser
 
-from pyop2 import MixedDat
-from pyop2.utils import as_tuple
-
+from firedrake import utils
 from firedrake.petsc import PETSc
 from firedrake.functionspace import MixedFunctionSpace
+from firedrake.functionspaceimpl import WithGeometry
 from firedrake.cofunction import Cofunction
 from firedrake.slate.slate import (
     Add, AssembledVector, Block, BlockAssembledVector, DiagonalTensor,
@@ -33,7 +32,8 @@ def subspace(V, indices):
     if len(indices) == 1:
         W = V[indices[0]]
     else:
-        W = MixedFunctionSpace([V[i] for i in indices])
+        labels = [V._labels[i] for i in indices]
+        W = MixedFunctionSpace([V[i] for i in indices], _labels=labels)
     return W.collapse()
 
 
@@ -45,7 +45,7 @@ class ExtractSubBlock(DAGTraverser):
         indices = self.select_block(blocks, a.number())
         if indices is None or len(a.function_space()) == 1:
             return a
-        return Argument.reconstruct(a, function_space=subspace(a.function_space(), indices))
+        return a.reconstruct(function_space=subspace(a.function_space(), indices))
 
     @staticmethod
     def select_block(blocks: tuple, number: int) -> tuple | None:
@@ -82,7 +82,7 @@ class ExtractSubBlock(DAGTraverser):
             # Convert a UFL sum that contains Slate components into Slate.
             form = as_slate(form)
 
-        return self(form, blocks=tuple(as_tuple(i) for i in argument_indices))
+        return self(form, blocks=tuple(utils.as_tuple(i) for i in argument_indices))
 
     @functools.singledispatchmethod
     def process(self, o, blocks):
@@ -94,7 +94,7 @@ class ExtractSubBlock(DAGTraverser):
 
     @process.register(Form)
     def _(self, o, blocks):
-        form = map_integrands(functools.partial(self, blocks=blocks), o)
+        form = map_integrands(functools.partial(self._expression_splitter, blocks=blocks), o)
         # TODO find a way to distinguish empty Forms avoiding expand_derivatives
         if expand_derivatives(form).empty():
             return self(ZeroBaseForm(o.arguments()), blocks=blocks)
@@ -136,10 +136,7 @@ class ExtractSubBlock(DAGTraverser):
     @process.register(CoefficientDerivative)
     @DAGTraverser.postorder
     def _(self, o, expr, coefficients, arguments, cds, blocks):
-        argument, = arguments
-        if (isinstance(argument, Zero)
-            or (isinstance(argument, ListTensor)
-                and all(isinstance(a, Zero) for a in argument.ufl_operands))):
+        if all(isinstance(argument, Zero) for argument in arguments):
             # If we're only taking a derivative wrt part of an argument in
             # a mixed space other bits might come back as zero. We want to
             # propagate a zero in that case.
@@ -192,10 +189,16 @@ class ExtractSubBlock(DAGTraverser):
 
         # We only need the test space for Cofunction
         W = subspace(V, indices)
-        if len(W) == 1:
-            return Cofunction(W, val=o.dat[indices[0]])
+        # This is needed because the indices and labels do not match when we split things
+        slice_ = [
+            o.dat.axes.trees[0].root.component_labels[i]
+            for i in indices
+        ]
+        if len(indices) == 1:
+            # return a non-mixed thing
+            return Cofunction(W, val=o.dat[utils.just_one(slice_)])
         else:
-            return Cofunction(W, val=MixedDat(o.dat[i] for i in indices))
+            return Cofunction(W, val=o.dat[slice_])
 
     @process.register(Matrix)
     def _(self, o, blocks):
@@ -212,12 +215,12 @@ class ExtractSubBlock(DAGTraverser):
             if fields is not None:
                 asplit = self._subspace_argument(a, blocks)
                 for f in fields:
-                    fset = V.dof_dset.field_ises[f]
+                    fset = V.field_ises[f]
                     iset = iset.expand(fset)
             else:
                 fields = tuple(range(len(V)))
                 asplit = a
-                for fset in V.dof_dset.field_ises:
+                for fset in V.field_ises:
                     iset = iset.expand(fset)
 
             ises.append(iset)
@@ -257,42 +260,44 @@ class ExtractSubBlock(DAGTraverser):
     def _(self, o, blocks):
         return ZeroBaseForm(self._subspace_argument(a, blocks) for a in o.arguments())
 
-    @process.register(Interpolate)
-    @DAGTraverser.postorder
-    def _(self, o, operand, blocks):
-        if isinstance(operand, Zero):
-            return self(ZeroBaseForm(o.arguments()), blocks=blocks)
+    @functools.cached_property
+    def _expression_splitter(self) -> "ExtractSubBlock":
+        """Return the splitter for the expressions inside a form."""
+        return ExtractSubExpression()
 
-        dual_arg, _ = o.argument_slots()
-        if len(dual_arg.arguments()) == 1 or len(dual_arg.arguments()[-1].function_space()) == 1:
-            # The dual argument has been contracted or does not need to be split
-            return o._ufl_expr_reconstruct_(operand, dual_arg)
+    @staticmethod
+    def _select_components(V: WithGeometry, indices: tuple, operand: Expr) -> list:
+        """Select the flattened components for the requested subspaces.
 
-        if not isinstance(dual_arg, Coargument):
-            raise NotImplementedError(f"I do not know how to split an Interpolate with a {type(dual_arg).__name__}.")
-
-        indices = self.select_block(blocks, dual_arg.number())
-        if indices is None:
-            return o._ufl_expr_reconstruct_(operand, dual_arg)
-        V = dual_arg.function_space()
-
-        # Split the target (dual) argument
-        sub_dual_arg = self(dual_arg, blocks=blocks)
-        W = sub_dual_arg.function_space()
-
-        # Unflatten the expression into the target shape
-        cur = 0
+        Mixed function spaces store the values of their subspaces
+        consecutively. This selects those components before they are reshaped
+        to the value shape of the collapsed target space.
+        """
         components = []
+        cur = 0
         for i, Vi in enumerate(V):
             if i in indices:
-                components.extend(operand[i] for i in range(cur, cur+Vi.value_size))
+                components.extend(operand[k] for k in range(cur, cur + Vi.value_size))
             cur += Vi.value_size
+        return components
 
-        operand = as_tensor(numpy.reshape(components, W.value_shape))
+    @process.register(Interpolate)
+    def _(self, o, blocks):
+        # The target of an Interpolate that is a form is an argument of that
+        # form. Interpolation onto a mixed space acts on each subspace
+        # separately, so the block onto some target subspaces interpolates
+        # only the operand components that belong to those subspaces.
+        dual_arg, operand = o.argument_slots()
+        operand = self._expression_splitter(operand, blocks=blocks)
+        indices = self.select_block(blocks, dual_arg.number()) if isinstance(dual_arg, Coargument) else None
+        if indices is not None and len(dual_arg.function_space()) > 1:
+            V = dual_arg.function_space()
+            dual_arg = self(dual_arg, blocks=blocks)
+            components = self._select_components(V, indices, operand)
+            operand = as_tensor(numpy.reshape(components, dual_arg.function_space().value_shape))
         if isinstance(operand, Zero):
             return self(ZeroBaseForm(o.arguments()), blocks=blocks)
-
-        return o._ufl_expr_reconstruct_(operand, sub_dual_arg)
+        return o._ufl_expr_reconstruct_(operand, dual_arg)
 
     @process.register(Transpose)
     def _(self, o, blocks):
@@ -351,17 +356,47 @@ class ExtractSubBlock(DAGTraverser):
         return self(child, blocks=reindexed)
 
 
+class ExtractSubExpression(ExtractSubBlock):
+
+    """Extract a sub-block from an expression inside a form."""
+
+    @functools.singledispatchmethod
+    def process(self, o, blocks):
+        return super().process(o, blocks=blocks)
+
+    @process.register(Interpolate)
+    @DAGTraverser.postorder
+    def _(self, o, operand, blocks):
+        # The target of an Interpolate inside an expression is contracted
+        # there, so it is not an argument of the form.
+        if isinstance(operand, Zero):
+            return Zero(o.ufl_shape)
+        return o._ufl_expr_reconstruct_(operand)
+
+
 SplitForm = collections.namedtuple("SplitForm", ["indices", "form"])
 
 
 @PETSc.Log.EventDecorator()
 def split_form(form, diagonal=False):
-    """Split a form into a tuple of sub-forms defined on the component spaces.
+    """Split a form into blocks over the component spaces of its arguments.
 
-    Each entry is a :class:`SplitForm` tuple of the indices into the
-    component arguments and the form defined on that block.
+    Parameters
+    ----------
+    form : ufl.BaseForm
+        The form to split.
+    diagonal : bool
+        If ``True``, return only the diagonal blocks of a two-argument form.
 
-    For example, consider the following code:
+    Returns
+    -------
+    tuple of SplitForm
+        Each entry contains the component indices and the corresponding form
+        on those component spaces.
+
+    Examples
+    --------
+    Consider the following form:
 
     .. code-block:: python
 
@@ -371,17 +406,16 @@ def split_form(form, diagonal=False):
         p, q, r = TestFunctions(W)
         a = q*u*dx + p*w*dx
 
-    Then splitting the form returns a tuple of two forms.
+    Splitting ``a`` returns two nonzero blocks:
 
     .. code-block:: python
 
-       ((0, 2), w*p*dx),
-        (1, 0), q*u*dx))
+        ((1, 0), q*u*dx)
+        ((0, 2), p*w*dx)
 
     Due to the limited amount of simplification that UFL does, some of
-    the returned forms may eventually evaluate to zero.  The form
-    compiler will remove these in its more complex simplification
-    stages.
+    the returned forms may evaluate to zero. The form compiler removes those
+    forms during its later simplification stages.
     """
     splitter = ExtractSubBlock()
     args = form.arguments()
@@ -397,5 +431,10 @@ def split_form(form, diagonal=False):
             if i != j:
                 continue
         f = splitter.split(form, idx)
+        # Set any non-mixed components to None, rather than zero
+        idx = tuple(
+            x if shape[i] > 1 else None
+            for i, x in enumerate(idx)
+        )
         forms.append(SplitForm(indices=idx[:rank], form=f))
     return tuple(forms)

@@ -27,7 +27,7 @@ SERIAL_DEMOS = [
     Demo(("DG_advection", "DG_advection"), ["matplotlib"]),
     Demo(("eigenvalues_QG_basinmodes", "qgbasinmodes"), ["matplotlib", "slepc", "vtk"]),
     Demo(("extruded_continuity", "extruded_continuity"), []),
-    Demo(("extruded_shallow_water", "extruded_shallow_water"), []),
+    Demo(("extruded_shallow_water", "extruded_shallow_water"), ["vtk"]),
     Demo(("helmholtz", "helmholtz"), ["vtk"]),
     Demo(("higher_order_mass_lumping", "higher_order_mass_lumping"), ["vtk"]),
     Demo(("immersed_fem", "immersed_fem"), []),
@@ -52,11 +52,13 @@ SERIAL_DEMOS = [
     Demo(("quasigeostrophy_1layer", "qg_1layer_wave"), ["hypre", "vtk"]),
     Demo(("saddle_point_pc", "saddle_point_systems"), ["hypre", "mumps"]),
     Demo(("fast_diagonalisation", "fast_diagonalisation_poisson"), ["mumps"]),
-    Demo(('vlasov_poisson_1d', 'vp1d'), []),
+    Demo(("goal_oriented_nonlinear_p_laplacian", "goal_oriented_nonlinear_p_laplacian"), ["matplotlib"]),
+    Demo(('vlasov_poisson_1d', 'vp1d'), ["vtk"]),
     Demo(('shape_optimization', 'shape_optimization'), ["adjoint", "vtk"]),
     Demo(('submesh_reaction_diffusion', 'submesh_reaction_diffusion'), ["netgen", "vtk"]),
     Demo(('nonlinear_pc', 'nonlinear_pc_allen_cahn'), []),
     Demo(('reynolds_robust_navier_stokes_hdiv', 'reynolds_robust_navier_stokes_hdiv'), ["vtk"]),
+    Demo(('plate_bending', 'plate_bending'), ["matplotlib"]),
 ]
 PARALLEL_DEMOS = [
     Demo(("full_waveform_inversion", "full_waveform_inversion"), ["adjoint"]),
@@ -104,9 +106,9 @@ def _prepare_demo(demo, monkeypatch, tmpdir):
     rst_file = f"{DEMO_DIR}/{demo_dir}/{demo_name}.py.rst"
 
     # Check if we need to generate any meshes
-    geos = glob.glob("%s/*.geo" % dirname(rst_file))
+    geos = glob.glob(f"{dirname(rst_file)}/*.geo")
     for geo in geos:
-        name = "%s.msh" % splitext(basename(geo))[0]
+        name = f"{splitext(basename(geo))[0]}.msh"
         if os.path.exists(name):
             # No need to generate if it's already there
             continue

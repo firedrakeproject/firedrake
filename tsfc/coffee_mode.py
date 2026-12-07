@@ -6,10 +6,10 @@ from gem.optimise import (tabulate_indirect_contractions, replace_division,
                           unroll_indexsum)
 from gem.refactorise import collect_monomials
 from gem.unconcatenate import unconcatenate
-from gem.coffee import optimise_monomial_sum
 from gem.utils import groupby
 
 import tsfc.spectral as spectral
+from tsfc.coffee import optimise_monomial_sum
 
 
 def Integrals(expressions, quadrature_multiindex, argument_multiindices, parameters):

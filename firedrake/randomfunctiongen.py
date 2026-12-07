@@ -3,7 +3,7 @@ Overview
 ========
 
 This module wraps `numpy.random <https://numpy.org/doc/stable/reference/random/index.html>`__,
-and enables users to generate a randomised :class:`.Function` from a :class:`.WithGeometry` or :class:`.FiredrakeDualSpace`.
+and enables users to generate a randomised :class:`firedrake.function.Function` from a :class:`.WithGeometry` or :class:`.FiredrakeDualSpace`.
 This module inherits almost all attributes from `numpy.random <https://numpy.org/doc/stable/reference/random/index.html>`__ with the following changes:
 
 Generator
@@ -11,7 +11,7 @@ Generator
 
 A :class:`.Generator` wraps `numpy.random.Generator <https://numpy.org/doc/stable/reference/random/generator.html>`__.
 :class:`.Generator` inherits almost all distribution methods from `numpy.random.Generator <https://numpy.org/doc/stable/reference/random/generator.html>`__,
-and they can be used to generate a randomised :class:`.Function` by passing a :class:`.WithGeometry` or :class:`.FiredrakeDualSpace` as the first argument.
+and they can be used to generate a randomised :class:`firedrake.function.Function` by passing a :class:`.WithGeometry` or :class:`.FiredrakeDualSpace` as the first argument.
 
 Example:
 
@@ -52,7 +52,8 @@ passing it to `numpy.random.PCG64 <https://numpy.org/doc/stable/reference/random
 
 .. note::
 
-    ``inc`` is no longer a valid keyword for ``.PCG64`` constructor. However, one can reset the ``state`` after construction as:
+    The ``.PCG64`` constructor does not take the ``inc`` keyword. To set the increment ``inc`` of the
+    random stream, set the ``state`` after construction. In this example, ``seed`` and ``inc`` are integers:
 
     .. code-block:: python
 
@@ -78,7 +79,8 @@ passing it to `numpy.random.PCG64DXSM <https://numpy.org/doc/stable/reference/ra
 
 .. note::
 
-    ``inc`` is no longer a valid keyword for ``.PCG64DXSM`` constructor. However, one can reset the ``state`` after construction as:
+    The ``.PCG64DXSM`` constructor does not take the ``inc`` keyword. To set the increment ``inc`` of the
+    random stream, set the ``state`` after construction. In this example, ``seed`` and ``inc`` are integers:
 
     .. code-block:: python
 
@@ -105,7 +107,7 @@ import numpy as np
 import numpy.random as randomgen
 
 from firedrake.function import Function
-from pyop2.mpi import COMM_WORLD
+from pyop3.mpi import COMM_WORLD
 from ufl.functionspace import BaseFunctionSpace
 
 _deprecated_attributes = ['RandomGenerator', ]
@@ -205,16 +207,16 @@ def __getattr__(module_attr):
                 st += sp + s.replace('(', '(*').replace('d0, d1, ..., dn', 'V').replace(')', '*)') + '\n\n'
                 st += sp + 'Generate a function :math:`f` = Function(V), internally call the original method *' + name + '* with given arguments, and return :math:`f`.\n\n'
                 st += sp + ':arg V: :class:`.FunctionSpace`\n\n'
-                st += sp + ':returns: :class:`.Function`\n\n'
+                st += sp + ':returns: :class:`firedrake.function.Function`\n\n'
                 st += sp + s.replace('(', '(*').replace(')', '*)') + '\n\n'
             elif 'size=None' in s:
                 name = s[:s.find('(')]
                 st += sp + name + '(*args, **kwargs)\n\n'
                 s = '*' + name + '* ' + s[len(name):]
                 st += sp + s.replace('(', '(*V, ').replace(', size=None', '').replace(')', '*)') + '\n\n'
-                st += sp + 'Generate a :class:`.Function` f = Function(V), randomise it by calling the original method *' + name + '* (...) with given arguments, and return f.\n\n'
+                st += sp + 'Generate a :class:`firedrake.function.Function` f = Function(V), randomise it by calling the original method *' + name + '* (...) with given arguments, and return f.\n\n'
                 st += sp + ':arg V: :class:`.FunctionSpace`\n\n'
-                st += sp + ':returns: :class:`.Function`\n\n'
+                st += sp + ':returns: :class:`firedrake.function.Function`\n\n'
                 st += sp + "The original documentation is found at `<https://numpy.org/doc/stable/reference/random/generated/numpy.random." + name + ".html>`__, which is reproduced below with appropriate changes.\n\n"
                 st += sp + s.replace('(', '(*').replace(')', '*)') + '\n\n'
             elif '.. math::' in s:
@@ -232,7 +234,7 @@ def __getattr__(module_attr):
                             "    The original documentation is found at `<https://numpy.org/doc/stable/reference/random/generator.html#numpy.random.Generator>`__, which is reproduced below with appropriate changes.\n"
                             "\n"
                             "    Users can pass to many of the available distribution methods\n"
-                            "    a :class:`.FunctionSpace` as the first argument to obtain a randomised :class:`.Function`.\n"
+                            "    a :class:`.FunctionSpace` as the first argument to obtain a randomised :class:`firedrake.function.Function`.\n"
                             "\n"
                             "    .. note ::\n"
                             "        FunctionSpace, V, has to be passed as\n"
@@ -281,7 +283,7 @@ def __getattr__(module_attr):
                     @add_doc_string(getattr(_Base, c_a).__doc__)
                     def func(self, *args, **kwargs):
                         if len(args) > 0 and isinstance(args[0], BaseFunctionSpace):
-                            raise NotImplementedError("%s.%s does not take FunctionSpace as argument" % (module_attr, c_a))
+                            raise NotImplementedError(f"{module_attr}.{c_a} does not take FunctionSpace as argument")
                         else:
                             return getattr(super(_Wrapper, self), c_a)(*args, **kwargs)
 
@@ -336,8 +338,6 @@ def __getattr__(module_attr):
 
         if module_attr in ('PCG64', 'PCG64DXSM'):
             def _init(self, *args, **kwargs):
-                if 'inc' in kwargs:
-                    raise RuntimeError("'inc' is no longer a valid keyword; see <https://www.firedrakeproject.org/firedrake.html#module-firedrake.randomfunctiongen>")
                 rank = self.comm.Get_rank()
                 size = self.comm.Get_size()
                 _kwargs = kwargs.copy()
@@ -394,11 +394,11 @@ def __getattr__(module_attr):
                isinstance(seed, SeedSequence):
                 return Generator(PCG64(seed=seed))
             else:
-                raise ValueError("Firedrake wrapper of numpy.random.%s only takes seed of type {None, int, SeedSequence}." % module_attr)
+                raise ValueError(f"Firedrake wrapper of numpy.random.{module_attr} only takes seed of type {{None, int, SeedSequence}}.")
         return _wrapper
     elif module_attr in ['BitGenerator', 'RandomState', 'bit_generator', 'get_state', 'mtrand', 'seed', 'set_state', 'test']:
         def _wrapper(*args, **kwargs):
-            raise NotImplementedError("numpy.random.%s is not wrapped in Firedrake. Consider using numpy.random.%s directly." % (module_attr, module_attr))
+            raise NotImplementedError(f"numpy.random.{module_attr} is not wrapped in Firedrake. Consider using numpy.random.{module_attr} directly.")
         return _wrapper
     elif module_attr == 'SeedSequence':
         return getattr(randomgen, module_attr)
@@ -406,5 +406,7 @@ def __getattr__(module_attr):
         # module_attr not in _known_attributes + _deprecated_attributes
 
         def _wrapper(*args, **kwargs):
-            raise NotImplementedError("Firedrake has not yet wrapped numpy.random.%s." % module_attr)
+            raise NotImplementedError(f"Firedrake has not yet wrapped numpy.random.{module_attr}.")
         return _wrapper
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {module_attr!r}")
