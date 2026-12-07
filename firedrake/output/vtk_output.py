@@ -6,11 +6,12 @@ import ufl
 import finat.ufl
 from ufl.domain import extract_unique_domain
 from itertools import chain
-from pyop2.mpi import COMM_WORLD, temp_internal_comm
-from pyop2.utils import as_tuple
+from pyop3.mpi import MPI, COMM_WORLD, temp_internal_comm
+from pyop3.pyop2_utils import as_tuple
 from pyadjoint import no_annotations
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType
+from firedrake.exceptions import CommMismatchError
 from .paraview_reordering import *
 
 __all__ = ("VTKFile",)
@@ -131,10 +132,11 @@ def get_topology(coordinates):
     nonLinear = not is_linear(V)
     mesh = V.mesh().topology
     cell = mesh.ufl_cell()
-    values = V.cell_node_map().values
+    values = V.cell_node_list
     value_shape = values.shape
     basis_dim = value_shape[1]
-    offsetMap = V.cell_node_map().offset
+    # TODO
+    # offsetMap = V.cell_node_map().offset
     perm = None
     # Non-simplex cells and non-linear cells need reordering
     # Connectivity of bottom cell in extruded mesh
@@ -189,35 +191,13 @@ def get_topology(coordinates):
         pass
     elif cells.get((cell, nonLinear)) is None:
         # Never reached, but let's be safe.
-        raise ValueError("Unhandled cell type %r" % cell)
+        raise ValueError(f"Unhandled cell type {cell!r}")
 
-    # Repeat up the column
-    num_cells = mesh.cell_set.size
-    if not mesh.cell_set._extruded:
-        cell_layers = 1
-        offsets = 0
-    else:
-        if perm is not None:
-            offsetMap = offsetMap[perm]
-        if mesh.variable_layers:
-            layers = mesh.cell_set.layers_array[:num_cells, ...]
-            cell_layers = layers[:, 1] - layers[:, 0] - 1
-
-            def vrange(cell_layers):
-                return numpy.repeat(
-                    cell_layers - cell_layers.cumsum(), cell_layers
-                ) + numpy.arange(cell_layers.sum())
-
-            offsets = numpy.outer(vrange(cell_layers), offsetMap).astype(IntType)
-            num_cells = cell_layers.sum()
-        else:
-            cell_layers = mesh.cell_set.layers - 1
-            offsets = numpy.outer(numpy.arange(cell_layers, dtype=IntType), offsetMap)
-            offsets = numpy.tile(offsets, (num_cells, 1))
-            num_cells *= cell_layers
-    connectivity = numpy.repeat(values, cell_layers, axis=0)
+    num_cells = mesh.cells.owned.local_size
+    connectivity = values
     # Add offsets going up the column
-    con = connectivity + offsets
+    # con = connectivity + offsets
+    con = connectivity
     connectivity = con.flatten()
     if not nonLinear:
         offsets_into_con = numpy.arange(
@@ -290,8 +270,8 @@ def write_array_descriptor(f, ofunction, offset=None, parallel=False, real=False
         if parallel:
             f.write(
                 (
-                    '<PDataArray Name="%s" type="%s" '
-                    'NumberOfComponents="%s" />' % (name, typ, ncmp)
+                    f'<PDataArray Name="{name}" type="{typ}" '
+                    f'NumberOfComponents="{ncmp}" />'
                 ).encode("ascii")
             )
         else:
@@ -301,10 +281,10 @@ def write_array_descriptor(f, ofunction, offset=None, parallel=False, real=False
             nbytes += 4 + array.nbytes  # 4 is for the array size (uint32)
             f.write(
                 (
-                    '<DataArray Name="%s" type="%s" '
-                    'NumberOfComponents="%s" '
+                    f'<DataArray Name="{name}" type="{typ}" '
+                    f'NumberOfComponents="{ncmp}" '
                     'format="appended" '
-                    'offset="%d" />\n' % (name, typ, ncmp, offset)
+                    f'offset="{offset}" />\n'
                 ).encode("ascii")
             )
     return nbytes
@@ -322,23 +302,23 @@ def active_field_attributes(ofunctions):
             continue
         ranks.add(rank)
         if rank == 0:
-            s += ' Scalars="%s"' % name
+            s += f' Scalars="{name}"'
         elif rank == 1:
-            s += ' Vectors="%s"' % name
+            s += f' Vectors="{name}"'
         elif rank == 2:
-            s += ' Tensors="%s"' % name
+            s += f' Tensors="{name}"'
     return s.encode("ascii")
 
 
 def get_vtu_name(basename, rank, size):
     if size == 1:
-        return "%s.vtu" % basename
+        return f"{basename}.vtu"
     else:
-        return "%s_%s.vtu" % (basename, rank)
+        return f"{basename}_{rank}.vtu"
 
 
 def get_pvtu_name(basename):
-    return "%s.pvtu" % basename
+    return f"{basename}.pvtu"
 
 
 def get_array(function):
@@ -366,7 +346,7 @@ def get_array(function):
                 mode="constant",
             )
     else:
-        raise ValueError("Can't write data with shape %s" % (shape,))
+        raise ValueError(f"Can't write data with shape {shape}")
     return array
 
 
@@ -515,7 +495,7 @@ class VTKFile:
                 extract_unique_domain(function), max_elem, shape=shape
             )
         else:
-            raise ValueError("Unsupported shape %s" % (shape,))
+            raise ValueError(f"Unsupported shape {shape}")
         if isinstance(function, Function):
             output = Function(V)
         else:
@@ -524,7 +504,7 @@ class VTKFile:
 
         if self.project:
             if isinstance(function, Cofunction):
-                raise ValueError("Can not project Cofunctions")
+                raise TypeError("Can not project Cofunctions")
             output.project(function)
         else:
             output.interpolate(function)
@@ -547,9 +527,9 @@ class VTKFile:
 
         for f in functions:
             if not isinstance(f, (Function, Cofunction)):
-                raise ValueError(
-                    f"Can only output Functions, Cofunctions or a single mesh, not {type(f).__name__}"
-                )
+                raise TypeError(f"Can only output Functions, Cofunctions or a single mesh, not {type(f).__name__}")
+            if MPI.Comm.Compare(f.comm, self.comm) not in {MPI.CONGRUENT, MPI.IDENT}:
+                raise CommMismatchError("Function communicator does not match VTKFile communicator")
         meshes = tuple(extract_unique_domain(f) for f in functions)
         if not all(m == meshes[0] for m in meshes):
             raise ValueError("All functions must be on same mesh")
@@ -558,7 +538,7 @@ class VTKFile:
 
         cell = mesh.topology.ufl_cell()
         if (cell, True) not in cells and (cell, False) not in cells:
-            raise ValueError("Unhandled cell type %r" % cell)
+            raise ValueError(f"Unhandled cell type {cell!r}")
 
         if self._fnames is not None:
             if tuple(f.name() for f in functions) != self._fnames:
@@ -632,8 +612,8 @@ class VTKFile:
 
             f.write(
                 (
-                    '<Piece NumberOfPoints="%d" '
-                    'NumberOfCells="%d">\n' % (num_points, num_cells)
+                    f'<Piece NumberOfPoints="{num_points}" '
+                    f'NumberOfCells="{num_cells}">\n'
                 ).encode("ascii")
             )
             f.write(b"<Points>\n")
@@ -647,7 +627,7 @@ class VTKFile:
             offset += write_array_descriptor(f, types, offset=offset)
             f.write(b"</Cells>\n")
 
-            f.write(b"<PointData%s>\n" % active_field_attributes(functions))
+            f.write(b"<PointData" + active_field_attributes(functions) + b">\n")
             for function in functions:
                 offset += write_array_descriptor(f, function, offset=offset)
             f.write(b"</PointData>\n")
@@ -692,7 +672,7 @@ class VTKFile:
             write_array_descriptor(f, types, parallel=True)
             f.write(b"</PCells>\n")
 
-            f.write(b"<PPointData%s>\n" % active_field_attributes(functions))
+            f.write(b"<PPointData" + active_field_attributes(functions) + b">\n")
             for function in functions:
                 write_array_descriptor(f, function, parallel=True)
             f.write(b"</PPointData>\n")
@@ -704,7 +684,7 @@ class VTKFile:
                     get_vtu_name(basename, rank, size),
                     os.path.dirname(self.vtu_basename),
                 )
-                f.write(('<Piece Source="%s" />\n' % vtu_name).encode("ascii"))
+                f.write((f'<Piece Source="{vtu_name}" />\n').encode("ascii"))
 
             f.write(b"</PUnstructuredGrid>\n")
             f.write(b"</VTKFile>\n")
@@ -714,12 +694,21 @@ class VTKFile:
     def write(self, *functions, **kwargs):
         """Write functions to this :class:`VTKFile`.
 
-        :arg functions: list of functions to write.
-        :kwarg time: optional timestep value.
-
         You may save more than one function to the same file.
         However, all calls to :meth:`write` must use the same set of
         functions.
+
+        Parameters
+        ----------
+        functions :
+            list of functions to write.
+        time :
+            optional timestep value.
+
+        Raises
+        ------
+        CommMismatchError
+            If function is not defined on the same MPI comm as this file.
         """
         time = kwargs.get("time", None)
         vtu = self._write_vtu(*functions)
@@ -735,7 +724,7 @@ class VTKFile:
                 f.seek(-len(self._footer), 2)
                 # Write new dataset name
                 f.write(
-                    ('<DataSet timestep="%s" ' 'file="%s" />\n' % (time, vtu)).encode(
+                    (f'<DataSet timestep="{time}" ' f'file="{vtu}" />\n').encode(
                         "ascii"
                     )
                 )

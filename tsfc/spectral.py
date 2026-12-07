@@ -2,7 +2,7 @@ from collections import OrderedDict, defaultdict, namedtuple
 from functools import partial
 from itertools import chain, zip_longest
 
-from gem.gem import Delta, Indexed, Sum, index_sum, one
+from gem.gem import Delta, FlexiblyIndexed, Indexed, Sum, index_sum, one
 from gem.node import Memoizer, MemoizerArg
 from gem.cost import estimate_cost
 from gem.optimise import (cancel_indirect_deltas, filtered_replace_indices,
@@ -11,8 +11,9 @@ from gem.optimise import delta_elimination as _delta_elimination
 from gem.optimise import replace_division, unroll_indexsum
 from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomials
 from gem.unconcatenate import unconcatenate
-from gem.coffee import optimise_monomial_sum
 from gem.utils import groupby
+
+from tsfc.coffee import optimise_monomial_sum
 
 
 Integral = namedtuple('Integral', ['expression',
@@ -114,8 +115,10 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
         monomial_sum = delta_simplified[variable]
         # Collect sum indices applicable to the current MonomialSum
         sum_indices = set(chain.from_iterable(m.sum_indices for m in monomial_sum))
-        # Put them in a deterministic order
-        sum_indices = [i for i in quadrature_indices if i in sum_indices]
+        # Put them in a deterministic order, quadrature indices first
+        sum_indices = ([i for i in quadrature_indices if i in sum_indices]
+                       + sorted(sum_indices.difference(quadrature_indices),
+                                key=lambda index: index.count))
         # Apply sum factorisation combined with COFFEE technology
         expression = sum_factorise(variable, sum_indices, monomial_sum)
         plan.append((variable, expression))
@@ -166,7 +169,7 @@ def classify(argument_indices, expression, delta_inside):
     if n == 0:
         return OTHER
     elif n == 1:
-        if isinstance(expression, (Delta, Indexed)) and not delta_inside(expression):
+        if isinstance(expression, (Delta, FlexiblyIndexed, Indexed)) and not delta_inside(expression):
             return ATOMIC
         else:
             return COMPOUND
