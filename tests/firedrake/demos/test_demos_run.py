@@ -58,6 +58,7 @@ SERIAL_DEMOS = [
     Demo(('submesh_reaction_diffusion', 'submesh_reaction_diffusion'), ["netgen", "vtk"]),
     Demo(('nonlinear_pc', 'nonlinear_pc_allen_cahn'), []),
     Demo(('reynolds_robust_navier_stokes_hdiv', 'reynolds_robust_navier_stokes_hdiv'), ["vtk"]),
+    Demo(('plate_bending', 'plate_bending'), ["matplotlib"]),
 ]
 PARALLEL_DEMOS = [
     Demo(("full_waveform_inversion", "full_waveform_inversion"), ["adjoint"]),
@@ -105,9 +106,9 @@ def _prepare_demo(demo, monkeypatch, tmpdir):
     rst_file = f"{DEMO_DIR}/{demo_dir}/{demo_name}.py.rst"
 
     # Check if we need to generate any meshes
-    geos = glob.glob("%s/*.geo" % dirname(rst_file))
+    geos = glob.glob(f"{dirname(rst_file)}/*.geo")
     for geo in geos:
-        name = "%s.msh" % splitext(basename(geo))[0]
+        name = f"{splitext(basename(geo))[0]}.msh"
         if os.path.exists(name):
             # No need to generate if it's already there
             continue

@@ -7,11 +7,11 @@ from ufl.domain import MeshSequence
 from finat.ufl import FiniteElement
 
 import gem
-from gem.flop_count import count_flops
 
 import loopy as lp
 
 from tsfc import kernel_args
+from tsfc.flop_count import count_flops
 from finat.element_factory import as_fiat_cell, create_element
 from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type
 from tsfc.loopy import generate as generate_loopy

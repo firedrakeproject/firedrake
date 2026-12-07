@@ -167,6 +167,19 @@ def test_accessing_data_with_halos_increments_dat_version(dat):
     assert dat.dat_version == 1
 
 
+def test_nested_vec_context_raises(dat):
+    with dat.vec_ro:
+        with pytest.raises(op3.exceptions.NestedVecContextException):
+            with dat.vec_ro:
+                pass
+
+
+def test_data_write_inside_vec_context_raises(dat):
+    with dat.vec_rw:
+        with pytest.raises(op3.exceptions.FrozenBufferException):
+            dat.data_wo[...] = 1
+
+
 class TestDatLinalg:
 
     @pytest.fixture(params=[np.float64, np.complex128])
