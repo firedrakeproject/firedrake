@@ -1,10 +1,8 @@
 import functools
 from contextvars import ContextVar
 
-from gem.cost import iteration_count
-
-from gem.flop_count import expression_flops
-from gem.gem import ComponentTensor
+from gem.flop_count import expression_flops as gem_expression_flops
+from gem.gem import Node
 
 import tsfc.impero as imp
 
@@ -22,6 +20,27 @@ def count_flops(impero_c):
         return statement(impero_c.tree, set(impero_c.temporaries))
     except (ValueError, NotImplementedError):
         return 0
+
+
+def expression_flops(expression: Node, temporaries: set[Node], *, top: bool = False) -> int | float:
+    """Estimate the cost of evaluating an expression inside the current loops.
+
+    Parameters
+    ----------
+    expression
+        The expression to evaluate.
+    temporaries
+        Expressions stored in temporaries.
+    top
+        Whether to evaluate the root expression even if it has a temporary.
+
+    Returns
+    -------
+    int | float
+        The estimated operation count.
+    """
+    return gem_expression_flops(expression, temporaries, top=top,
+                                active_indices=_active_indices.get())
 
 
 @functools.singledispatch
@@ -71,11 +90,19 @@ def statement_returnaccumulate(tree, temporaries):
 
 
 @statement.register(imp.Evaluate)
-def statement_evaluate(tree, temporaries):
-    expression = tree.expression
-    if isinstance(expression, ComponentTensor):
-        body, = expression.children
-        implicit = (index for index in expression.multiindex
-                    if index not in _active_indices.get())
-        return iteration_count(implicit) * expression_flops(body, temporaries)
-    return expression_flops(expression, temporaries, top=True)
+def statement_evaluate(tree: imp.Evaluate, temporaries: set[Node]) -> int | float:
+    """Count the operations that evaluate a temporary.
+
+    Parameters
+    ----------
+    tree
+        The evaluation statement.
+    temporaries
+        Expressions stored in temporaries.
+
+    Returns
+    -------
+    int | float
+        The estimated operation count.
+    """
+    return expression_flops(tree.expression, temporaries, top=True)
