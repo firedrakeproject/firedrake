@@ -193,13 +193,16 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
     if sfs and not any(sf.has_leaves for sf in sfs):
         localized_tree = axis_tree.localize()
         # Localizing the tree removes the "owned" and "ghost" region labels.
-        # We can only process the localized tree if no other region labels remain, otherwise this would change the ordering of the DoFs.
-        # Say we have a mixed function space VxQ where V is restricted, and therefore has the constrained/unconstrained region labels.
-        # If we strip out the owned/ghost labels from both the axis trees of both V and Q, then the DoFs of Q don't match any set of V
-        # and get numbered after all DoFs of V, giving the wrong order.
+        # We can only process the localized tree if no other region labels remain,
+        # otherwise this would change the ordering of the DoFs.
+        # Example: say we have a mixed function space VxQ where V is restricted
+        # and therefore has the constrained/unconstrained region labels.
+        # If we strip out the owned/ghost labels from both axis trees of both V and Q,
+        # then the DoFs of Q don't match any set of V and get numbered after all the DoFs
+        # of V, giving the wrong order.
         if not localized_tree._all_region_labels:
             # NOTE: localized tree has no SFs so recursion runs only once.
-            layouts, _ = _compute_layouts_cached(axis_tree.localize())
+            layouts, _ = _compute_layouts_cached(localized_tree)
             return layouts, pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
 
     # First traverse the axis tree and compute everything we can.
