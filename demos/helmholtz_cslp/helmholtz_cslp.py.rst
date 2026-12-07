@@ -66,26 +66,21 @@ Firedrake's ``inner`` conjugates its second argument, which gives the complex we
     
     bcs = DirichletBC(V, 0, (3,4))
 
-    sln = Function(V)
-    LVP = LinearVariationalProblem(a, L, sln, bcs=bcs)
-
 The preconditioner uses the same bilinear form and boundary conditions, but shifts
 :math:`k^2` to :math:`k^2 + \mathrm{i}\epsilon` which corresponds to artifical damping.
 The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon=\mathcal{O}(k)`,
-so we set :math:`\epsilon=k` and define the auxiliary operator:
+so we set :math:`\epsilon=k` and supply the operator corresponding to the preconditioner to ``LinearVariatonalProblem``:
 
 .. code-block:: python
 
     eps = k
-
-    class CSLP(AuxiliaryOperatorPC):
-       def form(self, pc, v, u):
-           a, bcs = super().form(pc, v, u)
-           a -= (1j*eps) * inner(u, v)*dx
-           return (a, bcs)
+    aP = a - (1j*eps) * inner(u, v)*dx
+    
+    sln = Function(V)
+    LVP = LinearVariationalProblem(a, L, sln, bcs=bcs, aP=aP)
 
 Finally, we solve the waveguide problem using the complex-shifted Laplacian preconditioner with geometric multigrid.
-We employ GMRES smoothers because Richardson iteration requires a complex damping parameter which is not supported 
+We employ GMRES-Jacobi smoothers on all levels because Richardson iteration requires a complex damping parameter which is not supported 
 in PETSc :cite:`cocquet2017large`.
 
 .. code-block:: python
@@ -97,11 +92,9 @@ in PETSc :cite:`cocquet2017large`.
 
     sp = {"ksp_type": "fgmres",
           "ksp_rtol": 1e-8,
-          "pc_type": "python",
-          "pc_python_type": f"{__name__}.CSLP",
-          "aux_pc_type": "mg",
-          "aux_mg_coarse": sp_smoother,
-          "aux_mg_levels": sp_smoother,
+          "pc_type": "mg",
+          "mg_coarse": sp_smoother,
+          "mg_levels": sp_smoother,
           }
 
     LVS = LinearVariationalSolver(LVP, solver_parameters=sp)
