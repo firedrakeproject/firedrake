@@ -458,8 +458,20 @@ def _expression_mathfunction(expr, ctx):
         nu_ = expression(nu, ctx)
         arg_ = expression(arg, ctx)
         if isinstance(ctx.target, lp.target.c.CWithGNULibcTarget):
-            # Generate right functions calls to gnulibc bessel functions
-            # cyl_bessel_{jy} -> bessel_{jy}
+            # The C library has Bessel functions of the first and second
+            # kind (jn and yn), and only for an integer order. Loopy maps
+            # bessel_jn and bessel_yn to these functions.
+            if expr.name not in {"cyl_bessel_j", "cyl_bessel_y"}:
+                raise NotImplementedError(
+                    f"Cannot generate C code for {expr.name}: the C library "
+                    "has only the Bessel functions bessel_J and bessel_Y."
+                )
+            if nu_ != int(nu_):
+                raise NotImplementedError(
+                    f"Cannot generate C code for {expr.name} of order {nu_}: "
+                    "the C library has Bessel functions of integer order only."
+                )
+            # cyl_bessel_{jy} -> bessel_{jy}n
             name = expr.name[4:]
             return p.Variable(f"{name}n")(int(nu_), arg_)
         else:
