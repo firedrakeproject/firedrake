@@ -64,7 +64,6 @@ def func2d(mesh2d):
     V = FunctionSpace(mesh2d, "CG", 2)
     x = SpatialCoordinate(mesh2d)
     f = Function(V).interpolate(cos(pi*(x[1] - 0.5))*sin(pi*x[0]))
-    breakpoint()
     return f
 
 
