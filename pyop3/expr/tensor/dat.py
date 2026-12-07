@@ -422,6 +422,38 @@ class Dat(Tensor):
         *,
         include_ghosts: bool = False,
     ) -> ArrayT:
+        """Return the entries of the dat as an array.
+
+        Parameters
+        ----------
+        mode
+            The access mode: read-only, write-only or read-write.
+        block_shape
+            The trailing shape of the returned array. The default is the block
+            shape of the axes.
+        include_ghosts
+            Whether to include the ghost and constrained entries.
+
+        Returns
+        -------
+        ArrayT
+            A view of the buffer. If the entries are not a slice of the buffer
+            and the mode is not read-only, an object that writes back to the
+            buffer.
+
+        Raises
+        ------
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
+        """
+        # The buffer indices below come from 'self.axes' and do not apply the transform
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as an array. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
+
         if block_shape is None:
             block_shape = self.axes.block_shape
 
@@ -487,6 +519,27 @@ class Dat(Tensor):
         mode: Literal["ro", "rw", "wo"],
         block_shape: collections.abc.Iterable[int, ...] | int | None = None,
     ) -> GeneratorType[PETSc.Vec]:
+        """Return a context manager that gives a PETSc Vec of the dat.
+
+        Parameters
+        ----------
+        mode
+            The access mode: read-only, write-only or read-write.
+        block_shape
+            The block shape that sets the block size of the Vec. The default
+            is the block size of the axes.
+
+        Raises
+        ------
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
+        """
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as a PETSc Vec. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
         if self.dtype != PETSc.ScalarType:
             raise RuntimeError(
                 f"Cannot create a PETSc Vec with data type '{self.dtype}', "
