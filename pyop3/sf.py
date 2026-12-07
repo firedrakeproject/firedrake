@@ -126,7 +126,7 @@ class StarForest(AbstractStarForest):
     # {{{ factory methods
 
     @classmethod
-    def from_graph(cls, size: IntType, ilocal, iremote, comm):
+    def from_graph(cls, size: IntType, ilocal: np.ndarray, iremote: np.ndarray, comm: MPI.Comm):
         size = utils.strict_int(size)
         ilocal = ilocal.astype(IntType, casting="safe")
         iremote = iremote.astype(IntType, casting="safe")

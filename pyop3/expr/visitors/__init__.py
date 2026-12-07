@@ -527,22 +527,22 @@ def _(op: pyop3.expr.Operator, /) -> tuple[AxisTree, ...]:
 
 @get_shape.register
 def _(axis_var: pyop3.expr.AxisVar, /) -> tuple[AxisTree, ...]:
-    return (axis_var.axis.as_tree(),)
+    return (axis_var.axis.as_tree().owned,)
 
 
 @get_shape.register
 def _(dat: pyop3.expr.Dat, /):
-    return (dat.axes,)
+    return (dat.axes.owned,)
 
 
 @get_shape.register
 def _(mat: pyop3.expr.Mat, /):
-    return (mat.row_axes, mat.column_axes)
+    return (mat.row_axes.owned, mat.column_axes.owned)
 
 
 @get_shape.register
 def _(cdat: pyop3.expr.CompositeDat, /) -> tuple[AxisTree]:
-    return (cdat.axis_tree,)
+    return (cdat.axis_tree.owned,)
 
 
 @get_shape.register
