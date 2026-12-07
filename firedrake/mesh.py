@@ -5162,7 +5162,10 @@ def Mesh(meshfile, **kwargs):
              - ``"overlap_type"``: a 2-tuple indicating how to grow
                  the mesh overlap.  The first entry should be a
                  :class:`DistributedMeshOverlapType` instance, the
-                 second the number of levels of overlap.
+                 second the number of levels of overlap.  A
+                 :class:`DistributedMeshOverlapSpec` is also accepted.
+                 ``(DistributedMeshOverlapType.MANUAL, 0)`` needs
+                 ``"partition": False``.
 
     :param distribution_name: the name of parallel distribution used
            when checkpointing; if not given, the name is automatically

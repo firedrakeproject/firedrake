@@ -169,6 +169,7 @@ def test_overlap_spec_for_codim(overlap, codim, expected):
     ((RIDGE, 1), True),
     ((VERTEX, 1), True),
     ((FACET, 2), True),
+    ((MANUAL, 0), False),
 ])
 def test_overlap_spec_at_least_facet(overlap, expected):
     assert (DistributedMeshOverlapSpec(FACET, 1) <= DistributedMeshOverlapSpec(*overlap)) == expected
@@ -261,3 +262,9 @@ def test_manual_overlap_mesh_hierarchy_interior_facet():
 def test_manual_overlap_invalid_parameters_raise(distribution_parameters):
     with pytest.raises(ValueError):
         UnitSquareMesh(2, 2, distribution_parameters=distribution_parameters)
+
+
+def test_manual_overlap_mesh_hierarchy_raises():
+    mesh = UnitSquareMesh(2, 2)
+    with pytest.raises(ValueError):
+        MeshHierarchy(mesh, 1, distribution_parameters={"overlap_type": (MANUAL, 0)})
