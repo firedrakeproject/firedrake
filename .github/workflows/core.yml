@@ -99,9 +99,6 @@ jobs:
     runs-on: [self-hosted, Linux]
     container:
       image: ubuntu:latest
-    env:
-      # Disable some compiler optimisations as they cause runner-specific bugs
-      PYOP3_EXTRA_CFLAGS: -O1 -fno-fast-math
     steps:
       - name: Fix HOME
         # GitHub actions overwrite HOME to /github/home which causes permissions
@@ -318,8 +315,6 @@ jobs:
       image: ubuntu:latest
       options: --gpus all
     env:
-      # Disable some compiler optimisations as they cause runner-specific bugs
-      PYOP3_EXTRA_CFLAGS: -O1 -fno-fast-math
       # Prevent PETSc from exiting with an error due to using non-GPU aware system MPI
       PETSC_OPTIONS: -use_gpu_aware_mpi 0
     steps:
@@ -577,8 +572,9 @@ jobs:
       - name: Install system dependencies
         run: |
           apt-get update
-          # pandoc is required by nbsphinx to render the tutorial notebooks
-          apt-get -y install inkscape texlive-full pandoc
+          # pandoc is required by nbsphinx to render the tutorial notebooks,
+          # and poppler-utils converts the TikZ diagrams of the demos to SVG
+          apt-get -y install inkscape texlive-full pandoc poppler-utils
 
       - uses: actions/checkout@v7
         with:

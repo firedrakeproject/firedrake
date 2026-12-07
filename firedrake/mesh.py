@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import itertools
 import numpy as np
 from numpy.typing import ArrayLike
@@ -321,11 +322,6 @@ def plex_from_cell_list(dim, cells, coords, comm, name=None):
     return plex
 
 
-class ClosureOrdering(enum.Enum):
-    PLEX = "plex"
-    FIAT = "fiat"
-
-
 # TODO: The interface isn't quite right here. These attributes are codependent.
 # @op3.record.frozenrecord()
 class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
@@ -338,10 +334,12 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
     ----------
     iterset : pyop3.IndexedAxisTree
         The pyop3 iteration set.
+    mesh : firedrake.mesh.MeshGeometry
+        The mesh being iterated over.
     integral_type : str
         The integral type (e.g. ``"cell"`` or ``"interior_facet_horiz"``).
-    plex_indices_is : PETSc.IS
-        The DMPlex indices represented by the iteration
+    dm_indices : numpy.ndarray
+        The DM indices represented by the iteration
     include_ghosts : bool
         Is the iteration also over ghost points?
 
@@ -352,12 +350,12 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
         iterset: op3.IndexedAxisTree,
         mesh: MeshGeometry,
         integral_type: str,
-        plex_indices_is: PETSc.IS | None,
+        dm_indices: np.ndarray | None,
         include_ghosts: bool,
     ) -> None:
         object.__setattr__(self, "mesh", mesh)
         object.__setattr__(self, "integral_type", integral_type)
-        object.__setattr__(self, "plex_indices_is", plex_indices_is)
+        object.__setattr__(self, "dm_indices", dm_indices)
         object.__setattr__(self, "include_ghosts", include_ghosts)
         super().__init__(iterset)
 
@@ -368,11 +366,6 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
             return f"{self.mesh.name}.iter('{self.integral_type}')"
         else:
             return super().__str__()
-
-    @property
-    def plex_indices(self) -> np.ndarray:
-        assert self.plex_indices_is is not None, "not valid"
-        return readonly(self.plex_indices_is.indices)
 
 
 class AbstractMeshTopology(abc.ABC):
@@ -461,32 +454,29 @@ class AbstractMeshTopology(abc.ABC):
                         # Create an IS mapping from new to old cell numbers. This
                         # is unfortunately fairly involved, hopefully my choice of
                         # variable names is sufficient to explain things.
-                        old_to_new_rcm_point_numbering_is = PETSc.IS().createGeneral(
-                            self.topology_dm.getOrdering(PETSc.Mat.OrderingType.RCM).indices,
-                            comm=MPI.COMM_SELF,
-                        )
-                        new_to_old_rcm_point_numbering_is = \
-                            old_to_new_rcm_point_numbering_is.invertPermutation()
-                        cell_is = PETSc.IS().createStride(self.num_cells(), comm=MPI.COMM_SELF)
+                        old_to_new_rcm_point_numbering = \
+                            self.topology_dm.getOrdering(PETSc.Mat.OrderingType.RCM).indices
+                        new_to_old_rcm_point_numbering = \
+                            utils.invert(old_to_new_rcm_point_numbering)
                         old_to_new_rcm_cell_numbering_section = dmcommon.entity_numbering(
-                            cell_is, new_to_old_rcm_point_numbering_is, self.comm
+                            slice(0, self.num_cells()), new_to_old_rcm_point_numbering, self.comm
                         )
-                        old_to_new_rcm_cell_numbering_is = dmcommon.section_offsets(
-                            old_to_new_rcm_cell_numbering_section, cell_is
+                        old_to_new_rcm_cell_numbering = dmcommon.section_offsets(
+                            old_to_new_rcm_cell_numbering_section, slice(0, self.num_cells())
                         )
-                        new_to_old_rcm_cell_numbering_is = \
-                            old_to_new_rcm_cell_numbering_is.invertPermutation()
+                        new_to_old_rcm_cell_numbering = \
+                            utils.invert(old_to_new_rcm_cell_numbering)
                     else:
-                        new_to_old_rcm_cell_numbering_is = None
+                        new_to_old_rcm_cell_numbering = None
                     new_to_old_point_numbering = dmcommon.compute_dm_renumbering(
-                        self, new_to_old_rcm_cell_numbering_is
+                        self.topology_dm, new_to_old_rcm_cell_numbering
                     )
                     # Now take this renumbering and partition owned and ghost points, this
                     # is the part that pyop3 should ultimately be able to handle.
                     # NOTE: probably shouldn't do this for a VoM
                     new_to_old_point_numbering = dmcommon.partition_renumbering(
                         self.topology_dm, new_to_old_point_numbering
-                    ).indices
+                    )
 
                 else:
                     assert isinstance(self.topology_dm, PETSc.DMSwarm)
@@ -512,6 +502,8 @@ class AbstractMeshTopology(abc.ABC):
         self._parallel_compatible = None
 
         self._uid = f"mesh_{next(self.counter)}"
+
+    extruded = False
 
     layers = None
     """No layers on unstructured mesh"""
@@ -634,8 +626,7 @@ class AbstractMeshTopology(abc.ABC):
             return (2, 0, 1)
         else:
             assert self.dimension == 3
-            # return (3, 0, 2, 1)  # I think, 1 and 2 might need swapping
-            return (3, 0, 1, 2)  # I think, 1 and 2 might need swapping
+            return (3, 0, 1, 2)
 
     @cached_property_until_topology_changes
     def points(self):
@@ -714,9 +705,9 @@ class AbstractMeshTopology(abc.ABC):
             case _:
                 raise AssertionError
 
-        plex_indices_is = self._entity_indices_is("plex", name)
-        subset_indices = dmcommon.section_offsets(numbering_sec, plex_indices_is, sort=True)
-        subset_dat = op3.Dat.from_array(subset_indices.indices, comm=self.comm)
+        dm_idxs = self._entity_dm_indices(name)
+        subset_indices = dmcommon.section_offsets(numbering_sec, dm_idxs, sort=True)
+        subset_dat = op3.Dat.from_array(subset_indices, comm=self.comm)
         subset = op3.Slice(self._uid, [op3.SubsetSliceComponent(label, subset_dat)], label=name)
         return self.points[subset]
 
@@ -752,14 +743,6 @@ class AbstractMeshTopology(abc.ABC):
     def _dm_renumbering(self):
         return self._new_to_old_point_numbering_is
 
-    @cached_property_until_topology_changes
-    def _old_to_new_point_numbering_section(self) -> PETSc.Section:
-        return dmcommon.entity_numbering(
-            PETSc.IS().createStride(self.num_points, comm=MPI.COMM_SELF),
-            self._new_to_old_point_numbering_is,
-            self.comm
-        )
-
     @property
     def _is_renumbered(self) -> bool:
         return utils.strictly_all(
@@ -779,17 +762,41 @@ class AbstractMeshTopology(abc.ABC):
         return self._plex_to_entity_numbering_sec(stratum=0).createGlobalSection(self.point_sf.sf)
 
     @cached_method_until_topology_changes()
-    def _entity_indices_is(
+    def _entity_dm_indices(
         self,
-        base: Literal["plex"],
         _selector: str | int | tuple[int, ...] | None = None,
         *,
         name: str | None = None,
         dim: int | tuple[int, ...] | None = None,
         stratum: int | None = None,
-    ) -> PETSc.IS:
-        if base not in {"plex", "plex_renum"}:
-            raise NotImplementedError
+        force_return_array: bool = False,
+    ) -> np.ndarray | slice:
+        """Return the DM points corresponding to a particular entity type.
+
+        Parameters
+        ----------
+        _selector : str | int | tuple[int, ...] | None
+            Non-keyword-only entity selector. This is either a named entity type
+            or a "dim".
+        name : str | None
+            The name of the entity type (e.g. ``"interior_facet"``).
+        dim : int | tuple[int, ...] | None
+            The "dim" of the DM points. Note that this is different to ``stratum`` for
+            extruded meshes because the dim can be a tuple to distinguish between
+            vertical and horizontal entities - something that a DM cannot do using strata.
+        stratum : int | None
+            The DM stratum.
+        force_return_array : bool
+            Should the function always return an integer array even if the
+            indices are contiguous? Default is `False`.
+
+        Returns
+        -------
+        numpy.ndarray | slice
+            The points in the DM matching the provided entity type. If they are
+            contiguous then a slice is returned.
+
+        """
         if sum(x is not None for x in [_selector, name, dim, stratum]) != 1:
             raise ValueError(
                 "Only one of '_selector', 'name', 'dim' or 'stratum' may be specified"
@@ -801,39 +808,27 @@ class AbstractMeshTopology(abc.ABC):
             else:
                 dim = _selector
 
-        match base:
-            case "plex":
-                if name is not None:
-                    return self._entity_indices_plex_by_name(name)
-                elif dim is not None:
-                    if not isinstance(self, ExtrudedMeshTopology):
-                        # strata and dims are the same
-                        return self._entity_indices_is("plex", stratum=dim)
-                    else:
-                        # dims are tuples, need to think
-                        raise NotImplementedError
-                else:
-                    p_start, p_end = self.topology_dm.getDepthStratum(stratum)
-                    return _make_is_stride(p_start, p_end)
-            case _:
-                raise NotImplementedError
+        if name is not None:
+            idxs = self._entity_dm_indices_by_name(name)
+        elif dim is not None:
+            idxs = self._entity_dm_indices_by_dim(dim)
+        else:
+            idxs = slice(*self.topology_dm.getDepthStratum(stratum))
 
-    def _entity_indices_plex_by_name(self, name: str) -> PETSc.IS:
+        if force_return_array and isinstance(idxs, slice):
+            idxs = np.arange(idxs.start, idxs.stop, dtype=IntType)
+        return idxs
+
+    def _entity_dm_indices_by_name(self, name: str) -> np.ndarray | slice:
         match name:
             case "cell":
-                return self._entity_indices_is(
-                    base="plex", stratum=self.dimension
-                )
+                return self._entity_dm_indices(stratum=self.dimension)
 
             case "exterior_facet":
-                return _make_is_general(
-                    dmcommon.facets_with_label(self, "exterior_facets")
-                )
+                return dmcommon.facets_with_label(self, "exterior_facets")
 
             case "interior_facet":
-                return _make_is_general(
-                    dmcommon.facets_with_label(self, "interior_facets")
-                )
+                return dmcommon.facets_with_label(self, "interior_facets")
 
             case "exterior_facet_vert":
                 # Consider extruding the following interval mesh:
@@ -855,15 +850,13 @@ class AbstractMeshTopology(abc.ABC):
                 # The vertical exterior facets are simply given by all the points coming
                 # from exterior facets in the base mesh.
                 assert isinstance(self, ExtrudedMeshTopology)
-                exterior_vert_plex_indices_is = utils.safe_is(
+                dm_idxs = utils.safe_is(
                     self.topology_dm.getLabel("base_exterior_facets").getStratumIS(1)
-                )
+                ).indices
 
                 # Drop non-facet indices (i.e. the extruded vertices)
-                return dmcommon.filter_is(
-                    exterior_vert_plex_indices_is,
-                    *self.topology_dm.getDepthStratum(self.dimension-1),
-                )
+                f_start, f_end = self.topology_dm.getDepthStratum(self.dimension-1)
+                return dm_idxs[np.logical_and(f_start <= dm_idxs, dm_idxs < f_end)]
 
             case "interior_facet_vert":
                 # Consider extruding the following interval mesh:
@@ -884,26 +877,27 @@ class AbstractMeshTopology(abc.ABC):
                 #
                 # The vertical interior facets are simply given by all the points coming
                 # from interior facets in the base mesh.
-                interior_vert_plex_indices_is = utils.safe_is(
+                dm_idxs = utils.safe_is(
                     self.topology_dm.getLabel("base_interior_facets").getStratumIS(1)
-                )
+                ).indices
 
                 # Drop non-facet indices (i.e. the extruded vertices)
-                return dmcommon.filter_is(
-                    interior_vert_plex_indices_is,
-                    *self.topology_dm.getDepthStratum(self.dimension-1),
-                )
+                f_start, f_end = self.topology_dm.getDepthStratum(self.dimension-1)
+                return dm_idxs[np.logical_and(f_start <= dm_idxs, dm_idxs < f_end)]
 
             case "interior_facet_horiz":
-                indices = self._entity_indices_is("plex", "facet_horiz")
+                dm_idxs = self._entity_dm_indices("facet_horiz")
                 if not self.periodic:
                     # Periodic extruded meshes have no horizontal exterior facets
-                    indices = (
-                        indices
-                        .difference(self._entity_indices_is("plex", "exterior_facet_top"))
-                        .difference(self._entity_indices_is("plex", "exterior_facet_bottom"))
+                    dm_idxs = functools.reduce(
+                        lambda x, y: np.setdiff1d(x, y, assume_unique=True),
+                        [
+                            dm_idxs,
+                            self._entity_dm_indices("exterior_facet_top"),
+                            self._entity_dm_indices("exterior_facet_bottom"),
+                        ]
                     )
-                return indices
+                return dm_idxs
 
             case "facet_horiz":
                 # Consider extruding the following interval mesh:
@@ -923,7 +917,7 @@ class AbstractMeshTopology(abc.ABC):
                 #     x--H--x--H--x
                 #
                 # The horizontal facets are those generated from base cells.
-                return self._plex_indices_for_dim((self.dimension-1, 0))
+                return self._entity_dm_indices_by_dim((self.dimension-1, 0))
 
             case "facet_vert":
                 # Consider extruding the following interval mesh:
@@ -943,7 +937,7 @@ class AbstractMeshTopology(abc.ABC):
                 #     x-----x-----x
                 #
                 # The vertical facets are those generated from base facets.
-                return self._plex_indices_for_dim((self.dimension-2, 1))
+                return self._entity_dm_indices_by_dim((self.dimension-2, 1))
 
             case "exterior_facet_top" | "exterior_facet_bottom":
                 # Consider extruding the following interval mesh:
@@ -967,7 +961,7 @@ class AbstractMeshTopology(abc.ABC):
                 # up the column we can just slice them out.
 
                 if name == "exterior_facet_bottom" and self.periodic:
-                    return self._entity_indices_plex_by_name("exterior_facet_top")
+                    return self._entity_dm_indices_by_name("exterior_facet_top")
 
                 # Periodic extruded meshes have one fewer horizontal facets
                 if self.periodic:
@@ -977,29 +971,40 @@ class AbstractMeshTopology(abc.ABC):
                     column_height = self.layers
                     take_index = -1 if name == "exterior_facet_top" else 0
 
-                exterior_facet_horiz_indices = (
-                    self._entity_indices("plex", "facet_horiz")
+                return (
+                    self._entity_dm_indices("facet_horiz")
                     .reshape((-1, column_height))[:, take_index]
-                    .flatten()
+                    .ravel()
                 )
-                return _make_is_general(exterior_facet_horiz_indices)
 
             case _:
                 raise NotImplementedError
 
-    @cached_method_until_topology_changes()
-    def _entity_indices(
-        self,
-        base: Literal["plex"],
-        _selector: str | int | tuple[int, ...] | None = None,
-        *,
-        name: str | None = None,
-        dim: int | tuple[int, ...] | None = None,
-        stratum: int | None = None,
-    ) -> np.ndarray:
-        return readonly(
-            self._entity_indices_is(base, _selector=_selector, name=name, dim=dim, stratum=stratum).indices
-        )
+    def _entity_dm_indices_by_dim(self, dim: int | tuple[int, ...]) -> np.ndarray | slice:
+        if not self.extruded:
+            # stratum and dim are the same
+            return self._entity_dm_indices(stratum=dim)
+
+        base_dim, extr_dim = dim
+        p_start, p_end = self.topology_dm.getDepthStratum(base_dim + extr_dim)
+
+        if dim in {self.cell_label, self.vertex_label}:
+            # For extruded meshes we can only use a slice for cells and
+            # vertices because for intermediate dimensions the
+            # horizontal and vertical entities interleave.
+            return slice(p_start, p_end)
+
+        # Get the indices of the right entity type. This is more complicated
+        # for extruded meshes because the different facet types (horizontal vs
+        # vertical) are not natively distinguished.
+
+        # Get all points that were originally a vertex, say
+        dm_idxs = utils.safe_is(
+            self.topology_dm.getLabel("base_dim").getStratumIS(base_dim)
+        ).indices
+
+        # Filter out the extruded dimension that we don't want
+        return dm_idxs[np.logical_and(p_start <= dm_idxs, dm_idxs < p_end)]
 
     @cached_method_until_topology_changes()
     def _plex_to_entity_numbering_sec(
@@ -1010,11 +1015,11 @@ class AbstractMeshTopology(abc.ABC):
         dim: int | tuple[int, ...] | None = None,
         stratum: int | None = None,
     ) -> PETSc.Section:
-        plex_indices_is = self._entity_indices_is(
-            "plex", _selector=_selector, name=name, dim=dim, stratum=stratum
+        dm_idxs = self._entity_dm_indices(
+            _selector=_selector, name=name, dim=dim, stratum=stratum
         )
         return dmcommon.entity_numbering(
-            plex_indices_is, self._new_to_old_point_numbering_is, self.comm
+            dm_idxs, self._new_to_old_point_numbering, self.comm
         )
 
     @property
@@ -1028,37 +1033,34 @@ class AbstractMeshTopology(abc.ABC):
         return PETSc.IS().createGeneral(self._new_to_old_point_numbering, comm=MPI.COMM_SELF)
 
     @cached_property_until_topology_changes
-    def _old_to_new_cell_numbering_is(self) -> PETSc.IS:
-        cell_indices = PETSc.IS().createStride(self.num_cells(), comm=MPI.COMM_SELF)
-        return dmcommon.section_offsets(self._plex_to_entity_numbering_sec("cell"), cell_indices)
+    def _old_to_new_cell_numbering(self) -> np.ndarray:
+        return dmcommon.section_offsets(
+            self._plex_to_entity_numbering_sec("cell"),
+            slice(0, self.num_cells()),
+        )
 
     @cached_property_until_topology_changes
     def _new_to_old_cell_numbering(self) -> np.ndarray:
-        cell_indices = PETSc.IS().createStride(self.num_cells(), comm=MPI.COMM_SELF)
-        renumbering_is = dmcommon.section_offsets(self._plex_to_entity_numbering_sec("cell"), cell_indices)
-        return renumbering_is.invertPermutation().indices
-
-    @cached_property
-    def _new_to_old_interior_facet_numbering_is(self) -> PETSc.IS:
-        old_to_new_numbering_is = dmcommon.section_offsets(
-            self._plex_to_entity_numbering_sec("interior_facet"), self._entity_indices_is("plex", "interior_facet")
+        renumbering = dmcommon.section_offsets(
+            self._plex_to_entity_numbering_sec("cell"), slice(0, self.num_cells())
         )
-        return old_to_new_numbering_is.invertPermutation()
+        return utils.invert(renumbering)
 
     @property
     def _new_to_old_interior_facet_numbering(self) -> np.ndarray[IntType]:
-        return self._new_to_old_interior_facet_numbering_is.indices
-
-    @cached_property
-    def _new_to_old_exterior_facet_numbering_is(self) -> PETSc.IS:
-        old_to_new_numbering_is = dmcommon.section_offsets(
-            self._plex_to_entity_numbering_sec("exterior_facet"), self._entity_indices_is("plex", "exterior_facet")
+        old_to_new_numbering = dmcommon.section_offsets(
+            self._plex_to_entity_numbering_sec("interior_facet"),
+            self._entity_dm_indices("interior_facet"),
         )
-        return old_to_new_numbering_is.invertPermutation()
+        return utils.invert(old_to_new_numbering)
 
     @property
     def _new_to_old_exterior_facet_numbering(self) -> np.ndarray[IntType]:
-        return self._new_to_old_exterior_facet_numbering_is.indices
+        old_to_new_numbering = dmcommon.section_offsets(
+            self._plex_to_entity_numbering_sec("exterior_facet"),
+            self._entity_dm_indices("exterior_facet"),
+        )
+        return utils.invert(old_to_new_numbering)
 
     # }}}
 
@@ -1200,16 +1202,14 @@ class AbstractMeshTopology(abc.ABC):
 
     def _point_to_facet(self, facet_type: Literal["exterior", "interior"]) -> np.ndarray:
         if facet_type == "exterior":
-            facet_is = self._entity_indices_is("plex", "exterior_facet")
+            facets = self._entity_dm_indices("exterior_facet")
             facet_numbering_sec = self._plex_to_entity_numbering_sec("exterior_facet")
         else:
-            facet_is = self._entity_indices_is("plex", "interior_facet")
+            facets = self._entity_dm_indices("interior_facet")
             facet_numbering_sec = self._plex_to_entity_numbering_sec("interior_facet")
         _, p_end = self.topology_dm.getChart()
         point_to_facet = np.full(p_end, -1, dtype=IntType)
-        point_to_facet[facet_is.indices] = dmcommon.section_offsets(
-            facet_numbering_sec, facet_is
-        )
+        point_to_facet[facets] = dmcommon.section_offsets(facet_numbering_sec, facets)
         return point_to_facet
 
     @property
@@ -1284,42 +1284,42 @@ class AbstractMeshTopology(abc.ABC):
             case "cell":
                 iterset = self.cells
                 dmlabel_name = dmcommon.CELL_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", "cell")
+                dm_idxs = self._entity_dm_indices("cell", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("cell")
             case "exterior_facet":
                 iterset = self.exterior_facets
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", "exterior_facet")
+                dm_idxs = self._entity_dm_indices("exterior_facet", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet")
             case "interior_facet":
                 iterset = self.interior_facets
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", "interior_facet")
+                dm_idxs = self._entity_dm_indices("interior_facet", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("interior_facet")
             case "exterior_facet_top":
                 iterset = self.exterior_facets_top
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", "exterior_facet_top")
+                dm_idxs = self._entity_dm_indices("exterior_facet_top", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet_top")
             case "exterior_facet_bottom":
                 iterset = self.exterior_facets_bottom
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", "exterior_facet_bottom")
+                dm_idxs = self._entity_dm_indices("exterior_facet_bottom", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet_bottom")
             case "exterior_facet_vert":
                 iterset = self.exterior_facets_vert
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", name="exterior_facet_vert")
+                dm_idxs = self._entity_dm_indices(name="exterior_facet_vert", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet_vert")
             case "interior_facet_horiz":
                 iterset = self.interior_facets_horiz
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", "interior_facet_horiz")
+                dm_idxs = self._entity_dm_indices("interior_facet_horiz", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("interior_facet_horiz")
             case "interior_facet_vert":
                 iterset = self.interior_facets_vert
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
-                plex_indices_is = self._entity_indices_is("plex", "interior_facet_vert")
+                dm_idxs = self._entity_dm_indices("interior_facet_vert", force_return_array=True)
                 old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("interior_facet_vert")
             case _:
                 raise AssertionError(f"Integral type {integral_type} not recognised")
@@ -1342,27 +1342,25 @@ class AbstractMeshTopology(abc.ABC):
             # then map them down to the mesh.
             common_ancestor = self.submesh_youngest_common_ancestor(intersect_mesh)
 
-            intersect_indices = np.arange(*intersect_mesh.topology_dm.getChart(), dtype=IntType)
+            intersect_idxs = np.arange(*intersect_mesh.topology_dm.getChart(), dtype=IntType)
             aa = intersect_mesh.submesh_ancestors
             for a in aa[:aa.index(common_ancestor)]:
-                intersect_indices = a._submesh_to_parent_plex_index_map[intersect_indices]
+                intersect_idxs = a._submesh_to_parent_plex_index_map[intersect_idxs]
 
             # Now we have the indices at the common ancestor, work back down to give us
             # the indices of the target mesh.
             bb = self.submesh_ancestors
             for b in reversed(bb[:bb.index(common_ancestor)]):
-                intersect_indices = b._parent_to_submesh_plex_index_map[intersect_indices]
+                intersect_idxs = b._parent_to_submesh_plex_index_map[intersect_idxs]
 
-            plex_indices_is = _make_is_general(
-                np.intersect1d(plex_indices_is.indices, intersect_indices)
-            )
+            dm_idxs = np.intersect1d(dm_idxs, intersect_idxs)
 
         # Now filter by subdomain
         if subdomain_id == "everywhere":
             pass
         else:
             needs_subset = True
-            iterset_plex_indices_is = plex_indices_is
+            iterset_dm_idxs = dm_idxs
 
             if subdomain_id == "otherwise":
                 subdomain_ids = all_integer_subdomain_ids[integral_type]
@@ -1372,34 +1370,38 @@ class AbstractMeshTopology(abc.ABC):
                 complement = False
 
             # Get all points labelled with the subdomain ID
-            plex_indices_is = _make_is_general(np.empty(0, dtype=IntType))
+            dm_idxs = np.empty(0, dtype=IntType)
             for subdomain_id in subdomain_ids:
                 if subdomain_id == UNMARKED:
-                    plex_indices_to_exclude = _make_is_general(np.empty(0, dtype=IntType))
-                    # NOTE: This is different to all_integer_subdomain_ids because that comes from the integral
-                    all_plex_subdomain_ids = self.topology_dm.getLabelIdIS(dmlabel_name).indices
-                    for subdomain_id_ in all_plex_subdomain_ids:
-                        plex_indices_to_exclude = plex_indices_to_exclude.union(
-                            utils.safe_is(self.topology_dm.getStratumIS(dmlabel_name, subdomain_id_))
+                    dm_idxs_to_exclude = np.empty(0, dtype=IntType)
+                    # Note that this is different to all_integer_subdomain_ids
+                    # because that comes from the integral
+                    all_dm_subdomain_ids = self.topology_dm.getLabelIdIS(dmlabel_name).indices
+                    for subdomain_id_ in all_dm_subdomain_ids:
+                        dm_idxs_to_exclude = np.union1d(
+                            dm_idxs_to_exclude,
+                            utils.safe_is(self.topology_dm.getStratumIS(dmlabel_name, subdomain_id_)).indices,
                         )
-                    matching_indices = iterset_plex_indices_is.difference(plex_indices_to_exclude)
+                    matching_indices = np.setdiff1d(iterset_dm_idxs, dm_idxs_to_exclude, assume_unique=True)
                 else:
-                    matching_indices = utils.safe_is(self.topology_dm.getStratumIS(dmlabel_name, subdomain_id))
-                plex_indices_is = plex_indices_is.union(matching_indices)
+                    matching_indices = utils.safe_is(
+                        self.topology_dm.getStratumIS(dmlabel_name, subdomain_id)
+                    ).indices
+                dm_idxs = np.union1d(dm_idxs, matching_indices)
 
             # Restrict to indices that exist within the iterset (e.g. drop exterior facets
             # from an interior facet integral)
-            plex_indices_is = dmcommon.intersect_is(plex_indices_is, iterset_plex_indices_is)
+            dm_idxs = np.intersect1d(dm_idxs, iterset_dm_idxs)
 
             # If the 'subdomain_id' is 'otherwise' then we now have a list of the
             # indices that we *do not* want
             if complement:
-                plex_indices_is = iterset_plex_indices_is.difference(plex_indices_is)
+                dm_idxs = np.setdiff1d(iterset_dm_idxs, dm_idxs)
 
             # NOTE: Should we sort plex indices?
 
             with temp_internal_comm(self.comm) as icomm:
-                num_global_indices = icomm.reduce(plex_indices_is.size, MPI.SUM, root=0)
+                num_global_indices = icomm.reduce(dm_idxs.size, MPI.SUM, root=0)
                 if num_global_indices == 0 and icomm.rank == 0:
                     logger.warn(f"Subdomain {subdomain_id} is empty. This is likely an error. "
                                 "Did you choose the right label?")
@@ -1409,35 +1411,39 @@ class AbstractMeshTopology(abc.ABC):
             # we have to convert this to a numbering specific to the iteration set (e.g.
             # map point 12 to interior facet 3).
             localized_indices = dmcommon.section_offsets(
-                old_to_new_entity_numbering, plex_indices_is, sort=True
+                old_to_new_entity_numbering, dm_idxs, sort=True
             )
 
             iterset_axis = iterset.as_axis()
-            subset_dat = op3.Dat.from_array(localized_indices.indices, prefix="subset")
+            subset_dat = op3.Dat.from_array(localized_indices, prefix="subset")
             subset = op3.Slice(
                 iterset_axis.label, [op3.SubsetSliceComponent(iterset_axis.component.label, subset_dat)]
             )
             iterset = iterset[subset]
 
         # drop ghost points
-        plex_indices_is = plex_indices_is.difference(
+        ghost_idxs = utils.safe_is(
             self.topology_dm.getLabel("firedrake_is_ghost").getStratumIS(1)
-        )
+        ).indices
+        dm_idxs = np.setdiff1d(dm_idxs, ghost_idxs)
 
         # Use a weakref for the mesh here because otherwise we would store a
         # reference to the mesh in the cache and, since the lifetime of the cache
         # is tied to the mesh, things will never be cleaned up.
         mesh_ref = weakref.proxy(self.topology)
 
-        return MeshLoopIndex(iterset, mesh_ref, integral_type, plex_indices_is, include_ghosts=include_ghosts)
+        return MeshLoopIndex(
+            iterset,
+            mesh_ref,
+            integral_type,
+            utils.readonly(dm_idxs),
+            include_ghosts=include_ghosts,
+        )
 
-    def closure(self, index, ordering: ClosureOrdering | str = ClosureOrdering.FIAT, **kwargs):
+    def closure(self, index, **kwargs):
         # Adding the 'closure' label here is a bit of a hack to make sure we
         # can detect which axis is generated in the packed axis trees.
-        if ordering == ClosureOrdering.PLEX:
-            return self._plex_closure(index, label="closure", **kwargs)
-        elif ordering == ClosureOrdering.FIAT:
-            return self._fiat_closure(index, label="closure", **kwargs)
+        return self._closure_map(index, label="closure", **kwargs)
 
     @cached_property
     def _closure_sizes(self) -> idict[idict]:
@@ -1472,25 +1478,9 @@ class AbstractMeshTopology(abc.ABC):
         })
 
     @cached_property_until_topology_changes
-    def _plex_closure(self):
-        return self._closure_map(ClosureOrdering.PLEX)
-
-    @cached_property_until_topology_changes
-    def _fiat_closure(self):
-        return self._closure_map(ClosureOrdering.FIAT)
-
-    # TODO: remove _fiat_closure and _plex_closure and just cache this method
     @with_self_heavy_cache
-    def _closure_map(self, ordering):
-        # if ordering is a string (e.g. "fiat") then convert to an enum
-        ordering = ClosureOrdering(ordering)
-        if ordering == ClosureOrdering.PLEX:
-            closure_arrayss = dict(enumerate(self._plex_closures_localized))
-        elif ordering == ClosureOrdering.FIAT:
-            # FIAT ordering is only valid for cell closures
-            closure_arrayss = {self.cell_label: self._fiat_cell_closures_localized}
-        else:
-            raise ValueError(f"'{ordering}' is not a recognised closure ordering option")
+    def _closure_map(self) -> op3.Map:
+        closure_arrayss = {self.cell_label: self._fiat_cell_closures_localized}
 
         # NOTE: This is very similar to what we do for supports
         closures = {}
@@ -1559,7 +1549,7 @@ class AbstractMeshTopology(abc.ABC):
     def _renumber_map_fixed(
         self,
         map_data: np.ndarray,
-        from_plex_indices: np.ndarray,
+        from_dm_indices: np.ndarray | slice,
         from_numbering_sec: PETSc.Section,
         to_numbering_sec: PETSc.Section,
     ):
@@ -1569,9 +1559,12 @@ class AbstractMeshTopology(abc.ABC):
         map_data
             Array of points (plex numbering)
         """
+        if isinstance(from_dm_indices, slice):
+            from_dm_indices = range(from_dm_indices.start, from_dm_indices.stop)
+
         map_data_renum = np.empty_like(map_data)
-        for i, to_pts in enumerate(map_data):
-            from_pt = from_plex_indices[i]
+        for i, (from_pt, to_pts) in enumerate(zip(from_dm_indices, map_data, strict=True)):
+            from_pt = from_dm_indices[i]
             from_pt_renum = from_numbering_sec.getOffset(from_pt)
             for j, to_pt in enumerate(to_pts):
                 if to_pt == -1:
@@ -1691,8 +1684,8 @@ class AbstractMeshTopology(abc.ABC):
                 from_stratum=from_stratum,
             )
 
-            from_plex_indices = self._entity_indices(
-                "plex", _from_selector, name=from_name, dim=from_dim, stratum=from_stratum
+            from_plex_indices = self._entity_dm_indices(
+                _from_selector, name=from_name, dim=from_dim, stratum=from_stratum
             )
             from_numbering_sec = self._plex_to_entity_numbering_sec(
                 _from_selector, name=from_name, dim=from_dim, stratum=from_stratum
@@ -1717,12 +1710,12 @@ class AbstractMeshTopology(abc.ABC):
         from_dim: int | tuple[int, ...] | None = None,
         from_stratum: int | None = None,
     ):
-        from_plex_indices = self._entity_indices(
-            "plex",
+        from_plex_indices = self._entity_dm_indices(
             _from_selector,
             name=from_name,
             dim=from_dim,
             stratum=from_stratum,
+            force_return_array=True,
         )
         map_data = np.empty((from_plex_indices.size, arity), dtype=IntType)
         for i, from_pt in enumerate(from_plex_indices):
@@ -1921,7 +1914,7 @@ class AbstractMeshTopology(abc.ABC):
         pass
 
     @cached_property
-    def extruded_periodic(self):
+    def extruded_periodic(self) -> bool:
         return isinstance(self, ExtrudedMeshTopology) and self.periodic
 
     @cached_property_until_topology_changes
@@ -1939,14 +1932,6 @@ class AbstractMeshTopology(abc.ABC):
         # NOTE: At the moment this only works for cells because I don't know how to
         # compute closure sizes elsewise
         return {self.dimension: self._memoize_closures(self.dimension)}
-
-    @cached_property
-    def _plex_closures_renumbered(self) -> tuple[np.ndarray, ...]:
-        raise NotImplementedError
-
-    @cached_property_until_topology_changes
-    def _plex_closures_localized(self) -> tuple[tuple[np.ndarray, ...], ...]:
-        raise NotImplementedError
 
     @cached_property_until_topology_changes
     def _fiat_cell_closures(self) -> np.ndarray:
@@ -1983,7 +1968,7 @@ class AbstractMeshTopology(abc.ABC):
                 self.submesh_parent._plex_to_entity_numbering_sec("cell"),
                 self.submesh_parent.cell_closure,
                 entity_per_cell,
-            )[self._old_to_new_cell_numbering_is.indices]
+            )[self._old_to_new_cell_numbering]
 
         elif self.ufl_cell().is_simplex:
             return self._reorder_closure_fiat_simplex(plex_closures)
@@ -1999,7 +1984,7 @@ class AbstractMeshTopology(abc.ABC):
     def _fiat_cell_closures_renumbered(self) -> np.ndarray:
         renumbered_closures = np.empty_like(self._fiat_cell_closures)
         from_dim = self.dimension
-        from_plex_indices = self._entity_indices("plex", dim=from_dim)
+        from_plex_indices = self._entity_dm_indices(dim=from_dim)
         from_numbering_sec = self._plex_to_entity_numbering_sec(dim=from_dim)
         offset = 0
         for to_dim, size in self._closure_sizes[from_dim].items():
@@ -2328,7 +2313,7 @@ class MeshTopology(AbstractMeshTopology):
             self.sfBC = self.sfBC.compose(sfBC) if self.sfBC else sfBC
             self._grown_halos = True
         else:
-            raise ValueError("Unknown overlap type %r" % overlap_type)
+            raise ValueError(f"Unknown overlap type {overlap_type!r}")
 
     @cached_property
     def _ufl_cell(self):
@@ -2641,17 +2626,13 @@ class MeshTopology(AbstractMeshTopology):
             plex_index_map = self._parent_to_submesh_plex_index_map
 
         from_set = from_mesh._entity_axes(from_selector).as_axis()
-        from_plex_indices = from_mesh._entity_indices("plex", from_selector)
+        from_dm_idxs = from_mesh._entity_dm_indices(from_selector)
         from_numbering_sec = from_mesh._plex_to_entity_numbering_sec(from_selector)
         to_set = to_mesh._entity_axes(to_selector).as_axis()
-        to_plex_indices = to_mesh._entity_indices("plex", to_selector)
         to_numbering_sec = to_mesh._plex_to_entity_numbering_sec(to_selector)
 
-        assert from_set.local_size == len(from_plex_indices)
-        assert to_set.local_size == len(to_plex_indices)
-
-        subpoints = plex_index_map[from_plex_indices][:, np.newaxis]  # arity 1 map between plex points
-        values = self._renumber_map_fixed(subpoints, from_plex_indices, from_numbering_sec, to_numbering_sec)
+        subpoints = plex_index_map[from_dm_idxs][:, np.newaxis]  # arity 1 map between plex points
+        values = self._renumber_map_fixed(subpoints, from_dm_idxs, from_numbering_sec, to_numbering_sec)
         to_label = to_set.component.label
         map_dat = op3.Dat(from_set, data=values.ravel())
         return op3.ScalarMap(
@@ -2728,18 +2709,16 @@ class MeshTopology(AbstractMeshTopology):
             # and interior facet integral on the parent mesh (but never the other way around
             # or to a mix of facet types).
             # We don't know a priori what this type is so we instead detect it here.
-            target_exterior_facets = dmcommon.intersect_is(
-                PETSc.IS().createGeneral(target_subset_points, comm=MPI.COMM_SELF),
-                target._entity_indices_is("plex", "exterior_facet"),
+            target_exterior_facets = np.intersect1d(
+                target_subset_points, target._entity_dm_indices("exterior_facet")
             )
             with temp_internal_comm(self.comm) as icomm:
                 includes_exterior_facets = icomm.allreduce(
                     target_exterior_facets.size > 0, MPI.LOR
                 )
 
-            target_interior_facets = dmcommon.intersect_is(
-                PETSc.IS().createGeneral(target_subset_points, comm=MPI.COMM_SELF),
-                target._entity_indices_is("plex", "interior_facet"),
+            target_interior_facets = np.intersect1d(
+                target_subset_points, target._entity_dm_indices("interior_facet")
             )
             with temp_internal_comm(self.comm) as icomm:
                 includes_interior_facets = icomm.allreduce(
@@ -2825,7 +2804,7 @@ class MeshTopology(AbstractMeshTopology):
         """
         base_mesh = loop_index.mesh
         base_integral_type = loop_index.integral_type
-        base_plex_points = loop_index.plex_indices
+        base_plex_points = loop_index.dm_indices
 
         common = self.submesh_youngest_common_ancestor(base_mesh)
         if common is None:
@@ -2840,6 +2819,8 @@ class MeshTopology(AbstractMeshTopology):
 
 class ExtrudedMeshTopology(MeshTopology):
     """Representation of an extruded mesh topology."""
+
+    extruded = True
 
     @PETSc.Log.EventDecorator()
     def __init__(self, mesh, layers, periodic=False, name=None):
@@ -2894,15 +2875,19 @@ class ExtrudedMeshTopology(MeshTopology):
         # To get the right facet orientation for periodic extrusion we have to
         # invert the support for the periodic horizontal facet
         if periodic:
-            for p in self._entity_indices("plex", "exterior_facet_bottom"):
+            for p in self._entity_dm_indices("exterior_facet_bottom"):
                 support = self.topology_dm.getSupport(p)
                 assert len(support) == 2
                 self.topology_dm.setSupport(p, support[::-1])
 
         self.topology_dm.createLabel("exterior_facets_top")
-        self.topology_dm.getLabel("exterior_facets_top").setStratumIS(1, self._entity_indices_is("plex", "exterior_facet_top"))
+        self.topology_dm.getLabel("exterior_facets_top").setStratumIS(
+            1, _make_is_general(self._entity_dm_indices("exterior_facet_top"))
+        )
         self.topology_dm.createLabel("exterior_facets_bottom")
-        self.topology_dm.getLabel("exterior_facets_bottom").setStratumIS(1, self._entity_indices_is("plex", "exterior_facet_bottom"))
+        self.topology_dm.getLabel("exterior_facets_bottom").setStratumIS(
+            1, _make_is_general(self._entity_dm_indices("exterior_facet_bottom"))
+        )
         dmcommon.complete_facet_labels(self.topology_dm)
 
         # A cache of shared function space data on this mesh, we need to
@@ -2969,8 +2954,8 @@ class ExtrudedMeshTopology(MeshTopology):
         raise NotImplementedError
 
     @property
-    def vert_label(self) -> tuple:
-        return (self._base_mesh.vert_label, 0)
+    def vertex_label(self) -> tuple:
+        return (self._base_mesh.vertex_label, 0)
 
     def num_cells(self) -> int:
         nlayers = int(self.layers) - 1
@@ -3044,18 +3029,14 @@ class ExtrudedMeshTopology(MeshTopology):
         base_dim, extr_dim = dim
 
         # Get all points that were originally a vertex, say
-        matching_base_dim_extruded_points = utils.safe_is(
-            base_dim_label.getStratumIS(base_dim)
-        )
+        dm_idxs = utils.safe_is(base_dim_label.getStratumIS(base_dim)).indices
 
         # Filter out the extruded dimension that we don't want
-        matching_extruded_points = dmcommon.filter_is(
-            matching_base_dim_extruded_points,
-            *self.topology_dm.getDepthStratum(base_dim+extr_dim),
-        )
+        p_start, p_end = self.topology_dm.getDepthStratum(base_dim+extr_dim)
+        dm_idxs = dm_idxs[np.logical_and(p_start <= dm_idxs, dm_idxs < p_end)]
         # Finally do the renumbering
         return utils.readonly(
-            np.sort(self._old_to_new_point_numbering[matching_extruded_points.indices])
+            np.sort(self._old_to_new_point_numbering[dm_idxs])
         )
 
     @property
@@ -3112,24 +3093,6 @@ class ExtrudedMeshTopology(MeshTopology):
         # We now have the orientation for a single extruded cell, now blow this
         # up for the whole column
         return np.repeat(orientationss, self.layers-1, axis=0)
-
-    # TODO: implement for regular meshes too
-    def _plex_indices_for_dim(self, dim: tuple) -> PETSc.IS:
-        if len(dim) != 2:
-            raise NotImplementedError
-
-        base_dim, extr_dim = dim
-
-        # Get all points up each column that match the base dimension
-        column_plex_indices = utils.safe_is(
-            self.topology_dm.getLabel("base_dim").getStratumIS(base_dim)
-        )
-
-        # Drop indices up the column that do not match the required dimension
-        return dmcommon.filter_is(
-            column_plex_indices,
-            *self.topology_dm.getDepthStratum(base_dim+extr_dim),
-        )
 
     # {{{ facet iteration
 
@@ -3405,7 +3368,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
                 # Sort by parent cell order, and break ties with the global index of the point.
                 return np.lexsort((swarm_global_indices.ravel(), parent_order)).astype(IntType)
         else:
-            return dmcommon.compute_dm_renumbering(self, None).indices
+            return dmcommon.compute_dm_renumbering(self.topology_dm, None)
 
     def _recompute_point_numbering(self) -> None:
         """Recompute the point numbering after the swarm has mutated."""
@@ -3467,7 +3430,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         `VertexOnlyMeshTopology` have no facets.
         """
         if kind not in ["interior", "exterior"]:
-            raise ValueError("Unknown facet type '%s'" % kind)
+            raise ValueError(f"Unknown facet type '{kind}'")
         raise AttributeError("Cells in a VertexOnlyMeshTopology have no facets.")
 
     @property
@@ -3527,9 +3490,8 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
     def edge_label(self):
         raise RuntimeError
 
-    # TODO I prefer "vertex_label"
     @property
-    def vert_label(self):
+    def vertex_label(self) -> int:
         return 0
 
     @cached_property_until_topology_changes
@@ -3542,7 +3504,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         """The Dat that stores the parent cell numbers behind ``cell_parent_cell_map``."""
         with self.topology_dm.field("parentcellnum") as parentcellnum_field:
             swarm_parent_cells = parentcellnum_field.ravel().copy()
-        parent_cells = swarm_parent_cells[self._old_to_new_cell_numbering_is.invertPermutation().indices]
+        parent_cells = swarm_parent_cells[utils.invert(self._old_to_new_cell_numbering)]
         return op3.Dat(self.points, data=parent_cells)
 
     @cached_property_until_topology_changes
@@ -3855,7 +3817,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         # Convert the received plex cell numbers to Firedrake cell numbers
         with swarm.field(cell_id_name) as swarm_plex_parent_cells:
             plex_parent_cells = swarm_plex_parent_cells.ravel().copy()
-            swarm.set_field("parentcellnum", self._parent_mesh._old_to_new_cell_numbering_is.indices[plex_parent_cells])
+            swarm.set_field("parentcellnum", self._parent_mesh._old_to_new_cell_numbering[plex_parent_cells])
 
         # NOTE: with `remove_sent_points=True`, the previous owning rank deletes its local copy of the particle
         # so each point ends up exactly on one rank.
@@ -4978,62 +4940,91 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
 
 
 @PETSc.Log.EventDecorator("CreateMesh")
-def Mesh(meshfile, **kwargs):
+def Mesh(
+    meshfile,
+    *,
+    name: str = DEFAULT_MESH_NAME,
+    dim: int | None = None,
+    reorder: bool | None = None,
+    distribution_parameters: dict | None = None,
+    distribution_name: str | None = None,
+    permutation_name: str | None = None,
+    comm: MPI.Comm = COMM_WORLD,
+    tolerance: float = 0.5,
+    netgen_flags: dict | None = None,
+    submesh_parent: MeshGeometry | None = None,
+) -> MeshGeometry:
     """Construct a mesh object.
 
     Meshes may either be created by reading from a mesh file, or by
     providing a PETSc DMPlex object defining the mesh topology.
 
-    :param meshfile: the mesh file name, a DMPlex object or a Netgen mesh object defining
-           mesh topology.  See below for details on supported mesh
-           formats.
-    :param name: optional name of the mesh object.
-    :param dim: optional specification of the geometric dimension
-           of the mesh (ignored if not reading from mesh file).
-           If not supplied the geometric dimension is deduced from
-           the topological dimension of entities in the mesh.
-    :param reorder: optional flag indicating whether to reorder
-           meshes for better cache locality.  If not supplied the
-           default value in ``parameters["reorder_meshes"]``
-           is used.
-    :param distribution_parameters:  an optional dictionary of options for
-           parallel mesh distribution.  Supported keys are:
+    Parameters
+    ----------
+    meshfile : str | pathlib.Path | PETSc.DMPlex | ``netgen.meshing.Mesh`` | firedrake.function.Function | firedrake.function.CoordinatelessFunction
+        The mesh file name, a DMPlex object or a Netgen mesh object defining
+        mesh topology.  See below for details on supported mesh
+        formats.
+    name : str
+        Optional name of the mesh object.
+    dim : int | None
+        Optional specification of the geometric dimension
+        of the mesh (ignored if not reading from mesh file).
+        If not supplied the geometric dimension is deduced from
+        the topological dimension of entities in the mesh.
+    reorder : bool | None
+        Optional flag indicating whether to reorder
+        meshes for better cache locality.  If not supplied the
+        default value in ``parameters["reorder_meshes"]``
+        is used.
+    distribution_parameters : dict | None
+        An optional dictionary of options for parallel mesh distribution.
+        Supported keys are
 
-             - ``"partition"``: which may take the value ``None`` (use
-                 the default choice), ``False`` (do not) ``True``
-                 (do), or a 2-tuple that specifies a partitioning of
-                 the cells (only really useful for debugging).
-             - ``"partitioner_type"``: which may take ``"chaco"``,
-                 ``"ptscotch"``, ``"parmetis"``, or ``"shell"``.
-             - ``"overlap_type"``: a 2-tuple indicating how to grow
-                 the mesh overlap.  The first entry should be a
-                 :class:`DistributedMeshOverlapType` instance, the
-                 second the number of levels of overlap.
+        - ``"partition"``, which may take the value ``None`` (use
+          the default choice), ``False`` (do not), ``True``
+          (do), or a 2-tuple that specifies a partitioning of
+          the cells (only really useful for debugging).
+        - ``"partitioner_type"``, which may take ``"chaco"``,
+          ``"ptscotch"``, ``"parmetis"``, or ``"shell"``.
+        - ``"overlap_type"``, a 2-tuple indicating how to grow
+          the mesh overlap.  The first entry should be a
+          :class:`DistributedMeshOverlapType` instance, and the
+          second the number of levels of overlap.
+    distribution_name : str | None
+        The name of parallel distribution used when checkpointing.
+        If not given, the name is automatically generated.
+    permutation_name : str | None
+        The name of entity permutation (reordering) used when checkpointing.
+        If not given, the name is automatically generated.
+    comm : mpi4py.MPI.Comm
+        The communicator to use when creating the mesh.  If
+        not supplied, then the mesh will be created on COMM_WORLD.
+        If ``meshfile`` is a DMPlex object, the communicator must be identical
+        to or congruent with the DMPlex communicator.
+    tolerance : float
+        The relative tolerance (i.e. as defined on the reference
+        cell) for the distance a point can be from a cell and still be
+        considered to be in the cell. Defaults to 0.5. Increase
+        this if point at mesh boundaries (either rank local or global) are
+        reported as being outside the mesh, for example when creating a
+        :class:`VertexOnlyMesh`. Note that this tolerance uses an L1
+        distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
+        will scale with the dimension of the mesh.
+    netgen_flags : dict | None
+        The dictionary of flags to be passed to ngsPETSc. If not given,
+        ``{"quad": False, "transform": None, "purify_to_tets": False}``
+        is used.
+    submesh_parent : MeshGeometry | None
+        The mesh that this mesh is a submesh of. :func:`.Submesh` sets it.
 
-    :param distribution_name: the name of parallel distribution used
-           when checkpointing; if not given, the name is automatically
-           generated.
+    Returns
+    -------
+    MeshGeometry
+        The mesh.
 
-    :param permutation_name: the name of entity permutation (reordering) used
-           when checkpointing; if not given, the name is automatically
-           generated.
-
-    :param comm: the communicator to use when creating the mesh.  If
-           not supplied, then the mesh will be created on COMM_WORLD.
-           If ``meshfile`` is a DMPlex object then must be indentical
-           to or congruent with the DMPlex communicator.
-
-    :param tolerance: The relative tolerance (i.e. as defined on the reference
-           cell) for the distance a point can be from a cell and still be
-           considered to be in the cell. Defaults to 0.5. Increase
-           this if point at mesh boundaries (either rank local or global) are
-           reported as being outside the mesh, for example when creating a
-           :class:`VertexOnlyMesh`. Note that this tolerance uses an L1
-           distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
-           will scale with the dimension of the mesh.
-
-    :param netgen_flags: The dictionary of flags to be passed to ngsPETSc.
-
+    Notes
+    -----
     When the mesh is read from a file the following mesh formats
     are supported (determined, case insensitively, from the
     filename extension):
@@ -5055,12 +5046,8 @@ def Mesh(meshfile, **kwargs):
     """
     import firedrake.function as function
 
-    user_comm = kwargs.get("comm", COMM_WORLD)
-    name = kwargs.get("name", DEFAULT_MESH_NAME)
-    reorder = kwargs.get("reorder", None)
     if reorder is None:
         reorder = parameters["reorder_meshes"]
-    distribution_parameters = kwargs.get("distribution_parameters", None)
     if distribution_parameters is None:
         distribution_parameters = {}
     if isinstance(meshfile, Path):
@@ -5069,7 +5056,7 @@ def Mesh(meshfile, **kwargs):
        any(meshfile.lower().endswith(ext) for ext in ['.h5', '.hdf5']):
         from firedrake.output import CheckpointFile
 
-        with CheckpointFile(meshfile, 'r', comm=user_comm) as afile:
+        with CheckpointFile(meshfile, 'r', comm=comm) as afile:
             return afile.load_mesh(name=name, reorder=reorder,
                                    distribution_parameters=distribution_parameters)
     elif isinstance(meshfile, function.Function):
@@ -5081,55 +5068,51 @@ def Mesh(meshfile, **kwargs):
     if coordinates is not None:
         return make_mesh_from_coordinates(coordinates, name)
 
-    tolerance = kwargs.get("tolerance", 0.5)
-
     from_netgen = netgen and isinstance(meshfile, netgen.libngpy._meshing.Mesh)
 
     # We don't need to worry about using a user comm in these cases as
     # they all immediately call a petsc4py which in turn uses a PETSc
     # internal comm
-    geometric_dim = kwargs.get("dim", None)
     if isinstance(meshfile, PETSc.DMPlex):
         plex = meshfile
-        if MPI.Comm.Compare(user_comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
+        if MPI.Comm.Compare(comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
             raise ValueError("Communicator used to create `plex` must be at least congruent to the communicator used to create the mesh")
     elif from_netgen:
         from firedrake.netgen import FiredrakeMesh
 
         petsctools.cite("Betteridge2024")
-        netgen_flags = kwargs.get("netgen_flags", {"quad": False, "transform": None, "purify_to_tets": False})
-        netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, user_comm)
+        if netgen_flags is None:
+            netgen_flags = {"quad": False, "transform": None, "purify_to_tets": False}
+        netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, comm)
         plex = netgen_firedrake_mesh.meshMap.petscPlex
         plex.setName(_generate_default_mesh_topology_name(name))
 
     else:
         basename, ext = os.path.splitext(meshfile)
         if ext.lower() in ['.e', '.exo']:
-            plex = _from_exodus(meshfile, user_comm)
+            plex = _from_exodus(meshfile, comm)
         elif ext.lower() == '.cgns':
-            plex = _from_cgns(meshfile, user_comm)
+            plex = _from_cgns(meshfile, comm)
         elif ext.lower() == '.msh':
-            if geometric_dim is not None:
-                opts = {"dm_plex_gmsh_spacedim": geometric_dim}
+            if dim is not None:
+                opts = {"dm_plex_gmsh_spacedim": dim}
             else:
                 opts = {}
             opts = OptionsManager(opts, "")
             with opts.inserted_options():
-                plex = _from_gmsh(meshfile, user_comm)
+                plex = _from_gmsh(meshfile, comm)
         elif ext.lower() == '.node':
-            plex = _from_triangle(meshfile, geometric_dim, user_comm)
+            plex = _from_triangle(meshfile, dim, comm)
         else:
-            raise RuntimeError("Mesh file %s has unknown format '%s'."
-                               % (meshfile, ext[1:]))
+            raise RuntimeError(f"Mesh file {meshfile} has unknown format '{ext[1:]}'.")
         plex.setName(_generate_default_mesh_topology_name(name))
     # Create mesh topology
-    submesh_parent = kwargs.get("submesh_parent", None)
     topology = MeshTopology(plex, name=plex.getName(), reorder=reorder,
                             distribution_parameters=distribution_parameters,
-                            distribution_name=kwargs.get("distribution_name"),
-                            permutation_name=kwargs.get("permutation_name"),
+                            distribution_name=distribution_name,
+                            permutation_name=permutation_name,
                             submesh_parent=submesh_parent.topology if submesh_parent else None,
-                            comm=user_comm)
+                            comm=comm)
     mesh = make_mesh_from_mesh_topology(topology, name)
 
     if from_netgen:
@@ -5150,7 +5133,6 @@ def Mesh(meshfile, **kwargs):
             reorder_noop = None
             temp = Mesh(coordinates,
                         reorder=reorder_noop,
-                        perm_is=mesh._dm_renumbering,
                         distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
                         comm=mesh.comm)
             temp.netgen_mesh = mesh.netgen_mesh
@@ -5167,68 +5149,80 @@ def Mesh(meshfile, **kwargs):
 
 
 @PETSc.Log.EventDecorator("CreateExtMesh")
-def ExtrudedMesh(mesh, layers, layer_height=None, extrusion_type='uniform', periodic=False, kernel=None, gdim=None, name=None, tolerance=0.5):
-    """Build an extruded mesh from an input mesh
+def ExtrudedMesh(
+    mesh: MeshGeometry,
+    layers: numbers.Integral,
+    layer_height: numbers.Number | np.ndarray | None = None,
+    extrusion_type: Literal["uniform", "radial", "radial_hedgehog", "custom"] = "uniform",
+    periodic: bool = False,
+    kernel=None,
+    gdim=None,
+    name=None,
+    tolerance=0.5,
+):
+    """Build an extruded mesh from an input mesh.
 
-    :arg mesh:           the unstructured base mesh
-    :arg layers:         number of extruded cell layers in the "vertical"
-                         direction.  One may also pass an array of
-                         shape (cells, 2) to specify a variable number
-                         of layers (deprecated).  In this case, each entry is a pair
-                         ``[a, b]`` where ``a`` indicates the starting
-                         cell layer of the column and ``b`` the number
-                         of cell layers in that column.
-    :arg layer_height:   the layer height.  A scalar value will result in
-                         evenly-spaced layers, whereas an array of values
-                         will vary the layer height through the extrusion.
-                         If this is omitted, the value defaults to
-                         1/layers (i.e. the extruded mesh has total height 1.0)
-                         unless a custom kernel is used.  Must be
-                         provided if using a variable number of layers.
-    :arg extrusion_type: the algorithm to employ to calculate the extruded
-                         coordinates. One of "uniform", "radial",
-                         "radial_hedgehog" or "custom". See below.
-    :arg periodic:       the flag for periodic extrusion; if True, only constant layer extrusion is allowed.
-                         Can be used with any "extrusion_type" to make annulus, torus, etc.
-    :arg kernel:         a ``pyop2.Kernel`` to produce coordinates for
-                         the extruded mesh. See :func:`firedrake.extrusion_utils.make_extruded_coords`
-                         for more details.
-    :arg gdim:           number of spatial dimensions of the
-                         resulting mesh (this is only used if a
-                         custom kernel is provided)
-    :arg name:           optional name for the extruded mesh.
-    :kwarg tolerance:    The relative tolerance (i.e. as defined on the
-                         reference cell) for the distance a point can be from a
-                         cell and still be considered to be in the cell.
-                         Note that this tolerance uses an L1
-                         distance (aka 'manhattan', 'taxicab' or rectilinear
-                         distance) so will scale with the dimension of the
-                         mesh.
+    Parameters
+    ----------
+    mesh : firedrake.mesh.MeshGeometry
+        The unstructured base mesh.
+    layers : numbers.Integral
+        The number of extruded cell layers in the "vertical" direction.
+    layer_height : numbers.Number | numpy.ndarray | None
+        The layer height. A scalar value will result in evenly-spaced layers,
+        whereas an array of values will vary the layer height through the extrusion.
+        If this is omitted, the value defaults to 1/layers (i.e. the extruded mesh
+        has total height 1.0) unless a custom kernel is used.
+    extrusion_type : str
+        The algorithm to employ to calculate the extruded coordinates. One of
+        "uniform", "radial", "radial_hedgehog" or "custom". See below.
 
-    The various values of ``extrusion_type`` have the following meanings:
+        The various values of ``extrusion_type`` have the following meanings:
 
-    ``"uniform"``
-        the extruded mesh has an extra spatial
-        dimension compared to the base mesh. The layers exist
-        in this dimension only.
+        ``"uniform"``
+            the extruded mesh has an extra spatial
+            dimension compared to the base mesh. The layers exist
+            in this dimension only.
 
-    ``"radial"``
-        the extruded mesh has the same number of
-        spatial dimensions as the base mesh; the cells are
-        radially extruded outwards from the origin. This
-        requires the base mesh to have topological dimension
-        strictly smaller than geometric dimension.
-    ``"radial_hedgehog"``
-        similar to `radial`, but the cells
-        are extruded in the direction of the outward-pointing
-        cell normal (this produces a P1dgxP1 coordinate field).
-        In this case, a radially extruded coordinate field
-        (generated with ``extrusion_type="radial"``) is
-        available in the ``radial_coordinates`` attribute.
-    ``"custom"``
-        use a custom kernel to generate the extruded coordinates
+        ``"radial"``
+            the extruded mesh has the same number of
+            spatial dimensions as the base mesh; the cells are
+            radially extruded outwards from the origin. This
+            requires the base mesh to have topological dimension
+            strictly smaller than geometric dimension.
 
+        ``"radial_hedgehog"``
+            similar to `radial`, but the cells
+            are extruded in the direction of the outward-pointing
+            cell normal (this produces a P1dgxP1 coordinate field).
+            In this case, a radially extruded coordinate field
+            (generated with ``extrusion_type="radial"``) is
+            available in the ``radial_coordinates`` attribute.
+
+        ``"custom"``
+            use a custom kernel to generate the extruded coordinates
+    periodic : bool
+        The flag for periodic extrusion. Can be used with any ``extrusion_type``
+        to make annulus, torus, etc.
+    kernel : pyop3.Function | None
+        A :class:`pyop3.Function` to produce coordinates for the extruded mesh.
+        See :func:`firedrake.extrusion_utils.make_extruded_coords` for more details.
+    gdim : int | None
+        The number of spatial dimensions of the resulting mesh (this is only used
+        if a custom kernel is provided).
+    name : str | None
+        Optional name for the extruded mesh.
+    tolerance : float
+        The relative tolerance (i.e. as defined on the reference cell) for the
+        distance a point can be from a cell and still be considered to be in the
+        cell. Note that this tolerance uses an L1 distance (a.k.a. 'manhattan',
+        'taxicab' or rectilinear distance) so will scale with the dimension of the
+        mesh.
+
+    Notes
+    -----
     For more details see the :doc:`manual section on extruded meshes </extruded-meshes>`.
+
     """
     import firedrake.functionspace as functionspace
     import firedrake.function as function
@@ -5535,12 +5529,16 @@ class VertexOnlyMeshSF:
     ) -> None:
         if root_values.shape[0] != self.nroots:
             raise ValueError("Number of root values does not match number of roots in the SF.")
+        if not root_values.flags.c_contiguous:
+            raise ValueError("`root_values` must have row-major ordering, do not pass a transposed view")
         if leaf_values.shape[0] < self.leaf_buffer_size:
             raise ValueError("Leaf array is too small for the SF leaf indices.")
         if leaf_values.shape[1:] != root_values.shape[1:]:
             raise ValueError("`leaf_values` shape does not match `root_values`.")
         if leaf_values.dtype != root_values.dtype:
             raise TypeError("`leaf_values` dtype does not match `root_values`.")
+        if not leaf_values.flags.c_contiguous:
+            raise ValueError("`leaf_values` must have row-major ordering, do not pass a transposed view")
 
     def broadcast(
         self,
@@ -6246,10 +6244,28 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
     return coords
 
 
+_mesh_sequence_topologies = weakref.WeakValueDictionary()
+
+
+def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSequenceTopology:
+    """Return the unique MeshSequenceTopology for the sequence of topologies in ``topologies``.
+
+    Mixed function spaces defined on the same meshes share one topology, and thus also share the caches
+    that are stored on it.
+    """
+    key = tuple(t._uid for t in topologies)
+    try:
+        return _mesh_sequence_topologies[key]
+    except KeyError:
+        topology = MeshSequenceTopology(topologies)
+        _mesh_sequence_topologies[key] = topology
+        return topology
+
+
 class MeshSequenceGeometry(ufl.MeshSequence):
     """A representation of mixed mesh geometry."""
 
-    def __init__(self, meshes, set_hierarchy=True):
+    def __init__(self, meshes: Sequence[MeshGeometry], set_hierarchy=True):
         """Initialise.
 
         Parameters
@@ -6265,13 +6281,10 @@ class MeshSequenceGeometry(ufl.MeshSequence):
                 raise ValueError(f"Got {type(m)}")
         super().__init__(meshes)
         self.comm = meshes[0].comm
+        self.topology = mesh_sequence_topology([m.topology for m in meshes])
         # Only set hierarchy at top level.
         if set_hierarchy:
             self.set_hierarchy()
-
-    @cached_property
-    def topology(self):
-        return MeshSequenceTopology([m.topology for m in self._meshes])
 
     @property
     def topological(self):
@@ -6340,7 +6353,8 @@ class MeshSequenceGeometry(ufl.MeshSequence):
             if ilevel == level:
                 result.append(self)
             else:
-                result.append(MeshSequenceGeometry([hierarchy[ilevel] for hierarchy in hierarchy_list], set_hierarchy=False))
+                meshes = [hierarchy[ilevel] for hierarchy in hierarchy_list]
+                result.append(MeshSequenceGeometry(meshes, set_hierarchy=False))
         result = tuple(result)
         for i, m in enumerate(result):
             set_level(m, result, i)

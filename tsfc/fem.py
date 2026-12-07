@@ -69,7 +69,7 @@ class ContextBase(ProxyKernelInterface):
 
         invalid_keywords = set(kwargs.keys()) - set(self.keywords)
         if invalid_keywords:
-            raise ValueError("unexpected keyword argument '{0}'".format(invalid_keywords.pop()))
+            raise ValueError(f"unexpected keyword argument '{invalid_keywords.pop()}'")
         self.__dict__.update(kwargs)
 
     @cached_property
@@ -593,7 +593,7 @@ def translate(terminal, mt, ctx):
     :arg ctx: translator context
     :returns: GEM translation of the modified terminal
     """
-    raise AssertionError("Cannot handle terminal type: %s" % type(terminal))
+    raise AssertionError(f"Cannot handle terminal type: {type(terminal)}")
 
 
 @translate.register(QuadratureWeight)
@@ -603,7 +603,7 @@ def translate_quadratureweight(terminal, mt, ctx):
 
 @translate.register(GeometricQuantity)
 def translate_geometricquantity(terminal, mt, ctx):
-    raise NotImplementedError("Cannot handle geometric quantity type: %s" % type(terminal))
+    raise NotImplementedError(f"Cannot handle geometric quantity type: {type(terminal)}")
 
 
 @translate.register(CellOrientation)
@@ -916,6 +916,16 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
         per_derivative = {alpha: gem.select_expression(tables, f)
                           for alpha, tables in per_derivative.items()}
 
+    if ctx.use_canonical_quadrature_point_ordering:
+        # Permute the tables from reference to physical quadrature point order
+        # before they are contracted with ``vec``.
+        # The facet orientation then does not change ``vec``.
+        quad_multiindex = ctx.quadrature_rule.point_set.indices
+        quad_multiindex_permuted = _make_quad_multiindex_permuted(domain, mt, ctx)
+        mapper = gem.node.MemoizerArg(gem.optimise.filtered_replace_indices)
+        per_derivative = {alpha: mapper(table, tuple(zip(quad_multiindex, quad_multiindex_permuted)))
+                          for alpha, table in per_derivative.items()}
+
     # Coefficient evaluation
     beta = ctx.index_cache.setdefault(ufl_element, element.get_indices())
     zeta = element.get_value_indices()
@@ -950,11 +960,6 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
                                        if isinstance(node, gem.Literal)):
         result = gem.optimise.aggressive_unroll(result)
 
-    if ctx.use_canonical_quadrature_point_ordering:
-        quad_multiindex = ctx.quadrature_rule.point_set.indices
-        quad_multiindex_permuted = _make_quad_multiindex_permuted(domain, mt, ctx)
-        mapper = gem.node.MemoizerArg(gem.optimise.filtered_replace_indices)
-        result = mapper(result, tuple(zip(quad_multiindex, quad_multiindex_permuted)))
     return result
 
 
@@ -979,6 +984,10 @@ def _make_quad_multiindex_permuted(domain, mt, ctx):
     for ref_axis in range(len(quad_multiindex)):
         io = cell.extract_intrinsic_orientation(o, ref_axis)
         io_perm_map = gem.Literal(quad_rule.intrinsic_orientation_permutation_map_tuple[ref_axis], dtype=gem.uint_type)
+        if io_perm_map.shape[-1] == 1:
+            # The only permutation of a single point is the identity.
+            quad_multiindex_permuted.append(0)
+            continue
         # Effectively swap axes if needed.
         ref_index = tuple((phys_index, gem.Indexed(eo_perm_map, (eo, ref_axis, phys_axis))) for phys_axis, phys_index in enumerate(quad_multiindex))
         quad_index_permuted = gem.VariableIndex(gem.FlexiblyIndexed(io_perm_map, ((0, ((io, 1), )), (0, ref_index))))
