@@ -1,9 +1,8 @@
 from contextvars import ContextVar
 from functools import singledispatch
 
-from gem.cost import iteration_count
-from gem.flop_count import expression_flops
-from gem.gem import ComponentTensor
+from gem.flop_count import expression_flops as gem_expression_flops
+from gem.gem import Node
 
 import tsfc.impero as imp
 
@@ -47,6 +46,27 @@ def _find_control_indices(tree):
         for child in tree.children:
             result.update(_find_control_indices(child))
     return result
+
+
+def expression_flops(expression: Node, temporaries: set[Node], *, top: bool = False) -> int | float:
+    """Estimate the cost of evaluating an expression inside the current loops.
+
+    Parameters
+    ----------
+    expression
+        The expression to evaluate.
+    temporaries
+        Expressions stored in temporaries.
+    top
+        Whether to evaluate the root expression even if it has a temporary.
+
+    Returns
+    -------
+    int | float
+        The estimated operation count.
+    """
+    return gem_expression_flops(expression, temporaries, top=top,
+                                active_indices=_active_indices.get())
 
 
 @singledispatch
@@ -112,36 +132,19 @@ def statement_returnaccumulate(tree, temporaries):
 
 
 @statement.register(imp.Evaluate)
-def statement_evaluate(tree, temporaries):
-    expression = tree.expression
-    if not isinstance(expression, ComponentTensor):
-        return expression_flops(expression, temporaries, top=True)
-    body, = expression.children
-    implicit_indices = tuple(
-        index for index in expression.multiindex
-        if index not in _active_indices.get())
-    if not implicit_indices:
-        return expression_flops(body, temporaries)
-    control = _control_indices.get().intersection(implicit_indices)
-    if not control and not any(
-            index.parents for index in implicit_indices):
-        return iteration_count(implicit_indices) * expression_flops(body, temporaries)
+def statement_evaluate(tree: imp.Evaluate, temporaries: set[Node]) -> int | float:
+    """Count the operations that evaluate a temporary.
 
-    def count(position):
-        if position == len(implicit_indices):
-            return expression_flops(body, temporaries)
-        index = implicit_indices[position]
-        values = _index_values.get()
-        extent = index.extent
-        if index.parents:
-            extent = index.iteration_extent(values)
-        total = 0
-        for value in range(extent):
-            token = _index_values.set(values | {index: value})
-            try:
-                total += count(position + 1)
-            finally:
-                _index_values.reset(token)
-        return total
+    Parameters
+    ----------
+    tree
+        The evaluation statement.
+    temporaries
+        Expressions stored in temporaries.
 
-    return count(0)
+    Returns
+    -------
+    int | float
+        The estimated operation count.
+    """
+    return expression_flops(tree.expression, temporaries, top=True)
