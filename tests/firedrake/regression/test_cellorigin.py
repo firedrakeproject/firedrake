@@ -30,6 +30,15 @@ def test_cell_origin(mesh):
     assert np.allclose(expected, f.dat.data_ro)
 
 
+def test_cell_origin_cell_integral(mesh):
+    V = VectorFunctionSpace(mesh, "DG", 0)
+    f = assemble(interpolate(CellOrigin(mesh), V))
+
+    expected = assemble(f[0]*dx)
+    actual = assemble(CellOrigin(mesh)[0]*dx)
+    assert np.isclose(expected, actual)
+
+
 def test_cell_origin_exterior_facet_integral(mesh):
     V = VectorFunctionSpace(mesh, "DG", 0)
     f = assemble(interpolate(CellOrigin(mesh), V))
