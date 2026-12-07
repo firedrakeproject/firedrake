@@ -7,7 +7,7 @@ import numpy
 from functools import singledispatch
 from collections import defaultdict, OrderedDict
 
-from gem import gem, impero as imp
+from gem import gem
 from gem.node import Memoizer
 
 import islpy as isl
@@ -18,6 +18,7 @@ from loopy.symbolic import SubArrayRef
 
 from pytools import UniqueNameGenerator
 
+from tsfc import impero as imp
 from tsfc.parameters import is_complex
 
 from contextlib import contextmanager
@@ -29,13 +30,13 @@ def profile_insns(kernel_name, instructions, log=False):
         event_name = "Log_Event_" + kernel_name
         event_id_var_name = "ID_" + event_name
         # Logging registration
-        # The events are registered in PyOP2 and the event id is passed onto the dll
-        preamble = "PetscLogEvent "+event_id_var_name+" = -1;"
+        # The events are registered in pyop3 and the event id is passed onto the dll
+        preamble = "#include <petsclog.h>\nPetscLogEvent "+event_id_var_name+" = -1;"
         # Profiling
         prepend = [lp.CInstruction("", "PetscLogEventBegin("+event_id_var_name+",0,0,0,0);")]
         append = [lp.CInstruction("", "PetscLogEventEnd("+event_id_var_name+",0,0,0,0);")]
         instructions = prepend + instructions + append
-        return instructions, event_name, [(str(2**31-1)+"_"+kernel_name, preamble)]
+        return instructions, event_name, [("99"+"_"+kernel_name, preamble)]
     else:
         return instructions, None, None
 
@@ -236,7 +237,7 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
     # Create arguments
     data = list(args)
     for i, (temp, dtype) in enumerate(assign_dtypes(impero_c.temporaries, scalar_type)):
-        name = "t%d" % i
+        name = f"t{i}"
         if isinstance(temp, gem.Constant):
             data.append(lp.TemporaryVariable(name, shape=temp.shape, dtype=dtype, initializer=temp.array, address_space=lp.AddressSpace.LOCAL, read_only=True))
         else:
@@ -302,7 +303,7 @@ def statement(tree, ctx):
     :arg ctx: miscellaneous code generation data
     :returns: list of loopy instructions
     """
-    raise AssertionError("cannot generate loopy from %s" % type(tree))
+    raise AssertionError(f"cannot generate loopy from {type(tree)}")
 
 
 def tabulated_axes(tree):
@@ -356,7 +357,20 @@ def statement_return(leaf, ctx):
     rhs = expression(leaf.expression, ctx)
     if ctx.return_increments:
         rhs = lhs + rhs
-    return [lp.Assignment(lhs, rhs, within_inames=ctx.active_inames())]
+
+    insns = [lp.Assignment(lhs, rhs, within_inames=ctx.active_inames())]
+
+    # GCC 15 and 16 can miscompile outer loops with interleaved stores.
+    # TODO: Move this workaround into a compiler attribute.
+    if not ctx.return_increments:
+        barrier = (
+            "#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ == 15 || __GNUC__ == 16)\n"
+            '__asm__ __volatile__("" ::: "memory");\n'
+            "#endif"
+        )
+        insns.append(lp.CInstruction((), barrier, within_inames=ctx.active_inames()))
+
+    return insns
 
 
 @statement.register(imp.ReturnAccumulate)
@@ -430,7 +444,7 @@ def expression(expr, ctx, top=False):
 
 @singledispatch
 def _expression(expr, ctx):
-    raise AssertionError("cannot generate expression from %s" % type(expr))
+    raise AssertionError(f"cannot generate expression from {type(expr)}")
 
 
 @_expression.register(gem.Failure)

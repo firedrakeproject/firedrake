@@ -216,8 +216,7 @@ def test_mixed_argument_tensor(mesh):
     T = Tensor(inner(sigma, tau) * dx)
     As = assemble(T)
     A = assemble(inner(sigma, tau) * dx)
-    for ms, m in zip(As.M, A.M):
-        assert np.allclose(ms.values, m.values)
+    assert np.allclose(As.M.values, A.M.values)
 
 
 def test_vector_subblocks(mesh):
@@ -326,14 +325,14 @@ def test_diagonal(mass, matrix_mixed_nofacet):
 
     # test matrix built from diagonal for non mass matrix
     res2 = assemble(DiagonalTensor(Tensor(matrix_mixed_nofacet))).M.values
-    ref2 = np.concatenate(assemble(matrix_mixed_nofacet, diagonal=True).dat.data)
+    ref2 = assemble(matrix_mixed_nofacet, diagonal=True).dat.data_ro
     assert np.allclose(ref2, np.diag(res2), rtol=1e-14)
 
     # test matrix built from diagonal
     # for a Slate expression on a non mass matrix
     A = Tensor(matrix_mixed_nofacet)
     res3 = assemble(DiagonalTensor(A+A)).M.values
-    ref3 = np.concatenate(assemble(matrix_mixed_nofacet+matrix_mixed_nofacet, diagonal=True).dat.data)
+    ref3 = assemble(matrix_mixed_nofacet+matrix_mixed_nofacet, diagonal=True).dat.data_ro
     assert np.allclose(ref3, np.diag(res3), rtol=1e-14)
 
 
@@ -356,6 +355,20 @@ def test_reciprocal(mesh):
     ref = [1./d for d in assemble(mass + mass, diagonal=True).dat.data]
     for r, d in zip(res, np.diag(ref)):
         assert np.allclose(r, d, rtol=1e-14)
+
+
+def test_diagonal_of_zero_block():
+    mesh = UnitIntervalMesh(3)
+    V = FunctionSpace(mesh, "CG", 1)
+    W = V * V
+    u0, u1 = TrialFunctions(W)
+    v0, v1 = TestFunctions(W)
+    # The form has no (0, 0) block
+    a = inner(u1, v0)*dx
+
+    A = Tensor(a)
+    res = assemble(DiagonalTensor(A.blocks[0, 0])).M.values
+    assert np.allclose(res, np.zeros((V.dim(), V.dim())), rtol=1e-14)
 
 
 @pytest.mark.parametrize("degree", (0, 1))
@@ -383,3 +396,33 @@ def test_nested_block(mesh, degree):
     result = assemble(Block(Jp, (0, 0))).petscmat
 
     assert np.allclose(result[:, :], expect[:, :])
+
+
+def test_slate_tensor_interp():
+    mesh = UnitSquareMesh(2, 2)
+    V = FunctionSpace(mesh, "CG", 2)
+    W = FunctionSpace(mesh, "DG", 1)
+    x, y = SpatialCoordinate(mesh)
+    u = Function(V).interpolate(x**2 + y)
+    w = TrialFunction(W)
+    v = TestFunction(W)
+    interpolation = interpolate(u, W)
+
+    mass = Tensor(inner(w, v) * dx)
+    actual = assemble(mass.inv * Tensor(inner(interpolation, v) * dx))
+
+    interpolated = assemble(interpolation)
+    expected = assemble(mass.inv * Tensor(inner(interpolated, v) * dx))
+    assert np.allclose(actual.dat.data, expected.dat.data)
+
+
+def test_slate_tensor_nonfusible_interp():
+    source_mesh = UnitSquareMesh(1, 1)
+    target_mesh = UnitSquareMesh(1, 1)
+    V = FunctionSpace(source_mesh, "CG", 1)
+    W = FunctionSpace(target_mesh, "CG", 1)
+    v = TestFunction(W)
+    form = inner(interpolate(Function(V), W), v) * dx(domain=target_mesh)
+
+    with pytest.raises(MismatchingDomainError):
+        assemble(Tensor(form))

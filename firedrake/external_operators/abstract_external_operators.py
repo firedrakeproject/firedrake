@@ -119,12 +119,12 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
             raise ValueError("Expecting `assemble_method` to take `(derivs, args)`, where `derivs` can be a derivative multi-index or an integer and `args` is a tuple")
         if isinstance(derivs, int):
             if derivs < 0:
-                raise ValueError("Expecting a nonnegative integer and not %s" % str(derivs))
+                raise ValueError(f"Expecting a nonnegative integer and not {str(derivs)}")
         else:
             if not all(isinstance(d, int) for d in derivs) or any(d < 0 for d in derivs):
-                raise ValueError("Expecting a derivative multi-index with nonnegative indices and not %s" % str(derivs))
+                raise ValueError(f"Expecting a derivative multi-index with nonnegative indices and not {str(derivs)}")
         if any((not isinstance(a, int) and a is not None) for a in args) or any(isinstance(a, int) and a < 0 for a in args):
-            raise ValueError("Expecting an argument tuple with nonnegative integers or None objects and not %s" % str(args))
+            raise ValueError(f"Expecting an argument tuple with nonnegative integers or None objects and not {str(args)}")
 
         # Set the registry
         registry = (derivs, args)
@@ -136,6 +136,27 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
             assemble._registry += (registry,)
             return assemble
         return decorator
+
+    def _assembly_key(self):
+        """Return the identifier of the assembly method of this external operator."""
+        arguments = tuple(arg.number() if isinstance(arg, BaseArgument) else None for arg in self.argument_slots())
+        return (self.derivatives, arguments)
+
+    def assembly_method(self):
+        """Return the assembly method of this external operator, or None if there is none.
+
+        Returns
+        -------
+        Callable or None
+            The method registered with :func:`assemble_method` for the derivatives and the argument slots of this operator.
+        """
+        derivs, arguments = self._assembly_key()
+        assembly_registry = self._assembly_registry
+        if (derivs, arguments) in assembly_registry:
+            return assembly_registry[(derivs, arguments)]
+        # User can provide the sum of derivatives instead of the multi-index
+        #  => This is useful for arbitrary operators where the number of operands is unknown a priori.
+        return assembly_registry.get((sum(derivs), arguments))
 
     def assemble(self, assembly_opts=None):
         """External operator assembly
@@ -166,25 +187,12 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
                 err_msg = "Cannot assemble external operators with more than 2 arguments! You need to take the action!"
             raise ValueError(err_msg)
 
-        # -- Construct assembly identifier of the external operator `self` -- #
-
-        derivs = self.derivatives
-        arguments = tuple(arg.number() if isinstance(arg, BaseArgument) else None for arg in self.argument_slots())
-        key = (derivs, arguments)
-
         # -- Get assembly methods -- #
 
-        assembly_registry = self._assembly_registry
-        try:
-            assemble = assembly_registry[key]
-        except KeyError:
-            try:
-                # User can provide the sum of derivatives instead of the multi-index
-                #  => This is useful for arbitrary operators where the number of operators is unknwon a priori.
-                assemble = assembly_registry[(sum(key[0]), key[1])]
-            except KeyError:
-                raise NotImplementedError(('The problem considered requires that your external operator class `%s`'
-                                           + ' has an implementation for %s !') % (type(self).__name__, str(key)))
+        assemble = self.assembly_method()
+        if assemble is None:
+            raise NotImplementedError(f'The problem considered requires that your external operator class `{type(self).__name__}`'
+                                      f' has an implementation for {self._assembly_key()} !')
 
         # -- Assemble -- #
         result = assemble(self, assembly_opts=assembly_opts)
@@ -259,12 +267,10 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
 
     def __repr__(self):
         "Default repr string construction for AbstractExternalOperator."
-        r = "%s(%s; %s; %s; derivatives=%s; operator_data=%s)" % (type(self).__name__,
-                                                                  ", ".join(repr(op) for op in self.ufl_operands),
-                                                                  repr(self.ufl_function_space()),
-                                                                  ", ".join(repr(arg) for arg in self.argument_slots()),
-                                                                  repr(self.derivatives),
-                                                                  repr(self.operator_data))
+        r = (f"{type(self).__name__}({', '.join(repr(op) for op in self.ufl_operands)}; "
+             f"{self.ufl_function_space()!r}; "
+             f"{', '.join(repr(arg) for arg in self.argument_slots())}; "
+             f"derivatives={self.derivatives!r}; operator_data={self.operator_data!r})")
         return r
 
 

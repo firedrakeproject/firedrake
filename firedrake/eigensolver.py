@@ -172,9 +172,9 @@ class LinearEigensolver(OptionsManager):
                       "try with -eps_converged_reason")
         if r < 0:
             raise ConvergenceError(
-                r"""Eigenproblem failed to converge after %d iterations.
+                f"""Eigenproblem failed to converge after {self.es.getIterationNumber()} iterations.
         Reason:
-        %s""" % (self.es.getIterationNumber(), reason)
+        {reason}"""
             )
 
     def solve(self):
@@ -209,7 +209,7 @@ class LinearEigensolver(OptionsManager):
 
         Returns
         -------
-        (Function, Function)
+        (firedrake.function.Function, firedrake.function.Function)
             The real and imaginary parts of the eigenfunction.
         """
         if self._problem.restrict:
