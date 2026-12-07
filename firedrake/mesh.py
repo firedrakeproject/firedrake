@@ -6304,14 +6304,14 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
     eperm = _entity_permutations_array(coordinates_fs)
 
     # manually figured out
-    eperm = np.asarray([
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [2, 0, 1],
-        [1, 2, 0],
-        [2, 1, 0],
-    ], dtype=IntType)
+    # eperm = np.asarray([
+    #     [0, 1, 2],
+    #     [0, 2, 1],
+    #     [1, 0, 2],
+    #     [2, 0, 1],
+    #     [1, 2, 0],
+    #     [2, 1, 0],
+    # ], dtype=IntType)
     #
     # eperm = np.asarray([
     #     [2, 1, 0],

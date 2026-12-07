@@ -2042,8 +2042,9 @@ def reordered_coords(PETSc.DM dm, PETSc.Section global_numbering, shape, entity_
                     # print("j", j, "jj", jj)
                     for i in range(dim):
                         # coords[offset//dim + j, i] = dm_coords[dm_offset//dim + entity_permutations[oo, perm[perm_offsets[0] + j]], i]
+                        coords[offset//dim + j, i] = dm_coords[dm_offset//dim + perm[perm_offsets[0] + entity_permutations[oo, j]], i]
                         # coords[offset//dim + j, i] = dm_coords[dm_offset//dim + jj, i]
-                        coords[offset//dim + entity_permutations[oo, j], i] = dm_coords[dm_offset//dim + perm[perm_offsets[0] + j], i]
+                        # coords[offset//dim + entity_permutations[oo, j], i] = dm_coords[dm_offset//dim + perm[perm_offsets[0] + j], i]
     elif isinstance(dm, PETSc.DMSwarm):
         # NOTE DMSwarm coords field isn't copied so make sure
         # dm.restoreField is called too!
