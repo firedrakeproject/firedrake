@@ -324,7 +324,6 @@ class ASMLinesmoothPC(ASMPatchPC):
         opts = PETSc.Options(self.prefix)
         codim_list = list(map(int, opts.getString("codims", "0, 1").split(",")))
 
-        # A patch of a mixed space joins the columns of every subspace.
         sections = [Vi._base_mesh_section for Vi in V]
         V_local_ises_indices = get_local_ises_indices(V)
 

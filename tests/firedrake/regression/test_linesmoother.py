@@ -116,12 +116,7 @@ def test_linesmoother(mesh, S1family, expected, backend, rhs):
 
 
 @pytest.mark.parametrize("backend", ["petscasm", "tinyasm"])
-def test_linesmoother_mixed_space_solves_column_operator(backend):
-    """On a mixed space, each column patch holds the degrees of freedom of every subspace.
-
-    The operator couples only the cells of a column and the two subspaces in
-    each cell, so the line smoother inverts it exactly.
-    """
+def test_linesmoother_mixed_space(backend):
     mesh = ExtrudedMesh(UnitSquareMesh(3, 3, quadrilateral=True), 4)
     Q = FunctionSpace(mesh, "DQ", 0)
     W = Q * Q
