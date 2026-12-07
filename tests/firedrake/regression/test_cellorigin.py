@@ -28,3 +28,22 @@ def test_cell_origin(mesh):
     coords = mesh.coordinates
     expected = coords.dat.data_ro[coords.function_space().cell_node_list[:, 0]]
     assert np.allclose(expected, f.dat.data_ro)
+
+
+def test_cell_origin_exterior_facet_integral(mesh):
+    V = VectorFunctionSpace(mesh, "DG", 0)
+    f = assemble(interpolate(CellOrigin(mesh), V))
+
+    expected = assemble(f[0]*ds)
+    actual = assemble(CellOrigin(mesh)[0]*ds)
+    assert np.isclose(expected, actual)
+
+
+@pytest.mark.parametrize("restriction", ["+", "-"])
+def test_cell_origin_interior_facet_integral(mesh, restriction):
+    V = VectorFunctionSpace(mesh, "DG", 0)
+    f = assemble(interpolate(CellOrigin(mesh), V))
+
+    expected = assemble(f(restriction)[0]*dS)
+    actual = assemble(CellOrigin(mesh)(restriction)[0]*dS)
+    assert np.isclose(expected, actual)
