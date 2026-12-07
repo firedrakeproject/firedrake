@@ -158,10 +158,12 @@ primal residual weighted by the discrete dual solution :cite:`Rannacher:2013`:
 where :math:`\rho(u_h; v) = -F(u_h; v)` is the primal residual and
 :math:`\rho^*(u_h, z_h; v) = J'(u_h)[v] - F'(u_h)[v, z_h]` is the adjoint
 residual. The last term is the error from solving the nonlinear system
-inexactly. The remainder of this estimate is cubic in the errors. The marker
-localises both residuals by projecting them onto cell-bubble and facet-bubble
-spaces. The resulting local problems are diagonal because each has one degree
-of freedom per cell or facet.
+inexactly. The remainder of this estimate is cubic in the errors. This is the
+default ``goal_estimate_type``, ``primal_adjoint``. The ``primal`` estimate
+:cite:`Rognes:2013` omits the adjoint residual, and its remainder is quadratic
+in the errors. The marker localises the residuals by projecting them onto
+cell-bubble and facet-bubble spaces. The resulting local problems are diagonal
+because each has one degree of freedom per cell or facet.
 
 Adaptive solve and error plots
 ------------------------------
@@ -201,7 +203,8 @@ reuse those refined meshes, so the helper first starts a new
 :func:`~.MeshHierarchy` from the initial mesh. The left plot shows the
 solution, with the adapted mesh drawn on top of it with transparent lines. The
 right plot compares the magnitude of the DWR estimate with the magnitude of the
-true error in the goal on each mesh that the monitor reports:
+true error in the goal on each mesh that the monitor reports. The helper also
+takes the ``goal_estimate_type``:
 
 .. code-block:: python
 
@@ -209,14 +212,15 @@ true error in the goal on each mesh that the monitor reports:
   from firedrake.pyplot import tripcolor, triplot
 
 
-  def solve_adaptively(goal, name):
+  def solve_adaptively(goal, name, estimate_type):
       # Restart from the initial mesh and the initial guess.
       MeshHierarchy(mesh)
       u.assign(initial_guess)
 
       # Solve on a sequence of meshes that are adapted for the goal.
       marker = GoalOrientedMarker(goal, exact_solution=u_exact)
-      uh = solve(F == 0, u, bcs, objective=E, solver_parameters=solver_parameters,
+      parameters = {**solver_parameters, "goal_estimate_type": estimate_type}
+      uh = solve(F == 0, u, bcs, objective=E, solver_parameters=parameters,
                  marking_callback=marker)
 
       # Plot the solution and the final adapted mesh.
@@ -253,7 +257,7 @@ this boundary to evaluate the reference flux accurately:
   flux = -inner(grad(u), grad(u))**((p-2)/2) * grad(u)
   n = FacetNormal(mesh)
   Jflux = inner(flux, n)*ds(4, degree=16)
-  solve_adaptively(Jflux, "flux")
+  solve_adaptively(Jflux, "flux", "primal_adjoint")
 
 .. image:: goal_oriented_nonlinear_p_laplacian_flux.png
    :width: 100%
@@ -277,9 +281,13 @@ and the estimate reduces to
 
     E(u) - E(u_h) \approx \frac{1}{2} F(u_h; u - u_h).
 
+The ``objective`` estimate computes this expression without the dual solves.
+The marker does not check that :math:`F = E'`, so we select this estimate only
+for the energy goal:
+
 .. code-block:: python
 
-  solve_adaptively(E, "energy")
+  solve_adaptively(E, "energy", "objective")
 
 .. image:: goal_oriented_nonlinear_p_laplacian_energy.png
    :width: 100%
