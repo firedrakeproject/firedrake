@@ -128,7 +128,8 @@ def test_linesmoother_mixed_space(backend):
     x = SpatialCoordinate(mesh)
     L = (inner(x[0] * x[2], q) + inner(x[1], s)) * dx
     w = Function(W)
-    solver = LinearVariationalSolver(LinearVariationalProblem(a, L, w), solver_parameters={
+    problem = LinearVariationalProblem(a, L, w)
+    solver = LinearVariationalSolver(problem, solver_parameters={
         "mat_type": "aij",
         "ksp_type": "richardson",
         "ksp_rtol": 1E-12,
