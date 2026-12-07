@@ -147,7 +147,8 @@ Let :math:`z` be the solution of the dual problem
 and dual problems again in a space of one degree higher, and it uses these
 solutions in place of :math:`u` and :math:`z`. It estimates the error in the
 goal with the mean of the primal residual weighted by the dual error and the
-adjoint residual weighted by the primal error :cite:`Endtmayer:2024`:
+adjoint residual weighted by the primal error :cite:`Becker:2001`, plus the
+primal residual weighted by the discrete dual solution :cite:`Rannacher:2013`:
 
 .. math::
 

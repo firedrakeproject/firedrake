@@ -408,9 +408,13 @@ class GoalOrientedMarker:
     Rognes, M. E. and Logg, A., 2013: "Automated goal-oriented error control
     I: Stationary variational problems". https://doi.org/10.1137/10081962X
 
-    Endtmayer, B., Langer, U., Richter, T., Schafelner, A. and Wick, T., 2024:
-    "A posteriori single- and multi-goal error control and adaptivity for
-    partial differential equations". https://doi.org/10.1016/bs.aams.2024.08.003
+    Becker, R. and Rannacher, R., 2001: "An optimal control approach to a
+    posteriori error estimation in finite element methods".
+    https://doi.org/10.1017/S0962492901000010
+
+    Rannacher, R. and Vihharev, J., 2013: "Adaptive finite element analysis of
+    nonlinear problems: balancing of discretization and iteration errors".
+    https://doi.org/10.1515/jnum-2013-0002
     """
 
     def __init__(self, goal_functional: ufl.Form,
