@@ -176,9 +176,9 @@ def test_overlap_spec_at_least_facet(overlap, expected):
 
 
 @pytest.mark.parametrize("overlap", [(RIDGE, 1), DistributedMeshOverlapSpec(RIDGE, 1)])
-def test_partition_overlap_from_distribution_parameters(overlap):
+def test_overlap_spec_from_distribution_parameters(overlap):
     mesh = UnitSquareMesh(2, 2, distribution_parameters={"overlap_type": overlap})
-    assert mesh.partition_overlap == DistributedMeshOverlapSpec(RIDGE, 1)
+    assert mesh.overlap_spec == DistributedMeshOverlapSpec(RIDGE, 1)
 
 
 @pytest.mark.parallel([1, 2])

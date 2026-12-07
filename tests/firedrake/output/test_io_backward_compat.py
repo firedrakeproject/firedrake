@@ -302,13 +302,13 @@ def test_io_backward_compat_overlap_from_distribution_name(tmpdir, distribution_
         del afile.h5pyfile[afile._path_to_partition_overlap(mesh.topology.name, mesh.topology._distribution_name)]
     with CheckpointFile(fname, "r") as afile:
         mesh = afile.load_mesh(mesh_name)
-    assert mesh.partition_overlap == DistributedMeshOverlapSpec(*expected)
+    assert mesh.overlap_spec == DistributedMeshOverlapSpec(*expected)
     # A new file stores the overlap of the loaded mesh.
     with CheckpointFile(fname2, "w") as afile:
         afile.save_mesh(mesh)
     with CheckpointFile(fname2, "r") as afile:
         mesh = afile.load_mesh(mesh_name)
-    assert mesh.partition_overlap == DistributedMeshOverlapSpec(*expected)
+    assert mesh.overlap_spec == DistributedMeshOverlapSpec(*expected)
 
 
 if __name__ == "__main__":

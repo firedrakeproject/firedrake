@@ -653,7 +653,7 @@ class AbstractMeshTopology(abc.ABC):
         pass
 
     @property
-    def partition_overlap(self) -> DistributedMeshOverlapSpec:
+    def overlap_spec(self) -> DistributedMeshOverlapSpec:
         """The partition overlap that this mesh is guaranteed to have.
 
         A derived mesh, such as a `Submesh` or a mesh loaded with its saved
@@ -1412,7 +1412,7 @@ class AbstractMeshTopology(abc.ABC):
         # An owned interior facet needs both of its cells on the owning rank.
         # With one rank there is no halo, and Firedrake adds no overlap.
         if integral_type in {"interior_facet", "interior_facet_vert"} and self.comm.size > 1:
-            overlap = self.partition_overlap
+            overlap = self.overlap_spec
             if (
                 overlap.overlap_type != DistributedMeshOverlapType.MANUAL
                 and not DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1) <= overlap
@@ -2461,8 +2461,8 @@ class MeshTopology(AbstractMeshTopology):
             # once distributed.
 
     def _add_overlap(self):
-        overlap_type = self.partition_overlap.overlap_type
-        overlap = self.partition_overlap.size
+        overlap_type = self.overlap_spec.overlap_type
+        overlap = self.overlap_spec.size
         if overlap < 0:
             raise ValueError("Overlap depth must be >= 0")
         if overlap_type == DistributedMeshOverlapType.NONE:
@@ -6295,7 +6295,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     shared by at most two facets. A submesh of co-dimension 2, made as a
     submesh of a submesh, needs ``VERTEX`` for interior facet integration.
     In parallel, interior facet integration raises an
-    `~.InvalidMeshOverlapError` if the ``partition_overlap`` of the
+    `~.InvalidMeshOverlapError` if the ``overlap_spec`` of the
     submesh is not at least ``(FACET, 1)``.
 
     Currently, to make a quadrilateral submesh from a hexahedral mesh,
@@ -6374,7 +6374,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     if ignore_halo:
         overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0)
     else:
-        overlap = mesh.partition_overlap.for_codim(mesh.topological_dimension - submesh.topological_dimension)
+        overlap = mesh.overlap_spec.for_codim(mesh.topological_dimension - submesh.topological_dimension)
     submesh.topology._distribution_parameters = idict({**mesh._distribution_parameters, "overlap_type": overlap})
     return submesh
 

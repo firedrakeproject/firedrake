@@ -472,11 +472,11 @@ def validate_overlap(mesh, patch_dim, patch_type):
         return
     patch_depth = {"pardecomp": 0, "star": 1, "vanka": 2}[patch_type]
 
-    if mesh.partition_overlap.overlap_type == DistributedMeshOverlapType.MANUAL:
+    if mesh.overlap_spec.overlap_type == DistributedMeshOverlapType.MANUAL:
         return
     tdim = mesh.topology_dm.getDimension()
-    overlap_entity = mesh.partition_overlap.overlap_type
-    overlap_depth = mesh.partition_overlap.size
+    overlap_entity = mesh.overlap_spec.overlap_type
+    overlap_depth = mesh.overlap_spec.size
     overlap_dim = {
         DistributedMeshOverlapType.VERTEX: 0,
         DistributedMeshOverlapType.RIDGE: tdim-2,
