@@ -3,12 +3,12 @@ Goal-oriented adaptivity for stationary boundary value problems
 
 .. rst-class:: emphasis
 
-    The dual-weighted residual (DWR) method designs global and local error
-    estimators for a goal functional :math:`J(u)`, where :math:`u` solves a
-    partial differential equation. Deriving DWR for a
-    specific problem usually takes substantial expertise: the appropriate
-    adjoint equation, the residual formulation, and so on. This demo shows
-    how Firedrake implements DWR automatically for stationary boundary value
+    The dual-weighted residual (DWR) method designs global and local
+    error estimators for a goal functional :math:`J(u)`, where :math:`u`
+    solves a partial differential equation. Deriving DWR for a specific
+    problem usually takes substantial expertise: the appropriate adjoint
+    equation, the residual formulation, and so on. This demo shows how
+    Firedrake implements DWR automatically for stationary boundary value
     problems.
 
     The demo was contributed by `Patrick Farrell
@@ -19,7 +19,7 @@ The dual-weighted residual method :cite:`Becker:2001` designs global and local
 error estimators for the error in a goal functional :math:`J(u)`. While
 implementing DWR by hand involves substantial expertise, the high-level
 symbolic UFL representation of the problem permits the *automation* of DWR
-:cite:`Rognes:2013`.
+:cite:`Rognes:2013`. This automation is implemented in Firedrake.
 
 The nonlinear p-Laplacian
 -------------------------
@@ -32,7 +32,7 @@ Here we apply DWR to a nonlinear stationary boundary value problem, the
 
 We solve it on the unit square with a known analytical solution, so that we can
 compute effectivity indices for our error estimates. Any Firedrake mesh can be
-refined in place, so we start from a uniform mesh:
+refined adaptively. Here we start from a uniform mesh:
 
 .. code-block:: python
 
@@ -55,8 +55,8 @@ energy
 .. math::
     E(u) = \frac{1}{p} \int_\Omega |\nabla u|^p \,\mathrm{d}x - \int_\Omega f u \,\mathrm{d}x,
 
-so we write down :math:`E` and ask UFL for the residual :math:`F` as its
-derivative. The integrand is not polynomial, so we ask for a richer quadrature
+so we write down :math:`E` and automatically calculate the residual :math:`F` as its
+derivative. The integrand is not polynomial, so we specify a richer quadrature
 rule than the degree of the space alone would suggest:
 
 .. code-block:: python
@@ -160,10 +160,13 @@ where :math:`\rho(u_h; v) = -F(u_h; v)` is the primal residual and
 residual. The last term is the error from solving the nonlinear system
 inexactly. The remainder of this estimate is cubic in the errors. This is the
 default ``goal_estimate_type``, ``primal_adjoint``. The ``primal`` estimate
-:cite:`Rognes:2013` omits the adjoint residual, and its remainder is quadratic
-in the errors. The marker localises the residuals by projecting them onto
-cell-bubble and facet-bubble spaces. The resulting local problems are diagonal
-because each has one degree of freedom per cell or facet.
+omits the adjoint residual, and its remainder is quadratic in the errors.
+
+The marker assembles the global estimate directly from the weighted residual
+forms. To compute the cell indicators for marking, it uses projections with
+cell and facet bubbles, which can be solved blockwise :cite:`Rognes:2013`.
+In this example, the projections use ten degrees of freedom per triangle and
+four on each side of a facet.
 
 Adaptive solve and error plots
 ------------------------------
@@ -200,10 +203,7 @@ compare different goals. Each goal starts from the same initial mesh and the
 same initial guess. The adaptive solve adds each refined mesh on top of the
 mesh hierarchy of the initial mesh. A later solve from the same mesh would
 reuse those refined meshes, so the helper first starts a new
-:func:`~.MeshHierarchy` from the initial mesh. The left plot shows the
-solution, with the adapted mesh drawn on top of it with transparent lines. The
-right plot compares the magnitude of the DWR estimate with the magnitude of the
-true error in the goal on each mesh that the monitor reports. The helper also
+:func:`~.MeshHierarchy` from the initial mesh. The helper also
 takes the ``goal_estimate_type``:
 
 .. code-block:: python
@@ -259,6 +259,11 @@ this boundary to evaluate the reference flux accurately:
   Jflux = inner(flux, n)*ds(4, degree=16)
   solve_adaptively(Jflux, "flux", "primal_adjoint")
 
+For both goals, the left plot shows the solution with the adapted mesh drawn on
+top of it with transparent lines. The right plot compares the magnitude of the
+DWR estimate with the magnitude of the true error in the goal on each mesh that
+the monitor reports.
+
 .. image:: goal_oriented_nonlinear_p_laplacian_flux.png
    :width: 100%
    :alt: Left, the solution and the adapted mesh, with the finest cells near the top and right boundaries. Right, the DWR estimate and the true error in the flux, which agree on each mesh.
@@ -270,20 +275,26 @@ evaluated, and along the right side of the domain.
 Energy goal
 -----------
 
-Our second goal is the energy :math:`E` itself. The residual is the derivative
-of the energy, so the dual problem has the right-hand side
-:math:`J'(u) = F(u)`, which is zero at the solution. Thus the dual solutions
-:math:`z` and :math:`z_h` are zero, and so is the primal residual weighted by
-the dual error. The adjoint residual is then :math:`\rho^*(u_h, 0; v) = F(u_h; v)`,
-and the estimate reduces to
+Our second goal is the energy :math:`E` itself. The derivative of the goal is
+the residual, so :math:`z=0` solves the dual problem at the exact solution.
+The discrete dual problem has the right-hand side :math:`F(u_h; v_h)` for
+discrete test functions :math:`v_h`. This right-hand side vanishes at an exact
+discrete solution, but will be nonzero when the nonlinear system is solved
+inexactly (as with a Newton iteration).
+
+Let :math:`e=u-u_h`. Integrating :math:`F(u_h+te; e)` from :math:`t=0` to
+:math:`t=1` gives the energy difference. The trapezoidal rule approximates this
+integral by the average of :math:`F(u_h; e)` and :math:`F(u; e)`, with a
+remainder that is cubic in :math:`e`. Since :math:`F(u; e)=0` at the exact
+solution, this gives
 
 .. math::
 
     E(u) - E(u_h) \approx \frac{1}{2} F(u_h; u - u_h).
 
-The ``objective`` estimate computes this expression without the dual solves.
-The marker does not check that :math:`F = E'`, so we select this estimate only
-for the energy goal:
+The ``objective`` estimate uses the enriched primal solution in place of
+:math:`u` and requires only primal solves. We use it for the energy goal
+because its derivative is the residual.
 
 .. code-block:: python
 
