@@ -45,6 +45,11 @@ class DistributedMeshOverlapType(enum.Enum):
               ridges.
      - :attr:`VERTEX`: Add ghost entities in the closure of the star
               of vertices.
+     - :attr:`MANUAL`: Add no ghost entities. The plex already has its
+              overlap, which Firedrake does not know and does not check.
+              Use ``(MANUAL, 0)`` with ``"partition": False`` for a plex
+              that was distributed and overlapped before it was given to
+              `~firedrake.mesh.Mesh`.
 
     Defaults to :attr:`FACET`.
     """
@@ -52,6 +57,7 @@ class DistributedMeshOverlapType(enum.Enum):
     FACET = 1
     RIDGE = 2
     VERTEX = 3
+    MANUAL = 5
 
 
 def get_topological_dimension(PETSc.DM dm):

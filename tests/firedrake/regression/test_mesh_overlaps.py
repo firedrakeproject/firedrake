@@ -1,6 +1,9 @@
 from firedrake import *
 from firedrake.mesh import DistributedMeshOverlapSpec
+from firedrake.petsc import PETSc
+from pyop3.mpi import COMM_WORLD
 from pytest_mpi.parallel_assert import parallel_assert
+import numpy as np
 import pytest
 
 
@@ -134,6 +137,7 @@ NONE = DistributedMeshOverlapType.NONE
 FACET = DistributedMeshOverlapType.FACET
 RIDGE = DistributedMeshOverlapType.RIDGE
 VERTEX = DistributedMeshOverlapType.VERTEX
+MANUAL = DistributedMeshOverlapType.MANUAL
 
 
 @pytest.mark.parametrize("overlap,codim,expected", [
@@ -149,6 +153,9 @@ VERTEX = DistributedMeshOverlapType.VERTEX
     ((VERTEX, 1), 0, (VERTEX, 1)),
     ((VERTEX, 1), 1, (VERTEX, 1)),
     ((VERTEX, 1), 2, (VERTEX, 1)),
+    ((MANUAL, 0), 0, (MANUAL, 0)),
+    ((MANUAL, 0), 1, (MANUAL, 0)),
+    ((MANUAL, 0), 2, (MANUAL, 0)),
 ])
 def test_overlap_spec_for_codim(overlap, codim, expected):
     assert DistributedMeshOverlapSpec(*overlap).for_codim(codim) == DistributedMeshOverlapSpec(*expected)
@@ -203,3 +210,54 @@ def test_interior_facet_none_overlap_raises():
     else:
         raised = False
     parallel_assert(raised)
+
+
+def _overlapped_square_mesh(overlap):
+    # A 4 x 4 quadrilateral mesh of the unit square that PETSc distributes and
+    # overlaps before Firedrake gets it.
+    plex = PETSc.DMPlex().createBoxMesh((4, 4), simplex=False, comm=COMM_WORLD)
+    plex.distribute()
+    plex.distributeOverlap(1)
+    return Mesh(plex, distribution_parameters={"partition": False, "overlap_type": overlap})
+
+
+def _interior_edge_integral(mesh):
+    x, y = SpatialCoordinate(mesh)
+    f = Function(FunctionSpace(mesh, "DG", 1)).interpolate(1 + x + 2*y)
+    return assemble(f('-') * dS)
+
+
+@pytest.mark.parallel([1, 2, 3])
+def test_manual_overlap_interior_facet():
+    mesh = _overlapped_square_mesh((MANUAL, 0))
+    # The integral of 1 + x + 2y over the lines x = a and y = a, for a = 1/4, 1/2, 3/4.
+    assert np.isclose(_interior_edge_integral(mesh), 15.)
+
+
+@pytest.mark.parallel([2, 3])
+def test_none_overlap_on_overlapped_plex_raises():
+    mesh = _overlapped_square_mesh((NONE, 0))
+    try:
+        _interior_edge_integral(mesh)
+    except InvalidMeshOverlapError:
+        raised = True
+    else:
+        raised = False
+    parallel_assert(raised)
+
+
+@pytest.mark.parallel([1, 2])
+def test_manual_overlap_mesh_hierarchy_interior_facet():
+    mesh = _overlapped_square_mesh((MANUAL, 0))
+    fine = MeshHierarchy(mesh, 1)[-1]
+    # The integral of 1 + x + 2y over the lines x = a and y = a, for a = 1/8, ..., 7/8.
+    assert np.isclose(_interior_edge_integral(fine), 35.)
+
+
+@pytest.mark.parametrize("distribution_parameters", [
+    {"partition": False, "overlap_type": (MANUAL, 1)},
+    {"overlap_type": (MANUAL, 0)},
+])
+def test_manual_overlap_invalid_parameters_raise(distribution_parameters):
+    with pytest.raises(ValueError):
+        UnitSquareMesh(2, 2, distribution_parameters=distribution_parameters)

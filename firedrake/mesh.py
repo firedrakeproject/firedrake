@@ -7,6 +7,7 @@ from numpy.typing import ArrayLike
 import ctypes
 from contextlib import contextmanager
 import os
+import re
 import sys
 from pyop3.cache import cached_on
 import ufl
@@ -100,7 +101,7 @@ DEFAULT_MESH_NAME = "firedrake_default"
 
 DISTRIBUTION_PARAMETERS_NOOP = {
     "partition": False,
-    "overlap_type": (DistributedMeshOverlapType.NONE, 0),
+    "overlap_type": (DistributedMeshOverlapType.MANUAL, 0),
 }
 """Distribution parameters for derived meshes (RelabeledMesh/Submesh)."""
 
@@ -126,6 +127,11 @@ class DistributedMeshOverlapSpec:
     and the size of ``a`` are at most those of ``b``. So ``(RIDGE, 1)`` and
     ``(FACET, 2)`` are not comparable, and an overlap of size 0 adds no halo.
 
+    ``(MANUAL, 0)`` is the overlap of a plex that Firedrake did not overlap.
+    Firedrake does not know this overlap and skips its overlap checks. It is
+    comparable only with itself, and a submesh of such a mesh also has
+    ``(MANUAL, 0)``.
+
     Parameters
     ----------
     overlap_type
@@ -137,9 +143,15 @@ class DistributedMeshOverlapSpec:
     overlap_type: DistributedMeshOverlapType
     size: int
 
+    def __post_init__(self):
+        if self.overlap_type == DistributedMeshOverlapType.MANUAL and self.size != 0:
+            raise ValueError(f"A MANUAL overlap must have size 0, not {self.size}")
+
     def __le__(self, other: DistributedMeshOverlapSpec) -> bool:
         if not isinstance(other, DistributedMeshOverlapSpec):
             return NotImplemented
+        if DistributedMeshOverlapType.MANUAL in {self.overlap_type, other.overlap_type}:
+            return self == other
         return (
             _OVERLAP_TYPE_ORDER.index(self.overlap_type) <= _OVERLAP_TYPE_ORDER.index(other.overlap_type)
             and self.size <= other.size
@@ -158,6 +170,8 @@ class DistributedMeshOverlapSpec:
         DistributedMeshOverlapSpec
             The overlap of the submesh.
         """
+        if self.overlap_type == DistributedMeshOverlapType.MANUAL:
+            return self
         if self.overlap_type == DistributedMeshOverlapType.VERTEX:
             # The star of a vertex in the submesh is part of its star in the mesh,
             # which a VERTEX overlap shares.
@@ -237,6 +251,43 @@ def _generate_default_mesh_topology_distribution_name(comm_size, dist_param):
                      str(dist_param["partition"]).replace(' ', ''),
                      str(dist_param["partitioner_type"]),
                      "(" + dist_param["overlap_type"].overlap_type.name + "," + str(dist_param["overlap_type"].size) + ")"])
+
+
+def _overlap_from_default_distribution_name(distribution_name: str, comm_size: int) -> DistributedMeshOverlapSpec:
+    """Return the overlap that a default distribution name records.
+
+    Parameters
+    ----------
+    distribution_name
+        The name of a distribution, for example from a checkpoint file.
+    comm_size
+        The number of processes of the distribution.
+
+    Returns
+    -------
+    DistributedMeshOverlapSpec
+        The overlap in the name. ``(MANUAL, 0)`` if the name does not have
+        the form of a default name for ``comm_size`` processes, or if it
+        records ``"partition": False`` with ``(NONE, 0)``. With these
+        parameters, the plex can have an overlap that the name does not show.
+
+    Notes
+    -----
+    A user can give a distribution a name of the default form with a
+    different overlap. This function cannot detect that.
+    """
+    manual = DistributedMeshOverlapSpec(DistributedMeshOverlapType.MANUAL, 0)
+    # The partition entry is free-form text. The PETSc partitioner type has no underscore.
+    match = re.fullmatch(r"firedrake_default_(\d+)_(.*)_[^_]*_\((\w+),(\d+)\)", distribution_name, flags=re.DOTALL)
+    if match is None:
+        return manual
+    name_comm_size, partition, type_name, size = match.groups()
+    if int(name_comm_size) != comm_size or type_name not in {t.name for t in _OVERLAP_TYPE_ORDER}:
+        return manual
+    overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType[type_name], int(size))
+    if partition == "False" and overlap == DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0):
+        return manual
+    return overlap
 
 
 def _generate_default_mesh_topology_permutation_name(reorder):
@@ -607,7 +658,8 @@ class AbstractMeshTopology(abc.ABC):
 
         A derived mesh, such as a `Submesh` or a mesh loaded with its saved
         distribution, records the overlap that its plex has, which is not
-        always the overlap that was used to distribute it.
+        always the overlap that was used to distribute it. ``(MANUAL, 0)``
+        means that Firedrake does not know the overlap.
         """
         return self._distribution_parameters["overlap_type"]
 
@@ -1361,13 +1413,18 @@ class AbstractMeshTopology(abc.ABC):
         # With one rank there is no halo, and Firedrake adds no overlap.
         if integral_type in {"interior_facet", "interior_facet_vert"} and self.comm.size > 1:
             overlap = self.partition_overlap
-            if not DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1) <= overlap:
+            if (
+                overlap.overlap_type != DistributedMeshOverlapType.MANUAL
+                and not DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1) <= overlap
+            ):
                 raise InvalidMeshOverlapError(
                     "Interior facet integrals in parallel need a partition overlap of at least "
                     f"(FACET, 1), but this mesh only has ({overlap.overlap_type.name}, {overlap.size}). "
                     "For a codim-1 Submesh, construct the parent mesh with distribution_parameters="
                     "{\"overlap_type\": (DistributedMeshOverlapType.RIDGE, 1)} or VERTEX. "
-                    "For a codim-2 Submesh, use VERTEX."
+                    "For a codim-2 Submesh, use VERTEX. For a plex that was distributed and overlapped "
+                    "before it was given to Mesh, use \"partition\": False and "
+                    "(DistributedMeshOverlapType.MANUAL, 0)."
                 )
 
         match integral_type:
@@ -2370,6 +2427,11 @@ class MeshTopology(AbstractMeshTopology):
         overlap = distribution_parameters.get("overlap_type", (DistributedMeshOverlapType.FACET, 1))
         if not isinstance(overlap, DistributedMeshOverlapSpec):
             overlap = DistributedMeshOverlapSpec(*overlap)
+        if overlap.overlap_type == DistributedMeshOverlapType.MANUAL and distribute is not False:
+            raise ValueError(
+                "A MANUAL overlap needs \"partition\": False, because Firedrake adds no overlap "
+                "to the partition that it makes"
+            )
         self._distribution_parameters = idict({
             "partition": distribute,
             "partitioner_type": self._get_partitioner(plex).getType(),
@@ -2421,6 +2483,8 @@ class MeshTopology(AbstractMeshTopology):
             self.topology_dm.setName(original_name)
             self.sfBC = self.sfBC.compose(sfBC) if self.sfBC else sfBC
             self._grown_halos = True
+        elif overlap_type == DistributedMeshOverlapType.MANUAL:
+            pass
         else:
             raise ValueError("Unknown overlap type %r" % overlap_type)
 

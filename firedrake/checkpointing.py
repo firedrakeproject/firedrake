@@ -8,7 +8,7 @@ from immutabledict import immutabledict as idict
 from firedrake.cython import hdf5interface as h5i
 from firedrake.cython import dmcommon
 from firedrake.petsc import PETSc
-from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType, DistributedMeshOverlapSpec
+from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType, DistributedMeshOverlapSpec, _overlap_from_default_distribution_name
 from firedrake.functionspace import FunctionSpace
 from firedrake import functionspaceimpl as impl
 from firedrake.function import Function, CoordinatelessFunction
@@ -56,7 +56,7 @@ r"""The prefix attached to the attributes associated with timestepping history."
 # This is the distribution_parameters and reorder that one must use when
 # distribution and permutation are loaded.
 distribution_parameters_noop = {"partition": False,
-                                "overlap_type": (DistributedMeshOverlapType.NONE, 0)}
+                                "overlap_type": (DistributedMeshOverlapType.MANUAL, 0)}
 reorder_noop = None
 
 
@@ -1257,11 +1257,13 @@ class CheckpointFile:
         -----
         If ``reorder`` and ``distribution_parameters`` are not given and the
         mesh was saved on the same number of processes, the mesh is loaded
-        with its saved distribution and its saved partition overlap. A file
-        that does not store the overlap gives the default ``(FACET, 1)``. To
-        use interior facet integrals on a codim-1 `~firedrake.mesh.Submesh` of
-        such a mesh, pass ``distribution_parameters`` with a ``RIDGE`` or
-        ``VERTEX`` overlap, which makes a new partition.
+        with its saved distribution and its saved partition overlap. If the
+        file does not store the overlap, the mesh gets the overlap in the
+        default name of the distribution, or ``(MANUAL, 0)`` if the name does
+        not show the overlap. To use interior facet integrals on a codim-1
+        `~firedrake.mesh.Submesh` of such a mesh, pass
+        ``distribution_parameters`` with a ``RIDGE`` or ``VERTEX`` overlap,
+        which makes a new partition.
 
         """
         tmesh_name = self._get_mesh_name_topology_name_map()[name]
@@ -1371,7 +1373,6 @@ class CheckpointFile:
             permutation_name, = self.h5pyfile[path].keys()
             distribution_parameters = distribution_parameters_noop
             reorder = reorder_noop
-            # Files that do not store the overlap get the default (FACET, 1).
             path = self._path_to_partition_overlap(tmesh_name, distribution_name)
             if path in self.h5pyfile:
                 saved_overlap = DistributedMeshOverlapSpec(
@@ -1379,7 +1380,7 @@ class CheckpointFile:
                     int(self.get_attr(path, "size")),
                 )
             else:
-                saved_overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1)
+                saved_overlap = _overlap_from_default_distribution_name(distribution_name, self.comm.size)
         else:
             # Here mimic what Mesh function does.
             if reorder is None:

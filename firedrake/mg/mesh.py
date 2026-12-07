@@ -335,6 +335,10 @@ def MeshHierarchy(mesh, refinement_levels=0,
         root = mesh.submesh_ancestors[-1]
         parameters.update(mesh._distribution_parameters)
         parameters["overlap_type"] = root._distribution_parameters["overlap_type"]
+        if parameters["overlap_type"].overlap_type == firedrake.DistributedMeshOverlapType.MANUAL:
+            # The refined plexes have no overlap, and Firedrake does not know the
+            # overlap of the original mesh, so the refined levels get the default overlap.
+            parameters["overlap_type"] = (firedrake.DistributedMeshOverlapType.FACET, 1)
     parameters["partition"] = False
 
     meshes = [mesh]
