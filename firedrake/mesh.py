@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
-import math
 import numpy as np
 from numpy.typing import ArrayLike
 import ctypes
@@ -106,21 +105,15 @@ DISTRIBUTION_PARAMETERS_NOOP = {
 """Distribution parameters for derived meshes (RelabeledMesh/Submesh)."""
 
 
-def _overlap_entity_codim(overlap_type: DistributedMeshOverlapType) -> float:
-    """Return the codimension of the entities whose stars an overlap type shares.
-
-    NONE shares the cells, which have codimension 0, FACET has codimension 1
-    and RIDGE codimension 2. VERTEX shares the vertices, which have dimension
-    0, so their codimension is the dimension of the mesh. That value is not
-    known here and is returned as infinity. It is larger than the other
-    codimensions and stays the same in a submesh.
-    """
-    return {
-        DistributedMeshOverlapType.NONE: 0,
-        DistributedMeshOverlapType.FACET: 1,
-        DistributedMeshOverlapType.RIDGE: 2,
-        DistributedMeshOverlapType.VERTEX: math.inf,
-    }[overlap_type]
+_OVERLAP_TYPE_ORDER = (
+    DistributedMeshOverlapType.NONE,
+    DistributedMeshOverlapType.FACET,
+    DistributedMeshOverlapType.RIDGE,
+    DistributedMeshOverlapType.VERTEX,
+)
+"""The overlap types ordered by the codimension of the entities whose stars
+they share. The index of NONE, FACET and RIDGE is that codimension. VERTEX
+shares the vertices, whose codimension is the dimension of the mesh."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -148,7 +141,7 @@ class DistributedMeshOverlapSpec:
         if not isinstance(other, DistributedMeshOverlapSpec):
             return NotImplemented
         return (
-            _overlap_entity_codim(self.overlap_type) <= _overlap_entity_codim(other.overlap_type)
+            _OVERLAP_TYPE_ORDER.index(self.overlap_type) <= _OVERLAP_TYPE_ORDER.index(other.overlap_type)
             and self.size <= other.size
         )
 
@@ -165,19 +158,17 @@ class DistributedMeshOverlapSpec:
         DistributedMeshOverlapSpec
             The overlap of the submesh.
         """
+        if self.overlap_type == DistributedMeshOverlapType.VERTEX:
+            # The star of a vertex in the submesh is part of its star in the mesh,
+            # which a VERTEX overlap shares.
+            return self
         # An entity of codimension c in the submesh has codimension c + codim
         # in the parent mesh.
-        entity_codim = _overlap_entity_codim(self.overlap_type) - codim
-        if entity_codim == math.inf:
-            return self
-        elif entity_codim <= 0:
+        entity_codim = _OVERLAP_TYPE_ORDER.index(self.overlap_type) - codim
+        if entity_codim <= 0:
             return DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0)
-        elif entity_codim == 1:
-            return DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, self.size)
-        elif entity_codim == 2:
-            return DistributedMeshOverlapSpec(DistributedMeshOverlapType.RIDGE, self.size)
         else:
-            raise NotImplementedError(f"No overlap type shares entities of codimension {entity_codim}")
+            return DistributedMeshOverlapSpec(_OVERLAP_TYPE_ORDER[entity_codim], self.size)
 
 
 cached_property_until_topology_changes = cached_property_until(
