@@ -940,9 +940,10 @@ class CheckpointFile:
                 topology_dm.distributionSetName(None)
                 topology_dm.labelsView(viewer=self.viewer)
             self.viewer.popFormat()
-            path = self._path_to_distribution(tmesh_name, distribution_name)
-            self.set_attr(path, PREFIX + "_overlap_type", tmesh.partition_overlap.overlap_type.name)
-            self.set_attr(path, PREFIX + "_overlap_size", tmesh.partition_overlap.size)
+            path = self._path_to_partition_overlap(tmesh_name, distribution_name)
+            self.require_group(path)
+            self.set_attr(path, "type", tmesh.partition_overlap.overlap_type.name)
+            self.set_attr(path, "size", tmesh.partition_overlap.size)
             path = self._path_to_permutation(tmesh_name, distribution_name, permutation_name)
             self.require_group(path)
             self.viewer.pushGroup(path)
@@ -1371,11 +1372,11 @@ class CheckpointFile:
             distribution_parameters = distribution_parameters_noop
             reorder = reorder_noop
             # Files that do not store the overlap get the default (FACET, 1).
-            path = self._path_to_distribution(tmesh_name, distribution_name)
-            if self.has_attr(path, PREFIX + "_overlap_type"):
+            path = self._path_to_partition_overlap(tmesh_name, distribution_name)
+            if path in self.h5pyfile:
                 saved_overlap = DistributedMeshOverlapSpec(
-                    DistributedMeshOverlapType[self.get_attr(path, PREFIX + "_overlap_type")],
-                    int(self.get_attr(path, PREFIX + "_overlap_size")),
+                    DistributedMeshOverlapType[self.get_attr(path, "type")],
+                    int(self.get_attr(path, "size")),
                 )
             else:
                 saved_overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1)
@@ -1724,6 +1725,9 @@ class CheckpointFile:
 
     def _path_to_distribution(self, tmesh_name, distribution_name):
         return os.path.join(self._path_to_distributions(tmesh_name), distribution_name)
+
+    def _path_to_partition_overlap(self, tmesh_name, distribution_name):
+        return os.path.join(self._path_to_distribution(tmesh_name, distribution_name), "partition_overlap")
 
     def _path_to_permutations(self, tmesh_name, distribution_name):
         return os.path.join(self._path_to_distribution(tmesh_name, distribution_name), "permutations")
