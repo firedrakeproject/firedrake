@@ -195,7 +195,7 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
         # Localizing the tree removes the "owned" and "ghost" region labels.
         # We can only process the localized tree if no other region labels remain, otherwise this would change the ordering of the DoFs.
         # Say we have a mixed function space VxQ where V is restricted, and therefore has the constrained/unconstrained region labels.
-        # If we trip out the owned/ghost labels from both the axis trees of both V and Q, then the DoFs of Q don't match any set of V
+        # If we strip out the owned/ghost labels from both the axis trees of both V and Q, then the DoFs of Q don't match any set of V
         # and get numbered after all DoFs of V, giving the wrong order.
         if not localized_tree._all_region_labels:
             # NOTE: localized tree has no SFs so recursion runs only once.
