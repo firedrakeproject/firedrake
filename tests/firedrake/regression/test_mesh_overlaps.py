@@ -1,5 +1,5 @@
 from firedrake import *
-from firedrake.mesh import PartitionOverlap
+from firedrake.mesh import DistributedMeshOverlapSpec
 from pytest_mpi.parallel_assert import parallel_assert
 import pytest
 
@@ -150,8 +150,8 @@ VERTEX = DistributedMeshOverlapType.VERTEX
     ((VERTEX, 1), 1, (VERTEX, 1)),
     ((VERTEX, 1), 2, (VERTEX, 1)),
 ])
-def test_partition_overlap_for_codim(overlap, codim, expected):
-    assert PartitionOverlap(*overlap).for_codim(codim) == PartitionOverlap(*expected)
+def test_overlap_spec_for_codim(overlap, codim, expected):
+    assert DistributedMeshOverlapSpec(*overlap).for_codim(codim) == DistributedMeshOverlapSpec(*expected)
 
 
 @pytest.mark.parametrize("overlap,expected", [
@@ -163,14 +163,14 @@ def test_partition_overlap_for_codim(overlap, codim, expected):
     ((VERTEX, 1), True),
     ((FACET, 2), True),
 ])
-def test_partition_overlap_at_least_facet(overlap, expected):
-    assert (PartitionOverlap(FACET, 1) <= PartitionOverlap(*overlap)) == expected
+def test_overlap_spec_at_least_facet(overlap, expected):
+    assert (DistributedMeshOverlapSpec(FACET, 1) <= DistributedMeshOverlapSpec(*overlap)) == expected
 
 
-@pytest.mark.parametrize("overlap", [(RIDGE, 1), PartitionOverlap(RIDGE, 1)])
+@pytest.mark.parametrize("overlap", [(RIDGE, 1), DistributedMeshOverlapSpec(RIDGE, 1)])
 def test_partition_overlap_from_distribution_parameters(overlap):
     mesh = UnitSquareMesh(2, 2, distribution_parameters={"overlap_type": overlap})
-    assert mesh.partition_overlap == PartitionOverlap(RIDGE, 1)
+    assert mesh.partition_overlap == DistributedMeshOverlapSpec(RIDGE, 1)
 
 
 @pytest.mark.parallel([1, 2])

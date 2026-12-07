@@ -8,7 +8,7 @@ from immutabledict import immutabledict as idict
 from firedrake.cython import hdf5interface as h5i
 from firedrake.cython import dmcommon
 from firedrake.petsc import PETSc
-from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType, PartitionOverlap
+from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, MeshSequenceGeometry, DEFAULT_MESH_NAME, make_mesh_from_coordinates, DistributedMeshOverlapType, DistributedMeshOverlapSpec
 from firedrake.functionspace import FunctionSpace
 from firedrake import functionspaceimpl as impl
 from firedrake.function import Function, CoordinatelessFunction
@@ -1373,12 +1373,12 @@ class CheckpointFile:
             # Files that do not store the overlap get the default (FACET, 1).
             path = self._path_to_distribution(tmesh_name, distribution_name)
             if self.has_attr(path, PREFIX + "_overlap_type"):
-                saved_overlap = PartitionOverlap(
+                saved_overlap = DistributedMeshOverlapSpec(
                     DistributedMeshOverlapType[self.get_attr(path, PREFIX + "_overlap_type")],
                     int(self.get_attr(path, PREFIX + "_overlap_size")),
                 )
             else:
-                saved_overlap = PartitionOverlap(DistributedMeshOverlapType.FACET, 1)
+                saved_overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1)
         else:
             # Here mimic what Mesh function does.
             if reorder is None:

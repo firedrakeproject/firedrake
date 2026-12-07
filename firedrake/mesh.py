@@ -74,7 +74,7 @@ __all__ = [
     'DEFAULT_MESH_NAME', 'MeshGeometry', 'MeshTopology',
     'AbstractMeshTopology', 'ExtrudedMeshTopology', 'VertexOnlyMeshTopology',
     'MeshSequenceGeometry', 'MeshSequenceTopology',
-    'Submesh', 'PartitionOverlap'
+    'Submesh', 'DistributedMeshOverlapSpec'
 ]
 
 
@@ -124,7 +124,7 @@ def _overlap_entity_codim(overlap_type: DistributedMeshOverlapType) -> float:
 
 
 @dataclasses.dataclass(frozen=True)
-class PartitionOverlap:
+class DistributedMeshOverlapSpec:
     """The partition overlap that a mesh is guaranteed to have.
 
     The overlap types are ordered by the codimension of the entities whose
@@ -144,15 +144,15 @@ class PartitionOverlap:
     overlap_type: DistributedMeshOverlapType
     size: int
 
-    def __le__(self, other: PartitionOverlap) -> bool:
-        if not isinstance(other, PartitionOverlap):
+    def __le__(self, other: DistributedMeshOverlapSpec) -> bool:
+        if not isinstance(other, DistributedMeshOverlapSpec):
             return NotImplemented
         return (
             _overlap_entity_codim(self.overlap_type) <= _overlap_entity_codim(other.overlap_type)
             and self.size <= other.size
         )
 
-    def for_codim(self, codim: int) -> PartitionOverlap:
+    def for_codim(self, codim: int) -> DistributedMeshOverlapSpec:
         """Return the overlap that a submesh of a given codimension is guaranteed to have.
 
         Parameters
@@ -162,7 +162,7 @@ class PartitionOverlap:
 
         Returns
         -------
-        PartitionOverlap
+        DistributedMeshOverlapSpec
             The overlap of the submesh.
         """
         # An entity of codimension c in the submesh has codimension c + codim
@@ -171,11 +171,11 @@ class PartitionOverlap:
         if entity_codim == math.inf:
             return self
         elif entity_codim <= 0:
-            return PartitionOverlap(DistributedMeshOverlapType.NONE, 0)
+            return DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0)
         elif entity_codim == 1:
-            return PartitionOverlap(DistributedMeshOverlapType.FACET, self.size)
+            return DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, self.size)
         elif entity_codim == 2:
-            return PartitionOverlap(DistributedMeshOverlapType.RIDGE, self.size)
+            return DistributedMeshOverlapSpec(DistributedMeshOverlapType.RIDGE, self.size)
         else:
             raise NotImplementedError(f"No overlap type shares entities of codimension {entity_codim}")
 
@@ -611,7 +611,7 @@ class AbstractMeshTopology(abc.ABC):
         pass
 
     @property
-    def partition_overlap(self) -> PartitionOverlap:
+    def partition_overlap(self) -> DistributedMeshOverlapSpec:
         """The partition overlap that this mesh is guaranteed to have.
 
         A derived mesh, such as a `Submesh` or a mesh loaded with its saved
@@ -1370,7 +1370,7 @@ class AbstractMeshTopology(abc.ABC):
         # With one rank there is no halo, and Firedrake adds no overlap.
         if integral_type in {"interior_facet", "interior_facet_vert"} and self.comm.size > 1:
             overlap = self.partition_overlap
-            if not PartitionOverlap(DistributedMeshOverlapType.FACET, 1) <= overlap:
+            if not DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1) <= overlap:
                 raise InvalidMeshOverlapError(
                     "Interior facet integrals in parallel need a partition overlap of at least "
                     f"(FACET, 1), but this mesh only has ({overlap.overlap_type.name}, {overlap.size}). "
@@ -2377,8 +2377,8 @@ class MeshTopology(AbstractMeshTopology):
         partitioner_type = distribution_parameters.get("partitioner_type")
         self._set_partitioner(plex, distribute, partitioner_type)
         overlap = distribution_parameters.get("overlap_type", (DistributedMeshOverlapType.FACET, 1))
-        if not isinstance(overlap, PartitionOverlap):
-            overlap = PartitionOverlap(*overlap)
+        if not isinstance(overlap, DistributedMeshOverlapSpec):
+            overlap = DistributedMeshOverlapSpec(*overlap)
         self._distribution_parameters = idict({
             "partition": distribute,
             "partitioner_type": self._get_partitioner(plex).getType(),
@@ -3452,7 +3452,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         self._distribution_parameters = idict({
             "partition": False,
             "partitioner_type": None,
-            "overlap_type": PartitionOverlap(DistributedMeshOverlapType.NONE, 0),
+            "overlap_type": DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0),
         })
         self.input_ordering_swarm = input_ordering_swarm
         self._parent_mesh = parentmesh
@@ -6314,7 +6314,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     # Record the overlap that the submesh plex is guaranteed to have, which can
     # be smaller than the overlap of the parent mesh.
     if ignore_halo:
-        overlap = PartitionOverlap(DistributedMeshOverlapType.NONE, 0)
+        overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0)
     else:
         overlap = mesh.partition_overlap.for_codim(mesh.topological_dimension - submesh.topological_dimension)
     submesh.topology._distribution_parameters = idict({**mesh._distribution_parameters, "overlap_type": overlap})
