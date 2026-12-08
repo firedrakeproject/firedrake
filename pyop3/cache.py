@@ -639,6 +639,14 @@ def parallel_cache(
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
 
+            # this can be really cheap if we compile the regex outside...
+            import traceback
+            st = traceback.extract_stack()
+            ss = [s._code.co_qualname for s in st]
+            # also skip cached_property.get
+            print("::".join(s for s in ss if "<locals>" not in s and "<module>" not in s))
+            breakpoint()
+
             if heavy and len(_heavy_caches) == 0:
                 pyop3.log.debug(
                     f"{func.__qualname__} is heavy cached but no heavy cache has been set"

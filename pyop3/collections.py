@@ -3,6 +3,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import pprint
+import weakref
 from collections.abc import Hashable, Mapping
 from typing import Any, Self
 
@@ -49,6 +50,38 @@ class UniqueList(list):
     def extend(self, other, /) -> None:
         for item in other:
             self.append(item)
+
+
+class WeakMultiKeyDict:
+    def __init__(self) -> None:
+        self._data = {}
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __getitem__(self, key, /) -> Any:
+        return self._data[self._make_weak_key(key)]
+
+    def __setitem__(self, key: tuple, value: Any) -> None:
+        assert isinstance(key, tuple)
+        weak_key = self._make_weak_key(key)
+        self._data[weak_key] = value
+
+        def drop():
+            try:
+                del self._data[weak_key]
+            except KeyError:  # already removed
+                pass
+
+        for obj in key:
+            weakref.finalize(obj, drop)
+
+    def __delitem__(self, key) -> None:
+        del self._data[self._make_weak_key(key)]
+
+    def _make_weak_key(self, key: tuple) -> tuple:
+        return tuple(map(weakref.ref, key))
+
 
 
 class AbstractOrderedSet:
