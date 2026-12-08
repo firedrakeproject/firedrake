@@ -53,13 +53,14 @@ class UniqueList(list):
 
 
 class WeakMultiKeyDict:
+    """Dictionary that evicts entries when a piece of the key dies."""
     def __init__(self) -> None:
         self._data = {}
 
     def __len__(self) -> int:
         return len(self._data)
 
-    def __getitem__(self, key, /) -> Any:
+    def __getitem__(self, key: tuple, /) -> Any:
         return self._data[self._make_weak_key(key)]
 
     def __setitem__(self, key: tuple, value: Any) -> None:
