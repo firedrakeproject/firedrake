@@ -2482,7 +2482,6 @@ class MeshTopology(AbstractMeshTopology):
         if self._is_globally_orientable:
             closures = self._flat_dm_closures_oriented(self.cell_label)
         else:
-            assert False, "nooo"
             closures = self._flat_dm_closures(self.cell_label)
         # TODO: rewrite entity_orientations to stop us needing this permutation
         return dmcommon.entity_orientations(self, closures)[self._new_to_old_cell_numbering]
