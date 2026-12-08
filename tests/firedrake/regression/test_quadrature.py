@@ -95,6 +95,21 @@ def test_collapsed_quadrature_sum_factorisation(cell, degree, family):
     assert np.allclose(K, K_collapsed, rtol=1e-10, atol=1e-10)
 
 
+@pytest.mark.parametrize("family", ["CG", "Bernstein"])
+def test_collapsed_quadrature_rectangular_basis_transforms(family):
+    mesh = UnitCubeMesh(1, 1, 1)
+    trial = FunctionSpace(mesh, family, 2, variant="integral" if family == "CG" else None)
+    test = FunctionSpace(mesh, "CG", 3, variant="integral")
+    integrand = inner(grad(TrialFunction(trial)), grad(TestFunction(test)))
+    canonical = integrand * dx(scheme="canonical")
+    collapsed = integrand * dx(scheme="collapsed")
+
+    result = assemble(canonical + 2 * collapsed).M.values
+    expected = assemble(3 * canonical).M.values
+    assert result.shape[0] != result.shape[1]
+    assert np.allclose(result, expected, rtol=1e-10, atol=1e-10)
+
+
 @pytest.fixture(params=[FunctionSpace, VectorFunctionSpace, TensorFunctionSpace],
                 ids=lambda space: space.__name__)
 def boundary_quadrature_data(mesh, request):

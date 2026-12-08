@@ -2,10 +2,11 @@ from collections import OrderedDict, defaultdict, namedtuple
 from functools import partial
 from itertools import chain, zip_longest
 
-from gem.gem import Delta, FlexiblyIndexed, Indexed, Sum, index_sum, one
+from gem.gem import (Constant, Delta, FlexiblyIndexed, Indexed, IndexSum,
+                     JaggedIndex, Node, Product, Sum, Zero, index_sum, one)
 from gem.node import Memoizer, MemoizerArg
 from gem.cost import estimate_cost
-from gem.optimise import (cancel_indirect_deltas, filtered_replace_indices,
+from gem.optimise import (cancel_indirect_deltas, contraction, filtered_replace_indices,
                           has_linear_maps, tabulate_indirect_contractions)
 from gem.optimise import delta_elimination as _delta_elimination
 from gem.optimise import replace_division, unroll_indexsum
@@ -120,16 +121,19 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
                        + sorted(sum_indices.difference(quadrature_indices),
                                 key=lambda index: index.count))
         # Apply sum factorisation combined with COFFEE technology
-        expression = sum_factorise(variable, sum_indices, monomial_sum)
-        plan.append((variable, tabulate_indirect_contractions(expression, factorise=_factorise_table)))
+        if any(isinstance(index, JaggedIndex) for index in variable.free_indices):
+            expression = factorise_lattice_monomials(monomial_sum)
+        else:
+            expression = sum_factorise(variable, sum_indices, monomial_sum)
+            expression = tabulate_indirect_contractions(expression)
+        plan.append((variable, expression))
     return tuple(plan)
 
 
-def _factorise_table(monomial_sum, linear_indices):
-    """Factorise the monomials of a tabulated contraction like an assignment."""
-    sum_indices = tuple(OrderedDict.fromkeys(
-        index for monomial in monomial_sum for index in monomial.sum_indices))
-    return optimise_monomial_sum(monomial_sum, linear_indices, sum_indices)
+def factorise_lattice_monomials(monomial_sum: MonomialSum) -> Node:
+    """Sum-factorise each term with its tensor-product quadrature weights exposed."""
+    return Sum(Zero(), *(contraction(IndexSum(Product(*term.atomics, term.rest), term.sum_indices))
+                         for term in monomial_sum))
 
 
 def flatten(var_reps, index_cache):
@@ -175,16 +179,16 @@ finalise_options = dict(remove_componenttensors=False)
 
 def classify(argument_indices, expression, delta_inside):
     """Classifier for argument factorisation"""
-    n = len(argument_indices.intersection(expression.free_indices))
-    if n == 0:
+    indices = argument_indices.intersection(expression.free_indices)
+    if not indices:
         return OTHER
-    elif n == 1:
-        if isinstance(expression, (Delta, FlexiblyIndexed, Indexed)) and not delta_inside(expression):
-            return ATOMIC
-        else:
-            return COMPOUND
-    else:
-        return COMPOUND
+    if len(indices) == 1 and isinstance(expression, (Delta, FlexiblyIndexed, Indexed)) and not delta_inside(expression):
+        return ATOMIC
+    if (isinstance(expression, Indexed) and isinstance(expression.children[0], Constant)
+            and any(index.parents for index in indices)):
+        # A one-dimensional table also reads the mode indices preceding its axis.
+        return ATOMIC
+    return COMPOUND
 
 
 def delta_elimination(variable, sum_indices, args, rest, index_replacer):

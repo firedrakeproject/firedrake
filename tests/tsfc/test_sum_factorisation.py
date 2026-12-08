@@ -510,7 +510,8 @@ def integrated_legendre_form(
 
 
 @pytest.mark.parametrize("form", ["action", "grad-action", "mass", "laplace"])
-def test_integrated_legendre_scatters_a_lattice_table(form: str) -> None:
+@pytest.mark.parametrize("mode", ["spectral", "coffee"])
+def test_integrated_legendre_scatters_a_lattice_table(form: str, mode: str) -> None:
     # The C0 basis maps the lattice functions by a sparse matrix with up to
     # d + 1 entries per row.  Each lattice function is integrated once, with
     # sum factorisation, and the matrix scatters the results.
@@ -518,11 +519,16 @@ def test_integrated_legendre_scatters_a_lattice_table(form: str) -> None:
 
     degree = 6
     collapsed, = compile_form(
-        integrated_legendre_form(form, degree), parameters={"mode": "spectral"})
+        integrated_legendre_form(form, degree), parameters={"mode": mode})
     canonical, = compile_form(
         integrated_legendre_form(form, degree, scheme="canonical"),
-        parameters={"mode": "spectral"})
+        parameters={"mode": mode})
     assert collapsed.flop_count < canonical.flop_count / 2
+    if form in {"mass", "laplace"}:
+        nodes = comb(degree + 3, 3)
+        temporaries = collapsed.ast.default_entrypoint.temporary_variables.values()
+        assert all(numpy.prod(temporary.shape, dtype=int) < nodes**2
+                   for temporary in temporaries if temporary.initializer is None)
     lp.generate_code_v2(collapsed.ast)
 
 
