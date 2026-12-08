@@ -35,6 +35,7 @@ from pyop3.axis_tree import (
     AxisTarget,
     AxisTree,
     IndexedAxisTree,
+    UnitIndexedAxisTree,
 )
 __all__ += [
     "Axis",
@@ -44,6 +45,7 @@ __all__ += [
     "AxisTarget",
     "AxisTree",
     "IndexedAxisTree",
+    "UnitIndexedAxisTree",
 ]
 from pyop3.buffer import (
     ArrayBuffer,

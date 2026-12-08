@@ -1,7 +1,7 @@
 Using fast diagonalisation solvers in Firedrake
 ===============================================
 
-Contributed by `Pablo Brubeck <https://www.maths.ox.ac.uk/people/pablo.brubeckmartinez/>`_.
+Contributed by `Pablo Brubeck <mailto:brubeck@protonmail.com>`_.
 
 In this demo we show how to efficiently solve the Poisson equation using
 high-order tensor-product elements. This is accomplished through a special
