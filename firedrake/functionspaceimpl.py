@@ -1712,8 +1712,9 @@ class FunctionSpace(AbstractFunctionSpace):
         This is different to the usual section where restricted values are
         skipped.
 
-        This section should only be used to apply boundary condition values
-        to restricted function spaces.
+        This section numbers the DoFs in the same order as the nodal axis.
+        Use it to find the nodes of a restricted function space, for example
+        the nodes of a boundary condition.
 
         """
         if not self.boundary_set:
