@@ -306,3 +306,31 @@ def test_grid_sequence_stops_when_marking_callback_returns_none():
     expected = laplace_eigenvalue(mesh, False, {})
     assert np.isclose(estimate, expected)
 
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+def test_eigenvalue_adaptive_marker_estimate():
+    """The estimate equals the difference between the eigenvalue in the
+    space of one degree higher and the discrete eigenvalue."""
+    mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(mesh)
+    marker = EigenvalueAdaptiveMarker()
+    laplace_eigenvalue(mesh, False, {"eps_grid_sequence": 1, "eps_tol": 1e-12},
+                       marking_callback=marker)
+    estimate, = marker.estimates
+
+    V2 = FunctionSpace(mesh, "CG", 2)
+    u = TrialFunction(V2)
+    v = TestFunction(V2)
+    bc = DirichletBC(V2, 0, "on_boundary")
+    problem = LinearEigenproblem(inner(grad(u), grad(v)) * dx, bcs=bc,
+                                 bc_shift=666.0, restrict=False)
+    es = LinearEigensolver(problem, 1, solver_parameters={
+        "eps_gen_hermitian": None,
+        "eps_target": 0,
+        "st_type": "sinvert",
+        "eps_tol": 1e-12,
+    })
+    es.solve()
+    expected = es.eigenvalue(0) - estimate.goal
+    assert np.isclose(estimate.error_estimate, expected, rtol=1e-8)
