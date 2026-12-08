@@ -290,6 +290,22 @@ class _SNESContext:
 
             self.F -= problem.compute_bc_lifting(self.J, self._bc_residual)
 
+            # Lift the residual of each EquationBC with its own Jacobian, because
+            # the EquationBC rows eliminate the same DirichletBC columns as the
+            # domain rows.
+            def lift(bc_F, bc_J):
+                if isinstance(bc_F, DirichletBC):
+                    return bc_F
+                form = bc_F.f
+                if problem.is_linear:
+                    form = replace(form, {self._x: zero(self._x.ufl_shape)})
+                return bc_F.reconstruct(
+                    form=form - problem.compute_bc_lifting(bc_J.f, self._bc_residual),
+                    bcs=[lift(*pair) for pair in zip(bc_F.bcs, bc_J.bcs, strict=True)],
+                )
+
+            self.bcs_F = tuple(lift(*pair) for pair in zip(self.bcs_F, self.bcs_J, strict=True))
+
         self._assemble_objective = lambda *args, **kwargs: args
         if self.E:
             self._assemble_objective = get_assembler(self.E,
