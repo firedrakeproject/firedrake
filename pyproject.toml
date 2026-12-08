@@ -194,6 +194,9 @@ pyop2 = [
   "*.pyx",
   "codegen/c/*.c",
 ]
+tsfc = [
+  "bessel.c",
+]
 
 [tool.cython-lint]
 max-line-length = 88 # default

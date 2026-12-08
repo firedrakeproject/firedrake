@@ -2,9 +2,10 @@
 
 This is the final stage of code generation in TSFC."""
 
-from numbers import Integral
+from numbers import Integral, Real
 import numpy
-from functools import singledispatch
+import os
+from functools import cache, singledispatch
 from collections import defaultdict, OrderedDict
 
 from gem import gem, impero as imp
@@ -15,6 +16,9 @@ import loopy as lp
 
 import pymbolic.primitives as p
 from loopy.symbolic import SubArrayRef
+from loopy.types import NumpyType
+
+from immutabledict import immutabledict
 
 from pytools import UniqueNameGenerator
 
@@ -38,6 +42,30 @@ def profile_insns(kernel_name, instructions, log=False):
         return instructions, event_name, [(str(2**31-1)+"_"+kernel_name, preamble)]
     else:
         return instructions, None, None
+
+
+@cache
+def _bessel_preamble():
+    with open(os.path.join(os.path.dirname(__file__), "bessel.c")) as f:
+        return f.read()
+
+
+class BesselCallable(lp.ScalarCallable):
+    """A Bessel function of real order and real argument.
+
+    The C library only has the Bessel functions J and Y of integer order.
+    This callable calls one of the functions in ``bessel.c`` (ported from
+    scipy/xsf), which is added to the kernel as a preamble.
+    """
+
+    def with_types(self, arg_id_to_dtype, callables_table):
+        dtype = NumpyType(numpy.float64)
+        return (self.copy(name_in_target=self.name,
+                          arg_id_to_dtype=immutabledict({-1: dtype, 0: dtype, 1: dtype})),
+                callables_table)
+
+    def generate_preambles(self, target):
+        yield ("90_tsfc_bessel", _bessel_preamble())
 
 
 @singledispatch
@@ -127,6 +155,7 @@ class LoopyContext(object):
         self.name_gen = UniqueNameGenerator()
         self.target = target
         self.loop_priorities = set()  # used to avoid disadvantageous loop interchanges
+        self.bessel_functions = set()  # names of the BesselCallables used
 
     def fetch_multiindex(self, multiindex):
         indices = []
@@ -272,6 +301,8 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         preambles=preamble,
         loop_priority=frozenset(ctx.loop_priorities),
     )
+    for name in sorted(ctx.bessel_functions):
+        knl = lp.register_callable(knl, name, BesselCallable(name))
 
     return knl, event_name
 
@@ -458,22 +489,17 @@ def _expression_mathfunction(expr, ctx):
         nu_ = expression(nu, ctx)
         arg_ = expression(arg, ctx)
         if isinstance(ctx.target, lp.target.c.CWithGNULibcTarget):
-            # The C library has Bessel functions of the first and second
-            # kind (jn and yn), and only for an integer order. Loopy maps
-            # bessel_jn and bessel_yn to these functions.
-            if expr.name not in {"cyl_bessel_j", "cyl_bessel_y"}:
-                raise NotImplementedError(
-                    f"Cannot generate C code for {expr.name}: the C library "
-                    "has only the Bessel functions bessel_J and bessel_Y."
-                )
-            if nu_ != int(nu_):
-                raise NotImplementedError(
-                    f"Cannot generate C code for {expr.name} of order {nu_}: "
-                    "the C library has Bessel functions of integer order only."
-                )
-            # cyl_bessel_{jy} -> bessel_{jy}n
-            name = expr.name[4:]
-            return p.Variable(f"{name}n")(int(nu_), arg_)
+            if (expr.name in {"cyl_bessel_j", "cyl_bessel_y"}
+                    and isinstance(nu_, Real) and float(nu_).is_integer()):
+                # The C library has J and Y of integer order: loopy maps
+                # bessel_jn and bessel_yn to jn and yn.
+                # cyl_bessel_{jy} -> bessel_{jy}n
+                name = expr.name[4:]
+                return p.Variable(f"{name}n")(int(nu_), arg_)
+            # Other orders, and I and K: cyl_bessel_{jyik} -> tsfc_cyl_bessel_{jyik}
+            name = f"tsfc_{expr.name}"
+            ctx.bessel_functions.add(name)
+            return p.Variable(name)(nu_, arg_)
         else:
             # Modified Bessel functions (C++ only)
             # These mappings work for FEniCS only, and fail with Firedrake
