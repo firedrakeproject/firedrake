@@ -2,6 +2,7 @@ import abc
 import contextlib
 import contextvars
 import ctypes
+import dataclasses
 import functools
 import numbers
 from typing import Any
@@ -125,6 +126,31 @@ class CPU(Device):
         return np.array(obj, dtype=dtype)
 
 
+FP32_LANES_PER_SM = {"70": 64, "75": 64, "80": 64, "86": 128, "87": 128, "89": 128, "90": 128}
+"""The FP32 lanes of one SM by compute capability """
+
+
+@dataclasses.dataclass(frozen=True)
+class GPUTarget:
+    """The limits and the FP64 rate of a GPU"""
+
+    shared_memory_per_block: int
+    """The dynamic shared memory that one block can use, with the opt-in of the launch."""
+    shared_memory_per_sm: int
+    reserved_shared_memory_per_block: int
+    """The shared memory that the driver takes on the SM for each resident block."""
+    max_threads_per_block: int
+    max_threads_per_sm: int
+    max_blocks_per_sm: int
+    warp_size: int
+    fp64_per_cycle: float
+    """FP64 thread operations per SM per cycle."""
+    registers_per_sm: int | None = None
+    """The 32-bit registers of an SM, or `None` if unknown: the cost model then ignores registers."""
+    unified_l1: bool = False
+    """Whether the part of `shared_memory_per_sm` that blocks do not use is L1."""
+
+
 class GPU(Device):
     """A GPU that is driven through CuPy and an MLIR GPU runtime
 
@@ -190,6 +216,21 @@ class GPU(Device):
         import cupy as cp
         return cp
 
+    @functools.cached_property
+    def target(self) -> GPUTarget:
+        """The limits and the FP64 rate of the GPU."""
+        attributes = self.cp.cuda.Device(self.device_id).attributes
+        return GPUTarget(
+            shared_memory_per_block=attributes.get("MaxSharedMemoryPerBlockOptin", attributes["MaxSharedMemoryPerBlock"]),
+            shared_memory_per_sm=attributes["MaxSharedMemoryPerMultiprocessor"],
+            reserved_shared_memory_per_block=attributes.get("ReservedSharedMemoryPerBlock", 0),
+            max_threads_per_block=attributes["MaxThreadsPerBlock"],
+            max_threads_per_sm=attributes["MaxThreadsPerMultiProcessor"],
+            max_blocks_per_sm=attributes["MaxBlocksPerMultiprocessor"],
+            warp_size=attributes["WarpSize"],
+            fp64_per_cycle=self.fp32_lanes_per_sm / attributes["SingleToDoublePrecisionPerfRatio"],
+        )
+
     def asarray(self, arr, *, constant=False):
         return self.cp.asarray(arr)
     
@@ -221,6 +262,20 @@ class CUDAGPU(GPU):
         """The name of the GPU architecture, for example ``sm_89``."""
         return f"sm_{self.cp.cuda.Device(self.device_id).compute_capability}"
 
+    @functools.cached_property
+    def target(self) -> GPUTarget:
+        """`GPU.target`, with the registers and the unified L1 of NVIDIA GPUs since Volta."""
+        registers = self.cp.cuda.Device(self.device_id).attributes["MaxRegistersPerMultiprocessor"]
+        return dataclasses.replace(super().target, registers_per_sm=registers, unified_l1=True)
+
+    @property
+    def fp32_lanes_per_sm(self) -> int:
+        """The FP32 lanes of one SM, from `FP32_LANES_PER_SM`."""
+        capability = self.cp.cuda.Device(self.device_id).compute_capability
+        if capability not in FP32_LANES_PER_SM:
+            raise NotImplementedError(f"The FP32 lanes per SM of {self.arch} are not known")
+        return FP32_LANES_PER_SM[capability]
+
 
 class AMDGPU(GPU):
     """An AMD GPU that is driven through a ROCm build of CuPy and the MLIR ROCm runtime"""
@@ -237,6 +292,13 @@ class AMDGPU(GPU):
         """The name of the GPU architecture without its target features"""
         name = self.cp.cuda.runtime.getDeviceProperties(self.device_id)["gcnArchName"]
         return name.decode().split(":")[0]
+
+    @property
+    def fp32_lanes_per_sm(self) -> int:
+        raise NotImplementedError(
+            "The FP32 lanes per compute unit of AMD GPUs are not known, "
+            "so thread transposition cannot choose its batch and block sizes"
+        )
 
 
 def _node_local_rank() -> int:

@@ -18,6 +18,8 @@ from xdsl.utils.exceptions import DiagnosticException
 
 import pyop3.config
 from pyop3.compile.passes.mlir.atomics import RelaxAtomicRMWPass
+from pyop3.compile.passes.mlir.gpu_ext import AddressSpaceAttr, DynamicSharedMemoryOp
+from pyop3.compile.passes.mlir.thread_loops import LowerThreadLoopsPass
 from pyop3.device import AMDGPU, CPU, CUDAGPU, Device
 from pyop3.exceptions import CompilationException
 
@@ -86,8 +88,8 @@ MLIR_OPT_PASSES = {
 # standard lowering of their atomics.
 XDSL_PASSES = {
     CPU: (),
-    CUDAGPU: (RelaxAtomicRMWPass(),),
-    AMDGPU: (RelaxAtomicRMWPass(syncscope="agent", no_fine_grained_memory=True),),
+    CUDAGPU: (LowerThreadLoopsPass(), RelaxAtomicRMWPass()),
+    AMDGPU: (LowerThreadLoopsPass(), RelaxAtomicRMWPass(syncscope="agent", no_fine_grained_memory=True)),
 }
 """The pyop3 xDSL passes of each device, which run before `mlir-opt`."""
 
@@ -95,12 +97,15 @@ XDSL_PASSES = {
 def mlir_context() -> Context:
     """Return the xDSL context in which the pyop3 xDSL passes rewrite the module of a kernel.
 
-    Every xDSL dialect is registered. Operations that xDSL does not define, such as
+    Every xDSL dialect is registered, and the `gpu` additions of
+    `pyop3.compile.passes.mlir.gpu_ext`. Operations that xDSL does not define, such as
     `llvm.mlir.poison` or `llvm.atomicrmw`, are allowed as generic operations.
     """
     ctx = Context(allow_unregistered=True)
     for name, factory in get_all_dialects().items():
         ctx.register_dialect(name, factory)
+    ctx.load_op(DynamicSharedMemoryOp)
+    ctx.load_attr_or_type(AddressSpaceAttr)
     return ctx
 
 

@@ -135,7 +135,7 @@ class GemExecutable(Executable):
 
         The Impero passes of `apply_passes` run before `MLIRBuilder`, and the xDSL passes of `apply_xdsl_passes` after it.
         """
-        tree = apply_passes(self._impero, get_current_device())
+        tree = apply_passes(self._impero, get_current_device(), self.compiler_parameters)
         builder = MLIRBuilder(tree, self.arguments)
         module, kernel_args, func_name = builder.build()
         module_code = apply_xdsl_passes(module, get_current_device())
