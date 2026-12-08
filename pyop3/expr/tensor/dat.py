@@ -436,10 +436,10 @@ class Dat(Tensor):
 
         Returns
         -------
-        ArrayT
+        numpy.ndarray
             A view of the buffer. If the entries are not a slice of the buffer
-            and the mode is not read-only, an object that writes back to the
-            buffer.
+            and the mode is not read-only, an array reference that writes back
+            to the buffer.
 
         Raises
         ------
