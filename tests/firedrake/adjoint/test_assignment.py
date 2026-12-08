@@ -110,6 +110,25 @@ def test_assign_tlm_with_constant():
 
 
 @pytest.mark.skipcomplex
+@pytest.mark.parametrize("make_space", [
+    pytest.param(lambda mesh: FunctionSpace(mesh, "CG", 1), id="CG1"),
+    pytest.param(lambda mesh: FunctionSpace(mesh, "R", 0), id="R0"),
+])
+def test_assign_adjfloat_tlm(make_space):
+    mesh = UnitSquareMesh(4, 4)
+    V = make_space(mesh)
+    alpha = AdjFloat(0.5)
+    u = Function(V)
+
+    u.assign(alpha)
+    # J = alpha**2 on the unit square, so its TLM in direction h is 2 alpha h.
+    J = assemble(u ** 2 * dx)
+
+    rf = ReducedFunctional(J, Control(alpha))
+    assert_allclose(rf.tlm(AdjFloat(0.3)), 2 * 0.5 * 0.3)
+
+
+@pytest.mark.skipcomplex
 def test_assign_hessian():
     mesh = UnitSquareMesh(10, 10)
     element = VectorElement("CG", mesh.ufl_cell(), degree=1, dim=2)
