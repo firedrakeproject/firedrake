@@ -17,6 +17,7 @@ from tsfc import compile_form as original_tsfc_compile_form
 from tsfc.parameters import PARAMETERS as tsfc_default_parameters
 from tsfc.ufl_utils import extract_firedrake_constants
 from tsfc.kernel_interface.firedrake_loopy import ActiveDomainNumbers
+from tsfc.loopy import boost_math_library
 
 import pyop3 as op3
 from pyop3.cache import memory_and_disk_cache, default_parallel_hashkey
@@ -149,6 +150,8 @@ class TSFCKernel:
             ast = ast.with_entrypoints(kernel.name)
 
             libraries = (op3.cc.LIBPETSC,) if kernel.needs_petsc else ()
+            if kernel.needs_boost_math:
+                libraries += (boost_math_library(),)
             pyop3_kernel = as_pyop3_local_kernel(ast, len(kernel.arguments), access=access, libraries=libraries)
             kernels.append(KernelInfo(kernel=pyop3_kernel,
                                       integral_type=kernel.integral_type,

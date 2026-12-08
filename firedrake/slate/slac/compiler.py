@@ -33,7 +33,7 @@ import gem
 import petsctools
 from gem import indices as make_indices
 from tsfc.kernel_args import OutputKernelArg, CoefficientKernelArg
-from tsfc.loopy import generate as generate_loopy
+from tsfc.loopy import boost_math_library, generate as generate_loopy, needs_boost_math
 from tsfc.kernel_interface.firedrake_loopy import ActiveDomainNumbers
 import copy
 
@@ -155,8 +155,11 @@ def generate_loopy_kernel(slate_expr, compiler_parameters=None):
     loopy_merged = loopy_merged.with_entrypoints(name)
 
     # The inverse and solve callables call PETSc and LAPACK.
+    libraries = (op3.cc.LIBPETSC, op3.cc.LIBBLASLAPACK)
+    if needs_boost_math(loopy_merged):
+        libraries += (boost_math_library(),)
     loopykernel = tsfc_interface.as_pyop3_local_kernel(
-        loopy_merged, len(arguments), libraries=(op3.cc.LIBPETSC, op3.cc.LIBBLASLAPACK)
+        loopy_merged, len(arguments), libraries=libraries
     )
 
     # map the coefficients in the order that pyop3 needs

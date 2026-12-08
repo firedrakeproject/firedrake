@@ -134,6 +134,45 @@ example ``LAPACKgetrf_``.
 """
 
 
+def get_boost_math_tr1() -> Library | None:
+    """Return the Boost.Math TR1 library that PETSc is configured with.
+
+    Boost.Math is an optional dependency. To use it, configure PETSc with
+    ``--with-boost-include`` and ``--with-boost-lib`` pointing to the Boost
+    headers and to ``libboost_math_tr1``. The library exports C functions,
+    such as ``boost_cyl_bessel_j``, that are declared in
+    ``boost/math/tr1.hpp``.
+
+    Returns
+    -------
+    Library or None
+        The include and link flags from ``BOOST_INCLUDE`` and ``BOOST_LIB``
+        in the PETSc configuration, or `None` if ``BOOST_LIB`` does not
+        link ``libboost_math_tr1``.
+
+    """
+    petscvariables = petsctools.get_petscvariables()
+    include_flags = petscvariables.get("BOOST_INCLUDE", "").split()
+    lib_dirs = []
+    libs = []
+    for flag in petscvariables.get("BOOST_LIB", "").split():
+        if flag.startswith("-L"):
+            lib_dirs.append(flag.removeprefix("-L"))
+        elif flag.startswith("-l"):
+            libs.append(flag.removeprefix("-l"))
+        elif os.path.basename(flag).startswith("lib") and flag.endswith((".so", ".dylib", ".a")):
+            # A path to the library file
+            lib_dirs.append(os.path.dirname(flag))
+            libs.append(os.path.basename(flag).removeprefix("lib").rsplit(".", 1)[0])
+    if "boost_math_tr1" not in libs:
+        return None
+    return Library(
+        include_dirs=tuple(flag.removeprefix("-I") for flag in include_flags if flag.startswith("-I")),
+        lib_dirs=utils.unique(d for d in lib_dirs if d),
+        libs=utils.unique(libs),
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class CompilerOptions:
     """The libraries that are needed to compile and link generated code.

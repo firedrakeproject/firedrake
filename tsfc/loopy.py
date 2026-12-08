@@ -2,7 +2,7 @@
 
 This is the final stage of code generation in TSFC."""
 
-from numbers import Integral
+from numbers import Integral, Real
 import numpy
 from functools import singledispatch
 from collections import defaultdict, OrderedDict
@@ -15,8 +15,13 @@ import loopy as lp
 
 import pymbolic.primitives as p
 from loopy.symbolic import SubArrayRef
+from loopy.types import NumpyType
+
+from immutabledict import immutabledict
 
 from pytools import UniqueNameGenerator
+
+import pyop3.cc
 
 from tsfc import impero as imp
 from tsfc.parameters import is_complex
@@ -39,6 +44,76 @@ def profile_insns(kernel_name, instructions, log=False):
         return instructions, event_name, [("99"+"_"+kernel_name, preamble)]
     else:
         return instructions, None, None
+
+
+BOOST_MATH_BESSEL_FUNCTIONS = {
+    "cyl_bessel_j": "boost_cyl_bessel_j",
+    "cyl_bessel_y": "boost_cyl_neumann",
+    "cyl_bessel_i": "boost_cyl_bessel_i",
+    "cyl_bessel_k": "boost_cyl_bessel_k",
+}
+"""The Boost.Math TR1 functions that compute the Bessel functions."""
+
+_BESSEL_UFL_NAMES = {
+    "cyl_bessel_j": "bessel_J",
+    "cyl_bessel_y": "bessel_Y",
+    "cyl_bessel_i": "bessel_I",
+    "cyl_bessel_k": "bessel_K",
+}
+
+
+def boost_math_library(reason="This kernel"):
+    """Return the Boost.Math TR1 library that PETSc is configured with.
+
+    Parameters
+    ----------
+    reason : str
+        What needs Boost.Math, for the error message.
+
+    Returns
+    -------
+    pyop3.cc.Library
+        The include and link flags of Boost.Math.
+
+    Raises
+    ------
+    RuntimeError
+        If PETSc is not configured with Boost.Math.
+
+    """
+    library = pyop3.cc.get_boost_math_tr1()
+    if library is None:
+        raise RuntimeError(
+            f"{reason} requires the Boost.Math TR1 library, but PETSc is not "
+            "configured with it. Install Boost.Math (for example, "
+            "libboost-math-dev on Ubuntu) and configure PETSc with "
+            "--with-boost-include=<directory with the Boost headers> and "
+            "--with-boost-lib=<path to libboost_math_tr1>."
+        )
+    return library
+
+
+class BoostMathCallable(lp.ScalarCallable):
+    """A function of the Boost.Math TR1 C library.
+
+    The function takes and returns doubles. Its declaration in
+    ``boost/math/tr1.hpp`` is added to the kernel as a preamble.
+    """
+
+    def with_types(self, arg_id_to_dtype, callables_table):
+        dtype = NumpyType(numpy.float64)
+        return (self.copy(name_in_target=self.name,
+                          arg_id_to_dtype=immutabledict({-1: dtype, 0: dtype, 1: dtype})),
+                callables_table)
+
+    def generate_preambles(self, target):
+        yield ("30_boost_math_tr1", "#include <boost/math/tr1.hpp>")
+
+
+def needs_boost_math(translation_unit):
+    """Return whether a loopy translation unit calls Boost.Math functions."""
+    return any(isinstance(clbl, BoostMathCallable)
+               for clbl in translation_unit.callables_table.values())
 
 
 @singledispatch
@@ -128,6 +203,7 @@ class LoopyContext(object):
         self.name_gen = UniqueNameGenerator()
         self.target = target
         self.loop_priorities = set()  # used to avoid disadvantageous loop interchanges
+        self.boost_math_functions = set()  # names of the BoostMathCallables used
 
     def fetch_multiindex(self, multiindex):
         indices = []
@@ -273,6 +349,8 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         preambles=preamble,
         loop_priority=frozenset(ctx.loop_priorities),
     )
+    for name in sorted(ctx.boost_math_functions):
+        knl = lp.register_callable(knl, name, BoostMathCallable(name))
 
     return knl, event_name
 
@@ -472,10 +550,18 @@ def _expression_mathfunction(expr, ctx):
         nu_ = expression(nu, ctx)
         arg_ = expression(arg, ctx)
         if isinstance(ctx.target, lp.target.c.CWithGNULibcTarget):
-            # Generate right functions calls to gnulibc bessel functions
-            # cyl_bessel_{jy} -> bessel_{jy}
-            name = expr.name[4:]
-            return p.Variable(f"{name}n")(int(nu_), arg_)
+            if (expr.name in {"cyl_bessel_j", "cyl_bessel_y"}
+                    and isinstance(nu_, Real) and float(nu_).is_integer()):
+                # The C library has J and Y of integer order: loopy maps
+                # bessel_jn and bessel_yn to jn and yn.
+                # cyl_bessel_{jy} -> bessel_{jy}n
+                name = expr.name[4:]
+                return p.Variable(f"{name}n")(int(nu_), arg_)
+            # Other orders, and I and K, need Boost.Math
+            boost_math_library(f"{_BESSEL_UFL_NAMES[expr.name]}({nu_}, ...)")
+            name = BOOST_MATH_BESSEL_FUNCTIONS[expr.name]
+            ctx.boost_math_functions.add(name)
+            return p.Variable(name)(nu_, arg_)
         else:
             # Modified Bessel functions (C++ only)
             # These mappings work for FEniCS only, and fail with Firedrake

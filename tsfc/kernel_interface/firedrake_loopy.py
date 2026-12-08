@@ -14,7 +14,7 @@ from tsfc import kernel_args
 from tsfc.flop_count import count_flops
 from finat.element_factory import as_fiat_cell, create_element
 from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type
-from tsfc.loopy import generate as generate_loopy
+from tsfc.loopy import generate as generate_loopy, needs_boost_math
 
 
 ActiveDomainNumbers = namedtuple('ActiveDomainNumbers', ['coordinates',
@@ -93,6 +93,11 @@ class Kernel:
     def needs_petsc(self) -> bool:
         """Whether the kernel requires PETSc to record a log event."""
         return self.event is not None
+
+    @property
+    def needs_boost_math(self) -> bool:
+        """Whether the kernel calls functions of the Boost.Math TR1 library."""
+        return needs_boost_math(self.ast)
 
 
 class KernelBuilderBase(_KernelBuilderBase):
