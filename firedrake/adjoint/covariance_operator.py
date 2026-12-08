@@ -9,7 +9,6 @@ import petsctools
 from loopy import generate_code_v2
 import pyop3 as op3
 import firedrake
-from firedrake.mesh import extract_mesh_topologies
 from firedrake.pack import pack
 from firedrake.tsfc_interface import compile_form
 from firedrake.adjoint.transformed_functional import L2Cholesky
@@ -26,11 +25,6 @@ from firedrake import (
     LinearVariationalSolver,
     VertexOnlyMeshTopology,
     PETSc
-)
-
-
-_with_mesh_heavy_cache = op3.cache.with_heavy_caches(
-    lambda self, *a, **kw: extract_mesh_topologies(self.function_space.mesh())
 )
 
 
@@ -265,7 +259,6 @@ class PetscNoiseBackend(NoiseBackendBase):
     def interpolator(self):
         return firedrake.get_interpolator(firedrake.interpolate(TestFunction(self.function_space), self.Cz))
 
-    @_with_mesh_heavy_cache
     def sample(self, *, rng=None,
                tensor: Function | Cofunction | None = None,
                apply_riesz: bool = False):

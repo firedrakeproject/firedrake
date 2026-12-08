@@ -4,7 +4,6 @@ import ufl
 
 import pyop3 as op3
 from pyadjoint.tape import stop_annotating, annotate_tape, get_working_tape
-from pyop3.cache import with_heavy_caches
 from ufl.form import BaseForm
 from finat.ufl import MixedElement
 
@@ -15,14 +14,10 @@ from firedrake.utils import ScalarType
 from firedrake.adjoint_utils.function import CofunctionMixin
 from firedrake.adjoint_utils.checkpointing import DelegatedFunctionCheckpoint
 from firedrake.adjoint_utils.blocks.function import CofunctionAssignBlock
-from firedrake.mesh import extract_mesh_topologies
 from firedrake.petsc import PETSc
 
 
 __all__ = ["Cofunction", "RieszMap"]
-
-
-_with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_topologies(self.function_space().mesh()))
 
 
 class Cofunction(ufl.Cofunction, CofunctionMixin):
@@ -71,7 +66,6 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
                 given, the data comes from ``parent.dat[parent_index]`` and
                 ``val`` is ignored. This argument is used to make subfunctions
                 and components of a :class:`Cofunction`.
-
         """
 
         V = function_space
@@ -259,7 +253,6 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         return self.assign(PETSc.ScalarType(0), subset=subset)
 
     @PETSc.Log.EventDecorator()
-    @_with_mesh_heavy_cache
     def assign(self, expr, subset=None, expr_from_assemble=False, allow_missing_dofs=False):
         """Set value to the pointwise value of expr.
 
