@@ -20,7 +20,7 @@ from finat.point_set import AbstractPointSet, UnknownPointSet
 from finat.quadrature import make_quadrature
 from finat.element_factory import as_fiat_cell, create_element
 from gem.node import traversal
-from gem.optimise import constant_fold_zero, ffc_rounding
+from gem.optimise import constant_fold_zero, factorise_list_tensors, ffc_rounding
 from gem.unconcatenate import split_contraction
 from ufl.classes import (Argument, CellCoordinate, CellEdgeVectors,
                          CellFacetJacobian, CellOrientation, CellOrigin,
@@ -836,11 +836,6 @@ def translate_argument(terminal, mt, ctx):
 
         # Change from FIAT to UFL arrangement
         square = fiat_to_ufl(filtered_dict, mt.local_derivatives)
-        # Contract the packed derivatives, so that the factors shared by every
-        # derivative, such as the Delta of a TensorFiniteElement, stay outside
-        # the ListTensor.
-        indices = tuple(gem.Index(extent=extent) for extent in square.shape)
-        square = gem.ComponentTensor(gem.optimise.contraction(gem.Indexed(square, indices)), indices)
 
         # A numerical hack that FFC used to apply on FIAT tables still
         # lives on after ditching FFC and switching to FInAT.
@@ -1016,4 +1011,4 @@ def compile_ufl(expression, context, point_sum=False):
     result = map_expr_dags(context.translator, expressions)
     if point_sum:
         result = [gem.index_sum(expr, context.point_indices) for expr in result]
-    return constant_fold_zero(result)
+    return factorise_list_tensors(constant_fold_zero(result))
