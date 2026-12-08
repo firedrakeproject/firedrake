@@ -14,7 +14,10 @@ from typing import Any
 import gem
 import gem.impero
 import numpy as np
-import cupy as cp
+try:
+    import cupy as cp
+except ImportError:
+    cp = None
 from immutabledict import immutabledict as idict
 from petsc4py import PETSc
 
@@ -562,6 +565,7 @@ def _(array: np.ndarray, /) -> _MemRef:
     return _MemRef(array.ctypes.data, array.ctypes.data, 0, array.size, 1)
 
 
-@_as_memref.register
-def _(array: cp.ndarray, /) -> _MemRef:
-    return _MemRef(array.data.ptr, array.data.ptr, 0, array.size, 1)
+if cp is not None:
+    @_as_memref.register
+    def _(array: cp.ndarray, /) -> _MemRef:
+        return _MemRef(array.data.ptr, array.data.ptr, 0, array.size, 1)
