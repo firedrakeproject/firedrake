@@ -7,7 +7,9 @@ import numpy
 
 from firedrake import dmhooks, parameters, utils
 from firedrake.bcs import DirichletBC
+from firedrake.constant import Constant
 from firedrake.function import Function
+from firedrake.functionspace import FunctionSpace
 from firedrake.cofunction import Cofunction
 from firedrake.matrix import MatrixBase
 from firedrake.exceptions import ConvergenceError
@@ -23,6 +25,7 @@ from ufl.classes import Expr
 if typing.TYPE_CHECKING:
     from firedrake.eigensolver import LinearEigenproblem
     from firedrake.variational_solver import NonlinearVariationalProblem
+    from slepc4py import SLEPc
 
 
 def _make_reasons(reasons):
@@ -181,10 +184,11 @@ class _SNESContext:
     post_function_callback
         User-defined function called immediately after residual assembly.
     marking_callback
-        User-defined function of the form ``callback(ctx, u)``, called after
-        the nonlinear solve with this :class:`_SNESContext` and the current
-        solution, returning a DG0 Function with cells marked for adaptive
-        refinement.
+        User-defined function ``callback(ctx, u)`` for a nonlinear problem,
+        or ``callback(ctx, eigenpairs)`` for an eigenproblem, see
+        :class:`~.LinearEigensolver`. ``ctx`` is this :class:`_SNESContext`
+        and ``u`` is the current solution. The callback returns a DG0 Function
+        with the cells marked for adaptive refinement.
     options_prefix
         The options prefix of the SNES.
     transfer_manager
@@ -236,8 +240,9 @@ class _SNESContext:
         self._post_jacobian_callback = post_jacobian_callback
         self._post_function_callback = post_function_callback
         self._marking_callback = marking_callback
-        # The solver creates the SNES, and sets it with set_snes.
+        # The solver creates the SNES or the EPS, and sets it with set_snes or set_eps.
         self.snes = None
+        self.eps = None
 
         is_eigenproblem = isinstance(problem, LinearEigenproblem)
         self.fcp = problem.form_compiler_parameters
@@ -247,9 +252,11 @@ class _SNESContext:
             self._x = None
             self.F = None
             self.E = None
-            self.J = problem.A
+            self._shift = Constant(0)
+            self.J = problem.A - self._shift * problem.M
             Jp = None
         else:
+            self._shift = None
             # Function to hold current guess
             self._x = problem.u_restrict
             self.F = problem.F
@@ -356,6 +363,54 @@ class _SNESContext:
             snes = weakref.proxy(snes)
         self.snes = snes
 
+    def set_eps(self, eps: "SLEPc.EPS | weakref.ProxyType") -> None:
+        """Stash a weakref to the EPS that solves the eigenproblem of this _SNESContext.
+
+        Parameters
+        ----------
+        eps
+            The EPS associated with this context, or a ``weakref.proxy`` to it.
+
+        Raises
+        ------
+        RuntimeError
+            If an EPS is already associated with this context.
+        """
+        if self.eps is not None:
+            raise RuntimeError("This _SNESContext already has an EPS.")
+        if not isinstance(eps, weakref.ProxyTypes):
+            eps = weakref.proxy(eps)
+        self.eps = eps
+
+    def compute_markers(self) -> "Function | Cofunction | None":
+        """Mark the cells to refine on the mesh of the current solution.
+
+        Pass the converged eigenpairs of the EPS, or the SNES solution, to the
+        marking callback. Mark all cells if there is no marking callback.
+
+        Returns
+        -------
+        firedrake.function.Function | firedrake.cofunction.Cofunction | None
+            The DG0 markers of the cells to refine, or `None` to stop the refinement.
+        """
+        if self.eps is not None:
+            from firedrake.eigensolver import _get_eigenfunction
+            solution = [(self.eps.getEigenvalue(i), _get_eigenfunction(self.eps, self._problem, i))
+                        for i in range(self.eps.getConverged())]
+        else:
+            # During a solve, the SNES holds the final iterate. The residual may have
+            # been evaluated at an earlier iterate, so mark the cells of the SNES solution.
+            snes_solution = self.snes.getSolution()
+            if snes_solution:
+                with self._x.dat.vec_wo as x:
+                    snes_solution.copy(x)
+            solution = self._x
+        if self._marking_callback is None:
+            mesh = dmhooks.get_function_space(self._problem.dm).mesh().unique()
+            M = FunctionSpace(mesh, "DG", 0)
+            return Function(M).assign(1)
+        return self._marking_callback(self, solution)
+
     def reconstruct(self,
                     problem: "NonlinearVariationalProblem | LinearEigenproblem | None" = None,
                     mat_type: str | None = None,
@@ -400,13 +455,26 @@ class _SNESContext:
         for k, v in default_options.items():
             if kwargs.get(k) is None:
                 kwargs[k] = v
-        return _SNESContext(problem, mat_type, pmat_type, **kwargs)
+        ctx = _SNESContext(problem, mat_type, pmat_type, **kwargs)
+        # The new context needs the EPS to read the shift and to mark cells.
+        if self.eps is not None:
+            ctx.set_eps(self.eps)
+        return ctx
 
     @cached_property
     def coefficient_dms(self) -> tuple[PETSc.DM, ...]:
-        """Return the unique DMs of the coefficients of F, J, Jp, E, bcs and the appctx."""
+        """Return the unique DMs of the coefficients of the forms, bcs and the appctx.
+
+        The forms are F, J, Jp and E for a nonlinear problem, and A and M for an eigenproblem.
+        """
+        from firedrake.eigensolver import LinearEigenproblem
+
         problem = self._problem
-        objs = (problem.F, problem.J, problem.Jp, problem.E, *problem.bcs)
+        if isinstance(problem, LinearEigenproblem):
+            forms = (problem.A, problem.M)
+        else:
+            forms = (problem.F, problem.J, problem.Jp, problem.E)
+        objs = (*forms, *problem.bcs)
         problem_coefficients = chain.from_iterable(f.coefficients() for f in objs if f is not None)
         appctx_objs = (v for v in self.appctx.values() if isinstance(v, (Expr, BaseForm)))
         appctx_coefficients = chain.from_iterable(map(extract_coefficients, appctx_objs))
@@ -577,6 +645,7 @@ class _SNESContext:
             J = splitter.split(self.J, argument_indices=(field, field))
             V = J.arguments()[-1].function_space()
             if isinstance(problem, LinearEigenproblem):
+                A = splitter.split(problem.A, argument_indices=(field, field))
                 M = splitter.split(problem.M, argument_indices=(field, field))
                 bcs = []
                 for bc in problem.dirichlet_bcs():
@@ -584,7 +653,7 @@ class _SNESContext:
                     if sub_bc is not None:
                         bcs.append(sub_bc)
                 new_problem = LinearEigenproblem(
-                    J, M, bcs=bcs, bc_shift=problem.bc_shift, restrict=False,
+                    A, M, bcs=bcs, bc_shift=problem.bc_shift, restrict=False,
                     form_compiler_parameters=problem.form_compiler_parameters,
                 )
             else:
@@ -807,6 +876,8 @@ class _SNESContext:
         :arg J: the Jacobian (a Mat)
         :arg P: the preconditioner matrix (a Mat)
         """
+        from firedrake.assemble import get_assembler
+        from firedrake.eigensolver import SLEPc
         from firedrake.variational_solver import NonlinearVariationalProblem
 
         dm = ksp.getDM()
@@ -819,6 +890,31 @@ class _SNESContext:
             # that's already assembled
             return
         ctx._jacobian_assembled = True
+
+        if ctx.eps is not None:
+            # The KSP of the shift-and-invert, Cayley and preconditioner
+            # transformations solves with A - σM. Read the shift σ here, because
+            # SLEPc can set it from the target when it sets up the transformation.
+            st = ctx.eps.getST()
+            shift = 0
+            if st.getType() in {SLEPc.ST.Type.SINVERT, SLEPc.ST.Type.CAYLEY, SLEPc.ST.Type.PRECOND}:
+                shift = st.getShift()
+            ctx._shift.assign(shift)
+
+            # The boundary rows of A and M have the diagonal entries 1 and w,
+            # see _create_operators.
+            w = problem.bc_shift and 1./problem.bc_shift
+            weight = 1 - shift * w
+            operators = [(ctx._jac, ctx.J, ctx.bcs_J, ctx.mat_type, ctx.sub_mat_type)]
+            if ctx.Jp is not None:
+                operators.append((ctx._pjac, ctx.Jp, ctx.bcs_Jp, ctx.pmat_type, ctx.sub_pmat_type))
+            for tensor, form, bcs, mat_type, sub_mat_type in operators:
+                assembler = get_assembler(form, bcs=bcs, form_compiler_parameters=ctx.fcp,
+                                          mat_type=mat_type, sub_mat_type=sub_mat_type,
+                                          options_prefix=ctx.options_prefix, appctx=ctx.appctx,
+                                          weight=weight)
+                assembler.assemble(tensor=tensor)
+            return
 
         if ctx.Jp is not None and (J.handle == ctx._pjac.petscmat.handle):
             # Assemble the preconditioner only

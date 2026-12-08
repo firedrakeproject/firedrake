@@ -183,6 +183,14 @@ class LinearEigensolver(OptionsManager):
     mpd : int
         Maximum dimension allowed for the projected problem. See
         `SLEPc.EPS.setDimensions`.
+    marking_callback : collections.abc.Callable | None
+        The marking function ``callback(ctx, eigenpairs)`` for adaptive
+        refinement with ``eps_grid_sequence``. ``ctx`` is the `_SNESContext`
+        on the current mesh, and ``eigenpairs`` is the list of converged
+        eigenpairs ``(eigenvalue, (real_part, imaginary_part))``. The callback
+        returns a DG0 :class:`~firedrake.function.Function`, which is positive
+        on the cells to refine, or ``None`` to stop the refinement. If
+        ``marking_callback`` is ``None``, all cells are refined.
 
     Notes
     -----
@@ -208,6 +216,12 @@ class LinearEigensolver(OptionsManager):
     would add this entry to `solver_options`::
 
         "eps_largest_real": None
+
+    Set ``eps_grid_sequence`` to the number of refinements to solve the
+    eigenproblem on a sequence of refined meshes. The eigenvectors on each
+    mesh are interpolated to the next mesh and used as the initial space.
+    `eigenvalue` and `eigenfunction` return the eigenpairs on the finest
+    mesh.
     """
 
     DEFAULT_EPS_PARAMETERS = {
@@ -216,14 +230,16 @@ class LinearEigensolver(OptionsManager):
     }
 
     def __init__(self, problem, n_evals, *, options_prefix=None,
-                 solver_parameters=None, ncv=None, mpd=None):
+                 solver_parameters=None, ncv=None, mpd=None,
+                 marking_callback: Callable | None = None):
+        if marking_callback is not None and not callable(marking_callback):
+            raise TypeError(f"marking callback must be callable, not a {type(marking_callback).__name__}")
 
         self.es = SLEPc.EPS().create(comm=problem.dm.comm)
-        # Give the problem DM to the KSP of the spectral transformation.
-        ksp = self.es.getST().getKSP()
-        ksp.setDM(problem.dm)
-        ksp.setDMActive(PETSc.KSP.DMActive.ALL, False)
-        self._problem = problem
+        # The EPS passes the DM to the KSP of the spectral transformation
+        # and refines it for grid sequencing.
+        self.es.setDM(problem.dm)
+        self.es.setCreateOperators(_create_operators)
         self.n_evals = n_evals
         self.ncv = ncv
         self.mpd = mpd
@@ -236,9 +252,16 @@ class LinearEigensolver(OptionsManager):
         # Attach an appctx so we can use Python PCs.
         mat_type = make_mat_spec(None, None, problem.A.arguments()).mat_type
         self._ctx = _SNESContext(problem, mat_type=mat_type, pmat_type=mat_type,
+                                 marking_callback=marking_callback,
                                  options_prefix=self.options_prefix + "st_")
+        self._ctx.set_eps(self.es)
         with dmhooks.add_hooks(problem.dm, self, save=False, appctx=self._ctx):
             self.set_from_options(self.es)
+
+    @property
+    def _problem(self):
+        """Return the :class:`LinearEigenproblem` on the current mesh."""
+        return self._ctx._problem
 
     def check_es_convergence(self):
         r"""Check the convergence of the eigenvalue problem."""
@@ -263,20 +286,15 @@ class LinearEigensolver(OptionsManager):
         int
             The number of Eigenvalues found.
         """
-        self.A_mat = assemble(
-            self._problem.A, bcs=self._problem.bcs,
-            form_compiler_parameters=self._problem.form_compiler_parameters,
-        ).petscmat
-        self.M_mat = assemble(
-            self._problem.M, bcs=self._problem.bcs,
-            form_compiler_parameters=self._problem.form_compiler_parameters,
-            weight=self._problem.bc_shift and 1./self._problem.bc_shift
-        ).petscmat
-
         self.es.setDimensions(nev=self.n_evals, ncv=self.ncv, mpd=self.mpd)
-        self.es.setOperators(self.A_mat, self.M_mat)
         with dmhooks.add_hooks(self._problem.dm, self, appctx=self._ctx), self.inserted_options():
+            # Reassemble the operators, so that each solve starts from the
+            # current mesh and coefficients.
+            self.es.setOperators(*_create_operators(self.es))
             self.es.solve()
+            # After grid sequencing, the EPS holds the finest DM.
+            self._ctx = dmhooks.get_appctx(self.es.getDM())
+        self.A_mat, self.M_mat = self.es.getOperators()
         nconv = self.es.getConverged()
         if nconv == 0:
             raise ConvergenceError("Did not converge any eigenvalues.")
@@ -294,16 +312,63 @@ class LinearEigensolver(OptionsManager):
         (firedrake.function.Function, firedrake.function.Function)
             The real and imaginary parts of the eigenfunction.
         """
-        if self._problem.restrict:
-            eigenmodes_real = Function(self._problem.restricted_space)
-            eigenmodes_imag = Function(self._problem.restricted_space)
-        else:
-            eigenmodes_real = Function(self._problem.output_space)  # fn of V
-            eigenmodes_imag = Function(self._problem.output_space)
-        with eigenmodes_real.dat.vec_wo as vr:
-            with eigenmodes_imag.dat.vec_wo as vi:
-                self.es.getEigenvector(i, vr, vi)  # gets the i-th eigenvector
-        if self._problem.restrict:
-            eigenmodes_real = Function(self._problem.output_space).interpolate(eigenmodes_real)
-            eigenmodes_imag = Function(self._problem.output_space).interpolate(eigenmodes_imag)
-        return eigenmodes_real, eigenmodes_imag  # returns Firedrake fns
+        return _get_eigenfunction(self.es, self._problem, i)
+
+
+def _create_operators(eps: "SLEPc.EPS") -> tuple[PETSc.Mat, PETSc.Mat]:
+    """Assemble the operator and mass matrices of the eigenproblem on the DM of an EPS.
+
+    Parameters
+    ----------
+    eps
+        The eigensolver whose DM holds the `_SNESContext` of the eigenproblem.
+
+    Returns
+    -------
+    tuple[PETSc.Mat, PETSc.Mat]
+        The operator and mass matrices.
+    """
+    problem = dmhooks.get_appctx(eps.getDM())._problem
+    A = assemble(
+        problem.A, bcs=problem.bcs,
+        form_compiler_parameters=problem.form_compiler_parameters,
+    )
+    M = assemble(
+        problem.M, bcs=problem.bcs,
+        form_compiler_parameters=problem.form_compiler_parameters,
+        weight=problem.bc_shift and 1./problem.bc_shift
+    )
+    return A.petscmat, M.petscmat
+
+
+def _get_eigenfunction(eps: "SLEPc.EPS", problem: LinearEigenproblem,
+                       i: int) -> tuple[Function, Function]:
+    """Return the i-th eigenfunction computed by an EPS.
+
+    Parameters
+    ----------
+    eps
+        The solved eigensolver.
+    problem
+        The eigenproblem on the mesh of the last solve.
+    i
+        The index of the eigenpair.
+
+    Returns
+    -------
+    tuple[firedrake.function.Function, firedrake.function.Function]
+        The real and imaginary parts of the eigenfunction in the output space.
+    """
+    if problem.restrict:
+        eigenmodes_real = Function(problem.restricted_space)
+        eigenmodes_imag = Function(problem.restricted_space)
+    else:
+        eigenmodes_real = Function(problem.output_space)
+        eigenmodes_imag = Function(problem.output_space)
+    with eigenmodes_real.dat.vec_wo as vr:
+        with eigenmodes_imag.dat.vec_wo as vi:
+            eps.getEigenvector(i, vr, vi)
+    if problem.restrict:
+        eigenmodes_real = Function(problem.output_space).interpolate(eigenmodes_real)
+        eigenmodes_imag = Function(problem.output_space).interpolate(eigenmodes_imag)
+    return eigenmodes_real, eigenmodes_imag

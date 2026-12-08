@@ -187,6 +187,10 @@ def test_mixed_fieldsplit(restrict, pc):
 @pytest.mark.parallel(nprocs=[1, 3])
 @pytest.mark.parametrize("restrict", [True, False])
 def test_p_multigrid(restrict):
+    """Rediscretise the shifted operator A - σM on the coarse levels of
+    p-multigrid and of the geometric multigrid on its coarse level."""
+    target = 0.5
+    bc_shift = 666.0
     base_mesh = IntervalMesh(4, 0, pi)
     hierarchy = MeshHierarchy(base_mesh, 1)
     mesh = hierarchy[-1]
@@ -195,12 +199,12 @@ def test_p_multigrid(restrict):
     v = TestFunction(V)
     bc = DirichletBC(V, 0, "on_boundary")
     problem = LinearEigenproblem(
-        inner(grad(u), grad(v)) * dx, bcs=bc, bc_shift=666.0,
+        inner(grad(u), grad(v)) * dx, bcs=bc, bc_shift=bc_shift,
         restrict=restrict, form_compiler_parameters={"quadrature_degree": 8},
     )
     es = LinearEigensolver(problem, 1, solver_parameters={
         "eps_gen_hermitian": None,
-        "eps_target": 0,
+        "eps_target": target,
         "st_type": "sinvert",
         "st_ksp_type": "cg",
         "st_pc_type": "python",
@@ -213,3 +217,92 @@ def test_p_multigrid(restrict):
 
     es.solve()
     assert np.isclose(es.eigenvalue(0), 1)
+
+    # p-multigrid coarsens to CG1 on the finest mesh, and the geometric
+    # multigrid coarsens to CG1 on the base mesh.
+    ppc = es.es.getST().getKSP().getPC().getPythonContext().ppc
+    pmg_coarse_ksp = ppc.getMGCoarseSolve()
+    gmg_coarse_ksp = pmg_coarse_ksp.getPC().getMGCoarseSolve()
+    for coarse_ksp, coarse_mesh in [(pmg_coarse_ksp, mesh), (gmg_coarse_ksp, base_mesh)]:
+        Vc = FunctionSpace(coarse_mesh, "CG", 1)
+        uc = TrialFunction(Vc)
+        vc = TestFunction(Vc)
+        bc_c = DirichletBC(Vc, 0, "on_boundary")
+        coarse_problem = LinearEigenproblem(
+            inner(grad(uc), grad(vc)) * dx, bcs=bc_c, bc_shift=bc_shift, restrict=restrict,
+        )
+        A = assemble(coarse_problem.A, bcs=coarse_problem.bcs)
+        M = assemble(coarse_problem.M, bcs=coarse_problem.bcs, weight=1/bc_shift)
+        expected = A.petscmat.copy()
+        expected.axpy(-target, M.petscmat)
+        coarse_operator, _ = coarse_ksp.getOperators()
+        expected.axpy(-1, coarse_operator)
+        assert expected.norm() < 1e-10
+
+
+def laplace_eigenvalue(mesh, restrict, solver_parameters, marking_callback=None):
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, 0, "on_boundary")
+    problem = LinearEigenproblem(inner(grad(u), grad(v)) * dx, bcs=bc,
+                                 bc_shift=666.0, restrict=restrict)
+    parameters = {
+        "eps_gen_hermitian": None,
+        "eps_target": 0,
+        "st_type": "sinvert",
+        **solver_parameters,
+    }
+    es = LinearEigensolver(problem, 1, solver_parameters=parameters,
+                           marking_callback=marking_callback)
+    es.solve()
+    return es.eigenvalue(0)
+
+
+def mark_left_half(ctx, eigenpairs):
+    _, (u, _) = eigenpairs[0]
+    mesh = u.function_space().mesh()
+    x, _ = SpatialCoordinate(mesh)
+    M = FunctionSpace(mesh, "DG", 0)
+    return Function(M).interpolate(conditional(lt(x, 0.5), 1, 0))
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+@pytest.mark.parametrize("restrict", [True, False])
+def test_grid_sequence_uniform_refinement(restrict):
+    coarse_mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(coarse_mesh)
+    fine_mesh = UnitSquareMesh(16, 16)
+    estimate = laplace_eigenvalue(coarse_mesh, restrict, {"eps_grid_sequence": 2})
+    expected = laplace_eigenvalue(fine_mesh, restrict, {})
+    assert np.isclose(estimate, expected)
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+def test_grid_sequence_marking_callback():
+    coarse_mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(coarse_mesh)
+    estimate = laplace_eigenvalue(coarse_mesh, False, {"eps_grid_sequence": 2},
+                                  marking_callback=mark_left_half)
+
+    fine_mesh = UnitSquareMesh(4, 4)
+    for _ in range(2):
+        M = FunctionSpace(fine_mesh, "DG", 0)
+        x, _ = SpatialCoordinate(fine_mesh)
+        markers = Function(M).interpolate(conditional(lt(x, 0.5), 1, 0))
+        fine_mesh = fine_mesh.refine_marked_elements(markers)
+    expected = laplace_eigenvalue(fine_mesh, False, {})
+    assert np.isclose(estimate, expected)
+
+
+@pytest.mark.skipslepc
+def test_grid_sequence_stops_when_marking_callback_returns_none():
+    mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(mesh)
+    estimate = laplace_eigenvalue(mesh, False, {"eps_grid_sequence": 2},
+                                  marking_callback=lambda ctx, eigenpairs: None)
+    expected = laplace_eigenvalue(mesh, False, {})
+    assert np.isclose(estimate, expected)
+
