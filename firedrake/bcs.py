@@ -674,34 +674,73 @@ class EquationBCSplit(BCBase):
         self.bcs.append(bc)
 
     @PETSc.Log.EventDecorator()
-    def reconstruct(self, field=None, V=None, subu=None, u=None, row_field=None, col_field=None, action_x=None, use_split=False):
+    def reconstruct(self, field=None, V=None, subu=None, u=None, row_field=None, col_field=None, action_x=None, use_split=False,
+                    form=None, bcs=None):
+        """Return a new boundary condition built from this one, optionally on some fields of a mixed space.
+
+        Parameters
+        ----------
+        field : tuple[int] | None
+            The indices of the fields of the original mixed space that ``V`` contains.
+            If ``None``, keep the function space of this boundary condition.
+        V : firedrake.functionspaceimpl.WithGeometry | None
+            The function space of these fields.
+        subu : firedrake.function.Function | None
+            The Function to solve for in the new boundary condition. If ``None``, use ``self.u``.
+        u : ufl.core.expr.Expr | None
+            The expression that replaces ``self.u`` in the split form. It is used only
+            when ``field`` is given.
+        row_field : tuple[int] | None
+            The fields of the test function in the split form. If ``None``, use ``field``.
+        col_field : tuple[int] | None
+            The fields of the trial function in the split form. If ``None``, use ``field``.
+        action_x : firedrake.function.Function | None
+            If given, replace a bilinear form with its action on ``action_x``.
+        use_split : bool
+            Whether to index ``V`` with ``V.subspaces`` instead of ``V.sub``.
+        form : ufl.BaseForm | None
+            The form to use instead of ``self.f``.
+        bcs : collections.abc.Iterable | None
+            The boundary conditions of the new boundary condition. They are used without
+            change. If ``None``, the boundary conditions of this boundary condition are
+            rebuilt.
+
+        Returns
+        -------
+        EquationBCSplit | None
+            The new boundary condition, or ``None`` if this boundary condition is not on
+            one of the fields in ``field``.
+        """
+        if form is None:
+            form = self.f
         subu = subu or self.u
         row_field = row_field or field
         col_field = col_field or field
         # define W and form
         if field is None:
-            # Returns self
             W = self._function_space
-            form = self.f
         else:
             assert V is not None, "`V` can not be `None` when `field` is not `None`"
             W = self.as_subspace(field, V, use_split)
             if W is None:
                 return
-            rank = len(self.f.arguments())
+            rank = len(form.arguments())
             splitter = ExtractSubBlock()
-            form = splitter.split(self.f, argument_indices=(row_field, col_field)[:rank])
+            form = splitter.split(form, argument_indices=(row_field, col_field)[:rank])
             if u is not None:
                 form = firedrake.replace(form, {self.u: u})
         if action_x is not None:
             assert len(form.arguments()) == 2, "rank of self.f must be 2 when using action_x parameter"
             form = ufl_expr.action(form, action_x)
-        ebc = EquationBCSplit(form, subu, self.sub_domain, V=W)
-        for bc in self.bcs:
-            if isinstance(bc, DirichletBC):
-                ebc.add(bc.reconstruct(V=W, g=bc.function_arg, sub_domain=bc.sub_domain, use_split=use_split))
-            elif isinstance(bc, EquationBCSplit):
-                bc_temp = bc.reconstruct(field=field, V=V, subu=subu, u=u, row_field=row_field, col_field=col_field, action_x=action_x, use_split=use_split)
+        ebc = EquationBCSplit(form, subu, self.sub_domain, bcs=bcs, V=W)
+        if bcs is None:
+            for bc in self.bcs:
+                if isinstance(bc, DirichletBC):
+                    # Reconstruct the nested DirichletBC on its own field and component,
+                    # which can differ from those of this boundary condition.
+                    bc_temp = bc.reconstruct(field=field, V=V, g=bc.function_arg, sub_domain=bc.sub_domain, use_split=use_split)
+                elif isinstance(bc, EquationBCSplit):
+                    bc_temp = bc.reconstruct(field=field, V=V, subu=subu, u=u, row_field=row_field, col_field=col_field, action_x=action_x, use_split=use_split)
                 # Due to the "if index", bc_temp can be None
                 if bc_temp is not None:
                     ebc.add(bc_temp)
