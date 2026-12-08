@@ -1549,7 +1549,7 @@ class DiagonalTensor(UnaryOp):
 
     def __new__(cls, A):
         if A == 0:
-            return Tensor(ZeroBaseForm(A.arguments()[:1]))
+            return Tensor(ZeroBaseForm(A.arguments()))
         return BinaryOp.__new__(cls)
 
     def __init__(self, A):
