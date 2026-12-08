@@ -540,7 +540,7 @@ def test_ioperator_replay(op, order, power):
     elif op == 'isub':
         t -= s
     else:
-        raise ValueError("Operator '{:s}' not recognised".format(op))
+        raise ValueError(f"Operator '{op:s}' not recognised")
 
     # Construct some nontrivial reduced functional
     f = lambda X: X**power
@@ -720,7 +720,6 @@ def test_init_constant():
 
 
 @pytest.mark.skipcomplex  # Taping for complex-valued 0-forms not yet done
-@pytest.mark.xfail(reason="illegal in pyop3, illegal in general?")
 def test_init_constant_diff_mesh():
     mesh = UnitSquareMesh(1, 1)
     mesh0 = UnitSquareMesh(2, 2)
