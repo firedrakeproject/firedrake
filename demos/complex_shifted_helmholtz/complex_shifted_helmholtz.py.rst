@@ -76,11 +76,11 @@ Laplacian preconditioner which uses the same bilinear form and boundary conditio
 :math:`k^2` to :math:`k^2 + \mathrm{i}\epsilon` where :math:`\epsilon > 0`.
 The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon=\mathcal{O}(k)`,
 but standard multigrid methods are only robust for an :math:`\mathcal{O}(k^2)` shifted operator. 
-We set :math:`\epsilon=k` and supply the operator corresponding to the preconditioner to ``LinearVariatonalProblem``:
+We initialise :math:`\epsilon=0` and supply the operator corresponding to the preconditioner to ``LinearVariatonalProblem``:
 
 .. code-block:: python
 
-    eps = k
+    eps = Constant(0)
     aP = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
     
     uh = Function(V)
@@ -92,25 +92,38 @@ in PETSc :cite:`cocquet2017large`.
 
 .. code-block:: python
 
-    direct = False
+    def solver_parameters(direct=False):
+        sp = {
+            "ksp_type": "fgmres",
+            "ksp_rtol": 1e-8,
+        }
+        if direct:
+            sp["pc_type"] = "lu"
+        else:
+            sp.update({
+                "pc_type": "mg",
+                "mg_levels_ksp_type": "gmres",
+                "mg_levels_pc_type": "jacobi",
+                "mg_levels_ksp_max_it": 5,
+            })
+        return sp
 
-    sp_smoother = {
-         "ksp_type": "gmres",
-         "pc_type": "jacobi",
-         "ksp_max_it": 5,
-    }
+    for direct in (True, False):
+        for shift in (True, False):
+            eps_0.assign(0)
+            if not shift or not direct:
+                sp = solver_parameters(direct=direct)
+                solver = LinearVariationalSolver(problem, solver_parameters=sp)
+                for power in (0.5, 1.0, 1.5, 2.0):
+                    uh.assign(0)
+                    eps.assign(float(k) ** power)
+                    if shift:
+                        eps_0.assign(float(eps))
+                    solver.solve()
+                    print(f"direct = {direct}, eps_0 = {float(eps_0)}, eps = {float(eps)}")
+                    print(f"FGMRES its = {solver.snes.getLinearSolveIterations()}")
 
-    sp = {
-        "ksp_type": "fgmres",
-        "ksp_rtol": 1e-8,
-        "pc_type": "lu" if direct else "mg",
-        "mg_levels": sp_smoother,
-    }
-
-    solver = LinearVariationalSolver(problem, solver_parameters=sp)
-    solver.solve()
-
-The real part of the solution is displayed below:
+The real part of the solution for :math:`\epsilon_0=0` is displayed below:
    
 .. image:: complex_shifted_helmholtz.png  
    :width: 50%           
