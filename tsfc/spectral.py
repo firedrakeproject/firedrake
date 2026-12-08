@@ -121,8 +121,15 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
                                 key=lambda index: index.count))
         # Apply sum factorisation combined with COFFEE technology
         expression = sum_factorise(variable, sum_indices, monomial_sum)
-        plan.append((variable, tabulate_indirect_contractions(expression)))
+        plan.append((variable, tabulate_indirect_contractions(expression, factorise=_factorise_table)))
     return tuple(plan)
+
+
+def _factorise_table(monomial_sum, linear_indices):
+    """Factorise the monomials of a tabulated contraction like an assignment."""
+    sum_indices = tuple(OrderedDict.fromkeys(
+        index for monomial in monomial_sum for index in monomial.sum_indices))
+    return optimise_monomial_sum(monomial_sum, linear_indices, sum_indices)
 
 
 def flatten(var_reps, index_cache):

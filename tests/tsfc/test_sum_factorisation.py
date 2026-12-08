@@ -3,7 +3,7 @@ from math import comb
 import numpy
 import pytest
 
-from ufl import (Mesh, FunctionSpace, TestFunction, TrialFunction,
+from ufl import (Coefficient, Mesh, FunctionSpace, TestFunction, TrialFunction,
                  TensorProductCell, dx, action, interval, triangle,
                  quadrilateral, hexahedron, tetrahedron, curl, dot, div,
                  grad, inner, Interpolate)
@@ -481,6 +481,49 @@ def test_bernstein_laplacian_bilinear(
     ]
     rates = numpy.diff(numpy.log(flops)) / numpy.diff(numpy.log(degrees))
     assert (rates < order).all()
+
+
+def integrated_legendre_form(
+        form: str, degree: int, scheme: str = "collapsed") -> object:
+    """Construct a form on a tetrahedral IntegratedLegendre space.
+
+    Parameters
+    ----------
+    form
+        One of ``action``, ``grad-action``, ``mass`` or ``laplace``.
+    degree
+        Polynomial degree.
+    scheme
+        Quadrature scheme.
+
+    Returns
+    -------
+    object
+        UFL form.
+    """
+    mesh = Mesh(VectorElement("CG", tetrahedron, 1))
+    space = FunctionSpace(mesh, FiniteElement("CG", tetrahedron, degree, variant="integral"))
+    u, v, w = TrialFunction(space), TestFunction(space), Coefficient(space)
+    integrand = {"action": inner(w, v), "grad-action": inner(grad(w), grad(v)),
+                 "mass": inner(u, v), "laplace": inner(grad(u), grad(v))}[form]
+    return integrand * dx(scheme=scheme, degree=2 * degree)
+
+
+@pytest.mark.parametrize("form", ["action", "grad-action", "mass", "laplace"])
+def test_integrated_legendre_scatters_a_lattice_table(form: str) -> None:
+    # The C0 basis maps the lattice functions by a sparse matrix with up to
+    # d + 1 entries per row.  Each lattice function is integrated once, with
+    # sum factorisation, and the matrix scatters the results.
+    import loopy as lp
+
+    degree = 6
+    collapsed, = compile_form(
+        integrated_legendre_form(form, degree), parameters={"mode": "spectral"})
+    canonical, = compile_form(
+        integrated_legendre_form(form, degree, scheme="canonical"),
+        parameters={"mode": "spectral"})
+    assert collapsed.flop_count < canonical.flop_count / 2
+    lp.generate_code_v2(collapsed.ast)
 
 
 if __name__ == "__main__":

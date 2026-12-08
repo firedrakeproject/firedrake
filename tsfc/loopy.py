@@ -180,11 +180,7 @@ class LoopyContext(object):
     def pymbolic_variable(self, node):
         pym = self._gem_to_pym_var(node)
         if node in self.compact_indices:
-            indices = tuple(
-                self.lattice_rank(item) if isinstance(item, tuple)
-                else self.active_indices[item]
-                for item in self.compact_indices[node])
-            return p.Subscript(pym, indices) if indices else pym
+            return self.compact_subscript(node, self.active_indices)
         if node in self.indices:
             indices = self.fetch_multiindex(self.indices[node])
             if indices:
@@ -200,8 +196,23 @@ class LoopyContext(object):
             self.gem_to_pymbolic[node] = pym
         return pym
 
-    def lattice_rank(self, component):
-        """Look up the compact rank of the active simplex lattice point.
+    def compact_subscript(self, node, values):
+        """Subscript a compactly stored temporary.
+
+        :arg node: the temporary
+        :arg values: map from each index of the temporary to the pymbolic
+            value it is read at
+        :returns: the pymbolic subscript, or the variable for a scalar
+        """
+        pym = self._gem_to_pym_var(node)
+        indices = tuple(
+            self.lattice_rank(item, tuple(values[index] for index in item))
+            if isinstance(item, tuple) else values[item]
+            for item in self.compact_indices[node])
+        return p.Subscript(pym, indices) if indices else pym
+
+    def lattice_rank(self, component, values):
+        """Look up the compact rank of a simplex lattice point.
 
         A simplex lattice is stored along one compact dimension, so a
         temporary indexed by the lattice is subscripted by the rank of
@@ -219,8 +230,7 @@ class LoopyContext(object):
             table = p.Variable(self.name_gen("lattice_rank"))
             self.lattice_ranks[shape] = (
                 table, simplex_lattice_ranks(component))
-        return p.Subscript(table, tuple(self.active_indices[index]
-                                        for index in component))
+        return p.Subscript(table, values)
 
     def lattice_rank_tables(self, address_space):
         """Declare a read-only table for each tabulated simplex lattice."""
@@ -678,6 +688,8 @@ def _expression_indexed(expr, ctx):
             multiindex = tuple(replacements.get(index, index)
                                for index in ctx.indices[body])
             rank = ctx.fetch_multiindex(multiindex)
+            if body in ctx.compact_indices:
+                return ctx.compact_subscript(body, dict(zip(ctx.indices[body], rank)))
             return p.Subscript(ctx._gem_to_pym_var(body), rank)
 
     var = expression(aggregate, ctx)
