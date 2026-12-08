@@ -1,15 +1,17 @@
 # Simple Poisson equation
 # =========================
 
+from functools import partial
+import math
+
 import pytest
 import ufl
 
 from firedrake import *
 from firedrake.petsc import DEFAULT_DIRECT_SOLVER
-import math
 
 
-def nonlinear_poisson(solver_parameters, mesh_num, porder, pre_apply_bcs=True):
+def nonlinear_poisson(solver_parameters, mesh_num, porder):
     mesh = UnitSquareMesh(mesh_num, mesh_num)
 
     V = FunctionSpace(mesh, "CG", porder)
@@ -29,7 +31,7 @@ def nonlinear_poisson(solver_parameters, mesh_num, porder, pre_apply_bcs=True):
     e2 = as_vector([0., 1.])
     bc1 = EquationBC((-inner(dot(grad(u), e2), dot(grad(v), e2)) + 3 * pi * pi * inner(u, v) + 1 * pi * pi * inner(g, v)) * ds(1) == 0, u, 1)
 
-    solve(a - L == 0, u, bcs=[bc1], solver_parameters=solver_parameters, pre_apply_bcs=pre_apply_bcs)
+    solve(a - L == 0, u, bcs=[bc1], solver_parameters=solver_parameters)
 
     f = cos(x * pi * 2) * cos(y * pi * 2)
     return sqrt(assemble(inner(u - f, u - f) * dx))
@@ -61,7 +63,7 @@ def linear_poisson(solver_parameters, mesh_num, porder):
     return sqrt(assemble(inner(u_ - f, u_ - f) * dx))
 
 
-def nonlinear_poisson_bbc(solver_parameters, mesh_num, porder):
+def nonlinear_poisson_bbc(solver_parameters, mesh_num, porder, restrict=False):
 
     mesh = UnitSquareMesh(mesh_num, mesh_num)
 
@@ -83,13 +85,13 @@ def nonlinear_poisson_bbc(solver_parameters, mesh_num, porder):
     bbc = DirichletBC(V, g, ((1, 3), (1, 4)))
     bc1 = EquationBC(a1 == 0, u, 1, bcs=[bbc])
 
-    solve(a - L == 0, u, bcs=[bc1], solver_parameters=solver_parameters)
+    solve(a - L == 0, u, bcs=[bc1], solver_parameters=solver_parameters, restrict=restrict)
 
     f = cos(x * pi * 2) * cos(y * pi * 2)
     return sqrt(assemble(inner(u - f, u - f) * dx))
 
 
-def linear_poisson_bbc(solver_parameters, mesh_num, porder):
+def linear_poisson_bbc(solver_parameters, mesh_num, porder, restrict=False):
 
     mesh = UnitSquareMesh(mesh_num, mesh_num)
 
@@ -114,7 +116,7 @@ def linear_poisson_bbc(solver_parameters, mesh_num, porder):
     bbc = DirichletBC(V, g, ((1, 3), (1, 4)))
     bc1 = EquationBC(a1 == L1, u, 1, bcs=[bbc])
 
-    solve(a == L, u, bcs=[bc1], solver_parameters=solver_parameters)
+    solve(a == L, u, bcs=[bc1], solver_parameters=solver_parameters, restrict=restrict)
 
     f = cos(x * pi * 2)*cos(y * pi * 2)
     return sqrt(assemble(inner(u - f, u - f) * dx))
@@ -196,41 +198,19 @@ def linear_poisson_mixed(solver_parameters, mesh_num, porder):
     return sqrt(assemble(inner(u - f, u - f) * dx)), sqrt(assemble(inner(sigma - g, sigma - g) * dx))
 
 
-@pytest.mark.parametrize("eq_type", ["linear", "nonlinear"])
-@pytest.mark.parametrize("with_bbc", [False, True])
-@pytest.mark.parametrize("pre_apply_bcs", [False, True])
-def test_EquationBC_poisson_matrix(eq_type, with_bbc, pre_apply_bcs):
-
-    # Only test pre_apply_bcs=False for nonlinear case
-    if not pre_apply_bcs and (eq_type == "linear"):
-        pytest.skip(reason="Only test pre_apply_bcs=False in the nonlinear case")
-
-    mat_type = "aij"
+@pytest.mark.parametrize("solve_poisson", [
+    linear_poisson,
+    nonlinear_poisson,
+    linear_poisson_bbc,
+    nonlinear_poisson_bbc,
+    pytest.param(partial(linear_poisson_bbc, restrict=True), id="linear_poisson_bbc_restricted"),
+    pytest.param(partial(nonlinear_poisson_bbc, restrict=True), id="nonlinear_poisson_bbc_restricted"),
+])
+def test_EquationBC_poisson_matrix(solve_poisson):
     porder = 2
-    # Test standard poisson with EquationBCs
-    # aij
-
-    solver_parameters = {'mat_type': mat_type,
-                         'ksp_type': 'preonly',
-                         'pc_type': 'lu'}
-    err = []
+    solver_parameters = {"mat_type": "aij", "ksp_type": "preonly", "pc_type": "lu"}
     mesh_sizes = [8, 16]
-    if with_bbc:
-        # test bcs for bcs
-        if eq_type == "linear":
-            for mesh_num in mesh_sizes:
-                err.append(linear_poisson_bbc(solver_parameters, mesh_num, porder))
-        elif eq_type == "nonlinear":
-            for mesh_num in mesh_sizes:
-                err.append(nonlinear_poisson_bbc(solver_parameters, mesh_num, porder))
-    else:
-        # test bcs for bcs
-        if eq_type == "linear":
-            for mesh_num in mesh_sizes:
-                err.append(linear_poisson(solver_parameters, mesh_num, porder))
-        elif eq_type == "nonlinear":
-            for mesh_num in mesh_sizes:
-                err.append(nonlinear_poisson(solver_parameters, mesh_num, porder, pre_apply_bcs=pre_apply_bcs))
+    err = [solve_poisson(solver_parameters, mesh_num, porder) for mesh_num in mesh_sizes]
 
     assert abs(math.log2(err[0]) - math.log2(err[1]) - (porder+1)) < 0.05
 
@@ -271,30 +251,31 @@ def test_EquationBC_poisson_matfree(with_bbc):
 
 
 @pytest.mark.parametrize("mat_type", ["aij", "matfree"])
-@pytest.mark.parametrize("pre_apply_bcs", [False, True])
-def test_equationbc_with_dirichletbc(mat_type, pre_apply_bcs):
+@pytest.mark.parametrize("restrict", (False, True), ids=("unrestricted", "restricted"))
+def test_equationbc_with_dirichletbc(mat_type, restrict):
     mesh = UnitIntervalMesh(1)
     V = FunctionSpace(mesh, "CG", 1)
-    u, v = TrialFunction(V), TestFunction(V)
+    u = TrialFunction(V)
+    v = TestFunction(V)
     w = Function(V)
 
     dbc = DirichletBC(V, 1, 1)
-    ebc = EquationBC(inner(u.dx(0), v) * ds(2) == inner(Constant(0), v) * ds(2), w, 2)
+    ebc = EquationBC(inner(u.dx(0), v) * ds(2) == inner(Constant(1), v) * ds(2), w, 2)
     problem = LinearVariationalProblem(
         inner(grad(u), grad(v)) * dx,
         inner(Constant(0), v) * dx,
         w,
         bcs=[dbc, ebc],
+        restrict=restrict,
     )
     solver = LinearVariationalSolver(
         problem,
-        pre_apply_bcs=pre_apply_bcs,
         solver_parameters={"mat_type": mat_type, "ksp_type": "gmres", "pc_type": "none"},
     )
     solver.solve()
 
-    error = sqrt(assemble(inner(w - 1, w - 1) * dx))
-    assert error < 1e-12
+    x, = SpatialCoordinate(mesh)
+    assert errornorm(1 + x, w) < 1e-12
 
 
 @pytest.mark.parallel(nprocs=[1, 3])
