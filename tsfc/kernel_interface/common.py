@@ -13,7 +13,6 @@ from ufl.domain import MeshSequence, extract_unique_domain
 from ufl.algorithms.apply_coefficient_split import CoefficientSplitter
 
 import gem
-import gem.impero_utils as impero_utils
 import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
@@ -24,7 +23,7 @@ from gem.optimise import constant_fold_zero
 from gem.optimise import remove_componenttensors as prune
 from gem.unconcatenate import unconcatenate
 from numpy import asarray
-from tsfc import fem
+from tsfc import fem, impero_utils
 from tsfc.parameters import is_complex
 from tsfc.ufl_utils import preprocess_interpolate
 from finat.element_factory import as_fiat_cell, create_element

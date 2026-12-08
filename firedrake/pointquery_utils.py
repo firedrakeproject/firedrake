@@ -14,11 +14,10 @@ import finat.ufl
 from ufl.corealg.map_dag import map_expr_dag
 
 import gem
-import gem.impero_utils as impero_utils
 
 import tsfc
 import tsfc.kernel_interface.firedrake_loopy as firedrake_interface
-import tsfc.ufl_utils as ufl_utils
+from tsfc import impero_utils, ufl_utils
 
 
 def src_locate_cell(mesh, tolerance=None):
