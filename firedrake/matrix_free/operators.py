@@ -14,6 +14,7 @@ from functools import cached_property
 
 from firedrake.petsc import PETSc
 from firedrake.function import Function
+from firedrake.utils import complex_mode
 from ufl.form import ZeroBaseForm
 
 
@@ -249,9 +250,20 @@ class ImplicitMatrixContext:
             v.copy(Y)
 
     @PETSc.Log.EventDecorator()
-    def multTranspose(self, mat, Y, X):
-        """
-        EquationBC makes multTranspose different from mult.
+    def multTranspose(self, mat: PETSc.Mat, Y: PETSc.Vec, X: PETSc.Vec) -> None:
+        """Apply the algebraic transpose."""
+        self._mult_adjoint(Y, X, conjugate=complex_mode)
+
+    @PETSc.Log.EventDecorator()
+    def multHermitian(self, mat: PETSc.Mat, Y: PETSc.Vec, X: PETSc.Vec) -> None:
+        """Apply the Hermitian transpose."""
+        self._mult_adjoint(Y, X, conjugate=False)
+
+    def _mult_adjoint(self, Y: PETSc.Vec, X: PETSc.Vec, *, conjugate: bool) -> None:
+        """Apply the adjoint form, which represents the Hermitian transpose.
+
+        Conjugate its input and output to obtain the algebraic transpose.
+        The example below uses real entries.
 
         Decompose M^T into bundles of columns associated with
         the rows of M corresponding to cell, facet,
@@ -317,6 +329,8 @@ class ImplicitMatrixContext:
         """
         with self._y.dat.vec_wo as v:
             Y.copy(v)
+            if conjugate:
+                v.conjugate()
 
         if len(self.bcs) > 0:
             # Accumulate values in self._xstar
@@ -345,6 +359,10 @@ class ImplicitMatrixContext:
             # mult applies the form to x with zeroed DirichletBC columns.
             for bc in self.col_bcs:
                 bc.zero(self._xstar)
+
+        if conjugate:
+            with self._xstar.dat.vec as v:
+                v.conjugate()
 
         if self.on_diag:
             if len(self.col_bcs) > 0:

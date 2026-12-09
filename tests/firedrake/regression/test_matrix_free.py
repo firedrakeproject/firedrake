@@ -1,6 +1,6 @@
 from firedrake import *
 from firedrake.petsc import PETSc
-from firedrake.utils import ScalarType
+from firedrake.utils import ScalarType, complex_mode
 from firedrake.solving_utils import DEFAULT_KSP_PARAMETERS
 import pytest
 import numpy as np
@@ -133,31 +133,24 @@ def test_matrixfree_action(a, V, bcs):
     assert np.allclose(expect.dat.data_ro, actual.dat.data_ro)
 
 
-def assert_matfree_matches_aij(Mmf, Maij):
-    """Compare mult and multTranspose of a matrix-free and an aij PETSc matrix."""
+def assert_matfree_matches_aij(Mmf, Maij, mult):
+    """Compare a matrix-free action with the corresponding assembled action."""
     x, y = Mmf.createVecs()
+    if mult is not PETSc.Mat.mult:
+        x, y = y, x
     x.setRandom()
-    y.setRandom()
-
-    actual = Mmf.createVecLeft()
-    expect = Maij.createVecLeft()
-    Mmf.mult(x, actual)
-    Maij.mult(x, expect)
-    assert (actual - expect).norm() < 1e-12 * max(expect.norm(), 1)
-
-    actual = Mmf.createVecRight()
-    expect = Maij.createVecRight()
-    Mmf.multTranspose(y, actual)
-    Maij.multTranspose(y, expect)
-    assert (actual - expect).norm() < 1e-12 * max(expect.norm(), 1)
+    expect = y.duplicate()
+    mult(Mmf, x, y)
+    mult(Maij, x, expect)
+    assert (y - expect).norm() < 1e-12 * max(expect.norm(), 1)
 
 
 @pytest.mark.parallel(nprocs=[1, 3])
 @pytest.mark.parametrize("case", ["component", "mixed", "mixed_equationbc"])
-def test_matrixfree_action_transpose_blocks(case):
-    # mult and multTranspose of the matrix-free operator, and of each
-    # field block from createSubMatrix, must match the aij matrix with the
-    # same bcs. The advection term makes the operator nonsymmetric.
+@pytest.mark.parametrize("mult", [PETSc.Mat.mult, PETSc.Mat.multTranspose, PETSc.Mat.multHermitian])
+def test_matrixfree_action_transpose_blocks(case, mult):
+    # Compare the full operator and its field blocks. The advection term
+    # makes the operator nonsymmetric.
     mesh = UnitSquareMesh(4, 4)
     b = Constant([1.0, 0.5])
     if case == "component":
@@ -185,15 +178,17 @@ def test_matrixfree_action_transpose_blocks(case):
                              Function(V), 2, V=V.sub(0))
             bcs = [ebc.extract_form("J"), DirichletBC(V.sub(1), 0, 2), DirichletBC(V.sub(0), 0, 1)]
 
+    if complex_mode:
+        a = (1 + 2j) * a
     Mmf = assemble(a, bcs=bcs, mat_type="matfree").petscmat
     Maij = assemble(a, bcs=bcs, mat_type="aij").petscmat
-    assert_matfree_matches_aij(Mmf, Maij)
+    assert_matfree_matches_aij(Mmf, Maij, mult)
     # TODO: use V.field_ises once release is merged into main, where
     # V._ises is deprecated.
     ises = V._ises
     for isrow, iscol in product(ises, ises):
         assert_matfree_matches_aij(Mmf.createSubMatrix(isrow, iscol),
-                                   Maij.createSubMatrix(isrow, iscol))
+                                   Maij.createSubMatrix(isrow, iscol), mult)
 
 
 @pytest.mark.parametrize("preassembled", [False, True],
