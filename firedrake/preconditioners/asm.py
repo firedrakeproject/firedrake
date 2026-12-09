@@ -13,9 +13,6 @@ import numpy
 from firedrake import utils
 
 
-__all__ = ("ASMPatchPC", "ASMVankaPC", "ASMLinesmoothPC")
-
-
 class ASMPatchPC(PCBase):
     ''' PC for PETSc PCASM
 

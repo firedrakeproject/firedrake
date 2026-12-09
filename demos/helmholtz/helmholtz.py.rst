@@ -102,7 +102,7 @@ and do not worry about preconditioning for the purposes of this demo:
   solve(a == L, u, solver_parameters={'ksp_type': 'cg', 'pc_type': 'none'})
 
 For more details on how to specify solver parameters, see the section
-of the manual on :doc:`../solving-interface`.
+of the manual on :doc:`solving PDEs <../solving-interface>`.
 
 Next, we might want to look at the result, so we output our solution
 to a file:

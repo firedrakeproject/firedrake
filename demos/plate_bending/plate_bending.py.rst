@@ -14,7 +14,7 @@ Plate Bending with Nonconforming Elements and Interpolation Operators
 
     The demo was contributed by Pablo Brubeck.
 
-Firedrake allows :doc:`../interpolation` inside
+Firedrake allows :doc:`symbolic interpolation <../interpolation>` inside
 variational forms. When both the source and target spaces are on the same mesh,
 the form compiler applies the interpolation inside each element kernel.
 Firedrake does not assemble a global interpolation matrix.

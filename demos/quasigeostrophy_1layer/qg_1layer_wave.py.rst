@@ -129,7 +129,7 @@ We define function spaces:
   Vu = VectorFunctionSpace(mesh, "DQ", 0)  # DQ elements for velocity
 
 and initial conditions for the potential vorticity, here we use
-Firedrake's ability to :doc:`../interpolation`.
+Firedrake's ability to :doc:`interpolate UFL expressions <../interpolation>`.
 
 .. code-block:: python
 

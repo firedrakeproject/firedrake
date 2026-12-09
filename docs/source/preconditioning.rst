@@ -44,7 +44,7 @@ multigrid.
    freedom in the closure of the star of specified mesh entities.
 :class:`.ASMLinesmoothPC`
    Constructs patches gathering degrees of freedom in vertical columns
-   on :func:`.ExtrudedMesh`.
+   on :func:`extruded meshes <.ExtrudedMesh>`.
 
 In addition to these algebraic approaches to constructing patches,
 Firedrake also interfaces with `PCPATCH

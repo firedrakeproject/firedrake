@@ -19,9 +19,6 @@ from firedrake.mesh import extract_mesh_topologies
 from firedrake.petsc import PETSc
 
 
-__all__ = ["RieszMap"]
-
-
 _with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_topologies(self.function_space().mesh()))
 
 
