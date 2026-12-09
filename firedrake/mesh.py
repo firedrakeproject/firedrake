@@ -224,6 +224,24 @@ def _pop_subdomain_names(plex: PETSc.DMPlex) -> list[tuple[int, int, str]]:
 
 
 @PETSc.Log.EventDecorator()
+def _from_netgen(
+    ngmesh: "netgen.meshing.Mesh", netgen_flags: dict, comm: MPI.Comm,
+) -> tuple[PETSc.DMPlex, "netgen.meshing.Mesh", list[tuple[int, int, str]]]:
+    """Make the mesh and read the region names from a Netgen mesh.
+
+    Return the DMPlex, the Netgen mesh after the transformations that
+    ``netgen_flags`` requests, and the subdomain names.
+    """
+    from firedrake.netgen import FiredrakeMesh
+
+    petsctools.cite("Betteridge2024")
+    with OptionsManager({"dm_plex_netgen_use_regions": True}, "").inserted_options():
+        mesh_map = FiredrakeMesh(ngmesh, netgen_flags, comm).meshMap
+    plex = mesh_map.petscPlex
+    return plex, mesh_map.ngMesh, _pop_subdomain_names(plex)
+
+
+@PETSc.Log.EventDecorator()
 def _from_gmsh(filename: str, comm: MPI.Comm, geometric_dim: int | None) -> tuple[PETSc.DMPlex, list[tuple[int, int, str]]]:
     """Read the mesh and physical names from a Gmsh file."""
     options = {"dm_plex_gmsh_use_regions": True, "dm_plex_gmsh_use_generic": True}
@@ -5185,15 +5203,10 @@ def Mesh(
             if MPI.Comm.Compare(comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
                 raise ValueError("Communicator used to create `plex` must be at least congruent to the communicator used to create the mesh")
         elif from_netgen:
-            from firedrake.netgen import FiredrakeMesh
-
-            petsctools.cite("Betteridge2024")
             if netgen_flags is None:
                 netgen_flags = {"quad": False, "transform": None, "purify_to_tets": False}
-            netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, comm)
-            plex = netgen_firedrake_mesh.meshMap.petscPlex
+            plex, netgen_mesh, subdomain_names = _from_netgen(meshfile, netgen_flags, comm)
             plex.setName(_generate_default_mesh_topology_name(name))
-            subdomain_names = _pop_subdomain_names(plex)
 
         else:
             basename, ext = os.path.splitext(meshfile)
@@ -5218,7 +5231,7 @@ def Mesh(
         mesh = make_mesh_from_mesh_topology(topology, name)
 
         if from_netgen:
-            mesh.netgen_mesh = netgen_firedrake_mesh.meshMap.ngMesh
+            mesh.netgen_mesh = netgen_mesh
             mesh.netgen_flags = netgen_flags
 
             # Curve the mesh, if requested
