@@ -203,6 +203,7 @@ def test_goal_estimate_primal_equals_primal_adjoint_for_linear_problem():
 
 
 @pytest.mark.parallel([1, 2])
+@pytest.mark.skipcomplex(reason="The energy is not complex-differentiable")
 def test_goal_estimate_objective_equals_primal_adjoint_for_energy():
     # The residual of the Poisson problem is the derivative of the energy, so
     # the dual solutions are zero when the goal is the energy.
