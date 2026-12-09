@@ -53,7 +53,7 @@ its *argument*, it can be nonlinear with respect to `u`, its *operand*. In Fired
 be a :class:`Function <firedrake.function.Function>` object, and `v^{*}` a :class:`firedrake.ufl_expr.Coargument` object.
 
 Arbitrary UFL expressions defined on arbitrary finite element spaces, i.e. other than `V`, can also 
-be passed as operands to the external operator using the symbolic :class:`Interpolate <firedrake.interpolate.Interpolate>` operator. 
+be passed as operands to the external operator using the symbolic :class:`Interpolate <firedrake.interpolation.Interpolate>` operator. 
 
 .. _differentiation:
 
