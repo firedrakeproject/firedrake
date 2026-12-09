@@ -98,18 +98,17 @@ def test_singular_linear_problem(rg):
     _test_adjoint(J, f, rg)
 
 
-@pytest.mark.skipcomplex
-@pytest.mark.parallel([1, 2])
-@pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
-def test_singular_nonsymmetric_linear_problem(solver_type, rg):
-    """Check that the adjoint solve swaps nullspace and transpose_nullspace.
+def _singular_nonsymmetric_problem(solver_type):
+    """Return a functional of the solution of a singular nonsymmetric problem.
 
     The pure Neumann form a(u, v) = (grad u, grad(v/g)) is nonsymmetric. Its
     kernel is the constants. Its left kernel is g, because
     sum_i g_i grad(phi_i/g) = grad(g/g) = 0. The adjoint operator is the
     transpose, so its null space is g and its transpose null space is the
-    constants. With the forward spaces given unswapped to the adjoint solve,
-    the gradient is wrong and the Taylor rate drops to 1.
+    constants.
+
+    Return the functional J of the control and two values f and f1 of the
+    control.
     """
     mesh = UnitSquareMesh(8, 8)
     x, y = SpatialCoordinate(mesh)
@@ -141,18 +140,47 @@ def test_singular_nonsymmetric_linear_problem(solver_type, rg):
         return assemble(uh**4*dx)
 
     f = Function(V).interpolate(sin(3*x) + cos(2*y))
+    f1 = Function(V).interpolate(cos(x) - y**2)
+    return J, f, f1
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
+def test_singular_nonsymmetric_linear_problem(solver_type, rg):
+    """Check that the adjoint solve swaps nullspace and transpose_nullspace.
+
+    With the forward spaces given unswapped to the adjoint solve, the gradient
+    is wrong and the Taylor rate drops to 1.
+    """
+    J, f, f1 = _singular_nonsymmetric_problem(solver_type)
     J0 = J(f)
     rf = ReducedFunctional(J0, Control(f))
 
     # Replay the tape at the recorded control and at a new control.
     assert np.isclose(rf(f), J0, rtol=1e-10)
-    f1 = Function(V).interpolate(cos(x) - y**2)
     with stop_annotating():
         J1 = J(f1)
     assert np.isclose(rf(f1), J1, rtol=1e-10)
 
-    h = rg.uniform(V)
+    h = rg.uniform(f.function_space())
     assert taylor_test(rf, f, h) > 1.95
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
+def test_singular_nonsymmetric_linear_problem_tlm(solver_type, rg):
+    """Check that the tangent linear solve keeps nullspace and transpose_nullspace.
+
+    The tangent linear operator is the forward operator. With the swapped null
+    spaces of the adjoint solve, the tangent linear value is wrong and the
+    Taylor rate drops to 1.
+    """
+    J, f, _ = _singular_nonsymmetric_problem(solver_type)
+    rf = ReducedFunctional(J(f), Control(f))
+    h = rg.uniform(f.function_space())
+    assert taylor_test(rf, f, h, dJdm=rf.tlm(h)) > 1.95
 
 
 def _singular_symmetric_problem(solver_type, ksp, nullspaces="nullspace"):
