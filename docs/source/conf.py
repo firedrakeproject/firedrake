@@ -117,6 +117,7 @@ exclude_members = [
 autodoc_default_options = {
     'special-members': '__call__,__getitem__',
     'exclude-members': ",".join(exclude_members),
+    # Do not document things in __all__ as they are documented elsewhere and can clash
     'ignore-module-all': True,
 }
 
