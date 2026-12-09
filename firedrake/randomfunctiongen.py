@@ -202,7 +202,7 @@ def __getattr__(module_attr):
         for s in strng.splitlines():
             if "(d0, d1, ..., dn, dtype='d')" in s:
                 name = s[:s.find('(')]
-                st += sp + name + '(*args, **kwargs)\n\n'
+                # st += sp + name + '(*args, **kwargs)\n\n'
                 s = '*' + name + '* ' + s[len(name):]
                 st += sp + s.replace('(', '(*').replace('d0, d1, ..., dn', 'V').replace(')', '*)') + '\n\n'
                 st += sp + 'Generate a function :math:`f` = Function(V), internally call the original method *' + name + '* with given arguments, and return :math:`f`.\n\n'
@@ -211,7 +211,7 @@ def __getattr__(module_attr):
                 st += sp + s.replace('(', '(*').replace(')', '*)') + '\n\n'
             elif 'size=None' in s:
                 name = s[:s.find('(')]
-                st += sp + name + '(*args, **kwargs)\n\n'
+                # st += sp + name + '(*args, **kwargs)\n\n'
                 s = '*' + name + '* ' + s[len(name):]
                 st += sp + s.replace('(', '(*V, ').replace(', size=None', '').replace(')', '*)') + '\n\n'
                 st += sp + 'Generate a :class:`firedrake.function.Function` f = Function(V), randomise it by calling the original method *' + name + '* (...) with given arguments, and return f.\n\n'

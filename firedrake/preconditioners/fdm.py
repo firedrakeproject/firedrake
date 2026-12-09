@@ -42,9 +42,6 @@ import os
 import tempfile
 
 
-__all__ = ("PoissonFDMPC")
-
-
 class FDMPC(PCBase):
     """
     A preconditioner for tensor-product elements that changes the shape
@@ -1277,6 +1274,7 @@ def matmult_kernel_code(a, prefix="form", fcp=None, matshell=False):
     matmult_call : callable
         - ``x``: the pointer name of the input vector (`str`).
         - ``y``: the pointer name of the output vector (`str`).
+
         A lambda to generate the C code calling the matrix-vector product.
     ctx_struct : str
         The signature of the kernel.

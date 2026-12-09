@@ -41,7 +41,7 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
         """External operator base class providing the interface to build new external operators.
 
         The :class:`AbstractExternalOperator <firedrake.AbstractExternalOperator>` encapsulates the external operator abstraction and is compatible
-        with UFL symbolic operations, the Firedrake assembly, and the AD capabilities provided by `~.firedrake.adjoint`.
+        with UFL symbolic operations, the Firedrake assembly, and the AD capabilities provided by :mod:`firedrake.adjoint`.
         The :class:`AbstractExternalOperator <firedrake.AbstractExternalOperator>` class orchestrates the external operator assembly by linking the
         finite element assembly to the assembly implementations specified by the external operator subclasses.
 

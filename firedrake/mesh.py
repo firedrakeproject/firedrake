@@ -5338,11 +5338,6 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
         The vertex only mesh uses the same communicator as the input ``mesh``.
 
     .. note::
-
-        Extruded meshes with variable extrusion layers are not yet supported.
-        See note below about ``VertexOnlyMesh`` as input.
-
-    .. note::
         When running in parallel with ``redundant = False``, ``vertexcoords``
         will redistribute to the mesh partition where they are located. This
         means that if rank A has ``vertexcoords`` {X} that are not found in the
@@ -5755,10 +5750,6 @@ def _pic_swarm_in_mesh(
     else:
         parent_mesh.tolerance = tolerance
 
-    if parent_mesh.extruded and parent_mesh.variable_layers:
-        raise NotImplementedError(
-            "Cannot create a DMSwarm in an ExtrudedMesh with variable layers."
-        )
     coords = np.asarray(coords, dtype=RealType)
     gdim = parent_mesh.geometric_dimension
     # in the redundant=True case we discard all the points not on rank zero

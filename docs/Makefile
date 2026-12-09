@@ -146,10 +146,15 @@ source/petsc_configure_options.txt:
 	mv source/petsc_configure_options.tmp source/petsc_configure_options.txt
 
 apidoc: $(GENERATED_FILES) copy_demos
-	sphinx-apidoc --module-first --separate --force -o source/apidoc ../firedrake '../firedrake/**.so'
-	sphinx-apidoc --module-first --separate --force -o source/apidoc ../pyop3 '../pyop3/**.so'
+	sphinx-apidoc --separate --force -o source/apidoc ../firedrake '../firedrake/**.so'
+	sphinx-apidoc --separate --force -o source/apidoc ../pyop3 '../pyop3/**.so'
 	@# Add :orphan: directive to modules.rst to avoid a warning
 	sed -i '1i\:orphan:\n' source/apidoc/modules.rst
+	@# Do not document the members of firedrake directly because they are
+	@# all exported from submodules and we want to avoid clashes (e.g.
+	@# between the firedrake.adjoint function and the firedrake.adjoint
+	@# subpackage).
+	sed -i 's/:members:/:no-members:/' source/apidoc/firedrake.rst
 
 clean:
 	-rm -rf $(BUILDDIR)/*

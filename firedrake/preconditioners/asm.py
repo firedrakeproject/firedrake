@@ -222,7 +222,7 @@ class ASMStarPC(ASMPatchPC):
 
 
 class ASMVankaPC(ASMPatchPC):
-    '''Patch-based PC using closure of star of mesh entities implmented as an
+    '''Patch-based PC using closure of star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
     ASMVankaPC is an additive Schwarz preconditioner where each patch
@@ -420,7 +420,7 @@ def get_basemesh_nodes(W):
 
 
 class ASMExtrudedStarPC(ASMStarPC):
-    '''Patch-based PC using Star of mesh entities implmented as an
+    '''Patch-based PC using Star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
     This class is deprecated. You should use ASMStarPC passing the option

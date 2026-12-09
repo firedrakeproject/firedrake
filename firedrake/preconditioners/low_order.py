@@ -1,7 +1,5 @@
 from firedrake.preconditioners.pmg import PMGPC, PMGSNES
 
-__all__ = ("LORPC")
-
 
 class P1PC(PMGPC):
     """A two-level preconditioner with agressive p-coarsening."""

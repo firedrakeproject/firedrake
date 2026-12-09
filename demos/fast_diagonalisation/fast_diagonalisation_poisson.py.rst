@@ -20,7 +20,7 @@ The fast diagonalisation method produces a basis of discrete eigenfunctions.
 These are polynomials, and can be efficiently computed on tensor
 product-elements by solving an eigenproblem on the interval. Therefore, we will
 require quadrilateral or hexahedral meshes.  Currently, the solver only supports
-extruded hexahedral meshes, so we must create an :func:`ExtrudedMesh <firedrake.ExtrudedMesh>`.
+extruded hexahedral meshes, so we must create an :func:`ExtrudedMesh <firedrake.mesh.ExtrudedMesh>`.
 
 .. code-block:: python
 
@@ -35,14 +35,14 @@ Defining the problem: the Poisson equation
 
 Having defined the mesh we now need to set up our problem.  The crucial step
 for fast diagonalisation is a special choice of basis functions. We obtain them
-by passing ``variant="fdm"`` to the :func:`function space <firedrake.FunctionSpace>` constructor.  The
+by passing ``variant="fdm"`` to the :func:`function space <firedrake.functionspace.FunctionSpace>` constructor.  The
 solvers in this demo work also with other element variants, but each iteration
 would involve an additional a basis transformation.  To stress-test the solver,
-we prescribe a random :class:`Cofunction <firedrake.Cofunction>` as right-hand side.
+we prescribe a random :class:`Cofunction <firedrake.cofunction.Cofunction>` as right-hand side.
 
 We'll demonstrate a few different sets of solver parameters, so let's define a
 function that takes in set of parameters and uses them on a
-:class:`linear variational solver <firedrake.LinearVariationalSolver>`.
+:class:`linear variational solver <firedrake.variational_solver.LinearVariationalSolver>`.
 
 .. code-block:: python
 
@@ -98,14 +98,14 @@ using a sparse direct LU factorization.
 
 
 .. note::
-    On this Cartesian mesh, the sparse operator constructed by :class:`FDMPC <firedrake.FDMPC>`
+    On this Cartesian mesh, the sparse operator constructed by :class:`FDMPC <firedrake.preconditioners.fdm.FDMPC>`
     corresponds to the original operator. This is no longer the case with non-Cartesian
     meshes or more general PDEs, as the FDM basis only diagonalises very specific
-    problems.  For such cases, :class:`FDMPC <firedrake.FDMPC>` will produce a sparse
+    problems.  For such cases, :class:`.FDMPC` will produce a sparse
     approximation of the original operator.
 
 Moving on to a more complicated solver, we'll employ a two-level solver with
-the lowest-order coarse space via :class:`P1PC <firedrake.P1PC>`.  As the fine level
+the lowest-order coarse space via :class:`.P1PC`.  As the fine level
 relaxation we define an additive Schwarz method on vertex-star patches
 implemented via :class:`~.ASMStarPC`.
 In addition we specify `"use_coloring"` to group non-overlapping subsets of

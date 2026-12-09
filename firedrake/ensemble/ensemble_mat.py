@@ -240,7 +240,7 @@ def EnsembleBlockDiagonalMat(block_mats: Iterable,
 
     Returns
     -------
-    PETSc.Mat :
+    PETSc.Mat
         The PETSc.Mat with an :class:`.EnsembleBlockDiagonalMatCtx` Python context.
 
     See Also
