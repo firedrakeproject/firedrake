@@ -58,6 +58,7 @@ SERIAL_DEMOS = [
     Demo(('submesh_reaction_diffusion', 'submesh_reaction_diffusion'), ["netgen", "vtk"]),
     Demo(('nonlinear_pc', 'nonlinear_pc_allen_cahn'), []),
     Demo(('reynolds_robust_navier_stokes_hdiv', 'reynolds_robust_navier_stokes_hdiv'), ["vtk"]),
+    Demo(("fault_elasticity", "fault_elasticity"), ["matplotlib", "mumps"]),
     Demo(('plate_bending', 'plate_bending'), ["matplotlib"]),
 ]
 PARALLEL_DEMOS = [
