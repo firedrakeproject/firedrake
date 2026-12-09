@@ -416,7 +416,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_hessian_cache(self):
         from firedrake import (
-            Function, TrialFunction, TestFunction,
+            Function, TestFunction,
             SpatialCoordinate, MeshGeometry,
         )
 
@@ -480,12 +480,14 @@ class NonlinearVariationalSolverMixin:
                 F_adj2 = action(-F, adj2_sol)
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
-                dm = TrialFunction(m.function_space())
-                # XXX should we try inverting this back to the way it was before?
-                dFdm = derivative(F, m, dm)
-
-                dFdm_adj = -expand_derivatives(action(adjoint(dFdm), adj_sol))
-                dFdm_adj2 = -action(adjoint(dFdm), adj2_sol)
+                dm = TestFunction(m.function_space())
+                # Take the action with the adjoint solution before the derivative.
+                # d2Fdm2_adj below differentiates this form again with respect to
+                # the coefficients. UFL cannot differentiate an Adjoint that depends
+                # on the variable, and an Interpolate right-hand side gives such an
+                # Adjoint.
+                dFdm_adj = expand_derivatives(derivative(action(-F, adj_sol), m, dm))
+                dFdm_adj2 = derivative(action(-F, adj2_sol), m, dm)
 
             dFdm_adj2_forms.append(dFdm_adj2)
 
