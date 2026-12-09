@@ -63,6 +63,17 @@ class AbstractStarForest(pyop3.obj.Object):
     def num_ghost(self):
         pass
 
+    @property
+    @abc.abstractmethod
+    def has_leaves(self) -> bool:
+        """Records whether any process in the communicator over which
+        this SF is defined has leaves.
+
+        This is a collective property, meaning that all ranks hold the same
+        value.
+        """
+        pass
+
     @abc.abstractmethod
     def broadcast_begin(self, *args):
         pass
@@ -190,6 +201,11 @@ class StarForest(AbstractStarForest):
     @property
     def nleaves(self):
         return len(self.ileaf)
+
+    @cached_property
+    def has_leaves(self) -> bool:
+        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
+            return icomm.allreduce(self.nleaves, op=MPI.MAX) > 0
 
     # }}}
 
@@ -319,6 +335,10 @@ class NullStarForest(AbstractStarForest):
     @property
     def num_ghost(self) -> int:
         return 0
+
+    @cached_property
+    def has_leaves(self) -> bool:
+        return False
 
     def broadcast_begin(self, *args):
         pass

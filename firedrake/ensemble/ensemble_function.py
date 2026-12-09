@@ -1,13 +1,14 @@
 from functools import cached_property
 from contextlib import contextmanager
 
+import ufl
+import pyop3 as op3
 from firedrake.petsc import PETSc
 from firedrake.ensemble.ensemble_functionspace import (
     EnsembleFunctionSpaceBase, EnsembleFunctionSpace, EnsembleDualSpace)
 from firedrake.adjoint_utils import EnsembleFunctionMixin
 from firedrake.function import Function
-from firedrake.functionspaceimpl import WithGeometry, FiredrakeDualSpace, MixedFunctionSpace
-from firedrake.mesh import MeshSequenceGeometry
+from firedrake.functionspaceimpl import is_mixed
 from firedrake.norms import norm
 
 
@@ -56,7 +57,7 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
         # function as the storage, if the data in the Function Vec
         # is valid then the data in the EnsembleFunction Vec is valid.
 
-        with self._full_local_function.dat.vec as fvec:
+        with self._full_local_function.dat.vec_rw as fvec:
             n = function_space.nlocal_rank_dofs
             N = function_space.nglobal_dofs
             sizes = (n, N)
@@ -70,58 +71,60 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     @cached_property
     def subfunctions(self):
-        """
-        The (co)functions on the local ensemble member.
-        """
-        def local_function(i):
-            subspaces = []
-            labels = []
-            for j in range(*self._fs._component_indices(i)):
-                subspaces.append(self._fs._full_local_space._orig_spaces[j])
-                labels.append(self._fs._full_local_space._labels[j])
+        """Return the (co)functions on the local ensemble member.
 
-            # Here we have to do a bit of a dance to create a new non-topological
-            # function space
-            if len(subspaces) == 1:
-                mesh = self._fs.mesh().unique()
-                tV = subspaces[0]
-                subdat = self._full_local_function.dat[labels[0]]
+        Each (co)function is defined on its corresponding local space and
+        shares data with the ensemble (co)function.
+        """
+        field_axis = self._fs._full_local_space.field_axis
+        dat = self._full_local_function.dat
+        subfunctions = []
+        for i, space in enumerate(self._fs.local_spaces):
+            start, end = self._fs._component_indices(i)
+            storage_labels = field_axis.component_labels[start:end]
+            if is_mixed(space):
+                index = op3.Slice(field_axis.label, [
+                    op3.AffineSliceComponent(storage_label, label=local_label)
+                    for storage_label, local_label in zip(storage_labels, space.field_axis.component_labels, strict=True)
+                ])
             else:
-                mesh = MeshSequenceGeometry([self._fs.mesh().unique()] * len(subspaces))
-                tV = MixedFunctionSpace(subspaces, mesh.topological, _labels=labels)
-                subdat = self._full_local_function.dat[labels]
-            if isinstance(self, EnsembleFunction):
-                V = WithGeometry(tV, mesh)
-            else:
-                assert isinstance(self, EnsembleCofunction)
-                V = FiredrakeDualSpace(tV, mesh)
-            return Function(V, val=subdat)
+                index, = storage_labels
+            subfunctions.append(Function(space, val=dat[index]))
 
-        return tuple(local_function(i)
-                     for i in range(self._fs.nlocal_spaces))
+        return tuple(subfunctions)
 
     @PETSc.Log.EventDecorator()
-    def riesz_representation(self, **kwargs):
+    def riesz_representation(self, riesz_map='L2', **kwargs):
         """
-        Return the Riesz representation of this :class:`EnsembleFunction`
-        with respect to the given Riesz map.
+        Return the Riesz representation of this ``EnsembleFunction``
+        or ``EnsembleCofunction``.
 
-        Internally delegates to the
-        :meth:`firedrake.function.Function.riesz_representation()`
-        of each component.
+        The default behaviour is to delegate to a
+        :class:`~firedrake.cofunction.RieszMap` for each subfunction.
+        Any ``kwargs`` will be forwarded on, for example to specify
+        the particular ``riesz_map``.
+
+        A custom Riesz map can also be provided as a callable via the
+        ``riesz_map`` kwarg. The callable should act on the entire
+        ``EnsembleFunction`` or ``EnsembleCofunction``.
 
         Parameters
         ----------
-        riesz_map
-            The Riesz map to use (`l2`, `L2`, or `H1`). This can also be a callable.
+        riesz_map: str or ufl.sobolevspace.SobolevSpace
+            The Riesz map to use for each subfunction (e.g. ``"l2"``,
+            ``"L2"``, or ``"H1"``), or a callable acting on the entire
+            ``EnsembleFunction`` (or ``EnsembleCofunction``).
 
         kwargs
-            other arguments to be passed to the firedrake.riesz_map.
+            Other arguments to be forwarded to the
+            :class:`~firedrake.cofunction.RieszMap`.
         """
+        if not isinstance(riesz_map, (str, ufl.sobolevspace.SobolevSpace)):
+            return riesz_map(self)
+
         riesz = EnsembleFunction(self.function_space().dual())
         for uself, uriesz in zip(self.subfunctions, riesz.subfunctions):
-            uriesz.assign(
-                uself.riesz_representation(**kwargs))
+            uriesz.assign(uself.riesz_representation(riesz_map=riesz_map, **kwargs))
         return riesz
 
     @PETSc.Log.EventDecorator()
@@ -245,7 +248,7 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
         # However, because the copies in the _full_local_function.dat.vec
         # context manager are done without _vec knowing, we have to manually
         # increment the state to make sure its still in sync.
-        with self._full_local_function.dat.vec:
+        with self._full_local_function.dat.vec_rw:
             self._vec.stateIncrease()
             yield self._vec
 
