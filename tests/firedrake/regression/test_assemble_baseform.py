@@ -514,3 +514,157 @@ def test_assemble_baseform_return_tensor_if_given():
 
     assert b0 is not b1
     assert b1 is tensor
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.usefixtures("garbage_cleanup")
+@pytest.mark.parametrize("mat_type", ["aij", "matfree"])
+def test_diagonal_inverse_matrix_of_bilinear_form_inverts_diagonal(mat_type):
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 2)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = (inner(grad(u), grad(v)) + inner(u, v)) * dx
+    bcs = [DirichletBC(V, 0, 1)]
+
+    D = assemble(DiagonalInverseMatrix(a, bcs=bcs), mat_type=mat_type).petscmat
+    expected = assemble(a, diagonal=True)
+    for bc in bcs:
+        bc.zero(expected)
+    with expected.dat.vec_rw as d:
+        d.reciprocal()
+        actual = D.getDiagonal()
+        actual.axpy(-1, d)
+        assert actual.norm() < 1E-12 * d.norm()
+    # The matrix has no entries outside its diagonal.
+    actual_norm = D.norm(PETSc.NormType.NORM_FROBENIUS)
+    assert np.isclose(actual_norm, D.getDiagonal().norm())
+
+
+@pytest.mark.parallel([1, 3])
+def test_diagonal_inverse_matrix_of_linear_form_inverts_lumped_diagonal():
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(u, v) * dx
+    ones = Function(V)
+    ones.assign(1)
+
+    D = assemble(DiagonalInverseMatrix(action(a, ones))).petscmat
+    A = assemble(a).petscmat
+    with ones.dat.vec_ro as x:
+        row_sums = x.duplicate()
+        A.mult(x, row_sums)
+    row_sums.reciprocal()
+    actual = D.getDiagonal()
+    actual.axpy(-1, row_sums)
+    assert actual.norm() < 1E-12 * row_sums.norm()
+
+
+@pytest.mark.parallel([1, 3])
+def test_diagonal_inverse_matrix_is_zero_outside_block():
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "DG", 0)
+    W = V * Q
+    u, p = TrialFunctions(W)
+    v, q = TestFunctions(W)
+    a = inner(u, v) * dx
+
+    D = assemble(DiagonalInverseMatrix(a)).petscmat
+    diagonal = D.getDiagonal()
+    V_diagonal = diagonal.getSubVector(W.field_ises[0])
+    Q_diagonal = diagonal.getSubVector(W.field_ises[1])
+    expected = assemble(inner(TrialFunction(V), TestFunction(V)) * dx, diagonal=True)
+    with expected.dat.vec_rw as d:
+        d.reciprocal()
+        V_diagonal.axpy(-1, d)
+        error = V_diagonal.norm()
+        reference_norm = d.norm()
+    off_block_norm = Q_diagonal.norm()
+    diagonal.restoreSubVector(W.field_ises[0], V_diagonal)
+    diagonal.restoreSubVector(W.field_ises[1], Q_diagonal)
+    assert error < 1E-12 * reference_norm
+    assert off_block_norm == 0
+
+
+@pytest.mark.parallel([1, 3])
+def test_action_of_diagonal_inverse_matrix_is_approximate_schur_complement():
+    mesh = UnitSquareMesh(4, 4, quadrilateral=True)
+    V = FunctionSpace(mesh, "RTCF", 1)
+    Q = FunctionSpace(mesh, "DQ", 0)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    p = TrialFunction(Q)
+    q = TestFunction(Q)
+    a = inner(u, v) * dx
+    b = -inner(p, div(v)) * dx
+    c = inner(div(u), q) * dx
+    bcs = [DirichletBC(V, 0, (1, 2))]
+
+    S = assemble(action(c, action(DiagonalInverseMatrix(a, bcs=bcs), b))).petscmat
+    d = assemble(a, diagonal=True)
+    for bc in bcs:
+        bc.zero(d)
+    B = assemble(b).petscmat
+    with d.dat.vec_rw as dvec:
+        dvec.reciprocal()
+        B.diagonalScale(L=dvec)
+    expected = assemble(c).petscmat.matMult(B)
+    S.axpy(-1, expected, structure=PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN)
+    assert S.norm(PETSc.NormType.NORM_FROBENIUS) < 1E-12 * expected.norm(PETSc.NormType.NORM_FROBENIUS)
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.usefixtures("garbage_cleanup")
+@pytest.mark.parametrize("mat_type", ["aij", "matfree"])
+def test_lumped_diagonal_inverse_matrix_inverts_row_sums_without_bc_nodes(mat_type):
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(u, v) * dx
+    bcs = [DirichletBC(V, 0, 1)]
+
+    D = assemble(DiagonalInverseMatrix(a, bcs=bcs, lumped=True), mat_type=mat_type).petscmat
+    A = assemble(a).petscmat
+    ones = Function(V)
+    ones.assign(1)
+    row_sums = Cofunction(V.dual())
+    bcs[0].zero(ones)
+    with ones.dat.vec_ro as x, row_sums.dat.vec_wo as y:
+        A.mult(x, y)
+    bcs[0].zero(row_sums)
+    with row_sums.dat.vec_rw as y:
+        y.reciprocal()
+        actual = D.getDiagonal()
+        actual.axpy(-1, y)
+        assert actual.norm() < 1E-12 * y.norm()
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.usefixtures("garbage_cleanup")
+@pytest.mark.parametrize("lumped", [False, True])
+def test_matrix_free_schur_complement_action(lumped):
+    mesh = UnitIntervalMesh(6)
+    V = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "DG", 0)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    p = TrialFunction(Q)
+    q = TestFunction(Q)
+    x = Function(Q)
+    x.interpolate(SpatialCoordinate(mesh)[0])
+    a = inner(u, v) * dx
+    b = inner(p, v) * dx
+    c = inner(u, q) * dx
+    bcs = [DirichletBC(V, 0, 1)]
+    D = DiagonalInverseMatrix(a, bcs=bcs, lumped=lumped)
+    S = action(c, action(D, b))
+
+    actual = assemble(action(assemble(S, mat_type="matfree"), x))
+    expected = assemble(action(assemble(S, mat_type="aij"), x))
+    with actual.dat.vec_rw as y, expected.dat.vec_ro as z:
+        y.axpy(-1, z)
+        assert y.norm() < 1e-12 * z.norm()

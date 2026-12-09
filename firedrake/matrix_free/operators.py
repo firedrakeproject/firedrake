@@ -160,6 +160,7 @@ class ImplicitMatrixContext:
         self._assemble_action = get_assembler(self.action,
                                               bcs=self.bcs_action,
                                               form_compiler_parameters=self.fc_params,
+                                              mat_type="matfree",
                                               ).assemble
 
         # For assembling action(adjoint(f), self._y)
@@ -175,12 +176,14 @@ class ImplicitMatrixContext:
         # Deepest EquationBCs first
         self._assemble_equation_bcs_actionT = [
             get_assembler(action(adjoint(ebc.f), self._y),
-                          form_compiler_parameters=self.fc_params).assemble
+                          form_compiler_parameters=self.fc_params,
+                          mat_type="matfree").assemble
             for ebc in equation_bcs
         ]
         # Domain last
         self._assemble_actionT = get_assembler(self.actionT,
-                                               form_compiler_parameters=self.fc_params).assemble
+                                               form_compiler_parameters=self.fc_params,
+                                               mat_type="matfree").assemble
 
     @cached_property
     def _diagonal(self):

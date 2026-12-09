@@ -20,7 +20,7 @@ from firedrake.adjoint_utils import annotate_assemble
 from firedrake.ufl_expr import extract_domains
 from firedrake.bcs import DirichletBC, EquationBC, EquationBCSplit
 from firedrake.exceptions import MismatchingFunctionSpaceError
-from firedrake.matrix import MatrixBase, Matrix, ImplicitMatrix
+from firedrake.matrix import MatrixBase, Matrix, ImplicitMatrix, DiagonalInverseMatrix
 from firedrake.functionspaceimpl import is_mixed
 from firedrake.interpolation import get_interpolator, get_runtime_tabulation_coordinates, SameMeshInterpolator
 from firedrake.pack import pack, modified_lgmaps
@@ -412,7 +412,7 @@ class BaseFormAssembler(AbstractFormAssembler):
         """Return whether ``form`` needs a matrix-free assembler."""
         return (mat_type == "matfree" and not diagonal
                 and len(form.arguments()) == 2
-                and not isinstance(form, (MatrixBase, ufl.core.base_form_operator.BaseFormOperator)))
+                and not isinstance(form, (DiagonalInverseMatrix, MatrixBase, ufl.core.base_form_operator.BaseFormOperator)))
 
     @cached_property
     def _matrix_free_assembler(self):
@@ -427,6 +427,12 @@ class BaseFormAssembler(AbstractFormAssembler):
             if isinstance(self._form, MatrixBase):
                 return self._form
             elif self._mat_type == "matfree":
+                if isinstance(self._form, DiagonalInverseMatrix):
+                    V = self._form.function_space()
+                    diagonal = V.template_vec.duplicate()
+                    diagonal.set(0)
+                    return Matrix(self._form, PETSc.Mat().createDiagonal(diagonal), bcs=self._bcs,
+                                  options_prefix=self._options_prefix, fc_params=self._form_compiler_params)
                 return self._matrix_free_assembler.allocate()
             else:
                 test, trial = self._form.arguments()
@@ -626,6 +632,49 @@ class BaseFormAssembler(AbstractFormAssembler):
                 raise TypeError("Not enough operands for Action")
             lhs, rhs = args
             return self.contract(expr, lhs, rhs, tensor=tensor, bcs=bcs, options_prefix=self._options_prefix)
+        elif isinstance(expr, DiagonalInverseMatrix):
+            if len(args) != 1:
+                raise TypeError("Not enough operands for DiagonalInverseMatrix")
+            operand, = args
+            V = expr.function_space()
+            diagonal = firedrake.Cofunction(V.dual())
+            if isinstance(operand, (firedrake.Cofunction, firedrake.Function)):
+                # The operand is a linear form, or the diagonal of a bilinear form if only the diagonal is assembled.
+                if expr.lumped:
+                    raise NotImplementedError("Cannot assemble only the diagonal of a lumped DiagonalInverseMatrix.")
+                diagonal.assign(operand)
+            elif expr.lumped:
+                ones = firedrake.Function(V)
+                ones.assign(1)
+                for bc in expr.bcs:
+                    bc.zero(ones)
+                with ones.dat.vec_ro as x, diagonal.dat.vec_wo as d:
+                    operand.petscmat.mult(x, d)
+            else:
+                with diagonal.dat.vec_wo as d:
+                    operand.petscmat.getDiagonal(result=d)
+            for bc in expr.bcs:
+                bc.zero(diagonal)
+            with diagonal.dat.vec_rw as d:
+                # PETSc preserves zero entries when it takes reciprocals.
+                d.reciprocal()
+                if self._diagonal:
+                    result = firedrake.Function(V) if tensor is None else tensor
+                    with result.dat.vec_wo as out:
+                        d.copy(out)
+                    return result
+                if tensor is not None:
+                    tensor.petscmat.setDiagonal(d)
+                    tensor.petscmat.assemble()
+                    return tensor
+                if self._mat_type == "matfree" or len(self._form.arguments()) < 2:
+                    result = PETSc.Mat().createDiagonal(d.copy())
+                else:
+                    result = PETSc.Mat().createAIJ((d.getSizes(), d.getSizes()), nnz=(1, 0), comm=d.comm)
+                    result.setDiagonal(d)
+                    result.assemble()
+            return Matrix(expr, result, bcs=bcs, options_prefix=self._options_prefix,
+                          fc_params=self._form_compiler_params)
         elif isinstance(expr, ufl.FormSum):
             if len(args) != len(expr.weights()):
                 raise TypeError("Mismatching weights and operands in FormSum")
@@ -788,7 +837,7 @@ class BaseFormAssembler(AbstractFormAssembler):
 
     @staticmethod
     def base_form_operands(expr):
-        if isinstance(expr, (ufl.FormSum, ufl.Adjoint, ufl.Action)):
+        if isinstance(expr, (ufl.FormSum, ufl.Adjoint, ufl.Action, DiagonalInverseMatrix)):
             return expr.ufl_operands
         if isinstance(expr, slate.TensorBase):
             # A zero tensor wraps no integrals for TSFC to compile.

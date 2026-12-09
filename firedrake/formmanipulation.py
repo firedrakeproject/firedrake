@@ -25,6 +25,7 @@ from firedrake.slate.slate import (
     TensorBase, Transpose, as_slate,
 )
 from firedrake.ufl_expr import Coargument
+from firedrake.matrix import DiagonalInverseMatrix
 
 
 def subspace(V, indices):
@@ -123,6 +124,24 @@ class ExtractSubBlock(DAGTraverser):
             fields = tuple(None if i == contracted_arg_num else field for i, field in enumerate(blocks))
             right = self(right, blocks=fields)
         return Action(left, right)
+
+    @process.register(DiagonalInverseMatrix)
+    def _(self, o, blocks):
+        # A diagonal matrix only has diagonal blocks, which invert the diagonal blocks of the form.
+        V = o.function_space()
+        fields = tuple(range(len(V)))
+        rows = self.select_block(blocks, 0) or fields
+        cols = self.select_block(blocks, 1) or fields
+        if rows == cols == fields:
+            return o
+        if set(rows).isdisjoint(cols):
+            return ZeroBaseForm(tuple(self._subspace_argument(a, blocks) for a in o.arguments()))
+        if rows != cols:
+            raise NotImplementedError("Can only split a DiagonalInverseMatrix into diagonal or off-diagonal blocks.")
+        form = self(o.a, blocks=(rows,) * len(o.a.arguments()))
+        W = form.arguments()[0].function_space()
+        bcs = (bc.reconstruct(field=rows, V=W, g=bc.function_arg, use_split=True) for bc in o.bcs)
+        return DiagonalInverseMatrix(form, bcs=tuple(bc for bc in bcs if bc is not None), lumped=o.lumped)
 
     @process.register(FormSum)
     @DAGTraverser.postorder
