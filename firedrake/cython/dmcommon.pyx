@@ -368,6 +368,52 @@ def section_permute(section: PETSc.Section, PetscInt[::1] perm) -> PETSc.Section
     return new_section
 
 
+def renumber_map_fixed(
+    PetscInt[:, :] map_data,
+    from_dm_indices: np.ndarray | slice,
+    from_numbering: PETSc.Section,
+    to_numbering: PETSc.Section,
+) -> np.ndarray:
+    """Renumber a map with fixed arity from DM to entity indices.
+
+    Parameters
+    ----------
+    map_data : numpy.ndarray
+        2D array of DM indices that are the points mapped to.
+    from_dm_indices : numpy.ndarray | slice
+        Source DM indices.
+    from_numbering : petsc4py.PETSc.Section
+        Source renumbering mapping DM indices to entity numbers.
+    to_numbering : petsc4py.PETSc.Section
+        Destination renumbering mapping DM indices to entity numbers.
+
+    Returns
+    -------
+    numpy.ndarray
+        The renumbered array. Has the same shape as ``map_data``.
+
+    """
+    cdef:
+        PetscInt i, j, arity
+        PetscInt from_pt, to_pt, from_pt_renum, to_pt_renum
+        PetscInt[:, :] map_data_renum
+
+    if isinstance(from_dm_indices, slice):
+        from_dm_indices = range(from_dm_indices.start, from_dm_indices.stop)
+
+    map_data_renum = np.empty_like(map_data)
+    arity = map_data.shape[1]
+    for i, from_pt in enumerate(from_dm_indices):
+        CHKERR(PetscSectionGetOffset(from_numbering.sec, from_pt, &from_pt_renum))
+        for j in range(arity):
+            to_pt = map_data[i, j]
+            if to_pt == -1:
+                to_pt_renum = -1
+            else:
+                CHKERR(PetscSectionGetOffset(to_numbering.sec, to_pt, &to_pt_renum))
+            map_data_renum[from_pt_renum, j] = to_pt_renum
+    return np.asarray(map_data_renum)
+
 def count_labelled_points(PETSc.DM dm, name,
                           PetscInt start, PetscInt end):
     """Return the number of points in the chart [start, end)
@@ -829,9 +875,11 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
     cdef:
         PETSc.DM dm
         PetscInt tdim, cell, v_start, v_end
+        PetscInt vi, vj, ei, ej, fi, vert, edge, facet
+        PetscInt cell_offset_plex, facet_offset_plex, edge_offset_plex, vert_offset_plex
+        PetscInt cell_offset_fiat, facet_offset_fiat, edge_offset_fiat, vert_offset_fiat
         PetscInt nverts_per_cell, nedges_per_cell, nfacets_per_cell
         PetscInt *verts=NULL
-        PetscInt *facets=NULL
         PetscInt *edge_incident_verts=NULL
         PetscInt *edges=NULL
         PetscInt *global_verts=NULL
@@ -841,6 +889,8 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
         PetscInt nfacet_closure
         PetscInt *facet_verts=NULL
         const PetscInt *edge_verts=NULL
+        PetscInt[:, :] closures
+        PetscInt[:, :] closure_perms
 
     dm = mesh.topology_dm
     tdim = mesh.dimension
@@ -868,7 +918,6 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
 
     CHKERR(PetscMalloc1(nverts_per_cell, &verts))
     CHKERR(PetscMalloc1(nedges_per_cell, &edges))
-    CHKERR(PetscMalloc1(nfacets_per_cell, &facets))
     CHKERR(PetscMalloc1(nverts_per_cell, &global_verts))
     CHKERR(PetscMalloc1(nedges_per_cell, &edge_incident_verts))
 
@@ -980,7 +1029,6 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
     # Cleanup
     CHKERR(PetscFree(verts))
     CHKERR(PetscFree(edges))
-    CHKERR(PetscFree(facets))
     CHKERR(PetscFree(global_verts))
     CHKERR(PetscFree(edge_incident_verts))
     CHKERR(PetscFree(facet_verts))
@@ -989,7 +1037,7 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
     if facet_closure != NULL:
         restore_transitive_closure(dm.dm, 0, PETSC_TRUE, &nfacet_closure, &facet_closure)
 
-    return (closures, closure_perms)
+    return np.asarray(closures), np.asarray(closure_perms)
 
 
 @cython.boundscheck(False)
@@ -1016,6 +1064,7 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
     """
     cdef:
         PETSc.DM plex
+        PETSc.Section cell_numbering
         PetscInt c, cStart, cEnd, cell
         PetscInt fStart, fEnd, vStart, vEnd
         PetscInt ncells
@@ -1031,6 +1080,8 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
         const PetscInt *cell_cone = NULL
         PetscInt[4] vert_perm = [0, 1, 3, 2]
         PetscInt[4] facet_perm = [0, 3, 1, 2]
+        PetscInt[:, :] cell_closure
+        PetscInt[:, :] closure_perms
 
     plex = mesh.topology_dm
     get_height_stratum(plex.dm, 0, &cStart, &cEnd)
@@ -1039,6 +1090,8 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
 
     # Is the mesh one cell thick in either direction?
     (_, horiz_per), (_, vert_per) = _get_periodicity(plex)
+
+    cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
 
     ncells = cEnd - cStart
     cell_closure = np.empty((ncells, 9), dtype=IntType)
@@ -1122,7 +1175,7 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
         assert fi == 4
 
         # The first vertex is given by the entry in cell_orientations.
-        cell = mesh._dm_to_entity_numbering_sec("cell").getOffset(c)
+        CHKERR(PetscSectionGetOffset(cell_numbering.sec, c, &cell))
         start_v = cell_orientations[cell]
 
         # Based on the cell orientation, we reorder the vertices and facets
@@ -1224,7 +1277,7 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
         closure_perms[c, 8] = 0
 
     CHKERR(PetscFree(closure))
-    return (cell_closure, closure_perms)
+    return np.asarray(cell_closure), np.asarray(closure_perms)
 
 
 cdef inline PetscInt _fact(PetscInt m):
