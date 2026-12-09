@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from pytest_mpi.parallel_assert import parallel_assert
 
+import ufl
 import firedrake as fd
 
 
@@ -244,14 +245,44 @@ def test_efunc_subfunctions(ensemblefunc):
     )
 
 
+@pytest.mark.parallel(nprocs=[1, 4])
+def test_efunc_subfunction_with_one_named_field(ensemble, mesh):
+    V = fd.FunctionSpace(mesh, "CG", 1)
+    W = fd.MixedFunctionSpace([V], _labels=("height",))
+    efunc = fd.EnsembleFunction(fd.EnsembleFunctionSpace([V, W], ensemble))
+    subfunction = efunc.subfunctions[1]
+
+    parallel_assert(subfunction.function_space() == W)
+    subfunction.dat["height"].data_wo[...] = 1
+    storage = efunc._full_local_function.subfunctions[1]
+    parallel_assert(np.allclose(storage.dat.data_ro, 1))
+
+
+@pytest.mark.parametrize('riesz', [None, ufl.L2, "H1", "custom"])
 @pytest.mark.parallel(nprocs=[1, 2, 4, 6])
-def test_efunc_riesz_representation(ensemblefunc):
+def test_efunc_riesz_representation(ensemblefunc, riesz):
     """
     Test that taking the riesz representation of an EnsembleFunction
     is the same as taking the riesz representation of each component.
     """
     efunc = random_efunc(ensemblefunc)
-    edual = ensemblefunc.riesz_representation()
+    if riesz is None:  # No arguments
+        edual = ensemblefunc.riesz_representation()
+
+    elif riesz == "custom":  # callback applying to entire ensemble function
+        riesz = "l2"
+        riesz_maps = [fd.RieszMap(V, riesz) for V in ensemblefunc.function_space().local_spaces]
+
+        def riesz_map(other):
+            riesz_repr = fd.EnsembleFunction(other.function_space().dual())
+            for osub, rsub, rmap in zip(other.subfunctions, riesz_repr.subfunctions, riesz_maps):
+                rsub.assign(rmap(osub))
+            return riesz_repr
+
+        edual = ensemblefunc.riesz_representation(riesz_map)
+
+    else:  # map type passed down componentwise
+        edual = ensemblefunc.riesz_representation(riesz)
 
     parallel_assert(
         edual.function_space() == efunc.function_space().dual(),
@@ -261,7 +292,10 @@ def test_efunc_riesz_representation(ensemblefunc):
 
     failed = []
     for i, (ef, ed) in enumerate(zip(efunc.subfunctions, edual.subfunctions)):
-        check = ef.riesz_representation()
+        if riesz is None:
+            check = ef.riesz_representation()
+        else:
+            check = ef.riesz_representation(riesz)
         with ed.dat.vec_ro as edvec, check.dat.vec_ro as cvec:
             if not np.allclose(edvec.array_r, cvec.array_r):
                 failed.append(i)

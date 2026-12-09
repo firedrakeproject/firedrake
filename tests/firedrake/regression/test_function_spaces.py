@@ -492,3 +492,27 @@ def test_mixed_broken_space(mesh):
     expected = FunctionSpace(mesh, broken_elem)
 
     assert broken == expected
+
+
+@pytest.mark.parametrize(
+    "names,expected",
+    [
+        (("a", "b"), ("a", "b")),
+        (("a", None), ("a", "functionspace1")),
+        ((None, "b"), ("functionspace0", "b")),
+        ((None, None), ("functionspace0", "functionspace1")),
+        (("a", "a"), ("a", "a_0")),
+        (("a", "b", "a"), ("a", "b", "a_0")),
+        (("a", "a", "b", "a"), ("a", "a_0", "b", "a_1")),
+    ]
+)
+def test_mixed_space_labels_axes_with_subspace_names(names, expected):
+    mesh = UnitIntervalMesh(1)
+    W = None
+    for name in names:
+        V = FunctionSpace(mesh, "CG", 1, name=name)
+        if W is None:
+            W = V
+        else:
+            W *= V
+    assert W._labels == W.field_axis.component_labels == expected
