@@ -1709,8 +1709,9 @@ class FunctionSpace(AbstractFunctionSpace):
         This is different to the usual section where restricted values are
         skipped.
 
-        This section should only be used to apply boundary condition values
-        to restricted function spaces.
+        This section numbers the DoFs in the same order as the nodal axis.
+        Use it to find the nodes of a restricted function space, for example
+        the nodes of a boundary condition.
 
         """
         if not self.boundary_set:
@@ -2093,7 +2094,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     def __eq__(self, other):
         if not isinstance(other, MixedFunctionSpace) or len(other) != len(self):
             return False
-        return all(s == o for s, o in zip(self, other))
+        return self._labels == other._labels and all(s == o for s, o in zip(self, other))
 
     def __ne__(self, other):
         return not self.__eq__(other)

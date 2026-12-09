@@ -15,7 +15,7 @@ import finat.ufl
 import FIAT
 import weakref
 from collections import OrderedDict, defaultdict
-from collections.abc import Sequence, Generator, Callable
+from collections.abc import Callable, Generator, Mapping, Sequence
 from ufl.classes import ReferenceGrad
 from ufl.cell import CellSequence
 from ufl.domain import extract_unique_domain, extract_domains
@@ -262,16 +262,14 @@ def _from_triangle(filename, dim, comm):
 
     with temp_internal_comm(comm) as icomm:
         if icomm.rank == 0:
-            try:
-                facetfile = open(basename+".face")
-                tdim = 3
-            except FileNotFoundError:
-                try:
-                    facetfile = open(basename+".edge")
-                    tdim = 2
-                except FileNotFoundError:
-                    facetfile = None
-                    tdim = 1
+            with open(basename+".ele") as elefile:
+                header = np.fromfile(elefile, dtype=np.int32, count=2, sep=' ')
+                elecount = header[0]
+                eledim = header[1]
+                eles = np.loadtxt(elefile, usecols=list(range(1, eledim+1)), dtype=np.int32, skiprows=1, ndmin=2)
+                assert elecount == eles.shape[0]
+            # Each cell is a simplex with tdim + 1 vertices.
+            tdim = eledim - 1
             if dim is None:
                 dim = tdim
             icomm.bcast(tdim, root=0)
@@ -284,13 +282,6 @@ def _from_triangle(filename, dim, comm):
                 coordinates = np.loadtxt(nodefile, usecols=list(range(1, dim+1)), skiprows=1, dtype=np.double)
                 assert nodecount == coordinates.shape[0]
 
-            with open(basename+".ele") as elefile:
-                header = np.fromfile(elefile, dtype=np.int32, count=2, sep=' ')
-                elecount = header[0]
-                eledim = header[1]
-                eles = np.loadtxt(elefile, usecols=list(range(1, eledim+1)), dtype=np.int32, skiprows=1)
-                assert elecount == eles.shape[0]
-
             cells = list(map(lambda c: c-1, eles))
         else:
             tdim = icomm.bcast(None, root=0)
@@ -300,21 +291,22 @@ def _from_triangle(filename, dim, comm):
 
         # Apply boundary IDs
         if icomm.rank == 0:
+            # Triangle (2D) and TetGen (3D) write the optional facet file.
+            facetfilename = basename + {2: ".edge", 3: ".face"}[tdim]
             facets = None
-            try:
-                header = np.fromfile(facetfile, dtype=np.int32, count=2, sep=' ')
-                edgecount = header[0]
-                facets = np.loadtxt(facetfile, usecols=list(range(1, tdim+2)), dtype=np.int32, skiprows=0)
-                assert edgecount == facets.shape[0]
-            finally:
-                facetfile.close()
+            if os.path.isfile(facetfilename):
+                with open(facetfilename) as facetfile:
+                    header = np.fromfile(facetfile, dtype=np.int32, count=2, sep=' ')
+                    edgecount = header[0]
+                    facets = np.loadtxt(facetfile, usecols=list(range(1, tdim+2)), dtype=np.int32, skiprows=0, ndmin=2)
+                    assert edgecount == facets.shape[0]
 
             if facets is not None:
                 vStart, vEnd = plex.getDepthStratum(0)   # vertices
                 for facet in facets:
                     bid = facet[-1]
                     vertices = list(map(lambda v: v + vStart - 1, facet[:-1]))
-                    join = plex.getJoin(vertices)
+                    join = plex.getFullJoin(vertices)
                     plex.setLabelValue(dmcommon.FACE_SETS_LABEL, join[0], bid)
 
     return plex
@@ -5029,7 +5021,22 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
 
 
 @PETSc.Log.EventDecorator("CreateMesh")
-def Mesh(meshfile, **kwargs):
+def Mesh(
+    meshfile,
+    *,
+    name: str = DEFAULT_MESH_NAME,
+    dim: int | None = None,
+    reorder: bool | None = None,
+    distribution_parameters: dict | None = None,
+    distribution_name: str | None = None,
+    permutation_name: str | None = None,
+    comm: MPI.Comm = COMM_WORLD,
+    tolerance: float = 0.5,
+    netgen_flags: dict | None = None,
+    submesh_parent: MeshGeometry | None = None,
+    cell_subdomain_names: Mapping[str, int | Sequence[int]] | None = None,
+    facet_subdomain_names: Mapping[str, int | Sequence[int]] | None = None,
+) -> MeshGeometry:
     """Construct a mesh object.
 
     Meshes may either be created by reading from a mesh file, or by
@@ -5090,8 +5097,10 @@ def Mesh(meshfile, **kwargs):
         :class:`VertexOnlyMesh`. Note that this tolerance uses an L1
         distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
         will scale with the dimension of the mesh.
-    netgen_flags : dict
-        The dictionary of flags to be passed to ngsPETSc.
+    netgen_flags : dict | None
+        The dictionary of flags to be passed to ngsPETSc. If not given,
+        ``{"quad": False, "transform": None, "purify_to_tets": False}``
+        is used.
     cell_subdomain_names : collections.abc.Mapping[str, int | collections.abc.Sequence[int]] | None
         A map from a name to the cell subdomain id, or ids, that the name
         will refer to. For example, ``{"fluid": 1, "solid": [2, 3]}`` lets
@@ -5101,6 +5110,8 @@ def Mesh(meshfile, **kwargs):
         will refer to. For example, ``{"walls": [1, 2]}`` lets
         ``DirichletBC(V, 0, "walls")`` apply on the facets with subdomain id
         1 or 2.
+    submesh_parent : MeshGeometry | None
+        The mesh that this mesh is a submesh of. :func:`.Submesh` sets it.
 
     Returns
     -------
@@ -5144,26 +5155,21 @@ def Mesh(meshfile, **kwargs):
     """
     import firedrake.function as function
 
-    user_comm = kwargs.get("comm", COMM_WORLD)
-    name = kwargs.get("name", DEFAULT_MESH_NAME)
-    reorder = kwargs.get("reorder", None)
     if reorder is None:
         reorder = parameters["reorder_meshes"]
-    distribution_parameters = kwargs.get("distribution_parameters", None)
     if distribution_parameters is None:
         distribution_parameters = {}
-    cell_subdomain_names = kwargs.get("cell_subdomain_names") or {}
-    facet_subdomain_names = kwargs.get("facet_subdomain_names") or {}
+    cell_subdomain_names = cell_subdomain_names or {}
+    facet_subdomain_names = facet_subdomain_names or {}
     if isinstance(meshfile, Path):
         meshfile = str(meshfile)
-    tolerance = kwargs.get("tolerance", 0.5)
     # The dimension, subdomain id and name of each named subdomain
     subdomain_names = []
     if isinstance(meshfile, str) and \
        any(meshfile.lower().endswith(ext) for ext in ['.h5', '.hdf5']):
         from firedrake.output import CheckpointFile
 
-        with CheckpointFile(meshfile, 'r', comm=user_comm) as afile:
+        with CheckpointFile(meshfile, 'r', comm=comm) as afile:
             mesh = afile.load_mesh(name=name, reorder=reorder,
                                    distribution_parameters=distribution_parameters)
     elif isinstance(meshfile, (function.Function, function.CoordinatelessFunction)):
@@ -5174,17 +5180,17 @@ def Mesh(meshfile, **kwargs):
         # We don't need to worry about using a user comm in these cases as
         # they all immediately call a petsc4py which in turn uses a PETSc
         # internal comm
-        geometric_dim = kwargs.get("dim", None)
         if isinstance(meshfile, PETSc.DMPlex):
             plex = meshfile
-            if MPI.Comm.Compare(user_comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
+            if MPI.Comm.Compare(comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
                 raise ValueError("Communicator used to create `plex` must be at least congruent to the communicator used to create the mesh")
         elif from_netgen:
             from firedrake.netgen import FiredrakeMesh
 
             petsctools.cite("Betteridge2024")
-            netgen_flags = kwargs.get("netgen_flags", {"quad": False, "transform": None, "purify_to_tets": False})
-            netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, user_comm)
+            if netgen_flags is None:
+                netgen_flags = {"quad": False, "transform": None, "purify_to_tets": False}
+            netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, comm)
             plex = netgen_firedrake_mesh.meshMap.petscPlex
             plex.setName(_generate_default_mesh_topology_name(name))
             subdomain_names = _pop_subdomain_names(plex)
@@ -5192,24 +5198,23 @@ def Mesh(meshfile, **kwargs):
         else:
             basename, ext = os.path.splitext(meshfile)
             if ext.lower() in ['.e', '.exo']:
-                plex, subdomain_names = _from_exodus(meshfile, user_comm)
+                plex, subdomain_names = _from_exodus(meshfile, comm)
             elif ext.lower() == '.cgns':
-                plex = _from_cgns(meshfile, user_comm)
+                plex = _from_cgns(meshfile, comm)
             elif ext.lower() == '.msh':
-                plex, subdomain_names = _from_gmsh(meshfile, user_comm, geometric_dim)
+                plex, subdomain_names = _from_gmsh(meshfile, comm, dim)
             elif ext.lower() == '.node':
-                plex = _from_triangle(meshfile, geometric_dim, user_comm)
+                plex = _from_triangle(meshfile, dim, comm)
             else:
                 raise RuntimeError(f"Mesh file {meshfile} has unknown format '{ext[1:]}'.")
             plex.setName(_generate_default_mesh_topology_name(name))
         # Create mesh topology
-        submesh_parent = kwargs.get("submesh_parent", None)
         topology = MeshTopology(plex, name=plex.getName(), reorder=reorder,
                                 distribution_parameters=distribution_parameters,
-                                distribution_name=kwargs.get("distribution_name"),
-                                permutation_name=kwargs.get("permutation_name"),
+                                distribution_name=distribution_name,
+                                permutation_name=permutation_name,
                                 submesh_parent=submesh_parent.topology if submesh_parent else None,
-                                comm=user_comm)
+                                comm=comm)
         mesh = make_mesh_from_mesh_topology(topology, name)
 
         if from_netgen:
@@ -5230,7 +5235,6 @@ def Mesh(meshfile, **kwargs):
                 reorder_noop = None
                 temp = Mesh(coordinates,
                             reorder=reorder_noop,
-                            perm_is=mesh._dm_renumbering,
                             distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
                             comm=mesh.comm)
                 temp.netgen_mesh = mesh.netgen_mesh
@@ -6367,10 +6371,28 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
     return coords
 
 
+_mesh_sequence_topologies = weakref.WeakValueDictionary()
+
+
+def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSequenceTopology:
+    """Return the unique MeshSequenceTopology for the sequence of topologies in ``topologies``.
+
+    Mixed function spaces defined on the same meshes share one topology, and thus also share the caches
+    that are stored on it.
+    """
+    key = tuple(t._uid for t in topologies)
+    try:
+        return _mesh_sequence_topologies[key]
+    except KeyError:
+        topology = MeshSequenceTopology(topologies)
+        _mesh_sequence_topologies[key] = topology
+        return topology
+
+
 class MeshSequenceGeometry(ufl.MeshSequence):
     """A representation of mixed mesh geometry."""
 
-    def __init__(self, meshes, set_hierarchy=True):
+    def __init__(self, meshes: Sequence[MeshGeometry], set_hierarchy=True):
         """Initialise.
 
         Parameters
@@ -6386,13 +6408,10 @@ class MeshSequenceGeometry(ufl.MeshSequence):
                 raise ValueError(f"Got {type(m)}")
         super().__init__(meshes)
         self.comm = meshes[0].comm
+        self.topology = mesh_sequence_topology([m.topology for m in meshes])
         # Only set hierarchy at top level.
         if set_hierarchy:
             self.set_hierarchy()
-
-    @cached_property
-    def topology(self):
-        return MeshSequenceTopology([m.topology for m in self._meshes])
 
     @property
     def topological(self):
@@ -6461,7 +6480,8 @@ class MeshSequenceGeometry(ufl.MeshSequence):
             if ilevel == level:
                 result.append(self)
             else:
-                result.append(MeshSequenceGeometry([hierarchy[ilevel] for hierarchy in hierarchy_list], set_hierarchy=False))
+                meshes = [hierarchy[ilevel] for hierarchy in hierarchy_list]
+                result.append(MeshSequenceGeometry(meshes, set_hierarchy=False))
         result = tuple(result)
         for i, m in enumerate(result):
             set_level(m, result, i)

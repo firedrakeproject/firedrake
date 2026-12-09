@@ -113,6 +113,8 @@ dependency_skip_markers_and_reasons = (
     ("hypre", "skiphypre", "hypre not installed with PETSc"),
     ("exodusii", "skipexodusii", "ExodusII not installed with PETSc"),
     ("cgns", "skipcgns", "CGNS not installed with PETSc"),
+    ("triangle", "skiptriangle", "Triangle not installed with PETSc"),
+    ("tetgen", "skiptetgen", "TetGen not installed with PETSc"),
     ("slepc", "skipslepc", "SLEPc is not installed"),
     ("pytorch", "skiptorch", "PyTorch is not installed"),
     ("jax", "skipjax", "JAX is not installed"),
@@ -146,6 +148,14 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "skipcgns: mark as skipped unless CGNS is installed"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skiptriangle: mark as skipped unless Triangle is installed"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skiptetgen: mark as skipped unless TetGen is installed"
     )
     config.addinivalue_line(
         "markers",

@@ -306,6 +306,7 @@ jobs:
   test_linux_extra:
     name: Test Linux extra
     needs: gen_linux_extra_matrix
+    if: needs.gen_linux_extra_matrix.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -572,8 +573,9 @@ jobs:
       - name: Install system dependencies
         run: |
           apt-get update
-          # pandoc is required by nbsphinx to render the tutorial notebooks
-          apt-get -y install inkscape texlive-full pandoc
+          # pandoc is required by nbsphinx to render the tutorial notebooks,
+          # and poppler-utils converts the TikZ diagrams of the demos to SVG
+          apt-get -y install inkscape texlive-full pandoc poppler-utils
 
       - uses: actions/checkout@v7
         with:
