@@ -6,6 +6,7 @@ from firedrake.dmhooks import get_appctx
 from firedrake.bcs import BCBase
 import ufl
 
+
 class PCSNESBase(object, metaclass=abc.ABCMeta):
     """Create a PC or SNES python context suitable for PETSc.
 

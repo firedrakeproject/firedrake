@@ -12,7 +12,6 @@ from firedrake.slate.static_condensation.la_utils import SchurComplementBuilder
 from firedrake.ufl_expr import adjoint
 
 
-
 class HybridizationPC(SCBase):
 
     needs_python_pmat = True

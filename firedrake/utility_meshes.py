@@ -34,38 +34,6 @@ from firedrake.petsc import PETSc
 from pyadjoint.tape import no_annotations
 
 
-__all__ = [
-    "UnitIntervalMesh",
-    "PeriodicUnitIntervalMesh",
-    "UnitTriangleMesh",
-    "TensorRectangleMesh",
-    "SquareMesh",
-    "UnitSquareMesh",
-    "PeriodicRectangleMesh",
-    "PeriodicSquareMesh",
-    "PeriodicUnitSquareMesh",
-    "CircleManifoldMesh",
-    "UnitDiskMesh",
-    "UnitBallMesh",
-    "UnitTetrahedronMesh",
-    "TensorBoxMesh",
-    "CubeMesh",
-    "UnitCubeMesh",
-    "PeriodicBoxMesh",
-    "PeriodicUnitCubeMesh",
-    "IcosahedralSphereMesh",
-    "UnitIcosahedralSphereMesh",
-    "OctahedralSphereMesh",
-    "UnitOctahedralSphereMesh",
-    "CubedSphereMesh",
-    "UnitCubedSphereMesh",
-    "TorusMesh",
-    "AnnulusMesh",
-    "SolidTorusMesh",
-    "CylinderMesh",
-]
-
-
 distribution_parameters_no_overlap = {"partition": True,
                                       "overlap_type": (DistributedMeshOverlapType.NONE, 0)}
 reorder_noop = False

@@ -45,7 +45,7 @@ if _is_logging:
     del atexit
 del petsc
 
-import ufl as _ufl  # Required for ufl.__all__ to be picked up by the compiler
+import ufl as _ufl  # Required for ufl.__all__
 from ufl import *
 __all__ = list(_ufl.__all__)
 del _ufl
@@ -272,9 +272,8 @@ __all__ += [
 ]
 
 import firedrake.randomfunctiongen as _randomfunctiongen
+from firedrake.randomfunctiongen import *
 __all__ += _randomfunctiongen.__all__
-globals().update({name: getattr(_randomfunctiongen, name)
-                  for name in _randomfunctiongen.__all__})
 del _randomfunctiongen
 
 from firedrake.external_operators import (
@@ -313,9 +312,6 @@ from firedrake.plot import *
 __all__ += list(_plot.__all__)
 del sys
 del _plot
-
-# from firedrake._deprecation import utils
-# __all__ += ["utils"]
 
 
 def set_blas_num_threads():
