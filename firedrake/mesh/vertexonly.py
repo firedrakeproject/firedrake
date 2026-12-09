@@ -1261,3 +1261,52 @@ def _parent_mesh_embedding(
         coords[winner_sf.leaf_indices],
     )
 
+
+@PETSc.Log.EventDecorator()
+def make_vom_from_vom_topology(topology, name, tolerance=0.5):
+    """Make `VertexOnlyMesh` from a mesh topology.
+
+    Parameters
+    ----------
+    topology : VertexOnlyMeshTopology
+        The `VertexOnlyMeshTopology`.
+    name : str
+        The name of the mesh.
+    tolerance : numbers.Number
+        The tolerance; see `Mesh`.
+
+    Returns
+    -------
+    MeshGeometry
+        The mesh.
+
+    """
+    import firedrake.functionspaceimpl as functionspaceimpl
+    import firedrake.functionspace as functionspace
+    import firedrake.function as function
+
+    gdim = topology.topology_dm.getCoordinateDim()
+    cell = topology.ufl_cell()
+    element = finat.ufl.VectorElement("DG", cell, 0, dim=gdim)
+    coords = coordinates_from_topology(topology, element)
+    vmesh = MeshGeometry(coords)
+    vmesh.name = name
+    vmesh._tolerance = tolerance
+
+    # Save vertex reference coordinate (within reference cell) in function
+    parent_tdim = topology._parent_mesh.ufl_cell().topological_dimension
+    if parent_tdim > 0:
+        reference_coordinates_fs = functionspace.VectorFunctionSpace(topology, "DG", 0, dim=parent_tdim)
+        reference_coordinates_data = dmcommon.reordered_coords(topology.topology_dm, reference_coordinates_fs.dm.getLocalSection(),
+                                                               (topology.num_vertices(), parent_tdim),
+                                                               reference_coord=True)
+        reference_coordinates = function.CoordinatelessFunction(reference_coordinates_fs, name=_generate_default_mesh_reference_coordinates_name(name))
+        reference_coordinates.dat.data_wo_with_halos[...] = reference_coordinates_data
+        refCoordV = functionspaceimpl.WithGeometry(reference_coordinates_fs, vmesh)
+        vmesh.reference_coordinates = function.Function(refCoordV, val=reference_coordinates)
+    else:
+        # We can't do this in 0D so leave it undefined.
+        # NOTE: We only hit this case when creating the input-ordering VOM.
+        vmesh.reference_coordinates = None
+    return vmesh
+

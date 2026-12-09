@@ -2446,4 +2446,85 @@ class MeshTopology(AbstractMeshTopology):
             loop_index = map2(loop_index)
         return loop_index, integral_type
 
+def plex_from_cell_list(dim, cells, coords, comm, name=None):
+    """
+    Create a DMPlex from a list of cells and coords.
+    (Public interface to `_from_cell_list()`)
+
+    :arg dim: The topological dimension of the mesh
+    :arg cells: The vertices of each cell
+    :arg coords: The coordinates of each vertex
+    :arg comm: communicator to build the mesh on. Must be a PyOP2 internal communicator
+    :kwarg name: name of the plex
+    """
+    # These types are /correct/, DMPlexCreateFromCellList wants int
+    # and double (not PetscInt, PetscReal).
+    with temp_internal_comm(comm) as icomm:
+        if comm.rank == 0:
+            cells = np.asarray(cells, dtype=np.int32)
+            coords = np.asarray(coords, dtype=np.double)
+            icomm.bcast(cells.shape, root=0)
+            icomm.bcast(coords.shape, root=0)
+            # Provide the actual data on rank 0.
+            plex = PETSc.DMPlex().createFromCellList(dim, cells, coords, comm=comm)
+        else:
+            cell_shape = list(icomm.bcast(None, root=0))
+            coord_shape = list(icomm.bcast(None, root=0))
+            cell_shape[0] = 0
+            coord_shape[0] = 0
+            # Provide empty plex on other ranks
+            # A subsequent call to plex.distribute() takes care of parallel partitioning
+            plex = PETSc.DMPlex().createFromCellList(dim,
+                                                     np.zeros(cell_shape, dtype=np.int32),
+                                                     np.zeros(coord_shape, dtype=np.double),
+                                                     comm=comm)
+    if name is not None:
+        plex.setName(name)
+    return plex
+
+
+# TODO: The interface isn't quite right here. These attributes are codependent.
+# @op3.record.frozenrecord()
+class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
+    """Object representing a loop over mesh entities.
+
+    Users are not expected to instantiate this class directly. Instead they
+    should use :meth:`firedrake.mesh.AbstractMeshTopology.iter`.
+
+    Parameters
+    ----------
+    iterset : pyop3.IndexedAxisTree
+        The pyop3 iteration set.
+    mesh : firedrake.mesh.MeshGeometry
+        The mesh being iterated over.
+    integral_type : str
+        The integral type (e.g. ``"cell"`` or ``"interior_facet_horiz"``).
+    dm_indices : numpy.ndarray
+        The DM indices represented by the iteration
+    include_ghosts : bool
+        Is the iteration also over ghost points?
+
+    """
+
+    def __init__(
+        self,
+        iterset: op3.IndexedAxisTree,
+        mesh: MeshGeometry,
+        integral_type: str,
+        dm_indices: np.ndarray | None,
+        include_ghosts: bool,
+    ) -> None:
+        object.__setattr__(self, "mesh", mesh)
+        object.__setattr__(self, "integral_type", integral_type)
+        object.__setattr__(self, "dm_indices", dm_indices)
+        object.__setattr__(self, "include_ghosts", include_ghosts)
+        super().__init__(iterset)
+
+    def __str__(self) -> str:
+        # TODO: doesn't show plex_indices
+        if hasattr(self, "mesh"):
+            # with record_new this doesn't carry through (FIXME)
+            return f"{self.mesh.name}.iter('{self.integral_type}')"
+        else:
+            return super().__str__()
 
