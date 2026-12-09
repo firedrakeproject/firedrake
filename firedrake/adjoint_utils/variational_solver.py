@@ -142,7 +142,8 @@ class NonlinearVariationalSolverMixin:
             DirichletBC,
             MatrixBase,
             NonlinearVariationalProblem,
-            NonlinearVariationalSolver)
+            NonlinearVariationalSolver,
+            LinearVariationalSolver)
 
         problem = self._ad_problem
 
@@ -208,7 +209,15 @@ class NonlinearVariationalSolverMixin:
             bcs=bcs_fwd,
             form_compiler_parameters=problem.form_compiler_parameters,
         )
-        nlvs = NonlinearVariationalSolver(
+        # is_linear decides how _SNESContext lifts the DirichletBCs
+        # when pre_apply_bcs is False.
+        nlvp.is_linear = problem.is_linear
+
+        # A LinearVariationalSolver replays with its default snes_type ksponly.
+        solver_type = NonlinearVariationalSolver
+        if isinstance(self, LinearVariationalSolver):
+            solver_type = LinearVariationalSolver
+        nlvs = solver_type(
             nlvp,
             *self._ad_args_kwargs.forward_args,
             **self._ad_args_kwargs.forward_kwargs)

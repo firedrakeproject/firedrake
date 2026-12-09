@@ -514,6 +514,35 @@ def test_nlvs_replay_with_solver_form(solver_form):
 
 
 @pytest.mark.skipcomplex
+def test_lvs_replay_is_linear_solve():
+    """Check that a taped LinearVariationalSolver replays as one linear solve.
+
+    One conjugate gradient iteration gives an inexact solution. A replay as a
+    Newton solve repeats the linear solve until the residual is small, so it
+    does not reproduce the forward solve.
+    """
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    x, y = SpatialCoordinate(mesh)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    sp = {"ksp_type": "cg", "ksp_max_it": 1, "ksp_convergence_test": "skip", "pc_type": "none"}
+
+    def J(c):
+        uh = Function(V)
+        problem = LinearVariationalProblem(inner(u, v)*dx, inner(c, v)*dx, uh)
+        LinearVariationalSolver(problem, solver_parameters=sp).solve()
+        return assemble(uh**2*dx)
+
+    c = Function(V).interpolate(1 + x*y)
+    rf = ReducedFunctional(J(c), Control(c))
+    c_new = Function(V).interpolate(2 + y**2)
+    with stop_annotating():
+        J_new = J(c_new)
+    assert_approx_equal(rf(c_new), J_new)
+
+
+@pytest.mark.skipcomplex
 @pytest.mark.parametrize("reuse_bc", [False, True])
 def test_time_dependent_dirichlet_bc_from_other_space(reuse_bc):
     mesh = UnitSquareMesh(4, 4)
