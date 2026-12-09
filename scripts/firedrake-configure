@@ -53,7 +53,6 @@ import enum
 import os
 import platform
 import shlex
-import subprocess
 from collections.abc import Mapping, Sequence
 
 
@@ -361,19 +360,8 @@ class Arch:
             f"--FOPTFLAGS='{' '.join(self.foptflags)}'",
             *self.common_petsc_configure_options,
             *self.extra_petsc_configure_options,
+            *(shlex.quote(option) for option in extra_options),
         ]
-        if "libnetcdf-pnetcdf-dev" in (self.system_packages or ()):
-            # The package prefix contains the headers and library for parallel NetCDF.
-            try:
-                netcdf_prefix = subprocess.check_output(
-                    ["pkg-config", "--variable=prefix", "netcdf-pnetcdf"], text=True,
-                ).strip()
-            except (FileNotFoundError, subprocess.CalledProcessError):
-                error("Install pkg-config and libnetcdf-pnetcdf-dev to configure PETSc")
-            if not netcdf_prefix:
-                error("pkg-config did not report the prefix of netcdf-pnetcdf")
-            opts.append(shlex.quote(f"--with-netcdf-dir={netcdf_prefix}"))
-        opts.extend(shlex.quote(option) for option in extra_options)
         print_and_stop(" ".join(opts))
 
     def show_url(self, extra_options: Sequence[str] = ()) -> None:
@@ -505,6 +493,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hypre",
             "--with-metis",
             "--with-mumps",
+            "--with-netcdf",
             "--with-pnetcdf",
             "--download-cgns",
             # Ubuntu 26.04's libexodusii-dev package depends on libexodusii5,
@@ -570,6 +559,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hwloc",
             "--with-metis",
             "--with-mumps",
+            "--with-netcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -626,6 +616,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--download-hypre",
             "--download-metis",
             "--download-mumps",
+            "--with-netcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -691,6 +682,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hypre",
             "--with-metis",
             "--with-mumps",
+            "--with-netcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -753,6 +745,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hwloc",
             "--with-metis",
             "--with-mumps",
+            "--with-netcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
@@ -824,6 +817,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "--with-hwloc",
             "--with-metis",
             "--with-mumps",
+            "--with-netcdf",
             "--with-pnetcdf",
             "--download-cgns",
             "--download-exodusii",
