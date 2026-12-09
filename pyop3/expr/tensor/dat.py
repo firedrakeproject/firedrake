@@ -447,7 +447,6 @@ class Dat(Tensor):
             If the dat has a transform, for example a reshape.
 
         """
-        # The buffer indices below come from 'self.axes' and do not apply the transform
         if self.transform is not None:
             raise pyop3.exceptions.InvalidArrayAccessException(
                 "Cannot view a Dat with a transform, for example a reshape, as an array. "
