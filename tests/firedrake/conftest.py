@@ -103,9 +103,11 @@ def _skip_test_dependency(dependency):
         except ImportError:
             return skip
 
-    else:
-        # Any other dependency is an external package of PETSc.
+    elif dependency in ("mumps", "hypre", "exodusii", "cgns", "triangle", "tetgen"):
         return dependency not in get_external_packages()
+
+    else:
+        raise ValueError(f"Unrecognised dependency to check: {dependency}")
 
 
 dependency_skip_markers_and_reasons = (
