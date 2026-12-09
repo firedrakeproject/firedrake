@@ -426,20 +426,22 @@ class Dat(Tensor):
 
         Parameters
         ----------
-        mode
-            The access mode: read-only, write-only or read-write.
-        block_shape
-            The trailing shape of the returned array. The default is the block
-            shape of the axes.
-        include_ghosts
-            Whether to include the ghost and constrained entries.
+        mode : typing.Literal["ro", "wo", "rw"]
+            The access mode. ``"ro"`` gives read-only access, ``"wo"`` gives
+            write-only access and ``"rw"`` gives read-write access.
+        block_shape : tuple[numbers.Integral, ...] | None
+            The trailing shape of the returned array. Default is the block shape
+            of the axes.
+        include_ghosts : bool
+            Whether to include the ghost and constrained entries. Default is
+            :data:`False`.
 
         Returns
         -------
-        numpy.ndarray
-            A view of the buffer. If the entries are not a slice of the buffer
-            and the mode is not read-only, an array reference that writes back
-            to the buffer.
+        numpy.ndarray | pyop3.arrayref.ArrayReference
+            A view of the buffer, or a reference that writes back to the buffer
+            if the entries are not a slice of the buffer and the mode is not
+            read-only.
 
         Raises
         ------
@@ -518,15 +520,21 @@ class Dat(Tensor):
         mode: Literal["ro", "rw", "wo"],
         block_shape: collections.abc.Iterable[int, ...] | int | None = None,
     ) -> GeneratorType[PETSc.Vec]:
-        """Return a context manager that gives a PETSc Vec of the dat.
+        """Return a context manager that gives a PETSc Vec wrapping the data.
 
         Parameters
         ----------
-        mode
-            The access mode: read-only, write-only or read-write.
-        block_shape
-            The block shape that sets the block size of the Vec. The default
-            is the block size of the axes.
+        mode : typing.Literal["ro", "rw", "wo"]
+            The access mode. ``"ro"`` gives read-only access, ``"rw"`` gives
+            read-write access and ``"wo"`` gives write-only access.
+        block_shape : collections.abc.Iterable[int] | int | None
+            The block shape that sets the block size of the Vec. Default is the
+            block size of the axes.
+
+        Returns
+        -------
+        contextlib.AbstractContextManager[PETSc.Vec]
+            A context manager that yields a PETSc Vec wrapping the data.
 
         Raises
         ------
