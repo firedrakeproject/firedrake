@@ -14,14 +14,15 @@ All Slate expressions are handled by a specialized linear algebra
 compiler, which interprets expressions and produces C++ kernel
 functions to be executed within the Firedrake architecture.
 """
-from abc import ABCMeta, abstractproperty, abstractmethod
+from abc import abstractproperty, abstractmethod
 import functools
+import numbers
+import operator
 from collections import OrderedDict, namedtuple, defaultdict
 
 from ufl import Constant
 from ufl.coefficient import BaseCoefficient
 
-from firedrake.formmanipulation import ExtractSubBlock, subspace
 from firedrake.function import Function, Cofunction
 from firedrake.ufl_expr import TestFunction
 from firedrake.utils import unique
@@ -29,21 +30,24 @@ from firedrake.utils import unique
 from functools import cached_property
 from itertools import chain, count
 
-from pyop2.utils import as_tuple
+from pyop3.pyop2_utils import as_tuple
 
 from ufl.algorithms.map_integrands import map_integrand_dags
+from ufl.algorithms.replace import replace
 from ufl.corealg.multifunction import MultiFunction
 from ufl.classes import Zero
+from ufl.checks import is_true_ufl_scalar
+from ufl.constantvalue import ConstantValue, ScalarValue
 from ufl.domain import join_domains, sort_domains
-from ufl.form import BaseForm, Form, ZeroBaseForm
+from ufl.form import BaseForm, Form, FormSum, ZeroBaseForm
 import hashlib
 
 from tsfc.ufl_utils import extract_firedrake_constants
 
 
-__all__ = ['AssembledVector', 'Block', 'Factorization', 'Tensor',
-           'Inverse', 'Transpose', 'Negative',
-           'Add', 'Mul', 'Solve', 'BlockAssembledVector', 'DiagonalTensor',
+__all__ = ['TensorBase', 'AssembledVector', 'Block', 'Factorization', 'Tensor',
+           'Inverse', 'Transpose',
+           'Add', 'Mul', 'ScalarMul', 'Solve', 'BlockAssembledVector', 'DiagonalTensor',
            'Reciprocal']
 
 # BlockFunction description type
@@ -86,8 +90,7 @@ class BlockIndexer(object):
         # Make indexing with too few indices legal.
         key = key + tuple(slice(None) for i in range(self.tensor.rank - len(key)))
         if len(key) > self.tensor.rank:
-            raise ValueError("Attempting to index a rank-%s tensor with %s indices."
-                             % (self.tensor.rank, len(key)))
+            raise ValueError(f"Attempting to index a rank-{self.tensor.rank} tensor with {len(key)} indices.")
 
         block_shape = tuple(len(V) for V in self.tensor.arg_function_spaces)
         # Convert slice indices to tuple of indices.
@@ -107,18 +110,7 @@ class BlockIndexer(object):
         return block
 
 
-class MockCellIntegral(object):
-    def integral_type(self):
-        return "cell"
-
-    def __iter__(self):
-        yield self
-
-    def __call__(self):
-        return self
-
-
-class TensorBase(object, metaclass=ABCMeta):
+class TensorBase(BaseForm):
     """An abstract Slate node class.
 
     .. warning::
@@ -127,10 +119,6 @@ class TensorBase(object, metaclass=ABCMeta):
        node class; is not meant to be worked with directly. Only use
        the appropriate subclasses.
     """
-
-    integrals = MockCellIntegral()
-    """A mock object that provides enough compatibility with ufl.Form
-    that one can assemble a tensor."""
 
     terminal = False
     assembled = False
@@ -143,6 +131,8 @@ class TensorBase(object, metaclass=ABCMeta):
 
         Mirrors :class:`~ufl.form.Form`.
         """
+        super().__init__()
+        self._hash = None
         self._cache = {}
 
     @cached_property
@@ -156,6 +146,15 @@ class TensorBase(object, metaclass=ABCMeta):
     @property
     def children(self):
         return self.operands
+
+    @property
+    def ufl_operands(self):
+        return self.operands
+
+    def _ufl_expr_reconstruct_(self, *operands):
+        if len(operands) == 0:
+            return self
+        return self.reconstruct(*operands)
 
     @cached_property
     def expression_hash(self):
@@ -172,12 +171,14 @@ class TensorBase(object, metaclass=ABCMeta):
                 data = (type(op).__name__, op.decomposition, )
             elif isinstance(op, Tensor):
                 data = (op.form.signature(), op.diagonal, )
+            elif isinstance(op, ScalarMul):
+                data = (type(op).__name__, op.scalar, )
             elif isinstance(op, (UnaryOp, BinaryOp)):
                 data = (type(op).__name__, )
             else:
-                raise ValueError("Unhandled type %r" % type(op))
+                raise ValueError(f"Unhandled type {type(op)!r}")
             hashdata.append(data + (op.prec, ))
-        hashdata = "".join("%s" % (s, ) for s in hashdata)
+        hashdata = "".join(f"{s}" for s in hashdata)
         return hashlib.sha512(hashdata.encode("utf-8")).hexdigest()
 
     @abstractproperty
@@ -313,7 +314,7 @@ class TensorBase(object, metaclass=ABCMeta):
 
         For example, consider the rank-2 tensor described by:
 
-        .. code-block:: python3
+        .. code-block:: python
 
            V = FunctionSpace(m, "CG", 1)
            W = V * V * V
@@ -324,14 +325,14 @@ class TensorBase(object, metaclass=ABCMeta):
         The tensor `A` has 3x3 block structure. The block defined
         by the form `u*w*dx` could be extracted with:
 
-        .. code-block:: python3
+        .. code-block:: python
 
            A.blocks[0, 0]
 
         While the block coupling `p`, `r`, `q`, and `s` could be
         extracted with:
 
-        .. code-block:: python3
+        .. code-block:: python
 
            A.block[1:, 1:]
 
@@ -358,7 +359,7 @@ class TensorBase(object, metaclass=ABCMeta):
     def __sub__(self, other):
         try:
             other = as_slate(other)
-            return Add(self, Negative(other))
+            return Add(self, -other)
         except TypeError:
             return NotImplemented
 
@@ -372,6 +373,8 @@ class TensorBase(object, metaclass=ABCMeta):
             return NotImplemented
 
     def __mul__(self, other):
+        if isinstance(other, (numbers.Number, ConstantValue, ScalarValue)):
+            return ScalarMul(other, self)
         try:
             other = as_slate(other)
             return Mul(self, other)
@@ -379,6 +382,8 @@ class TensorBase(object, metaclass=ABCMeta):
             return NotImplemented
 
     def __rmul__(self, other):
+        if isinstance(other, (numbers.Number, ConstantValue, ScalarValue)):
+            return ScalarMul(other, self)
         # If other cannot be converted into a TensorBase, return NotImplemented.
         # Otherwise, delegate action to other.
         try:
@@ -388,7 +393,7 @@ class TensorBase(object, metaclass=ABCMeta):
             return NotImplemented
 
     def __neg__(self):
-        return Negative(self)
+        return ScalarMul(-1, self)
 
     def __eq__(self, other):
         """Determines whether two TensorBase objects are equal using their
@@ -435,14 +440,14 @@ class TensorBase(object, metaclass=ABCMeta):
 
 class AssembledVector(TensorBase):
     """This class is a symbolic representation of an assembled
-    vector of data contained in a :class:`function <firedrake.Function>`.
+    vector of data contained in a :class:`firedrake.function.Function`.
 
-    :arg function: A firedrake function.
+    Parameters
+    ----------
+    function
+        A firedrake function.
+
     """
-
-    @property
-    def integrals(self):
-        raise ValueError("AssembledVector has no integrals")
 
     operands = ()
     terminal = True
@@ -456,8 +461,13 @@ class AssembledVector(TensorBase):
             self._function = function
             return self
         else:
-            raise TypeError("Expecting a BaseCoefficient or AssembledVector (not a %r)" %
-                            type(function))
+            raise TypeError(f"Expecting a BaseCoefficient or AssembledVector (not a {type(function)!r})")
+
+    def reconstruct(self, form):
+        """Reconstructs this assembled vector with new operands."""
+        if form == 0:
+            form = Tensor(ZeroBaseForm(self.arg_function_spaces))
+        return as_slate(form)
 
     @cached_property
     def form(self):
@@ -482,7 +492,11 @@ class AssembledVector(TensorBase):
 
     def arguments(self):
         """Returns a tuple of arguments associated with the tensor."""
-        return (self._argument,)
+        tensor = self._function
+        if isinstance(tensor, BaseForm):
+            return tensor.arguments()
+        else:
+            return (self._argument,)
 
     def coefficients(self):
         """Returns a tuple of coefficients associated with the tensor."""
@@ -510,11 +524,11 @@ class AssembledVector(TensorBase):
 
     def _output_string(self, prec=None):
         """Creates a string representation of the tensor."""
-        return "AV_%d" % self.id
+        return f"AV_{self.id}"
 
     def __repr__(self):
         """Slate representation of the tensor object."""
-        return "AssembledVector(%r)" % self._function
+        return f"AssembledVector({self._function!r})"
 
     @cached_property
     def _key(self):
@@ -524,10 +538,14 @@ class AssembledVector(TensorBase):
 
 class BlockAssembledVector(AssembledVector):
     """This class is a symbolic representation of an assembled
-    vector of data contained in a set of :class:`function <firedrake.Function>` s
+    vector of data contained in a set of :class:`firedrake.function.Function` s
     defined on pieces of a split mixed function space.
 
-    :arg functions: A tuple of firedrake functions.
+    Parameters
+    ----------
+    functions
+        A tuple of firedrake functions.
+
     """
 
     def __new__(cls, function, expr, indices):
@@ -542,8 +560,7 @@ class BlockAssembledVector(AssembledVector):
             self._block = block
             return self
         else:
-            raise TypeError("Expecting a tuple of BaseCoefficients (not a %r)" %
-                            type(split_functions))
+            raise TypeError(f"Expecting a tuple of BaseCoefficients (not a {type(split_functions)!r})")
 
     @cached_property
     def form(self):
@@ -585,11 +602,11 @@ class BlockAssembledVector(AssembledVector):
 
     def _output_string(self, prec=None):
         """Creates a string representation of the tensor."""
-        return "BAV_%d" % self.id
+        return f"BAV_{self.id}"
 
     def __repr__(self):
         """Slate representation of the tensor object."""
-        return "BlockAssembledVector(%r)" % self._function
+        return f"BlockAssembledVector({self._function!r})"
 
     @cached_property
     def _key(self):
@@ -612,7 +629,7 @@ class Block(TensorBase):
 
     For example, consider the mixed tensor defined by:
 
-    .. code-block:: python3
+    .. code-block:: python
 
        n = FacetNormal(m)
        U = FunctionSpace(m, "DRT", 1)
@@ -649,29 +666,74 @@ class Block(TensorBase):
     spanning the specified test/trial spaces.
     """
 
+    _initialised = False
+
     def __new__(cls, tensor, indices):
         if not isinstance(tensor, TensorBase):
             raise TypeError("Can only extract blocks of Slate tensors.")
+
+        indices = tuple(map(as_tuple, indices))
 
         if len(indices) != tensor.rank:
             raise ValueError("Length of indices must be equal to the tensor rank.")
 
         if not all(0 <= i < len(arg.function_space())
-                   for arg, idx in zip(tensor.arguments(), indices) for i in as_tuple(idx)):
+                   for arg, idx in zip(tensor.arguments(), indices) for i in idx):
             raise ValueError("Indices out of range.")
 
         if not tensor.is_mixed:
             return tensor
 
+        if isinstance(tensor, Block):
+            wrapped, = tensor.operands
+            composed = tuple(tuple(own[i] for i in req)
+                             for req, own in zip(indices, tensor._indices))
+            return Block(wrapped, composed)
+
         return super().__new__(cls)
 
     def __init__(self, tensor, indices):
         """Constructor for the Block class."""
+        if self._initialised:
+            # __new__ may have returned an already-initialised Block.
+            return
         super(Block, self).__init__()
-        self.operands = (tensor,)
         indices = tuple(map(as_tuple, indices))
+        self.operands = (tensor,)
         self._blocks = dict(enumerate(indices))
         self._indices = indices
+        self._initialised = True
+
+    def reconstruct(self, tensor=None, *, indices=None):
+        """Reconstruct this block with a replacement tensor or indices."""
+        tensor = self.operands[0] if tensor is None else tensor
+        indices = self._indices if indices is None else indices
+        return Block(tensor, indices=indices)
+
+    @cached_property
+    def _has_ufl_form(self):
+        """Whether `.form` is a genuine UFL Form on which UFL DAG
+        algorithms (such as `ufl.replace`) can operate directly."""
+        tensor, = self.operands
+        return tensor.terminal and not tensor.assembled
+
+    @property
+    def ufl_operands(self):
+        if self._has_ufl_form:
+            form = self.form
+            return form.arguments() + form.coefficients()
+        return self.operands
+
+    def _ufl_expr_reconstruct_(self, *operands):
+        if len(operands) == 0:
+            return self
+        elif self._has_ufl_form:
+            mapping = {old: new for old, new in zip(self.ufl_operands, operands) if old is not new}
+            if not mapping:
+                return self
+            return as_slate(replace(self.form, mapping))
+        else:
+            return self.reconstruct(*operands)
 
     @cached_property
     def terminal(self):
@@ -684,6 +746,8 @@ class Block(TensorBase):
         """Splits the function space and stores the component
         spaces determined by the indices.
         """
+        from firedrake.formmanipulation import subspace
+
         tensor, = self.operands
         return tuple(type(a)(subspace(a.function_space(), self._blocks[i]),
                              a.number(), part=a.part())
@@ -698,6 +762,8 @@ class Block(TensorBase):
 
     def arguments(self):
         """Returns a tuple of arguments associated with the tensor."""
+        if self._has_ufl_form:
+            return self.form.arguments()
         return self._split_arguments
 
     @cached_property
@@ -706,7 +772,7 @@ class Block(TensorBase):
         assert tensor.terminal
         if not tensor.assembled:
             # turns a Block on a Tensor into an indexed ufl form
-            return ExtractSubBlock().split(tensor.form, self._indices)
+            return tensor._subblock_extractor.split(tensor.form, self._indices)
         else:
             # turns the Block on an AssembledVector into a set off coefficients
             # corresponding to the indices of the Block
@@ -749,12 +815,12 @@ class Block(TensorBase):
     def _output_string(self, prec=None):
         """Creates a string representation of the tensor."""
         tensor, = self.operands
-        return "%s[%s]_%d" % (tensor, self._indices, self.id)
+        return f"{tensor}[{self._indices}]_{self.id}"
 
     def __repr__(self):
         """Slate representation of the tensor object."""
         tensor, = self.operands
-        return "%s(%r, idx=%s)" % (type(self).__name__, tensor, self._indices)
+        return f"{type(self).__name__}({tensor!r}, idx={self._indices})"
 
     @cached_property
     def _key(self):
@@ -790,7 +856,7 @@ class Factorization(TensorBase):
                                  "FullPivHouseholderQR", "LLT", "LDLT",
                                  "CompleteOrthogonalDecomposition",
                                  "BDCSVD", "JacobiSVD"]:
-            raise ValueError("Decomposition '%s' not supported" % decomposition)
+            raise ValueError(f"Decomposition '{decomposition}' not supported")
 
         if tensor.rank != 2:
             raise ValueError("Can only decompose matrices.")
@@ -799,6 +865,10 @@ class Factorization(TensorBase):
 
         self.operands = (tensor,)
         self.decomposition = decomposition
+
+    def reconstruct(self, tensor, decomposition=None):
+        """Reconstructs this factorization with new operands."""
+        return Factorization(tensor, decomposition=decomposition or self.decomposition)
 
     @cached_property
     def arg_function_spaces(self):
@@ -845,12 +915,12 @@ class Factorization(TensorBase):
     def _output_string(self, prec=None):
         """Creates a string representation of the tensor."""
         tensor, = self.operands
-        return "%s(%s)_%d" % (self.decomposition, tensor, self.id)
+        return f"{self.decomposition}({tensor})_{self.id}"
 
     def __repr__(self):
         """Slate representation of the tensor object."""
         tensor, = self.operands
-        return "%s(%r, %s)" % (type(self).__name__, tensor, self.decomposition)
+        return f"{type(self).__name__}({tensor!r}, {self.decomposition})"
 
     @cached_property
     def _key(self):
@@ -897,7 +967,7 @@ class Tensor(TensorBase):
 
         r = len(form.arguments()) - diagonal
         if r not in (0, 1, 2):
-            raise NotImplementedError("No support for tensors of rank %d." % r)
+            raise NotImplementedError(f"No support for tensors of rank {r}.")
 
         # Remove any negative restrictions and replace with zero
         form = map_integrand_dags(RemoveNegativeRestrictions(), form)
@@ -906,6 +976,27 @@ class Tensor(TensorBase):
 
         self.form = form
         self.diagonal = diagonal
+
+    def reconstruct(self, form, diagonal=None):
+        """Reconstructs this Tensor with new operands."""
+        return Tensor(form, diagonal=diagonal or self.diagonal)
+
+    @cached_property
+    def _subblock_extractor(self):
+        """Returns the traverser that extracts this tensor's subblocks."""
+        from firedrake.formmanipulation import ExtractSubBlock
+
+        return ExtractSubBlock()
+
+    @property
+    def ufl_operands(self):
+        return self.form.arguments() + self.form.coefficients()
+
+    def _ufl_expr_reconstruct_(self, *operands):
+        mapping = {old: new for old, new in zip(self.ufl_operands, operands) if old is not new}
+        if not mapping:
+            return self
+        return self.reconstruct(replace(self.form, mapping))
 
     @cached_property
     def arg_function_spaces(self):
@@ -942,6 +1033,8 @@ class Tensor(TensorBase):
         """Returns a mapping on the tensor:
         ``{domain:{integral_type: subdomain_data}}``.
         """
+        if isinstance(self.form, ZeroBaseForm):
+            return {domain: {} for domain in self.form.ufl_domains()}
         return self.form.subdomain_data()
 
     def empty(self):
@@ -950,11 +1043,11 @@ class Tensor(TensorBase):
 
     def _output_string(self, prec=None):
         """Creates a string representation of the tensor."""
-        return ["S", "V", "M"][self.rank] + "_%d" % self.id
+        return f"{['S', 'V', 'M'][self.rank]}_{self.id}"
 
     def __repr__(self):
         """Slate representation of the tensor object."""
-        return ["Scalar", "Vector", "Matrix"][self.rank] + "(%r)" % self.form
+        return ["Scalar", "Vector", "Matrix"][self.rank] + f"({self.form!r})"
 
     @cached_property
     def _key(self):
@@ -970,10 +1063,21 @@ class TensorOp(TensorBase):
         objects.
     """
 
+    _initialised = False
+
     def __init__(self, *operands):
         """Constructor for the TensorOp class."""
+        if self._initialised:
+            # __new__ can shortcut and return an existing operand of this
+            # same type (e.g. Add(A, B) returning B when A == 0); Python then
+            # re-invokes __init__ on that pre-existing, already-initialised
+            # object with the original arguments. Skip re-running the
+            # constructor so we don't corrupt it (e.g. into referencing
+            # itself).
+            return
         super(TensorOp, self).__init__()
         self.operands = tuple(operands)
+        self._initialised = True
 
     def coefficients(self):
         """Returns the expected coefficients of the resulting tensor."""
@@ -1035,10 +1139,15 @@ class UnaryOp(TensorOp):
         input, or a `BinaryOp` object.
     """
 
+    def reconstruct(self, A=None):
+        """Reconstruct this unary operation with a replacement operand."""
+        A = self.operands[0] if A is None else A
+        return type(self)(A)
+
     def __repr__(self):
         """Slate representation of the resulting tensor."""
         tensor, = self.operands
-        return "%s(%r)" % (type(self).__name__, tensor)
+        return f"{type(self).__name__}({tensor!r})"
 
 
 class Reciprocal(UnaryOp):
@@ -1069,7 +1178,7 @@ class Reciprocal(UnaryOp):
     def _output_string(self, prec=None):
         """Creates a string representation of the inverse of a tensor."""
         tensor, = self.operands
-        return "(%s).reciprocal" % tensor
+        return f"({tensor}).reciprocal"
 
 
 class Inverse(UnaryOp):
@@ -1111,7 +1220,7 @@ class Inverse(UnaryOp):
     def _output_string(self, prec=None):
         """Creates a string representation of the inverse of a tensor."""
         tensor, = self.operands
-        return "(%s).inv" % tensor
+        return f"({tensor}).inv"
 
 
 class Transpose(UnaryOp):
@@ -1142,42 +1251,83 @@ class Transpose(UnaryOp):
     def _output_string(self, prec=None):
         """Creates a string representation of the transpose of a tensor."""
         tensor, = self.operands
-        return "(%s).T" % tensor
+        return f"({tensor}).T"
 
 
-class Negative(UnaryOp):
-    """Abstract Slate class representing the negation of a tensor object."""
-    def __new__(cls, A):
-        if A == 0:
-            return A
-        return BinaryOp.__new__(cls)
+class ScalarMul(UnaryOp):
+    """Represent multiplication of a Slate tensor by a scalar.
+
+    Parameters
+    ----------
+    scalar : numbers.Number, ufl.constantvalue.ConstantValue, or ufl.constantvalue.ScalarValue
+        The scalar factor, which is not a Slate tensor.
+    tensor : TensorBase
+        The Slate tensor to scale.
+    """
+
+    def __new__(cls, scalar, tensor):
+        scalar = cls._scalar_value(scalar)
+        if tensor == 0:
+            return tensor
+        if not isinstance(tensor, TensorBase):
+            raise TypeError("Can only scale Slate tensors.")
+        if scalar == 0:
+            return Tensor(ZeroBaseForm(tensor.arguments()))
+        elif scalar == 1:
+            return tensor
+        return UnaryOp.__new__(cls)
+
+    def __init__(self, scalar, tensor):
+        """Initialise the scalar multiplication node."""
+        if self._initialised:
+            return
+        scalar = self._scalar_value(scalar)
+        super(ScalarMul, self).__init__(tensor)
+        self.scalar = scalar
+
+    @staticmethod
+    def _scalar_value(scalar):
+        if isinstance(scalar, ScalarValue):
+            scalar = scalar.value()
+        elif not isinstance(scalar, (numbers.Number, ConstantValue, ScalarValue)):
+            raise TypeError("The scalar factor must be numeric or a UFL ConstantValue.")
+        if isinstance(scalar, ConstantValue) and not is_true_ufl_scalar(scalar):
+            raise ValueError("The scalar factor must be scalar-valued.")
+        return scalar
+
+    def reconstruct(self, A=None):
+        """Reconstruct this scalar multiplication with replacement operands."""
+        A = self.operands[0] if A is None else A
+        return ScalarMul(self.scalar, A)
 
     @cached_property
     def arg_function_spaces(self):
-        """Returns a tuple of function spaces that the tensor
-        is defined on.
-        """
-        tensor, = self.operands
-        return tensor.arg_function_spaces
+        """Return the function spaces on which the tensor is defined."""
+        return self.operands[0].arg_function_spaces
 
     def arguments(self):
-        """Returns the expected arguments of the resulting tensor of
-        performing a specific unary operation on a tensor.
-        """
+        """Return the arguments associated with the tensor."""
+        return self.operands[0].arguments()
+
+    @cached_property
+    def _key(self):
+        """Return a key for hash and equality."""
+        return (type(self), self.scalar, self.operands)
+
+    def __repr__(self):
+        """Return the Slate representation of the scalar multiplication."""
         tensor, = self.operands
-        return tensor.arguments()
+        return f"{type(self).__name__}({self.scalar!r}, {tensor!r})"
 
     def _output_string(self, prec=None):
-        """String representation of a resulting tensor after a unary
-        operation is performed.
-        """
+        """Create a string representation of the scalar multiplication."""
         if prec is None or self.prec >= prec:
             par = lambda x: x
         else:
-            par = lambda x: "(%s)" % x
-
+            par = lambda x: f"({x})"
         tensor, = self.operands
-        return par("-%s" % tensor._output_string(prec=self.prec))
+        result = f"{self.scalar} * {tensor._output_string(prec=self.prec)}"
+        return par(result)
 
 
 class BinaryOp(TensorOp):
@@ -1192,6 +1342,16 @@ class BinaryOp(TensorOp):
     :arg B: a :class:`~.firedrake.slate.TensorBase` object.
     """
 
+    def reconstruct(self, A=None, B=None):
+        """Reconstruct this binary operation with replacement operands."""
+        old_A, old_B = self.operands
+        A = old_A if A is None else A
+        B = old_B if B is None else B
+        return type(self)(A, B)
+
+    def _ufl_expr_reconstruct_(self, *operands):
+        return self.reconstruct(A=operands[0], B=operands[1])
+
     def _output_string(self, prec=None):
         """Creates a string representation of the binary operation."""
         ops = {Add: '+',
@@ -1200,18 +1360,18 @@ class BinaryOp(TensorOp):
         if prec is None or self.prec >= prec:
             par = lambda x: x
         else:
-            par = lambda x: "(%s)" % x
+            par = lambda x: f"({x})"
         A, B = self.operands
         operand1 = A._output_string(prec=self.prec)
         operand2 = B._output_string(prec=self.prec)
 
-        result = "%s %s %s" % (operand1, ops[type(self)], operand2)
+        result = f"{operand1} {ops[type(self)]} {operand2}"
 
         return par(result)
 
     def __repr__(self):
         A, B = self.operands
-        return "%s(%r, %r)" % (type(self).__name__, A, B)
+        return f"{type(self).__name__}({A!r}, {B!r})"
 
 
 class Add(BinaryOp):
@@ -1230,9 +1390,12 @@ class Add(BinaryOp):
 
     def __init__(self, A, B):
         """Constructor for the Add class."""
+        if self._initialised:
+            # See TensorOp.__init__: __new__ may have shortcut and returned
+            # a pre-existing, already-initialised operand (B or A) unchanged.
+            return
         if A.shape != B.shape:
-            raise ValueError("Illegal op on a %s-tensor with a %s-tensor."
-                             % (A.shape, B.shape))
+            raise ValueError(f"Illegal op on a {A.shape}-tensor with a {B.shape}-tensor.")
 
         assert all(space_equivalence(fsA, fsB) for fsA, fsB in
                    zip(A.arg_function_spaces, B.arg_function_spaces)), (
@@ -1275,9 +1438,10 @@ class Mul(BinaryOp):
 
     def __init__(self, A, B):
         """Constructor for the Mul class."""
+        if self._initialised:
+            return
         if A.shape[-1] != B.shape[0]:
-            raise ValueError("Illegal op on a %s-tensor with a %s-tensor."
-                             % (A.shape, B.shape))
+            raise ValueError(f"Illegal op on a {A.shape}-tensor with a {B.shape}-tensor.")
 
         fsA = A.arg_function_spaces[-1]
         fsB = B.arg_function_spaces[0]
@@ -1385,7 +1549,7 @@ class DiagonalTensor(UnaryOp):
 
     def __new__(cls, A):
         if A == 0:
-            return Tensor(ZeroBaseForm(A.arguments()[:1]))
+            return Tensor(ZeroBaseForm(A.arguments()))
         return BinaryOp.__new__(cls)
 
     def __init__(self, A):
@@ -1413,7 +1577,7 @@ class DiagonalTensor(UnaryOp):
     def _output_string(self, prec=None):
         """Creates a string representation of the diagonal of a tensor."""
         tensor, = self.operands
-        return "(%s).diag" % tensor
+        return f"({tensor}).diag"
 
 
 def space_equivalence(A, B):
@@ -1443,10 +1607,15 @@ def as_slate(F):
     """
     if isinstance(F, TensorBase):
         return F
-    elif isinstance(F, Form):
+    elif isinstance(F, (Form, ZeroBaseForm)):
         return Tensor(F)
     elif isinstance(F, (Function, Cofunction)):
         return AssembledVector(F)
+    elif isinstance(F, FormSum):
+        return functools.reduce(
+            operator.add,
+            (w * as_slate(c)
+             for c, w in zip(F.components(), F.weights())))
     else:
         raise TypeError(f"Cannot convert {type(F).__name__} into a slate.Tensor")
 

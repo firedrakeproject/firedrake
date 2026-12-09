@@ -1,382 +1,221 @@
 # Firedrake
 
-Firedrake is an automated system for the portable solution of partial differential equations using
-the finite element method (FEM). The codebase is primarily Python, relying heavily on code generation
-and high-performance C backends to achieve scalability and speed.
-
-Firedrake's full contribution process is documented at
-[Contributing to Firedrake](https://firedrakeproject.org/contribute.html). In short, for AI-assisted
-contributions: declare that AI was used and which tool; a human must lead the PR, understand every
-change, and answer reviewer questions themselves rather than relaying them to the AI; the code must
-have been run locally to confirm it works; and AI should not be used to close issues labelled
-'good first issue'. The full, authoritative conditions are in the
-[AI contribution policy](https://github.com/firedrakeproject/firedrake/wiki/AI-contribution-policy).
+Firedrake solves partial differential equations with the finite element method. Reviewers read
+every line of a pull request, so each change should be easy to follow and easy to justify.
 
 ## Project Architecture
 
-Firedrake solves variational problems discretized with finite elements through a coordinated
-toolchain:
-
-* **PETSc:** Firedrake relies on PETSc (specifically `DMPlex`) for scalable mesh management and
-  parallel data distribution. PETSc's `PC`/`KSP`/`SNES` are used extensively as the underlying
-  preconditioners and linear/nonlinear solvers, respectively.
-* **UFL (Unified Form Language):** Users symbolically specify their variational problems and forms
-  using UFL.
-* **TSFC (Two-Stage Form Compiler):** TSFC automatically generates highly optimized C code to assemble
-  the UFL integrals, in two stages:
-  1. **Lowering to GEM:** TSFC lowers UFL into the GEM tensor language. GEM represents expressions over
-     quadrature points involving compile-time pre-tabulated basis functions provided by **FInAT** and
-     **FIAT**.
-  2. **Lowering to Loopy:** The GEM expressions are then lowered into **loopy** kernels.
-* **PyOP2:** Finally, the generated loopy kernels are wrapped and executed by PyOP2, which handles the
-  parallel execution of loops over mesh cells and facets.
+* PETSc: `DMPlex` holds the mesh and its parallel distribution. `KSP`, `SNES` and `PC` are the
+  solvers.
+* UFL: the language in which users write variational forms.
+* TSFC: compiles UFL to GEM, using elements tabulated by FIAT and FInAT, and then to loopy.
+* pyop3: runs the loopy kernels over the cells and facets of the mesh.
 
 ## Core Working Rules
 
-* **Mathematical Root Causes:** Bug fixes must address the underlying core mathematical or
-  architectural issue. Do not merely patch particular failing test cases or edge cases.
-* **Generality Over Complexity:** Avoid increasing code complexity with complicated bookkeeping or
-  special-case logic. Firedrake relies on the mathematical generality of finite elements.
-* **Unified Abstractions:** Proper Firedrake code avoids branching on the wide range of discretizations
-  (e.g., cell type, polynomial degree, or finite element family) or execution states (serial vs. MPI
-  parallel). Rely on UFL, TSFC, PyOP2, and PETSc abstractions to handle these variations
-  transparently.
-* **Preserve Style:** Preserve Firedrake style and naming conventions. Keep edits minimal and local to
-  the requested change. Match existing patterns in the package you are modifying.
-* **Avoid Duplication:** Avoid unnecessary code duplication. Prefer reusing or extending nearby logic
-  when it keeps behavior clear and local. Do not add speculative abstractions or broad refactors unless
-  explicitly requested.
-* **Do Not Trust Memorized API Shapes:** Firedrake, UFL, and PETSc/petsc4py APIs change over time —
-  properties become methods, arguments get renamed, call signatures get deprecated. An LLM's trained
-  knowledge reflects a snapshot that may already be stale, and will confidently reproduce the old,
-  no-longer-correct form (e.g. calling a now-method as a bare attribute, or vice versa). Before calling
-  an API you have not just seen used in this codebase, verify its actual current signature by reading
-  the installed Firedrake/UFL/PETSc source rather than relying on memorized patterns.
-* **Document The Present, Not The Past:** When fixing code that was wrong, do not leave comments or
-  prose explaining what the removed, incorrect approach used to do or why it was wrong. Keep comments
-  and documentation focused on the current, correct code; a reader should never need the history of
-  what used to be there to understand why the present code is right.
+* Read nearby code and preserve Firedrake style. Reuse or extend existing logic and helpers,
+  including UFL, FInAT, and PETSc functionality.
+* Fix bugs at their root cause, in the component where the cause is (PETSc, UFL, FIAT, or Firedrake).
+  Report upstream bugs with a minimal reproducer without downstream dependencies.
+* Do not branch on the cell type, polynomial degree, element family or number of processes. Use the
+  abstraction that already handles all cases, including edge cases. This also applies to tests,
+  and existing code that branches is not an example to follow.
+* Check each condition in one place, by its name: `mesh.extruded`, not `m.offset is None`.
+* Keep each pull request focused. Put unrelated refactors in a separate pull request.
+* Fix the bugs that you find when the fix is obvious. Do not leave comments or workarounds that
+  read as bug reports. Flag unfixed bugs, including those outside the scope of the change, for the
+  human contributor to report in the pull request discussion or file as separate issues.
+* Read the signature of an API in the installed source before you call it.
+* Describe the current code in comments and docstrings, not earlier or rejected versions of it.
 
 ## Coding Style And Conventions
 
-* **Class Attributes:** Every attribute a class can hold must be declared in one visible place, either
-  initialized in the constructor (`__init__`) or, for state that is expensive or unnecessary to compute
-  eagerly, declared as a `functools.cached_property`. Avoid discovering an attribute's existence via
-  `hasattr`/`setattr`/`getattr` scattered across methods — laziness is fine, ad hoc laziness is not.
-* **No Python Mesh Loops:** The Firedrake style strictly avoids using Python `for` loops to iterate
-  over degrees of freedom (DoFs) or cells in a mesh.
-* **Prefer Code Generation/PETSc:** All mesh-level or DoF-level operations must be implemented using
-  PyOP2-driven kernels or DMPlex operations. These should be accessed either through `petsc4py` or
-  Firedrake's internal Cython wrappers.
-* **NumPy Is Fine, Repeatedly Touching Whole Arrays Is Not:** NumPy is the right tool for index
-  computations, small metadata configurations, and vectorized pre/post-processing. The anti-pattern is
-  not "using NumPy" but iterating a large array element-by-element (in a Python `for` loop) or
-  otherwise touching the same whole array repeatedly outside of a single vectorized expression — that
-  is what defeats NumPy's own performance model, on top of bypassing PyOP2/code-generation for
-  mesh-bound data.
-* **Docstrings Are Always `numpydoc`:** Every docstring you write or touch — public API, private helper,
-  Cython function in `firedrake/cython/*.pyx`, test helper — must be `numpydoc`, using its section
-  headings (`Parameters`, `Returns`, `Raises`, `Notes`). Never write the old Sphinx field-list style
-  (`:arg x:`, `:param x:`, `:returns:`, `:rtype:`) in new or edited code, and do not copy it from the
-  surrounding file: much of Firedrake predates the convention, so matching the neighbouring docstrings
-  is precisely the wrong instinct — this is the one place where "preserve the existing style" does not
-  apply. Being private, internal, or compiled is not an excuse to skip the docstring, to downgrade its
-  format, or to leave the arguments undocumented: give every parameter and every return value its
-  `numpydoc` entry, however small the helper.
-* **Type Hints:** New code should include type hints on function/method signatures.
-* **Demos Are Literate Programs:** `pylit` converts each `demos/<name>/<name>.py.rst` into a `.py` that
-  `tests/firedrake/demos/test_demos_run.py` executes, so prose and code must stay in step. A paragraph
-  ending in `::` makes the indented block after it *executable*; a `.. code-block:: python` directive is
-  excluded from that rule, so its snippet renders in the docs but never runs. Prefer `::` — reach for
-  the directive only for an illustrative fragment naming things the demo never defines.
+* Prefer simple constructs, for example `if` instead of `match`.
+* Keep `try` blocks small and catch a specific exception. Do not use exceptions for control flow.
+* Use f-strings.
+* Put imports at the top of the module, unless the import breaks a circular dependency.
+* Raise an exception for invalid input. Write exception messages that tell the user what went wrong.
+  Use an exception from `firedrake/exceptions.py` when it describes the error. Do not skip or
+  overwrite things silently.
+* In library code, use `assert` only for internal invariants.
+* Initialize stored instance attributes in `__init__`.
+* Use `functools.cached_property` for lazy values and `@property` for derived values.
+* Do not use `hasattr` or `getattr(obj, "x", None)` to find attributes.
+* Only add private attributes or helpers when several places use them.
+* Call each collective operation on every rank in its communicator.
+* Send MPI messages on `pyop3.mpi.temp_internal_comm(comm)`, not on the communicator that the user
+  gave.
+* Do not loop over mesh or DoF data in Python. Prefer UFL, then `par_loop`, then Cython.
+* Use comments to explain non-obvious behaviour, correctness constraints, or implementation choices.
+* Write comments and docstrings for a reader who knows the finite element method but not this
+  code. Use plain words, define each symbol and abbreviation, and give a short example when the
+  behaviour is not obvious.
+* Keep every statement in a comment or docstring correct.
+* Comments should not state a property without explaining why it matters to the code.
+* Use the same terms in the names of functions, arguments and variables as in their docstrings and
+  in the surrounding code. Use the existing PETSc, UFL, or FInAT term for a concept, not a new synonym.
+* Write numpydoc docstrings for new and changed functions outside tests. Use Sphinx-resolvable types
+  (**WRONG** `iterable, optional`, **RIGHT** `collections.abc.Iterable | None`).
+* Add type hint annotations to new signatures outside tests.
+* Write comments and documentation in ASD-STE100: complete sentences, explicit `that` and `which`,
+  no stacked nouns, and no dangling modifiers.
+* Write comments and docstring summaries in the imperative mood: "Return the mesh", not "Returns
+  the mesh".
+* Use `can` or `will` for what has not happened yet: "Whether `expr` can be assembled in one
+  kernel", not "Whether one kernel assembles `expr`".
 
 ## Testing Requirements
 
-* **Pull Requests:** All PRs must include comprehensive tests demonstrating that the new feature works
-  or the bug is fixed.
-* If behavior changes, update the relevant test blocks and ensure that parallel runs (MPI) yield
-  correct and identical mathematical results to serial runs.
-* Keep tests targeted. Add or update the narrowest test that proves the behavior you changed.
-* Do not create new test files for this. Add the new test(s) to the existing test file(s) that already
-  cover the feature or module being changed.
+* Compare the result against an exact value or an independently computed value, so that the test
+  fails without the fix. A test that only checks that the code runs is not sufficient.
+* Test behaviour, not implementation details. Do not check kernel flop counts, call counts, internal
+  types or warning messages.
+* Do not hardcode numbers copied from a previous run.
+* Use the public API (`assemble`, `interpolate`, `solve`) with the smallest input that shows the bug.
+  Do not monkeypatch internals.
+* Construct meshes, function spaces, and functions in separate assignments in test setup. This
+  includes trial and test functions.
+* Check one property in each test. If two cases need different assertions, write two tests.
+* Use one `parametrize` decorator for each parameter.
+* Put shared constants in the test body and case-specific inputs in `parametrize`.
+* When cases differ only in which function they call, parametrize over the function.
+* Name tests after the property that they check, using PETSc, UFL and FInAT terminology.
+* Add tests to the existing test file for the module.
+* Use the skip markers from `tests/firedrake/conftest.py`.
+* To test several process counts, list them in one `@pytest.mark.parallel` decorator.
+* Use `parallel_assert` for checks in MPI tests when a failure on one rank could leave other
+  ranks running.
 
 ## Pull Request Expectations
 
-* All changes are expected to arrive through GitHub Pull Requests.
-* Keep diffs reviewable and focused.
-* Before concluding work, ensure `make srclint` passes, and verify that the relevant subset of the
-  pytest test suite succeeds locally.
+1. Read the full diff and check it against this file.
+2. Run `make srclint`.
+3. Run the test file for the changed module, at each process count that it uses.
+4. Before you report a test failure, record the branch and commit of every editable component. A
+   failure that also happens without your change can come from a component on the wrong branch.
+5. In the pull request description, summarize the problem and what changes for users. Use
+   pseudocode, diagrams, or equations when they make the change easier to understand. List
+   implementation details and limitations separately.
+6. Target `release` for bug fixes and documentation, and `main` for new features.
+7. Declare the AI tool that you used, and add the `LLM used` label.
 
 ## Development Toolchain
 
 ### Environment Setup
 
-* **Editable installs across the stack:** A bug can live in Firedrake or in any of its component
-  packages (PETSc, petsc4py, UFL, FIAT, FInAT, TSFC, PyOP2, loopy). Follow the
-  ["Editing subpackages"](https://firedrakeproject.org/install.html#editing-subpackages) instructions
-  in the install docs to get a component installed in editable mode so source edits take effect without
-  reinstalling, and check which branch/commit of each component is actually active before assuming a
-  fix belongs in Firedrake itself.
-* **`petsc4py`/PETSc version skew:** `petsc4py` is a compiled extension built against one specific
-  PETSc checkout. If you switch the PETSc branch/commit underneath an existing venv (e.g. to bisect a
-  PETSc-side issue) without rebuilding `petsc4py` against it, `import firedrake` fails with a confusing
-  `undefined symbol: ...` error from `petsc4py`'s `.so` — not a Firedrake traceback, and easy to
-  misattribute to whatever you were just changing. Rebuild `petsc4py` (and re-run
-  `pip install --no-build-isolation -e .` for it) after switching PETSc, rather than debugging the
-  symptom.
-* **Caching:** Generated TSFC kernels and compiled PyOP2 code are cached on disk, under
-  `FIREDRAKE_TSFC_KERNEL_CACHE_DIR`/`PYOP2_CACHE_DIR`. These are not pre-set shell variables — do not
-  expect `echo $PYOP2_CACHE_DIR` to show anything. `firedrake.configuration.setup_cache_dirs()` sets
-  them in-process, defaulting to `$VIRTUAL_ENV/.cache/{tsfc,pyop2}`, as one of the first things
-  `import firedrake` does (right after PETSc initialization, before PyOP2 loads) unless you already
-  exported them yourself beforehand. This also means that if PETSc initialization itself fails (e.g.
-  the version-skew symptom above), these variables never get set at all. If a code-generation change
-  does not seem to take effect, or you suspect a stale kernel, run `firedrake-clean` before re-testing
-  (it prints the actual paths in use).
-* **Smoke test after install/rebuild:** `firedrake-check` runs a small grouped-by-process-count subset
-  of the regression suite; use it to sanity-check an environment before investing time in a full test
-  run.
+* Install UFL, FIAT and loopy in editable mode. TSFC and pyop3 are part of this repository.
+* Build PETSc in place.
+* After you change PETSc, run `make` in `$PETSC_DIR` and then reinstall petsc4py, not in editable
+  mode: `pip install --no-build-isolation --no-deps --no-cache-dir $PETSC_DIR/src/binding/petsc4py`.
+  An old petsc4py makes `import firedrake` fail with `undefined symbol`.
+* Firedrake keeps generated kernels in a disk cache. If a change to FIAT, TSFC, or pyop3 seems to have no
+  effect, the old kernels can still be in use: run `firedrake-clean` to delete the cache.
+* To compare two versions, set `FIREDRAKE_CACHE_DIR` to a temporary directory, and delete it
+  afterwards.
 
 ### Testing
 
-* **Parallel tests:** Tests that must run under MPI are marked `@pytest.mark.parallel` (optionally
-  `@pytest.mark.parallel(nprocs=N)` or `@pytest.mark.parallel([1, 3])` for multiple process counts), via
-  the `mpi-pytest` plugin. Plain `pytest test_foo.py` does exercise them: for each parallel test it
-  self-forks an `mpiexec` subprocess with the right `nprocs`, one test at a time, which is slow and
-  produces one nested pytest report per test. To instead run every `nprocs=3` test in `test_foo.py`
-  together, directly under a single outer `mpiexec`, filter on the `parallel[match]` marker that the
-  plugin attaches to tests whose `nprocs` equals the launched communicator size:
-  ```bash
-  mpiexec -n 3 python -m pytest -m "parallel[match]" test_foo.py
-  ```
-  Tests requiring a different `nprocs` are collected but skipped (not run) by this invocation; do not
-  conclude a parallel code path is untested just because a plain, unmarked `pytest` run was green.
-* **Splitting for CI:** `firedrake-run-split-tests` shards the suite by process count for CI; look at
-  it (and `.github/workflows/pr.yml`/`core.yml`) if a failure only reproduces in CI and not locally.
-* **Narrow reproduction first:** Run the single failing test node (`pytest path::test_name -k ...`)
-  before the full module; the suite is large and full-module reruns are slow to iterate against.
+Run parallel tests once for each process count, with the `parallel[match]` filter. Run pytest
+directly for one process and under `mpiexec` for more. Running plain `pytest` on parallel tests
+does not test them correctly.
+
+```bash
+python -m pytest -m "parallel[match]" test_foo.py
+mpiexec -n 3 python -m pytest -m "parallel[match]" test_foo.py
+```
 
 ### Debugging
 
-* **Generated kernels (niche, rarely needed):** By default, generated C is compiled optimized and
-  without debug symbols, so a debugger attached to the Python process cannot meaningfully step through
-  it. Set `PYOP2_DEBUG=1` to compile with `-O0 -g` instead, which is the prerequisite for using
-  `gdb`/`cgdb` on the compiled kernel at all.
-* **Cross-rank code-generation mismatches:** If a parallel run raises `CompilationError: Generated code
-  differs across ranks`, the mismatching per-rank source is dumped under
-  `<cache_dir>/mismatching-kernels/src-rank*.c`. Diffing the two sources only tells you *what* differs;
-  the actual fix is almost always upstream of that, in whatever Python-level parameter or branch is
-  computed differently per rank and fed into code generation (e.g. a rank-local decision that should be
-  a collective/global one) — make that decision the same on every rank, rather than patching the
-  generated source or the difference itself.
-* **Parallel deadlocks (niche, rarely needed):** `PYOP2_SPMD_STRICT=1` adds barriers around calls
-  marked `@collective` and around cache access, trading overhead for a much narrower failure point when
-  ranks disagree about control flow.
-* **Logging:** `firedrake.logging.set_log_level()` (or the `PYOP2_LOG_LEVEL` environment variable)
-  raises verbosity of Firedrake's/PyOP2's own logger, independent of PETSc's `-log_view`/`-info`.
-* **PETSc-level diagnostics:** Since the linear/nonlinear solve ultimately runs through petsc4py,
-  standard PETSc options (`-ksp_view`, `-snes_view`, `-ksp_monitor`, `-log_view`, `-start_in_debugger`)
-  can be passed through Firedrake's `solver_parameters` or the command line exactly as in a plain PETSc
-  application.
+* `PYOP3_DEBUG=1` compiles kernels with debug symbols.
+* `PYOP3_SPMD_STRICT=1` helps to find where ranks disagree.
+* "Generated code differs across ranks" means that a Python value used in code generation differs
+  between ranks.
 
 ### Reproducible Environments
 
-* **Docker:** Pull one of the published images from
-  [Docker Hub](https://hub.docker.com/u/firedrakeproject) (e.g. `firedrakeproject/firedrake:latest`,
-  or `:dev-main`/`:dev-release` for the latest commit on each branch — see the
-  [install docs](https://firedrakeproject.org/install.html#docker)) to rule out "works on my machine"
-  environment drift before chasing a hard-to-reproduce bug.
+Use a `firedrakeproject/firedrake` Docker image to rule out problems with the local environment.
 
 ## Anti-Patterns
 
-These must be avoided when writing code, and flagged when reviewing it.
-
 ### Branching On Discretization Or Execution State
 
-WRONG — Writing manual `if/else` logic to handle specific cell geometries or process counts, when the
-same call already works uniformly across both branches:
-
 ```python
-# Anti-pattern: special-casing mathematics instead of relying on abstractions
-def stable_timestep(mesh, velocity, cfl=0.5):
-    if mesh.ufl_cell().cellname() == "triangle":
-        h = CellDiameter(mesh)
-    elif mesh.ufl_cell().cellname() == "tetrahedron":
-        h = CellDiameter(mesh)
-    else:
-        raise NotImplementedError("Unsupported cell type")
-
-    DG0 = FunctionSpace(mesh, "DG", 0)
-    dt_field = assemble(interpolate(cfl * h / velocity, DG0))
-    local_dt = dt_field.dat.data_ro.min()
-    if mesh.comm.rank == 0:
-        # Anti-pattern: a collective call reachable from only one rank deadlocks
-        # every other rank waiting to enter the same reduction
-        dt = mesh.comm.allreduce(local_dt, op=MPI.MIN)
-    else:
-        dt = local_dt
-    return dt
-```
-
-RIGHT — `CellDiameter` is defined uniformly for every cell type, so the branch on `cellname()` does
-nothing but duplicate the same call. A per-cell timestep comes from interpolating into a `DG0` space,
-and its global minimum from a PETSc `Vec`'s own collective `min()`, called unconditionally by every
-rank rather than hand-rolled behind a `mesh.comm.rank` guard:
-
-```python
-def stable_timestep(mesh, velocity, cfl=0.5):
-    h = CellDiameter(mesh)
-    DG0 = FunctionSpace(mesh, "DG", 0)
-    local_dt = assemble(interpolate(cfl * h / velocity, DG0))
-    with local_dt.dat.vec_ro as v:
-        _, dt_min = v.min()
-    return dt_min
+# WRONG
+family = "DP" if mesh.ufl_cell() == interval else "DQ"
+# RIGHT
+family = "DG"
 ```
 
 ### Dynamic Attribute Assignment Outside Constructors
 
-WRONG — Inventing a work `Function` the first time it happens to be needed, deep inside a method that
-may be called many times (e.g. once per nonlinear iteration), instead of declaring it up front:
-
 ```python
-class ResidualMonitor:
-    def __init__(self, F, u):
-        self.F = F
-        self.u = u
+# WRONG
+if not hasattr(self, "_work"):
+    self._work = Function(V)
+redist = getattr(mesh, "redist", None)
 
-    def __call__(self, snes, it, rnorm):
-        # Anti-pattern: scratch Function discovered via hasattr, inside a hot callback
-        if not hasattr(self, "_work"):
-            self._work = Function(self.u.function_space())
-        assemble(self.F, tensor=self._work)
-        print(f"iteration {it}: |F| = {norm(self._work)}")
-```
-
-RIGHT — Laziness itself is fine — allocating a `Function` is not free, and this monitor may never be
-attached to a solve — but express it with `functools.cached_property` rather than ad hoc
-`hasattr`/`setattr`. The attribute is declared once, in the class body, and is computed and memoized
-automatically on first access:
-
-```python
-from functools import cached_property
-
-
-class ResidualMonitor:
-    def __init__(self, F, u):
-        self.F = F
-        self.u = u
-
-    @cached_property
-    def _work(self):
-        return Function(self.u.function_space())
-
-    def __call__(self, snes, it, rnorm):
-        assemble(self.F, tensor=self._work)
-        print(f"iteration {it}: |F| = {norm(self._work)}")
+# RIGHT
+@cached_property
+def _work(self) -> Function:
+    """Return the work function."""
+    return Function(self.V)
 ```
 
 ### Using `hasattr` As A Setup Guard
 
-WRONG — Using `hasattr` to infer whether one-time setup has already run, by probing for state that
-setup is expected to have built:
-
-```python
-class KSPWrapper:
-    def solve(self, pc, b, x):
-        # Anti-pattern: hasattr stands in for "has `_ksp` been built yet?"
-        if not hasattr(self, "_ksp"):
-            self._ksp = PETSc.KSP().create(comm=pc.comm)
-            self._ksp.setOperators(*pc.getOperators())
-        self._ksp.solve(b, x)
-```
-
-RIGHT — Declare a boolean attribute that describes the state directly, and check that instead:
-
-```python
-class KSPWrapper:
-    def __init__(self):
-        self._initialized = False
-
-    def solve(self, pc, b, x):
-        if not self._initialized:
-            self._ksp = PETSc.KSP().create(comm=pc.comm)
-            self._ksp.setOperators(*pc.getOperators())
-            self._initialized = True
-        self._ksp.solve(b, x)
-```
-
-This is exactly the pattern used by `PCSNESBase` (`firedrake/preconditioners/base.py`), the base class
-every Firedrake `PCBase`/`SNESBase` preconditioner inherits: its `__init__` sets
-`self.initialized = False`, and `setUp()` dispatches to `initialize()` or `update()` based on that flag
-rather than probing for the presence of state built by `initialize()`. A boolean records intent and is
-trivially greppable; `hasattr` is indistinguishable from "I forgot to initialize this" until it fails.
+Set `self.initialized = False` in `__init__` and check that flag, as `PCSNESBase` does in
+`firedrake/preconditioners/base.py`.
 
 ### Python-Level Looping Over Mesh-Bound Array Data
 
-WRONG — Pulling mesh/DoF data into a Python `for` loop, whether or not NumPy is involved. The problem
-is the loop, not NumPy: a genuinely vectorized NumPy expression over the same array would be fine, but
-would still bypass PyOP2/code-generation for anything mesh-bound:
-
 ```python
-# Anti-pattern: Python-level loop over mesh coordinates instead of a code-generated kernel
-coords = mesh.coordinates.dat.data_ro
-for i in range(coords.shape[0]):
-    do_heavy_math(coords[i])
+# WRONG
+for i, x in enumerate(mesh.coordinates.dat.data_ro):
+    f.dat.data[i] = g(x)
+# RIGHT
+f.interpolate(g(SpatialCoordinate(mesh)))
 ```
 
-RIGHT — First choice: express the operation in UFL and let TSFC/PyOP2 generate the C code:
+### Nested Constructors In Tests
 
 ```python
-# Correct: let PyOP2 and code generation handle the loop
-expr = ufl_expression(mesh.coordinates)
-assemble(expr * dx)
+# WRONG
+f = Function(FunctionSpace(UnitIntervalMesh(2), "CG", 1))
+u, v = TrialFunction(V), TestFunction(V)
+# RIGHT
+mesh = UnitIntervalMesh(2)
+V = FunctionSpace(mesh, "CG", 1)
+f = Function(V)
+u = TrialFunction(V)
+v = TestFunction(V)
 ```
 
-If the computation is not expressible as a UFL form at all (e.g. `do_heavy_math` is some arbitrary,
-non-variational, per-DoF transform), there are two sanctioned escape hatches, in order of preference:
+### Overloaded Parametrized Tests
 
-1. A PyOP2 direct loop via `firedrake.par_loop`, still generated, cached, and parallelized like any
-   other kernel, just without going through a UFL form:
+```python
+# WRONG
+@pytest.mark.parametrize("cell, family, wrapper, flop_limit", [
+    (cell, family, wrapper, None)
+    for cell, family in (("triangle", "DP"), ("quadrilateral", "DQ"))
+    for wrapper in (VectorFunctionSpace, TensorFunctionSpace)
+] + [("triangle", "Bernardi-Raugel", VectorFunctionSpace, 8392)])
+def test_wrapped_interpolation(cell, family, wrapper, flop_limit):
+    ...
+    if flop_limit is None:
+        assert errornorm(expr, u) < 1e-12
+    else:
+        assert kernel.flop_count <= flop_limit
 
-   ```python
-   # Correct: a par_loop is still a code-generated, PyOP2-managed kernel
-   domain = "{[i]: 0 <= i < A.dofs}"
-   instructions = """
-   for i
-       A[i] = fmax(A[i], B[0])
-   end
-   """
-   par_loop((domain, instructions), dx, {"A": (A, RW), "B": (B, READ)})
-   ```
 
-2. A compiled Cython loop over the raw DoF array, following the same pattern Firedrake's own
-   `firedrake/cython/` wrappers use for mesh-topology bookkeeping (see below), for the rare case where
-   even a `par_loop` kernel is too restrictive (e.g. the transform needs a general-purpose C library
-   call that loopy cannot express):
-
-   ```cython
-   # heavy_math.pyx, compiled ahead of time -- not a plain Python loop
-   import numpy as np
-   cimport numpy as np
-
-   def apply_heavy_math(np.ndarray[np.float64_t, ndim=2, mode="c"] coords):
-       cdef Py_ssize_t i, n = coords.shape[0]
-       for i in range(n):
-           heavy_math_c(&coords[i, 0])
-   ```
-
-   called from Python as `apply_heavy_math(mesh.coordinates.dat.data)`.
-
-Compute-heavy operations that could otherwise be code-generated bypass Firedrake's parallelization,
-cache-optimization, and MPI scaling capabilities, acting as massive performance bottlenecks.
-
-This rule is about Python-level loops. Explicit loops over mesh entities (cells, facets, closures) are
-the norm, not an exception, inside Firedrake's own Cython wrappers in `firedrake/cython/`
-(`dmcommon.pyx`, `extrusion_numbering.pyx`, `mgimpl.pyx`, `patchimpl.pyx`, ...), which exist precisely
-to implement mesh-topology bookkeeping that has no UFL/TSFC representation — e.g. `create_cell_closure()`
-in `dmcommon.pyx` loops `for c in range(cStart, cEnd)` to build the FIAT-ordered closure map that later
-code generation depends on. These loops are compiled and typed (`cdef`/`PetscInt`,
-`@cython.boundscheck(False)`), operating directly on DMPlex point ranges rather than interpreted Python
-objects — that combination, not mere placement in a `.pyx` file, is what makes them acceptable. Do not
-use this as license to write a plain Python loop over `.dat.data` and call it fine because "Firedrake
-has C-level loops elsewhere."
+# RIGHT
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("make_expr", [
+    pytest.param(lambda x, y: as_vector([x, y**2]), id="vector"),
+    pytest.param(lambda x, y: as_tensor([[x, y**2], [x * y, y]]), id="tensor"),
+])
+def test_interpolation_reproduces_polynomials(mesh, make_expr):
+    expr = make_expr(*SpatialCoordinate(mesh))
+    V = TensorFunctionSpace(mesh, "DG", 2, shape=expr.ufl_shape)
+    u = Function(V).interpolate(expr)
+    assert errornorm(expr, u) < 1e-12
+```

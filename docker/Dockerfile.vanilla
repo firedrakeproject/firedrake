@@ -16,8 +16,8 @@
 #
 # The two main command line arguments are:
 #
-# ARCH:
-#     The `--arch` argument to firedrake-configure, e.g. default, complex
+# SCALAR_TYPE:
+#     The `--scalar-type` argument to firedrake-configure, e.g. default, complex
 #
 # BRANCH:
 #     Whether to build a release version of Firedrake.
@@ -39,22 +39,22 @@
 #  $ docker build . \
 #     --file=Dockerfile.vanilla \
 #     --tag=firedrake:2025.4.2-complex \
-#     --build-arg ARCH=complex \
+#     --build-arg SCALAR_TYPE=complex \
 #     --build-arg BRANCH=2025.4.2
 #
 # Example usage for building from firedrake main with real scalars, ml installed with PETSc, and valgrind installed with apt:
 #  $ docker build . \
 #     --file=Dockerfile.vanilla \
 #     --tag=firedrake:main-latest \
-#     --build-arg ARCH=default \
+#     --build-arg SCALAR_TYPE=default \
 #     --build-arg BRANCH=main \
 #     --build-arg PETSC_EXTRA_ARGS="--download-ml" \
 #     --build-arg APT_EXTRA_PACKAGES="valgrind"
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 # Firedrake arch to build
-ARG ARCH="default"
+ARG SCALAR_TYPE="default"
 
 # Is this a release build?
 ARG BRANCH="release"
@@ -91,7 +91,7 @@ RUN curl -O --output-dir /opt https://raw.githubusercontent.com/firedrakeproject
 # Install system dependencies
 RUN apt-get update \
     && apt-get -y install \
-        $(python3 /opt/firedrake-configure --arch $ARCH --show-system-packages) \
+        $(python3 /opt/firedrake-configure --scalar-type $SCALAR_TYPE --show-system-packages) \
         ${APT_EXTRA_PACKAGES} \
     && rm -rf /var/lib/apt/lists/*
 
@@ -105,21 +105,28 @@ ENV OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
 # 3. Remove non-essential files to reduce container size (keep SLEPc for slepc4py).
 RUN if [ "${BRANCH}" != "main" ]; then \
         CLONE_ARGS="--branch $(python3 /opt/firedrake-configure --show-petsc-version)"; \
+        PETSC_CONFIGURE_OPTIONS="--download-slepc-commit=v3.26.0"; \
+    else \
+        PETSC_CONFIGURE_OPTIONS=""; \
     fi; \
     git clone --depth 1 ${CLONE_ARGS} https://gitlab.com/petsc/petsc.git /opt/petsc \
     && cd /opt/petsc \
-    && python3 /opt/firedrake-configure --arch $ARCH --show-petsc-configure-options | \
-        sed "s/-march=native -mtune=native/-mtune=generic/g" | \
-        xargs -L1 ./configure --with-make-np=8 --download-slepc ${PETSC_EXTRA_ARGS} \
+    && python3 /opt/firedrake-configure --scalar-type $SCALAR_TYPE --show-petsc-configure-options \
+        -- --with-make-np=8 --download-slepc \
+           --COPTFLAGS="-O2 -mtune=generic" \
+           --CXXOPTFLAGS="-O2 -mtune=generic" \
+           --FOPTFLAGS="-O2 -mtune=generic" \
+           ${PETSC_CONFIGURE_OPTIONS} ${PETSC_EXTRA_ARGS} | \
+        xargs -L1 ./configure \
     && make; \
     if [ $? -eq 1 ]; then \
         cat configure.log; \
         exit; \
     fi; \
     make check || exit; \
-    for pkg in $(ls ./arch-firedrake-${ARCH}/externalpackages/); do \
+    for pkg in $(ls ./arch-firedrake-${SCALAR_TYPE}/externalpackages/); do \
       if [ "${pkg}" != "git.slepc" ]; then \
-        rm -rf  ./arch-firedrake-${ARCH}/${pkg} || exit; \
+        rm -rf  ./arch-firedrake-${SCALAR_TYPE}/${pkg} || exit; \
       fi; \
     done; \
     rm -rf ./src/docs \
@@ -127,13 +134,13 @@ RUN if [ "${BRANCH}" != "main" ]; then \
     && rm -f ./src/**/tests/output/* \
     && cd - || exit
 
-ENV PETSC_DIR=/opt/petsc PETSC_ARCH=arch-firedrake-$ARCH
+ENV PETSC_DIR=/opt/petsc PETSC_ARCH=arch-firedrake-$SCALAR_TYPE
 ENV SLEPC_DIR=$PETSC_DIR/$PETSC_ARCH
 ENV PATH="$PETSC_DIR/$PETSC_ARCH/bin:$PATH"
 
 ENV HDF5_MPI=ON
 ENV MPICC=mpicc
-ENV CFLAGS="-O3 -mtune=generic" CPPFLAGS="-O3 -mtune=generic"
+ENV CFLAGS="-mtune=generic" CPPFLAGS="-mtune=generic"
 
 # Install Firedrake
 # - If installing 'main' then petsc4py and slepc4py are installed from source,
@@ -168,7 +175,7 @@ RUN git clone --branch ${BRANCH} \
     fi
 
 # Force '-mtune=generic' for JIT-ed code
-ENV PYOP2_CFLAGS=$CFLAGS
+ENV PYOP3_EXTRA_CFLAGS="-mtune=generic"
 
 # Run the smoke tests.
 RUN cd /opt/firedrake/ \

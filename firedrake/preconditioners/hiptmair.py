@@ -2,7 +2,7 @@ import abc
 import numpy
 
 import petsctools
-from pyop2.utils import as_tuple
+from pyop3.pyop2_utils import as_tuple
 from firedrake.bcs import DirichletBC
 from firedrake.petsc import PETSc
 from firedrake.preconditioners.base import PCBase
@@ -274,7 +274,7 @@ def div_to_curl(ele):
             }
             family = replace_dict.get(family, None)
             if family is None:
-                raise ValueError("Unexpected family %s" % family)
+                raise ValueError(f"Unexpected family {family}")
         return ele.reconstruct(degree=degree, family=family)
 
 

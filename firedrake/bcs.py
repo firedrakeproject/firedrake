@@ -8,15 +8,17 @@ from mpi4py import MPI
 
 import ufl
 from ufl import as_ufl, as_tensor
+from ufl.algorithms import extract_coefficients
 from finat.ufl import VectorElement
 import finat
+from immutabledict import immutabledict as idict
 
-import pyop2 as op2
-from pyop2 import exceptions
-from pyop2.mpi import temp_internal_comm
-from pyop2.utils import as_tuple
+import pyop3 as op3
+from pyop3.pyop2_utils import as_tuple
+from pyop3.mpi import temp_internal_comm
 
 import firedrake
+import firedrake.utils as utils
 from firedrake import ufl_expr, slate, solving
 from firedrake.formmanipulation import ExtractSubBlock
 from firedrake.logging import logger
@@ -25,10 +27,10 @@ from firedrake.petsc import PETSc
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
 
-__all__ = ['homogenize', 'EquationBC']
+__all__ = ['DirichletBC', 'homogenize', 'EquationBC']
 
 
-class BCBase(object):
+class BCBase:
     r'''Implementation of a base class of Dirichlet-like boundary conditions.
 
     :arg V: the :class:`.FunctionSpace` on which the boundary condition
@@ -41,9 +43,8 @@ class BCBase(object):
     '''
     @PETSc.Log.EventDecorator()
     def __init__(self, V, sub_domain):
-
         self._function_space = V
-        self.sub_domain = (sub_domain, ) if isinstance(sub_domain, str) else as_tuple(sub_domain)
+        self.sub_domain = (sub_domain,) if isinstance(sub_domain, str) else as_tuple(sub_domain)
         # If this BC is defined on a subspace (IndexedFunctionSpace or
         # ComponentFunctionSpace, possibly recursively), pull out the appropriate
         # indices.
@@ -86,54 +87,54 @@ class BCBase(object):
         fs = self._function_space
         if fs.component is not None:
             fs = fs.parent
-        if fs.index is None:
-            raise RuntimeError("This function should only be called when function space is indexed")
         return fs.index
 
-    @cached_property
-    def domain_args(self):
-        r"""The sub_domain the BC applies to."""
-        # Define facet, edge, vertex using tuples:
-        # Ex in 3D:
-        #           user input                                                         returned keys
-        # facet  = ((1, ), )                                  ->     ((2, ((1, ), )), (1, ()),         (0, ()))
-        # edge   = ((1, 2), )                                 ->     ((2, ()),        (1, ((1, 2), )), (0, ()))
-        # vertex = ((1, 2, 4), )                              ->     ((2, ()),        (1, ()),         (0, ((1, 2, 4), ))
-        #
-        # Multiple facets:
-        # (1, 2, 4) := ((1, ), (2, ), (4,))                   ->     ((2, ((1, ), (2, ), (4, ))), (1, ()), (0, ()))
-        #
-        # One facet and two edges:
-        # ((1,), (1, 3), (1, 4))                              ->     ((2, ((1,),)), (1, ((1,3), (1, 4))), (0, ()))
-        #
-
-        sub_d = self.sub_domain
-        # if string, return
-        if isinstance(sub_d, str):
-            return (sub_d, )
-        # convert: i -> (i, )
-        sub_d = as_tuple(sub_d)
-        # convert: (i, j, (k, l)) -> ((i, ), (j, ), (k, l))
-        sub_d = [as_tuple(i) for i in sub_d]
-
-        ndim = self.function_space().mesh().topology_dm.getDimension()
-        sd = [[] for _ in range(ndim)]
-        for i in sub_d:
-            sd[ndim - len(i)].append(i)
-        s = []
-        for i in range(ndim):
-            s.append((ndim - 1 - i, as_tuple(sd[i])))
-        return as_tuple(s)
+    @property
+    def parent_function_space(self):
+        """The top-level function space, walking up through indexed or component subspaces."""
+        V = self._function_space
+        while V.parent is not None:
+            V = V.parent
+        return V
 
     @cached_property
-    def nodes(self):
-        '''The list of nodes at which this boundary condition applies.'''
+    def _indices(self):
+        # If this BC is defined on a subspace (IndexedFunctionSpace or
+        # ComponentFunctionSpace, possibly recursively), pull out the appropriate
+        # indices.
+        indices = []
+        fs = self._function_space
+        while True:
+            # Add index to indices if found
+            if fs.index is not None:
+                indices.append(fs.index)
+            if fs.component is not None:
+                indices.append(fs.component)
+            # Now try the parent
+            if fs.parent is not None:
+                fs = fs.parent
+            else:
+                # All done
+                break
+        return tuple(reversed(indices))
+
+    @cached_property
+    def nodes(self) -> np.ndarray:
+        """The unique nodes at which this boundary condition applies.
+
+        Notes
+        -----
+        For mixed spaces in parallel (and potentially other more funky layouts)
+        we interleave the DoFs for performance reasons. This means that one
+        cannot compute offsets as ``node*block_size``.
+
+        """
+        V = self._function_space
 
         # First, we bail out on zany elements.  We don't know how to do BC's for them.
-        V = self._function_space
-        if isinstance(V.finat_element, (finat.Argyris, finat.Morley, finat.Bell)) or \
+        if isinstance(V.finat_element, (finat.Argyris, finat.Bell)) or \
            (isinstance(V.finat_element, finat.Hermite) and V.mesh().topological_dimension > 1):
-            raise NotImplementedError("Strong BCs not implemented for element %r, use Nitsche-type methods until we figure this out" % V.finat_element)
+            raise NotImplementedError(f"Strong BCs not implemented for element {V.finat_element!r}, use Nitsche-type methods until we figure this out")
 
         def hermite_stride(bcnodes):
             fe = self._function_space.finat_element
@@ -150,6 +151,20 @@ class BCBase(object):
                     bcnodes = np.setdiff1d(bcnodes, deriv_ids)
             return bcnodes
 
+        # 'subdomain_id' has the form
+        #
+        #     (A, B, C)
+        #
+        # where each entry is either itself a tuple or a string. For instance
+        # 'A' may be
+        #
+        #     (1, 2, 3)
+        #
+        # or a special string like "on_boundary".
+        #
+        # The points constrained by the boundary condition is the *intersection
+        # of the inner entries* (e.g. 1 ∩ 2 ∩ 3), but the *union of the outer
+        # entries* (e.g. A ∪ B ∪ C).
         sub_d = (self.sub_domain,) if isinstance(self.sub_domain, str) else as_tuple(self.sub_domain)
         sub_d = [s if isinstance(s, str) else as_tuple(s) for s in sub_d]
         bcnodes = []
@@ -171,7 +186,7 @@ class BCBase(object):
                     bcnodes1.append(hermite_stride(self._function_space.boundary_nodes(ss)))
                 bcnodes1 = reduce(np.intersect1d, bcnodes1)
                 bcnodes.append(bcnodes1)
-        bcnodes = np.concatenate(bcnodes)
+        bcnodes = np.unique(np.concatenate(bcnodes))
 
         with temp_internal_comm(self._function_space.mesh().comm) as icomm:
             num_global_nodes = icomm.reduce(len(bcnodes), MPI.SUM, root=0)
@@ -182,17 +197,35 @@ class BCBase(object):
         return bcnodes
 
     @cached_property
-    def node_set(self):
+    def node_offsets(self) -> np.ndarray:
+        """The offset of each node addressed by this boundary condition."""
+        return self.node_offsets_dat.data_ro
+
+    @cached_property
+    def node_offsets_dat(self) -> np.ndarray:
+        node_axes = self._function_space._nodes_axis[self.node_set]
+        node_offsets = op3.Dat.empty(node_axes.materialize(), dtype=op3.dtypes.IntType)
+
+        # now build the loop
+        n = node_axes.iter()
+        offset_expr = self._function_space.nodal_axes[n].layouts[idict({"nodes": None})]
+        raise NotImplementedError("TODO, not using at the moment AIUI")
+        op3.loop(n, node_offsets[n].assign(offset_expr), eager=True)
+        return node_offsets
+
+    @cached_property
+    def node_set(self) -> op3.Slice:
         '''The subset corresponding to the nodes at which this
         boundary condition applies.'''
-
-        return op2.Subset(self._function_space.node_set, self.nodes)
+        subset_dat = op3.Dat.from_sequence(self.nodes, dtype=op3.dtypes.IntType)
+        subset = op3.SubsetSliceComponent(None, subset_dat)
+        return op3.Slice("nodes", [subset])
 
     @PETSc.Log.EventDecorator()
     def zero(self, r):
         r"""Zero the boundary condition nodes on ``r``.
 
-        :arg r: a :class:`.Function` to which the
+        :arg r: a :class:`firedrake.function.Function` to which the
             boundary condition should be applied.
 
         """
@@ -201,27 +234,34 @@ class BCBase(object):
 
         for idx in self._indices:
             r = r.sub(idx)
-        try:
-            r.dat.zero(subset=self.node_set)
-        except exceptions.MapValueError:
-            raise RuntimeError("%r defined on incompatible FunctionSpace!" % r)
+
+        # TODO: Only using plex_axes here because nodal_axes isn't matching (for no good reason)
+        if r.function_space().plex_axes != self._function_space.plex_axes:
+            raise RuntimeError(f"{r} defined on an incompatible FunctionSpace")
+
+        r.zero(subset=self.node_set)
 
     @PETSc.Log.EventDecorator()
     def set(self, r, val):
         r"""Set the boundary nodes to a prescribed (external) value.
-        :arg r: the :class:`Function` to which the value should be applied.
+        :arg r: the :class:`firedrake.function.Function` to which the value should be applied.
         :arg val: the prescribed value.
         """
 
         for idx in self._indices:
             r = r.sub(idx)
-        if not np.isscalar(val):
+        if isinstance(val, firedrake.Cofunction):
             for idx in self._indices:
                 val = val.sub(idx)
+        else:
+            assert np.isscalar(val)
         r.assign(val, subset=self.node_set)
 
     def integrals(self):
         raise NotImplementedError("integrals() method has to be overwritten")
+
+    def coefficients(self):
+        raise NotImplementedError("coefficients() method has to be overwritten")
 
     @PETSc.Log.EventDecorator()
     def as_subspace(self, field, V, use_split):
@@ -230,6 +270,8 @@ class BCBase(object):
             index = fs.parent.index
         else:
             index = fs.index
+        if index is None:
+            index = 0
         cmpt = fs.component
         # TODO: need to test this logic
         field_renumbering = dict([f, i] for i, f in enumerate(field))
@@ -268,12 +310,9 @@ class DirichletBC(BCBase, DirichletBCMixin):
 
     :arg V: the :class:`.FunctionSpace` on which the boundary condition
         should be applied.
-    :arg g: the boundary condition values. This can be a :class:`.Function` on
-        ``V``, or a UFL expression that can be interpolated into
-        ``V``, for example, a :class:`Constant <firedrake.Constant>` , an iterable of
-        literal constants (converted to a UFL expression), or a
-        literal constant which can be pointwise evaluated at the nodes
-        of ``V``.
+    :arg g: the boundary condition values. This can be a :class:`firedrake.function.Function` on
+        ``V`` or a UFL expression that can be interpolated or projected into
+        ``V``. Numeric literals and sequences are converted to UFL expressions.
     :arg sub_domain: the integer id(s) of the boundary region over which the
         boundary condition should be applied. The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
@@ -314,8 +353,6 @@ class DirichletBC(BCBase, DirichletBCMixin):
             V = V.sub(index)
         if g is None:
             g = self._original_arg
-            if isinstance(g, firedrake.Function) and g.function_space() != V:
-                g = firedrake.Function(V).interpolate(g)
         if sub_domain is None:
             sub_domain = self.sub_domain
         if field is not None:
@@ -334,47 +371,54 @@ class DirichletBC(BCBase, DirichletBCMixin):
         return type(self)(V, g, sub_domain)
 
     @function_arg.setter
+    @DirichletBCMixin._ad_annotate_function_arg
     def function_arg(self, g):
-        '''Set the value of this boundary condition.'''
+        """Set the value of this boundary condition."""
+        try:
+            g = as_ufl(g)
+        except ValueError:
+            try:
+                g = as_tensor(g)
+            except ValueError as exc:
+                raise ValueError(f"{g} is not a valid DirichletBC expression") from exc
+
         try:
             # Clear any previously set update function
             del self._function_arg_update
         except AttributeError:
             pass
+        self._coefficients = ()
         V = self.function_space()
-        if isinstance(g, firedrake.Function) and g.ufl_element().family() != "Real":
-            if g.function_space() != V:
-                raise RuntimeError("%r is defined on incompatible FunctionSpace!" % g)
+        if isinstance(g, firedrake.Function) and g.function_space() == V:
             self._function_arg = g
+            self._coefficients = (g,)
         elif isinstance(g, ufl.classes.Zero):
             if g.ufl_shape and g.ufl_shape != V.value_shape:
                 raise ValueError(f"Provided boundary value {g} does not match shape of space")
             # Special case. Scalar zero for direct Function.assign.
             self._function_arg = g
-        elif isinstance(g, ufl.classes.Expr):
+        elif isinstance(g, ufl.classes.ScalarValue) and V.finat_element.has_pointwise_dual_basis:
+            # Each point evaluation of the constant gives the same value.
+            self._function_arg = g
+        else:
             if g.ufl_shape != V.value_shape:
                 raise RuntimeError(f"Provided boundary value {g} does not match shape of space")
             try:
-                self._function_arg = firedrake.Function(V)
-                interpolator = firedrake.get_interpolator(firedrake.interpolate(g, V))
-                # Call this here to check if the element supports interpolation
-                # TODO: It's probably better to have a more explicit way of checking this
-                interpolator._get_callable()
-                self._function_arg_update = partial(interpolator.assemble, tensor=self._function_arg)
-            except (NotImplementedError, AttributeError):
+                # Probe the dual basis before choosing interpolation over projection.
+                _ = V.finat_element.dual_basis
+                can_interpolate = True
+            except NotImplementedError:
+                can_interpolate = False
+
+            self._function_arg = firedrake.Function(V)
+            if can_interpolate:
+                interp = firedrake.interpolate(g, V)
+                self._function_arg_update = partial(firedrake.assemble, interp, tensor=self._function_arg)
+            else:
                 # Element doesn't implement interpolation
-                self._function_arg = firedrake.Function(V).project(g)
                 self._function_arg_update = firedrake.Projector(g, self._function_arg).project
-        else:
-            try:
-                g = as_ufl(g)
-                self._function_arg = g
-            except ValueError:
-                try:
-                    # Recurse to handle this through interpolation.
-                    self.function_arg = as_ufl(as_tensor(g))
-                except ValueError:
-                    raise ValueError(f"{g} is not a valid DirichletBC expression")
+            self._function_arg_update()
+            self._coefficients = tuple(extract_coefficients(g))
 
     def homogenize(self):
         '''Convert this boundary condition into a homogeneous one.
@@ -404,14 +448,14 @@ class DirichletBC(BCBase, DirichletBCMixin):
     def apply(self, r, u=None):
         r"""Apply this boundary condition to ``r``.
 
-        :arg r: a :class:`.Function` or :class:`.Matrix` to which the
+        :arg r: a :class:`firedrake.function.Function` or :class:`.Matrix` to which the
             boundary condition should be applied.
 
         :arg u: an optional current state.  If ``u`` is supplied then
             ``r`` is taken to be a residual and the boundary condition
             nodes are set to the value ``u-bc``.  Supplying ``u`` has
             no effect if ``r`` is a :class:`.Matrix` rather than a
-            :class:`.Function` . If ``u`` is absent, then the boundary
+            :class:`firedrake.function.Function` . If ``u`` is absent, then the boundary
             condition nodes of ``r`` are set to the boundary condition
             values.
 
@@ -428,7 +472,7 @@ class DirichletBC(BCBase, DirichletBCMixin):
 
         # Check that u matches r if supplied
         if u and u.function_space() != r.function_space():
-            raise RuntimeError("Mismatching spaces for %s and %s" % (r, u))
+            raise RuntimeError(f"Mismatching spaces for {r} and {u}")
 
         # Check that r's function space matches the BC's function
         # space. Run up through parents (IndexedFunctionSpace or
@@ -440,7 +484,7 @@ class DirichletBC(BCBase, DirichletBCMixin):
             elif fs.parent is not None:
                 fs = fs.parent
             else:
-                raise RuntimeError("%r defined on incompatible FunctionSpace!" % r)
+                raise RuntimeError(f"{r!r} defined on incompatible FunctionSpace!")
 
         # Apply the indexing to r (and u if supplied)
         for idx in self._indices:
@@ -459,6 +503,9 @@ class DirichletBC(BCBase, DirichletBCMixin):
     def integrals(self):
         return []
 
+    def coefficients(self):
+        return self._coefficients
+
     def extract_form(self, form_type):
         # DirichletBC is directly used in assembly.
         return self
@@ -467,11 +514,11 @@ class DirichletBC(BCBase, DirichletBCMixin):
         return self
 
 
-class EquationBC(object):
+class EquationBC:
     r'''Construct and store EquationBCSplit objects (for `F`, `J`, and `Jp`).
 
     :param eq: the linear/nonlinear form equation
-    :param u: the :class:`.Function` to solve for
+    :param u: the :class:`firedrake.function.Function` to solve for
     :arg sub_domain: see :class:`.DirichletBC` .
     :arg bcs: a list of :class:`.DirichletBC` s and/or :class:`.EquationBC` s
         to be applied to this boundary condition equation (optional)
@@ -508,7 +555,7 @@ class EquationBC(object):
                     F = ufl_expr.action(J, u)
                 else:
                     if not isinstance(L, (ufl.BaseForm, slate.slate.TensorBase)):
-                        raise TypeError("Provided BC RHS is a '%s', not a BaseForm or Slate Tensor" % type(L).__name__)
+                        raise TypeError(f"Provided BC RHS is a '{type(L).__name__}', not a BaseForm or Slate Tensor")
                     if len(L.arguments()) != 1:
                         raise ValueError("Provided BC RHS is not a linear form")
                     F = ufl_expr.action(J, u) - L
@@ -566,6 +613,10 @@ class EquationBC(object):
     def _as_nonlinear_variational_problem_arg(self, is_linear=False):
         return self
 
+    def coefficients(self):
+        splits = (self._F, self._J, self._Jp)
+        return utils.unique(itertools.chain.from_iterable(f.coefficients() for f in splits))
+
 
 class EquationBCSplit(BCBase):
     r'''Class for a BC tree that stores/manipulates either `F`, `J`, or `Jp`.
@@ -612,6 +663,10 @@ class EquationBCSplit(BCBase):
     def integrals(self):
         return self.f.integrals()
 
+    def coefficients(self):
+        objs = (self.f, *self.bcs)
+        return utils.unique(itertools.chain.from_iterable(f.coefficients() for f in objs))
+
     def add(self, bc):
         if not isinstance(bc, (DirichletBC, EquationBCSplit)):
             raise TypeError("EquationBCSplit.add expects an instance of DirichletBC or EquationBCSplit.")
@@ -619,34 +674,73 @@ class EquationBCSplit(BCBase):
         self.bcs.append(bc)
 
     @PETSc.Log.EventDecorator()
-    def reconstruct(self, field=None, V=None, subu=None, u=None, row_field=None, col_field=None, action_x=None, use_split=False):
+    def reconstruct(self, field=None, V=None, subu=None, u=None, row_field=None, col_field=None, action_x=None, use_split=False,
+                    form=None, bcs=None):
+        """Return a new boundary condition built from this one, optionally on some fields of a mixed space.
+
+        Parameters
+        ----------
+        field : tuple[int] | None
+            The indices of the fields of the original mixed space that ``V`` contains.
+            If ``None``, keep the function space of this boundary condition.
+        V : firedrake.functionspaceimpl.WithGeometry | None
+            The function space of these fields.
+        subu : firedrake.function.Function | None
+            The Function to solve for in the new boundary condition. If ``None``, use ``self.u``.
+        u : ufl.core.expr.Expr | None
+            The expression that replaces ``self.u`` in the split form. It is used only
+            when ``field`` is given.
+        row_field : tuple[int] | None
+            The fields of the test function in the split form. If ``None``, use ``field``.
+        col_field : tuple[int] | None
+            The fields of the trial function in the split form. If ``None``, use ``field``.
+        action_x : firedrake.function.Function | None
+            If given, replace a bilinear form with its action on ``action_x``.
+        use_split : bool
+            Whether to index ``V`` with ``V.subspaces`` instead of ``V.sub``.
+        form : ufl.BaseForm | None
+            The form to use instead of ``self.f``.
+        bcs : collections.abc.Iterable | None
+            The boundary conditions of the new boundary condition. They are used without
+            change. If ``None``, the boundary conditions of this boundary condition are
+            rebuilt.
+
+        Returns
+        -------
+        EquationBCSplit | None
+            The new boundary condition, or ``None`` if this boundary condition is not on
+            one of the fields in ``field``.
+        """
+        if form is None:
+            form = self.f
         subu = subu or self.u
         row_field = row_field or field
         col_field = col_field or field
         # define W and form
         if field is None:
-            # Returns self
             W = self._function_space
-            form = self.f
         else:
             assert V is not None, "`V` can not be `None` when `field` is not `None`"
             W = self.as_subspace(field, V, use_split)
             if W is None:
                 return
-            rank = len(self.f.arguments())
+            rank = len(form.arguments())
             splitter = ExtractSubBlock()
-            form = splitter.split(self.f, argument_indices=(row_field, col_field)[:rank])
+            form = splitter.split(form, argument_indices=(row_field, col_field)[:rank])
             if u is not None:
                 form = firedrake.replace(form, {self.u: u})
         if action_x is not None:
             assert len(form.arguments()) == 2, "rank of self.f must be 2 when using action_x parameter"
             form = ufl_expr.action(form, action_x)
-        ebc = EquationBCSplit(form, subu, self.sub_domain, V=W)
-        for bc in self.bcs:
-            if isinstance(bc, DirichletBC):
-                ebc.add(bc.reconstruct(V=W, g=bc.function_arg, sub_domain=bc.sub_domain, use_split=use_split))
-            elif isinstance(bc, EquationBCSplit):
-                bc_temp = bc.reconstruct(field=field, V=V, subu=subu, u=u, row_field=row_field, col_field=col_field, action_x=action_x, use_split=use_split)
+        ebc = EquationBCSplit(form, subu, self.sub_domain, bcs=bcs, V=W)
+        if bcs is None:
+            for bc in self.bcs:
+                if isinstance(bc, DirichletBC):
+                    # Reconstruct the nested DirichletBC on its own field and component,
+                    # which can differ from those of this boundary condition.
+                    bc_temp = bc.reconstruct(field=field, V=V, g=bc.function_arg, sub_domain=bc.sub_domain, use_split=use_split)
+                elif isinstance(bc, EquationBCSplit):
+                    bc_temp = bc.reconstruct(field=field, V=V, subu=subu, u=u, row_field=row_field, col_field=col_field, action_x=action_x, use_split=use_split)
                 # Due to the "if index", bc_temp can be None
                 if bc_temp is not None:
                     ebc.add(bc_temp)
@@ -714,7 +808,8 @@ def extract_subdomain_ids(bcs):
     _chain = itertools.chain.from_iterable
     _to_tuple = lambda s: (s,) if isinstance(s, (int, str)) else s
     subdomain_ids = tuple(tuple(_chain(_to_tuple(bc.sub_domain)
-                                for bc in bcs if bc.function_space() == Vsub))
+                                for bc in bcs if bc.function_space() == Vsub
+                                and bc.function_space().index == Vsub.index))
                           for Vsub in V)
     return subdomain_ids
 
@@ -745,4 +840,4 @@ def restricted_function_space(V, ids):
     if len(spaces) == 1:
         return spaces[0]
     else:
-        return firedrake.MixedFunctionSpace(spaces, name=V.name)
+        return firedrake.MixedFunctionSpace(spaces, name=V.name, _labels=V._labels)

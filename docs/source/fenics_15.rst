@@ -28,7 +28,7 @@ Programme
 * **Featured talks:**
    * Dr Jack Hale University of Luxembourg.
    * `Dr Marie Rognes <http://www.simula.no/people/meg>`_ Simula Research Laboratory.
-   * `Dr Lawrence Mitchell <http://www.imperial.ac.uk/people/lawrence.mitchell>`_ Imperial College London.
+   * Dr Lawrence Mitchell Imperial College London.
 
 
 Videos of the talks are available `on the Firedrake youtube channel
@@ -45,8 +45,7 @@ Workshop dinner
 The workshop dinner will be a terrace barbeque at ``Doggett's Coat and
 Badge``
 featuring views across the Thames to St Paul's Cathedral and a fine
-selection of English real ales and other delights. For information on
-getting to Doggett's, see :ref:`the directions <to-doggetts>`.
+selection of English real ales and other delights.
 
 
 Location and travel
@@ -54,10 +53,7 @@ Location and travel
 
 The workshop will be held in the Huxley Building on Imperial College's
 main South Kensington campus. The street address is 180 Queen's Gate,
-London SW7 2RH. For information on getting to the venue, including
-Transport for London tickets, see :doc:`the directions page
-<fenics_15_directions>`.
-
+London SW7 2RH.
 
 Registration
 ------------
@@ -92,7 +88,7 @@ Local organising committee
 
 * `David Ham <http://www.imperial.ac.uk/people/david.ham>`_
 * `Colin Cotter <http://www.imperial.ac.uk/people/colin.cotter>`_
-* `Lawrence Mitchell <http://www.imperial.ac.uk/people/lawrence.mitchell>`_
+* Lawrence Mitchell
 
 Sponsors
 --------
