@@ -324,7 +324,6 @@ class ASMLinesmoothPC(ASMPatchPC):
         opts = PETSc.Options(self.prefix)
         codim_list = list(map(int, opts.getString("codims", "0, 1").split(",")))
 
-        # A patch of a mixed space joins the columns of every subspace.
         sections = [Vi._base_mesh_section for Vi in V]
         V_local_ises_indices = get_local_ises_indices(V)
 
@@ -336,10 +335,12 @@ class ASMLinesmoothPC(ASMPatchPC):
                 if base_dm.getLabelValue("firedrake_is_ghost", base_p) != -1:
                     continue
 
-                indices = numpy.concatenate([
-                    local_indices[section.getOffset(base_p):section.getOffset(base_p) + section.getDof(base_p)]
-                    for section, local_indices in zip(sections, V_local_ises_indices)
-                ])
+                subspace_indices = []
+                for section, local_indices in zip(sections, V_local_ises_indices):
+                    dof = section.getDof(base_p)
+                    off = section.getOffset(base_p)
+                    subspace_indices.append(local_indices[off:off+dof])
+                indices = numpy.concatenate(subspace_indices)
                 indices = indices[indices >= 0]
                 if len(indices) == 0:
                     continue

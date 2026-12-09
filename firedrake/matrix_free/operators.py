@@ -133,12 +133,6 @@ class ImplicitMatrixContext:
         if len(self.col_bcs) > 0:
             self._ybc = Function(test_space.dual())
 
-        self._x_equationbc = None
-        if any(isinstance(bc, EquationBCSplit) for bc in itertools.chain(*self.bcs)):
-            # Preserve the original input for EquationBC actions while the
-            # ordinary form action uses zeroed columns.
-            self._x_equationbc = Function(trial_space)
-
         # Get size information from template vecs on test and trial spaces
         trial_vec = trial_space.template_vec
         test_vec = test_space.template_vec
@@ -161,7 +155,7 @@ class ImplicitMatrixContext:
         self.bcs_action = []
         for bc in self.bcs:
             if isinstance(bc, EquationBCSplit):
-                self.bcs_action.append(bc.reconstruct(action_x=self._x_equationbc))
+                self.bcs_action.append(bc.reconstruct(action_x=self._x))
 
         self._assemble_action = get_assembler(self.action,
                                               bcs=self.bcs_action,
@@ -218,9 +212,6 @@ class ImplicitMatrixContext:
     def mult(self, mat, X, Y):
         with self._x.dat.vec_wo as v:
             X.copy(v)
-        if self._x_equationbc is not None:
-            with self._x_equationbc.dat.vec_wo as v:
-                X.copy(v)
 
         # if we are a block on the diagonal, then the matrix has an
         # identity block corresponding to the Dirichlet boundary conditions.
@@ -267,21 +258,23 @@ class ImplicitMatrixContext:
                 ( a a a a 0 a a )    |
                 ( a a a a 0 a a )    |
                 ( a a a a 0 a a )    |   EBC1
-            M = ( b b b b b b b )    |    |   EBC2 DBC1
+            M = ( b b b b 0 b b )    |    |   EBC2 DBC1
                 ( 0 0 0 0 1 0 0 )    |    |    |    |
                 ( c c c c 0 c c )    |         |
                 ( c c c c 0 c c )    |         |
 
             Multiplication algorithm:
-            To avoid copys, use same y, and update it from left
-            (deepest ebc) to right (least deep ebc or domain).
-             * below can be any number
+            To avoid copies, use the same y for each action, from the
+            deepest EquationBC to the domain. Then replace the DirichletBC
+            entries of the sum with the entries of y on a diagonal block,
+            or set them to zero on an off-diagonal block. Each * below can
+            be any number.
 
                     ( a a a b 0 c c )  ( y0 )
                     ( a a a b 0 c c )  ( y1 )
                     ( a a a b 0 c c )  ( y2 )
             M^T y = ( a a a b 0 c c )  ( y3 )
-                    ( 0 0 0 b 1 0 0 )  ( y4 )
+                    ( 0 0 0 0 1 0 0 )  ( y4 )
                     ( a a a b 0 c c )  ( y5 )
                     ( a a a b 0 c c )  ( y6 )
 
@@ -305,17 +298,11 @@ class ImplicitMatrixContext:
                        ( a a a a a a a )  ( y1 ) on domain
                        ( a a a a a a a )  ( y2 )
                      + ( a a a a a a a )  ( 0  ) Update y
-                       ( 0 0 0 0 0 0 0 )  ( 0  ) Zero DBC1 columns
+                       ( a a a a a a a )  ( 0  )
                        ( a a a a a a a )  ( 0  )
                        ( a a a a a a a )  ( 0  )
 
-                       ( 0  )
-                       ( 0  ) Add y at the end (DBC1)
-                       ( 0  )
-                     + ( 0  )
-                       ( y4 )
-                       ( 0  )
-                       ( 0  )
+                       Replace the DBC1 entry of the sum with y4
 
         """
         with self._y.dat.vec_wo as v:
@@ -335,30 +322,21 @@ class ImplicitMatrixContext:
             for obc in self.bcs:
                 obc.zero(self._y)
             self._assemble_actionT(tensor=self._xbc)
-            # mult applies the domain form to x with zeroed DirichletBC
-            # columns, so the domain adjoint action must not contribute to
-            # those columns.
-            for bc in self.col_bcs:
-                bc.zero(self._xbc)
             self._xstar += self._xbc
         else:
             # No DirichletBC/EquationBC on the rows
             # Save the domain actionT to self._xstar directly
             self._assemble_actionT(tensor=self._xstar)
-            # mult applies the form to x with zeroed DirichletBC columns.
-            for bc in self.col_bcs:
-                bc.zero(self._xstar)
 
         if self.on_diag:
             if len(self.col_bcs) > 0:
-                # Preserve contributions from EquationBCs that overlap
-                # with the identity rows from DirichletBCs.
                 with self._ybc.dat.vec_wo as v:
                     Y.copy(v)
-                    with self._xstar.dat.vec_ro as xs:
-                        v.axpy(1.0, xs)
-                for bc in self.col_bcs:
-                    bc.set(self._xstar, self._ybc)
+            for bc in self.col_bcs:
+                bc.set(self._xstar, self._ybc)
+        else:
+            for bc in self.col_bcs:
+                bc.zero(self._xstar)
 
         with self._xstar.dat.vec_ro as v:
             v.copy(X)
