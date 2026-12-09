@@ -336,6 +336,30 @@ def test_diagonal(mass, matrix_mixed_nofacet):
     assert np.allclose(ref3, np.diag(res3), rtol=1e-14)
 
 
+@pytest.mark.parametrize("make_operator, make_diagonal", [
+    pytest.param(lambda D: D, lambda m: m, id="diagonal"),
+    pytest.param(lambda D: D.inv, lambda m: 1/m, id="inverse"),
+])
+def test_diagonal_tensor_from_assembled_vector_times_tensor(make_operator, make_diagonal):
+    base = UnitSquareMesh(1, 1, quadrilateral=True)
+    mesh = ExtrudedMesh(base, 2)
+    V = FunctionSpace(mesh, "DQ", 0, vfamily="CG", vdegree=1)
+    Q = FunctionSpace(mesh, "DQ", 0, vfamily="DG", vdegree=0)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    q = TrialFunction(Q)
+    one = Function(V).assign(1)
+    # The row sums of the mass matrix, which differ at the dofs shared by two cells
+    m = assemble(action(inner(u, v)*dx, one))
+    P_form = inner(q, v)*dx
+
+    D = DiagonalTensor(AssembledVector(m))
+    res = assemble(make_operator(D) * Tensor(P_form)).M.values
+    P = assemble(P_form).M.values
+    ref = np.diag(make_diagonal(m.dat.data_ro)) @ P
+    assert np.allclose(res, ref, rtol=1e-14)
+
+
 def test_reciprocal(mesh):
     function_space = FunctionSpace(mesh, "DG", 0)
     # test reciprocal of vector built from diagonal
