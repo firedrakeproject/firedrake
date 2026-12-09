@@ -1135,7 +1135,6 @@ class AbstractMeshTopology(abc.ABC):
 
     # TODO: make a standalone function
     def _local_facet_orientation_dat(self, facet_type: Literal["exterior", "interior"]) -> op3.Dat:
-        assert False
         if facet_type == "exterior":
             local_facet_numbers_dat = self._exterior_facet_local_numbers_dat
             arity = 1
