@@ -12,7 +12,6 @@ conditions.
 from os.path import abspath, dirname, join
 import numpy.linalg as linalg
 from firedrake import *
-from firedrake import utils
 import pytest
 
 cwd = abspath(dirname(__file__))

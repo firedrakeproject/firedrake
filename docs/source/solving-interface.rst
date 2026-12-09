@@ -21,7 +21,7 @@ consider a weak variational problem
 we will call the bilinear and linear parts of this form ``a`` and
 ``L`` respectively.  The strongly imposed boundary condition, :math:`u
 = u_0 \;\mathrm{on}\:\partial\Omega` will be represented by a variable
-of type :py:class:`DirichletBC <firedrake.DirichletBC>`, ``bc``.
+of type :py:class:`.DirichletBC`, ``bc``.
 
 Now that we have all the pieces of our variational problem, we can
 move forward to solving it.
@@ -58,7 +58,7 @@ We can then solve the problem, placing the solution in ``s`` with:
    solve(a == L, s)
 
 To apply boundary conditions, one passes a list of
-:py:class:`DirichletBC <firedrake.DirichletBC>` objects using the ``bcs``
+:py:class:`.DirichletBC` objects using the ``bcs``
 keyword argument.  For example, if there are two boundary conditions,
 in ``bc1`` and ``bc2``, we write:
 
@@ -144,8 +144,8 @@ pass in.  In the pre-assembled case, we are solving a linear system:
 Where :math:`A` is a known matrix, :math:`\vec{b}` is a known right
 hand side vector and :math:`\vec{x}` is the unknown solution vector.
 In Firedrake, :math:`A` is represented as a
-:py:class:`Matrix <firedrake.Matrix>`, while :math:`\vec{x}` is a :py:class:`Function <firedrake.function.Function>`, and
-:math:`\vec{b}` a :py:class:`Cofunction <firedrake.Cofunction>`.
+:py:class:`.Matrix`, while :math:`\vec{x}` is a :py:class:`Function <firedrake.function.Function>`, and
+:math:`\vec{b}` a :py:class:`.Cofunction`.
 We build these values by calling ``assemble`` on the UFL forms that
 define our problem, which, as before are denoted ``a`` and ``L``.
 Similarly to the linear variational case, we first need a function in
@@ -474,7 +474,7 @@ computing :math:`S^{-1}`).
 .. note::
 
    If you have given your
-   :py:class:`FunctionSpace <firedrake.FunctionSpace>`\s names, then
+   :py:class:`.FunctionSpace`\s names, then
    instead of 0 and 1, you should use the name of the function space
    in these options.
 
@@ -565,7 +565,7 @@ as follows:
                  # ILU on the schur complement block
                  "fieldsplit_1_pc_type": "ilu"}
 
-In this example, none of the :class:`FunctionSpace <firedrake.FunctionSpace>`\s used had
+In this example, none of the :class:`.FunctionSpace`\s used had
 names, and hence we referred to the fields by number.  If the
 function spaces are named, then any time a single field appears as a
 split, its options prefix is referred to by the space's *name* (rather

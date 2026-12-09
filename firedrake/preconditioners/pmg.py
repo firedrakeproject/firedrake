@@ -167,7 +167,7 @@ class PMGBase(PCSNESBase):
         Parameters
         ----------
         fdm
-            The fine-level DM, holding the fine :class:`~.solving_utils._SNESContext`
+            The fine-level DM, holding the fine :class:`firedrake.solving_utils._SNESContext`
             as its application context.
         comm
             The communicator for the coarse DM (ignored, PETSc callback signature).
@@ -175,7 +175,7 @@ class PMGBase(PCSNESBase):
         Returns
         -------
         PETSc.DM
-            The coarse DM, holding the coarsened :class:`~.solving_utils._SNESContext`
+            The coarse DM, holding the coarsened :class:`firedrake.solving_utils._SNESContext`
             as its application context.
         """
         fctx = get_appctx(fdm)

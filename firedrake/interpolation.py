@@ -63,7 +63,7 @@ class InterpolateOptions:
         The default is ``"everywhere"``, which selects all target cells.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
-    access : pyop3.Intent or None
+    access : pyop3.constants.Intent or None
         The pyop3 access descriptor for combining updates to shared
         DoFs. Possible values include ``WRITE``, ``MIN``, ``MAX``, and ``INC``.
         ``WRITE``, ``MIN``, and ``MAX`` are supported when interpolating across
@@ -354,7 +354,7 @@ class Interpolator(abc.ABC):
             Optional tensor to store the interpolated result. For rank 2
             expressions this is expected to be a subclass of
             :class:`~firedrake.matrix.MatrixBase`. For rank 1 expressions
-            this is a :class:`~firedrake.function.Function` or :class:`~firedrake.cofunction.Cofunction`,
+            this is a :class:`firedrake.function.Function` or :class:`firedrake.cofunction.Cofunction`,
             for forward and adjoint interpolation respectively.
         bcs
             An optional list of boundary conditions to zero-out in the
@@ -1042,7 +1042,7 @@ def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
 
     Returns
     -------
-    Function
+    firedrake.function.Function
         The coordinates of the points of ``mesh`` in the reference cell of
         its parent mesh.
 
@@ -1051,7 +1051,8 @@ def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
     ValueError
         If ``arg`` is not the runtime tabulation argument.
     TypeError
-        If ``mesh`` is not a :class:`VertexOnlyMesh`.
+        If ``mesh`` is not a :func:`firedrake.mesh.VertexOnlyMesh`.
+
     """
     # FIXME: name-matching is a stopgap; get this from a coefficient map handed
     # down by compile_expression_dual_evaluation, or a Cofunction/Coargument target.
@@ -1079,19 +1080,19 @@ def expr_as_coeff(
     target_space : WithGeometry
         The function space on the target mesh which the expression is being
         interpolated into.
-    operand : Expr
+    operand : ufl.core.expr.Expr
         The expression being interpolated.
     is_adjoint : bool
         Whether the interpolation is an adjoint interpolation.
     source_mesh : MeshGeometry
         The source vertex-only mesh on which the expression should be evaluated.
-    source_vec : PETSc.Vec | None, optional
+    source_vec : PETSc.Vec | None
         Optional vector used to replace arguments in the expression.
         By default None.
 
     Returns
     -------
-    Function
+    firedrake.function.Function
         A Function representing the expression as a coefficient on the
         source vertex-only mesh.
 
@@ -1138,7 +1139,7 @@ class VomOntoVomMatContext:
         The FunctionSpace being interpolated into.
     source_vom : MeshGeometry
         The VOM being interpolated from.
-    operand : Expr
+    operand : ufl.core.expr.Expr
         The expression being interpolated.
     is_adjoint : bool
         Whether the interpolation is an adjoint interpolation.
@@ -1301,9 +1302,9 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat | None, optional
+        mat : PETSc.Mat | None
             Unused, by default None
-        op : PETSc.Mat.DuplicateOption | None, optional
+        op : PETSc.Mat.DuplicateOption | None
             Unused, by default None
 
         Returns

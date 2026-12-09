@@ -106,7 +106,7 @@ autodoc_docstring_signature = False
 # as Sphinx may struggle to resolve them.
 autodoc_inherit_docstrings = False
 
-# skip some entries that throw some erroneous warnings - these are just
+# Skip some entries that throw some erroneous warnings - these are just
 # attributes that we import into our namespace and it is a Sphinx bug that
 # they are even being parsed.
 exclude_members = [
@@ -114,10 +114,10 @@ exclude_members = [
     "MultiAssignmentBase",
     "simplify_via_aff",
 ]
-exclude_members.extend(firedrake.randomfunctiongen.__all__)
 autodoc_default_options = {
     'special-members': '__call__,__getitem__',
-    'exclude-members': ",".join(exclude_members)
+    'exclude-members': ",".join(exclude_members),
+    'ignore-module-all': True,
 }
 
 # Add any paths that contain templates here, relative to this directory.

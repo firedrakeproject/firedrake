@@ -112,7 +112,7 @@ class ASMPatchPC(PCBase):
     def get_patches(self, V, *, columns: bool):
         ''' Get the patches used for PETSc PCASM
 
-        :param  V: the :class:`FunctionSpace <firedrake.FunctionSpace>`.
+        :param  V: the :class:`.FunctionSpace`.
 
         :returns: a list of index sets defining the ASM patches in local
             numbering (before lgmap.apply has been called).
@@ -506,7 +506,7 @@ def get_colors(mesh_dm, use_coloring, depth, distance):
 
     Returns
     -------
-    colors
+    Iterable
         An iterable of PETSc.IS or int defining each color.
     """
     if use_coloring:

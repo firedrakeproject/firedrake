@@ -259,14 +259,14 @@ will be non-singular and so solvable with direct methods.
 
   shift_eqn = dphi.dx(0)*psi.dx(0)*dx + dphi*psi*dx
 
-We use these to define a :class:`LinearVariationalProblem <firedrake.LinearVariationalProblem>`.
+We use these to define a :class:`.LinearVariationalProblem`.
 
 .. code-block:: python
 
   phi_problem = LinearVariationalProblem(lhs(phi_eqn), rhs(phi_eqn),
                                          phi, aP=shift_eqn)
 
-Now we build the :class:`linear variational solver <firedrake.LinearVariationalSolver>`. The problem
+Now we build the :class:`.LinearVariationalSolver`. The problem
 is preconditioned by the shifted operator which is solved using a direct
 solver, and we pass the nullspace of globally constant functions to
 the solver.

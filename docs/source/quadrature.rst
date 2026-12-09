@@ -51,7 +51,7 @@ provided as a convenient shorthand.
 For integrals that do not specify a fixed or maximum quadrature degree, a default value
 may be keyed as the ``"quadrature_degree"`` or ``"max_quadrature_degree"`` entry
 respectively in the ``form_compiler_parameters`` dictionary passed on to :py:func:`~firedrake.solving.solve`,
-:py:func:`~.project`, :py:class:`NonlinearVariationalProblem <firedrake.NonlinearVariationalProblem>`, or :py:func:`~firedrake.assemble.assemble`.
+:py:func:`~.project`, :py:class:`.NonlinearVariationalProblem`, or :py:func:`~firedrake.assemble.assemble`.
 
 .. code-block:: python
 
@@ -124,7 +124,7 @@ Finite element spaces with :ref:`integral-type degrees of freedom <element_varia
 support different quadrature rules.
 These are selected by passing a string to the ``"quad_scheme"`` keyword argument of
 the :py:class:`~finat.ufl.finiteelement.FiniteElement` or
-:py:func:`function space <firedrake.FunctionSpace>` constructors. For example, to construct a
+:py:func:`.FunctionSpace` constructors. For example, to construct a
 Crouzeix-Raviart space with degrees of freedom consisting of integrals along the edges
 computed from a 2-point average at the endpoints, one can set ``quad_scheme="KMV"``:
 

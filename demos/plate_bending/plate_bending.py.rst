@@ -14,7 +14,7 @@ Plate Bending with Nonconforming Elements and Interpolation Operators
 
     The demo was contributed by Pablo Brubeck.
 
-Firedrake allows :doc:`symbolic interpolation <../interpolation>` inside
+Firedrake allows :doc:`../interpolation` inside
 variational forms. When both the source and target spaces are on the same mesh,
 the form compiler applies the interpolation inside each element kernel.
 Firedrake does not assemble a global interpolation matrix.
@@ -603,7 +603,7 @@ seminorm.
       assert rate > 0.85, (name, rate)
 
 Finally, we draw a surface plot of the discrete Kirchhoff deflection on the
-finest mesh with :func:`trisurf <firedrake.pyplot.trisurf>`.
+finest mesh with :func:`trisurf <firedrake.pyplot.mpl.trisurf>`.
 
 .. code-block:: python
 

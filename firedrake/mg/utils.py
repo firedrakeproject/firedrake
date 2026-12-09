@@ -183,11 +183,11 @@ def split_unrefined_nodes(
 
     Returns
     -------
-    refined : pyop3.Slice or Ellipsis
+    refined : pyop3.index_tree.tree.Slice or Ellipsis
         The owned fine nodes on points that were split by refinement.
-    unrefined : pyop3.Slice or None
+    unrefined : pyop3.index_tree.tree.Slice or None
         The owned fine nodes on points that were not split by refinement.
-    coarse_node : pyop3.ScalarMap or None
+    coarse_node : pyop3.index_tree.tree.ScalarMap or None
         The map from the unrefined fine nodes to their coarse nodes.
 
     """
@@ -254,7 +254,7 @@ def coarse_cell_child_count(
 
     Returns
     -------
-    pyop3.Dat
+    pyop3.expr.tensor.dat.Dat
         One count per cell of ``Vc``'s mesh, over that mesh's cell set. Halo
         cells are left at zero: a par_loop visits the core and owned parts
         only, so the kernel never reads them.

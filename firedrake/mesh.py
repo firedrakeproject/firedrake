@@ -332,7 +332,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
 
     Parameters
     ----------
-    iterset : pyop3.IndexedAxisTree
+    iterset : pyop3.axis_tree.tree.IndexedAxisTree
         The pyop3 iteration set.
     mesh : firedrake.mesh.MeshGeometry
         The mesh being iterated over.
@@ -1214,7 +1214,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.Dat` that maps from a cell index to the local
+        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -1270,9 +1270,9 @@ class AbstractMeshTopology(abc.ABC):
 
         Returns
         -------
-        pyop3.LoopIndex
+        pyop3.index_tree.tree.LoopIndex
             A loop index object representing the iteration that can be used
-            inside a `pyop3.Loop`.
+            inside a `pyop3.insn.base.Loop`.
 
         """
         if all_integer_subdomain_ids is None:
@@ -2400,7 +2400,7 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.Dat` that maps from a cell index to the local
+        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -3514,7 +3514,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
     @cached_property_until_topology_changes
     def cell_parent_cell_map(self):
-        """Return the :class:`pyop3.ScalarMap` from vertex only mesh cells to
+        """Return the :class:`pyop3.index_tree.tree.ScalarMap` from vertex only mesh cells to
         parent mesh cells.
         """
         dest_axis = self._parent_mesh._uid
@@ -4761,7 +4761,7 @@ def make_mesh_from_coordinates(coordinates, name, tolerance=0.5):
         The name of the mesh.
     tolerance : numbers.Number
         The tolerance; see `Mesh`.
-    comm: mpi4py.Intracomm
+    comm: mpi4py.MPI.Intracomm
         Communicator.
 
     Returns
@@ -4989,7 +4989,7 @@ def Mesh(
           ``"ptscotch"``, ``"parmetis"``, or ``"shell"``.
         - ``"overlap_type"``, a 2-tuple indicating how to grow
           the mesh overlap.  The first entry should be a
-          :class:`DistributedMeshOverlapType` instance, and the
+          :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` instance, and the
           second the number of levels of overlap.
     distribution_name : str | None
         The name of parallel distribution used when checkpointing.
@@ -5204,8 +5204,8 @@ def ExtrudedMesh(
     periodic : bool
         The flag for periodic extrusion. Can be used with any ``extrusion_type``
         to make annulus, torus, etc.
-    kernel : pyop3.Function | None
-        A :class:`pyop3.Function` to produce coordinates for the extruded mesh.
+    kernel : pyop3.insn.base.Function | None
+        A :class:`pyop3.insn.base.Function` to produce coordinates for the extruded mesh.
         See :func:`firedrake.extrusion_utils.make_extruded_coords` for more details.
     gdim : int | None
         The number of spatial dimensions of the resulting mesh (this is only used
@@ -5476,7 +5476,7 @@ class VertexOnlyMeshSF:
         ----------
         parent_mesh : MeshGeometry
             The parent mesh of the VertexOnlyMesh.
-        root_coordinates : np.ndarray
+        root_coordinates : numpy.ndarray
             The coordinates of the input points.
         """
         root_coordinates = np.asarray(
@@ -6116,7 +6116,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     Currently, one can only make submeshes of co-dimension 0 or 1.
 
     To make a submesh of co-dimension 1, the parent mesh must have
-    been overlapped with :class:`DistributedMeshOverlapType` of
+    been overlapped with :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` of
     {``None``, `VERTEX``, ``RIDGE``}; see ``distribution_parameters``
     kwarg of :func:`~.Mesh`.
 

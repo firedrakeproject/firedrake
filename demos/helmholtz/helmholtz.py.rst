@@ -102,7 +102,7 @@ and do not worry about preconditioning for the purposes of this demo:
   solve(a == L, u, solver_parameters={'ksp_type': 'cg', 'pc_type': 'none'})
 
 For more details on how to specify solver parameters, see the section
-of the manual on :doc:`solving PDEs <../solving-interface>`.
+of the manual on :doc:`../solving-interface`.
 
 Next, we might want to look at the result, so we output our solution
 to a file:
@@ -114,7 +114,7 @@ to a file:
 This file can be visualised using `paraview <http://www.paraview.org/>`__.
 
 We could use the built-in plotting functions of firedrake by calling
-:func:`tripcolor <firedrake.pyplot.tripcolor>` to make a pseudo-color plot.
+:func:`tripcolor <firedrake.pyplot.mpl.tripcolor>` to make a pseudo-color plot.
 Before that, matplotlib.pyplot should be installed and imported:
 
 .. code-block:: python
@@ -134,7 +134,7 @@ Before that, matplotlib.pyplot should be installed and imported:
 
 The plotting functions in Firedrake mimic those of matplotlib; to produce a
 contour plot instead of a pseudocolor plot, we can call
-:func:`tricontour <firedrake.pyplot.tricontour>` instead:
+:func:`tricontour <firedrake.pyplot.mpl.tricontour>` instead:
 
 .. code-block:: python
 

@@ -87,10 +87,10 @@ different simulations on the two halves we would write.
 .. note::
 
    If you need to create Firedrake meshes on different communicators,
-   then usually the best approach is to use the :class:`Ensemble <firedrake.Ensemble>`,
+   then usually the best approach is to use the :class:`.Ensemble`,
    which manages splitting MPI communicators and communicating
    :class:`Function <firedrake.function.Function>` objects between the split communicators.  More
-   information on using the :class:`Ensemble <firedrake.Ensemble>` can be found
+   information on using the :class:`.Ensemble` can be found
    :doc:`here <ensemble_parallelism>`.
 
 To access the communicator a mesh was created on, we can use the

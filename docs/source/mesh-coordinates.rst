@@ -43,7 +43,7 @@ Changing the coordinate function space
 
 For more complicated situations, one might wish to replace the mesh
 coordinates with a field which lives on a different
-:py:class:`FunctionSpace <firedrake.FunctionSpace>` (e.g. higher-order meshes).
+:py:class:`.FunctionSpace` (e.g. higher-order meshes).
 
 .. note::
 
@@ -64,9 +64,9 @@ mesh object from a field `f`:
 ``new_mesh`` has the same mesh topology as the original mesh, but its
 coordinate values and coordinate function space are from `f`. The
 coordinate function space must be a rank-1
-:py:class:`FunctionSpace <firedrake.FunctionSpace>`, constructed either with
-:py:func:`VectorFunctionSpace <firedrake.VectorFunctionSpace>`, or by providing a
-:py:class:`~ufl.classes.VectorElement` to :py:func:`function space <firedrake.FunctionSpace>`.  For
+:py:class:`.FunctionSpace`, constructed either with
+:py:func:`.VectorFunctionSpace`, or by providing a
+:py:class:`~ufl.classes.VectorElement` to :py:func:`.FunctionSpace`.  For
 efficiency, the new mesh object shares data with `f`. That is,
 changing the values of `f` will change the coordinate values of the
 mesh, and *vice versa*.  If this behaviour is undesired, one should
@@ -91,7 +91,7 @@ a lower dimensional mesh in a higher dimension, for example to create a mesh of
 a two-dimensional manifold immersed in 3D.
 
 This is accomplished by setting the value dimension of the new
-:py:func:`VectorFunctionSpace <firedrake.VectorFunctionSpace>` to that of the space in which it should be
+:py:func:`.VectorFunctionSpace` to that of the space in which it should be
 immersed. For example, a mesh of square bent into a sine wave using
 linear (flat) elements can be created with:
 

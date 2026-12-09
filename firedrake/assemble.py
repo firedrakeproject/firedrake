@@ -471,11 +471,11 @@ class BaseFormAssembler(AbstractFormAssembler):
 
         Parameters
         ----------
-        a : ufl.BaseForm or tuple[BaseArgument, BaseArgument]
+        a : ufl.BaseForm or tuple[ufl.BaseArgument, ufl.BaseArgument]
             Underlying form or its arguments, used to construct a new output matrix.
-        lhs, rhs : firedrake.Function or firedrake.Cofunction or MatrixBase
+        lhs, rhs : firedrake.function.Function or firedrake.cofunction.Cofunction or MatrixBase
             Assembled left and right operands.
-        tensor : firedrake.Function or firedrake.Cofunction or MatrixBase or None
+        tensor : firedrake.function.Function or firedrake.cofunction.Cofunction or MatrixBase or None
             Existing tensor in which to store the result. If None, allocate a
             new tensor. This parameter is ignored for scalar results.
         bcs : Sequence[DirichletBC or EquationBC or EquationBCSplit]
@@ -485,7 +485,7 @@ class BaseFormAssembler(AbstractFormAssembler):
 
         Returns
         -------
-        float or complex or firedrake.Function or firedrake.Cofunction or MatrixBase
+        float or complex or firedrake.function.Function or firedrake.cofunction.Cofunction or MatrixBase
             Result of the contraction.
         """
         if isinstance(lhs, MatrixBase):
@@ -574,9 +574,9 @@ class BaseFormAssembler(AbstractFormAssembler):
     def base_form_assembly_visitor(self, expr, tensor, bcs, *args):
         r"""Assemble a :class:`~ufl.classes.BaseForm` object given its assembled operands.
 
-            This functions contains the assembly handlers corresponding to the different nodes that
-            can arise in a `~ufl.classes.BaseForm` object. It is called by :func:`assemble_base_form`
-            in a post-order fashion.
+        This functions contains the assembly handlers corresponding to the different nodes that
+        can arise in a `~ufl.classes.BaseForm` object. It is called by ``_assemble_base_form``
+        in a post-order fashion.
         """
         if isinstance(expr, (ufl.form.Form, ufl.ZeroBaseForm, slate.TensorBase)):
             # Only the output matrix uses the requested allocation integral types.
@@ -1019,14 +1019,14 @@ class ParloopFormAssembler(FormAssembler):
 
         Parameters
         ----------
-        tensor : firedrake.Function or firedrake.Cofunction or firedrake.matrix.MatrixBase
+        tensor : firedrake.function.Function or firedrake.cofunction.Cofunction or firedrake.matrix.MatrixBase
             The Firedrake tensor to convert.
         indices : tuple of int or None, optional
             Component indices with which to select a sub-tensor.
 
         Returns
         -------
-        pyop3.Scalar or pyop3.Dat or pyop3.Mat
+        pyop3.expr.tensor.scalar.Scalar or pyop3.expr.tensor.dat.Dat or pyop3.expr.tensor.mat.Mat
             The PyOP3 object that represents ``tensor``.
         """
 
@@ -1035,7 +1035,7 @@ class ParloopFormAssembler(FormAssembler):
 
         Parameters
         ----------
-        tensor : firedrake.cofunction.Cofunction or firedrake.function.Function or matrix.MatrixBase or pyop3.Scalar
+        tensor : firedrake.cofunction.Cofunction or firedrake.function.Function or matrix.MatrixBase or pyop3.expr.tensor.scalar.Scalar
             The output tensor.
 
         Returns
@@ -1386,7 +1386,7 @@ class ExplicitMatrixAssembler(ParloopFormAssembler):
 
     Parameters
     ----------
-    form : ufl.Form or slate.TensorBasehe
+    form : ufl.Form or slate.TensorBase
         2-form.
 
     Notes
@@ -1743,7 +1743,7 @@ class MatrixFreeAssembler(AbstractFormAssembler):
 
 
 class ParloopBuilder:
-    """Class that builds a :class:`op2.Parloop`.
+    """Class that builds a :class:`pyop3.insn.base.Loop`.
 
     Parameters
     ----------

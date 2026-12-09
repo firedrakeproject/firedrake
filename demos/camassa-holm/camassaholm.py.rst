@@ -84,10 +84,10 @@ We then set the parameters for the scheme.
   dt = 0.1
   Dt = Constant(dt)
 
-These are set with type :class:`constant <firedrake.Constant>` so that the values can be
+These are set with type :class:`.Constant` so that the values can be
 changed without needing to regenerate code.
 
-We use a :func:`periodic mesh <firedrake.PeriodicIntervalMesh>` of width 40
+We use a :func:`.PeriodicIntervalMesh` of width 40
 with 100 cells,
 
 .. code-block:: python
@@ -95,7 +95,7 @@ with 100 cells,
   n = 100
   mesh = PeriodicIntervalMesh(n, 40.0)
 
-and build a :class:`mixed function space <firedrake.MixedFunctionSpace>` for the
+and build a :class:`.MixedFunctionSpace` for the
 two variables.
 
 .. code-block:: python
@@ -251,7 +251,7 @@ This solution leads to emergent peakons (peaked solitons); the left
 peakon is travelling faster than the right peakon, so they collide and
 momentum is transferred to the right peakon.
 
-At last, we call the function :func:`plot <firedrake.pyplot.plot>` on the final
+At last, we call the function :func:`plot <firedrake.pyplot.mpl.plot>` on the final
 value to visualize it:
 
 .. code-block:: python

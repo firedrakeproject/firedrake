@@ -59,7 +59,7 @@ from pyop3.mpi import COMM_WORLD, COMM_SELF
 __all__ += ["COMM_WORLD", "COMM_SELF"]
 
 # Register possible citations
-import firedrake.citations
+import firedrake.citations  # noqa: F401
 __all__ += ["citations"]
 
 petsctools.cite("FiredrakeUserManual")
@@ -314,8 +314,8 @@ __all__ += list(_plot.__all__)
 del sys
 del _plot
 
-from firedrake._deprecation import utils
-__all__ += ["utils"]
+# from firedrake._deprecation import utils
+# __all__ += ["utils"]
 
 
 def set_blas_num_threads():
