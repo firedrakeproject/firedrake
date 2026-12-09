@@ -37,6 +37,7 @@ class _AbstractCacheStats:
         self.cache_type = cache_type
         self.nhits = 0
         self.nmisses = 0
+        self.ninvalidations = 0
 
 
 class _SingletonCacheStats(_AbstractCacheStats):
@@ -448,13 +449,13 @@ def print_cache_stats(**kwargs):
         key1 = entry.comm_name
         key2 = f"{entry.cache_type.__module__}.{entry.cache_type.__name__}"
         key3 = f"{entry.func.__module__}.{entry.func.__qualname__}"
-        data[key1][key2][key3].append((entry.nhits, entry.nmisses, entry.size, entry.max_size))
+        data[key1][key2][key3].append((entry.nhits, entry.nmisses, entry.ninvalidations, entry.size, entry.max_size))
 
     tab = "  "
     hline = "-"*120
     col = (90, 27)
-    stats_col = (6, 6, 6, 6)
-    stats = ("hit", "miss", "size", "max")
+    stats_col = (6, 6, 6, 6, 6)
+    stats = ("hit", "miss", "inval", "size", "max")
     no_stats = "|".join(" "*ii for ii in stats_col)
     print(hline)
     print(f"|{'Cache':^{col[0]}}|{'Stats':^{col[1]}}|")
@@ -817,7 +818,12 @@ def clear_memory_cache(comm):
     """ Completely remove all PyOP2 caches on a given communicator.
     """
     with temp_internal_comm(comm) as icomm:
-        if icomm.Get_attr(comm_cache_keyval) is not None:
+        comm_caches = icomm.Get_attr(comm_cache_keyval)
+        if comm_caches is not None:
+            # Increment invalidation counter for all caches being cleared
+            for cache in comm_caches.values():
+                if hasattr(cache, '_stats'):
+                    cache._stats.ninvalidations += 1
             icomm.Set_attr(comm_cache_keyval, {})
 
 
@@ -954,4 +960,6 @@ class WeakHeavyObjectCacheStore:
         weakref.finalize(obj, self._drop, obj_id)
 
     def _drop(self, obj_id):
-        self._data.pop(obj_id, None)
+        cache = self._data.pop(obj_id, None)
+        if cache is not None and hasattr(cache, '_stats'):
+            cache._stats.ninvalidations += 1

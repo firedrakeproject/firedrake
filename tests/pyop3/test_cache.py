@@ -48,6 +48,7 @@ from pyop3.cache import (
     get_comm_caches,
     memory_and_disk_cache,
     memory_cache,
+    _CACHE_STATS,
 )
 from pyop3.cc import load
 from pyop3.mpi import COMM_SELF, COMM_WORLD, MPI, temp_internal_comm
@@ -431,6 +432,42 @@ def test_no_spmd_strict_disk_cache_race_condition(bcast, slow_rank, tmpdir):
         with temp_internal_comm(subcomm) as tcomm:
             received = tcomm.bcast(sent, root=0)
         parallel_assert(lambda: received == sent)
+
+
+def test_cache_invalidation_counter(comm):
+    """Test that ninvalidations counter is incremented on cache clear."""
+    def myfunc(arg, comm):
+        return {arg}
+
+    cached_func = memory_cache(myfunc)
+    # First call - miss
+    _ = cached_func("input1", comm=comm)
+    # Second call - hit
+    _ = cached_func("input1", comm=comm)
+    caches = get_caches(comm, myfunc.__qualname__)
+    assert len(caches) == 1
+    _ = caches[0]
+
+    # Check initial stats
+    stats_key = None
+    for key, stats in _CACHE_STATS.items():
+        if stats.func is myfunc:
+            stats_key = key
+            break
+    assert stats_key is not None
+    stats = _CACHE_STATS[stats_key]
+    assert stats.nhits == 1  # hit on second call
+    assert stats.nmisses == 1  # miss on first call
+    assert stats.ninvalidations == 0
+
+    # Clear cache and check invalidation counter
+    clear_memory_cache(comm)
+    assert stats.ninvalidations == 1
+
+    # Call again to recreate cache (miss)
+    _ = cached_func("input1", comm=comm)
+    assert stats.nmisses == 2  # another miss
+    assert stats.ninvalidations == 1  # still 1
 
 
 if __name__ == '__main__':
