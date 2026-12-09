@@ -556,6 +556,13 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
         """
         self._ctx.transfer_manager = manager
 
+    def invalidate_jacobian(self) -> None:
+        r"""Mark the matrix for reassembly at the next solve.
+
+        This has an effect only if the problem has a constant Jacobian.
+        """
+        self._ctx._jacobian_assembled = False
+
     @PETSc.Log.EventDecorator()
     @NonlinearVariationalSolverMixin._ad_annotate_solve
     @with_heavy_caches(lambda self, *a, **kw: self._problem._mesh_topologies)
@@ -710,9 +717,3 @@ class LinearVariationalSolver(NonlinearVariationalSolver):
 
     # Tighter default tolerance for KSP only.
     DEFAULT_KSP_PARAMETERS = DEFAULT_KSP_PARAMETERS
-
-    def invalidate_jacobian(self):
-        r"""
-        Forces the matrix to be reassembled next time it is required.
-        """
-        self._ctx._jacobian_assembled = False

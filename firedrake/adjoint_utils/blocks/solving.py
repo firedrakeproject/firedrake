@@ -50,6 +50,29 @@ class CachedSolverBlock(Block):
         self.adjoint_cache = adjoint_cache
         self.hessian_cache = hessian_cache
         self.adj_state = None
+        # The cached solvers can come from an earlier tape of the same
+        # solver, which assembled the matrices with other values.
+        self._invalidate_jacobians()
+
+    def _invalidate_jacobians(self) -> None:
+        """Mark the matrices of the cached solvers for reassembly.
+
+        With ``constant_jacobian=True`` a cached solver assembles its matrix
+        only once, until it is marked for reassembly. The matrix is constant
+        during one replay of the tape, but it changes between replays if it
+        depends on a control.
+        """
+        for cache in (self.forward_cache, self.tangent_cache, self.adjoint_cache):
+            cache.solver.invalidate_jacobian()
+
+    def reset(self) -> None:
+        """Mark the matrices of the cached solvers for reassembly.
+
+        ``ReducedFunctional`` calls this method on each block before it
+        replays the tape.
+        """
+        super().reset()
+        self._invalidate_jacobians()
 
     def _coefficient_dependencies(self, dependencies=None):
         dependencies = dependencies or self.get_dependencies()

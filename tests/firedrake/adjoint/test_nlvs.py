@@ -295,6 +295,105 @@ def test_nlvs_checkpointed_adjoint_memory():
     assert delta_long == delta_short
 
 
+@pytest.mark.skipcomplex
+@pytest.mark.parametrize("quantity", ["value", "gradient", "tlm", "hessian"])
+def test_constant_jacobian_new_control_matches_new_tape(quantity):
+    """Check a taped solve with constant_jacobian=True after the control changes.
+
+    The control is in the bilinear form, so the matrix changes with the
+    control. The replay and its derivatives at a new control must agree
+    with those of a new tape at that control.
+    """
+    mesh = UnitIntervalMesh(10)
+    x, = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    k0 = Function(V).interpolate(1 + x)
+    k1 = Function(V).interpolate(3 - 2*x)
+    dk = Function(V).interpolate(x*x)
+
+    def taped_functional(k):
+        u_old = Function(V)
+        u_new = Function(V)
+        u = TrialFunction(V)
+        v = TestFunction(V)
+        a = (u*v + k*inner(grad(u), grad(v)))*dx
+        L = u_old*v*dx
+        bc = DirichletBC(V, 0, "on_boundary")
+        problem = LinearVariationalProblem(a, L, u_new, bcs=bc, constant_jacobian=True)
+        solver = LinearVariationalSolver(problem)
+        with set_working_tape() as tape:
+            u_old.interpolate(sin(pi*x))
+            for _ in range(2):
+                solver.solve()
+                u_old.assign(u_new)
+            return ReducedFunctional(assemble(k*u_old**2*dx), Control(k), tape=tape)
+
+    def evaluate(Jhat, k):
+        value = Jhat(k)
+        gradient = Jhat.derivative()
+        hessian = Jhat.hessian(dk)
+        return {
+            "value": value,
+            "gradient": assemble(action(gradient, dk)),
+            "tlm": Jhat.tlm(dk),
+            "hessian": assemble(action(hessian, dk)),
+        }
+
+    Jhat = taped_functional(k0)
+    # Assemble the cached matrices at k0.
+    evaluate(Jhat, k0)
+    result = evaluate(Jhat, k1)[quantity]
+    expected = evaluate(taped_functional(k1.copy(deepcopy=True)), k1)[quantity]
+    assert result == pytest.approx(expected, rel=1e-10)
+
+
+@pytest.mark.skipcomplex
+def test_constant_jacobian_solver_reused_on_new_tape():
+    """Check the gradient of a second tape that reuses a solver with constant_jacobian=True.
+
+    The control changes the matrix between the two tapes. The gradient of
+    the second tape must agree with that of a tape with a new solver.
+    """
+    mesh = UnitIntervalMesh(10)
+    x, = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    dk = Function(V).interpolate(x*x)
+
+    def make_solver(k, u_old, u_new):
+        u = TrialFunction(V)
+        v = TestFunction(V)
+        a = (u*v + k*inner(grad(u), grad(v)))*dx
+        L = u_old*v*dx
+        bc = DirichletBC(V, 0, "on_boundary")
+        problem = LinearVariationalProblem(a, L, u_new, bcs=bc, constant_jacobian=True)
+        return LinearVariationalSolver(problem)
+
+    def directional_derivative(solver, k, u_old, u_new):
+        with set_working_tape() as tape:
+            u_old.interpolate(sin(pi*x))
+            for _ in range(2):
+                solver.solve()
+                u_old.assign(u_new)
+            Jhat = ReducedFunctional(assemble(k*u_old**2*dx), Control(k), tape=tape)
+        return assemble(action(Jhat.derivative(), dk))
+
+    k = Function(V).interpolate(1 + x)
+    u_old = Function(V)
+    u_new = Function(V)
+    solver = make_solver(k, u_old, u_new)
+    # Assemble the cached matrices with the first k.
+    directional_derivative(solver, k, u_old, u_new)
+    k.interpolate(3 - 2*x)
+    solver.invalidate_jacobian()
+    result = directional_derivative(solver, k, u_old, u_new)
+
+    k2 = Function(V).interpolate(3 - 2*x)
+    u_old2 = Function(V)
+    u_new2 = Function(V)
+    expected = directional_derivative(make_solver(k2, u_old2, u_new2), k2, u_old2, u_new2)
+    assert result == pytest.approx(expected, rel=1e-10)
+
+
 if __name__ == "__main__":
     control_type = "ic_control"
     bc_type = "neumann_bc"
