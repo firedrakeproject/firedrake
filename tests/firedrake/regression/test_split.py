@@ -1,6 +1,5 @@
 import pytest
 from firedrake import *
-from firedrake.utils import complex_mode
 from firedrake.formmanipulation import ExtractSubBlock
 import ufl
 import numpy as np
@@ -53,7 +52,7 @@ def test_assemble_split_derivative_coefficient_tuple(mat_type):
         assert A.norm(PETSc.NormType.NORM_FROBENIUS) < 1e-12
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="The derivative of u*p*dx does not conjugate the test function.")
+@pytest.mark.skipcomplex(reason="The derivative of u*p*dx does not conjugate the test function.")
 @pytest.mark.parallel([1, 2])
 def test_assemble_split_gradient_coefficient_tuple():
     """Assemble the gradient of a functional wrt a tuple of coefficients."""
@@ -91,7 +90,7 @@ def test_function_split_raises():
         derivative(phi, f)
 
 
-@pytest.mark.skipif(complex_mode, reason="u**2 not complex Gateaux differentiable.")
+@pytest.mark.skipcomplex(reason="u**2 not complex Gateaux differentiable.")
 def test_split_function_derivative():
     mesh = UnitSquareMesh(1, 1)
     V = FunctionSpace(mesh, "DG", 0)
@@ -117,7 +116,7 @@ def test_split_function_derivative():
     assert np.allclose(actual.M.values, expect.M.values)
 
 
-@pytest.mark.skipif(complex_mode, reason="inner(grad(u), grad(u)) not complex Gateaux differentiable.")
+@pytest.mark.skipcomplex(reason="inner(grad(u), grad(u)) not complex Gateaux differentiable.")
 def test_assemble_split_mixed_derivative():
     """Assemble the derivative of a form wrt part of mixed function."""
     mesh = UnitSquareMesh(1, 1)
