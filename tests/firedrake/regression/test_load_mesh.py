@@ -44,12 +44,14 @@ def load_triangle_mesh(tmp_path, *, with_edge_file):
     return Mesh(tmp_path / "square.node")
 
 
+@pytest.mark.skiptriangle
 @pytest.mark.parametrize("with_edge_file", [True, False], ids=["with-edge-file", "without-edge-file"])
 def test_load_triangle_mesh_volume(tmp_path, with_edge_file):
     mesh = load_triangle_mesh(tmp_path, with_edge_file=with_edge_file)
     assert np.isclose(assemble(1*dx(domain=mesh)), 1)
 
 
+@pytest.mark.skiptriangle
 @pytest.mark.parametrize("subdomain_id", [1, 2, 3, 4])
 def test_load_triangle_mesh_boundary_ids(tmp_path, subdomain_id):
     mesh = load_triangle_mesh(tmp_path, with_edge_file=True)
@@ -70,12 +72,14 @@ def load_tetgen_mesh(tmp_path, *, with_face_file):
     return Mesh(tmp_path / "tet.node")
 
 
+@pytest.mark.skiptetgen
 @pytest.mark.parametrize("with_face_file", [True, False], ids=["with-face-file", "without-face-file"])
 def test_load_tetgen_mesh_volume(tmp_path, with_face_file):
     mesh = load_tetgen_mesh(tmp_path, with_face_file=with_face_file)
     assert np.isclose(assemble(1*dx(domain=mesh)), 1/6)
 
 
+@pytest.mark.skiptetgen
 @pytest.mark.parametrize("subdomain_id, area", [(1, np.sqrt(3)/2), (2, 1/2), (3, 1/2), (4, 1/2)])
 def test_load_tetgen_mesh_boundary_ids(tmp_path, subdomain_id, area):
     mesh = load_tetgen_mesh(tmp_path, with_face_file=True)
