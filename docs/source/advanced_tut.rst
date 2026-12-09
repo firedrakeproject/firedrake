@@ -27,6 +27,7 @@ element systems.
    1D Vlasov-Poisson equation using vertical independent function spaces.<demos/vp1d.py>
    Degree-independent multigrid convergence using patch relaxation.<demos/poisson_mg_patches.py>
    Multigrid on adaptively-refined mesh hierarchies.<demos/adaptive_multigrid.py>
+   Goal-oriented adaptivity for the nonlinear p-Laplacian.<demos/goal_oriented_nonlinear_p_laplacian.py>
    Monolithic multigrid with Vanka relaxation for Stokes.<demos/stokes_vanka_patches.py>
    Vertex/edge star multigrid relaxation for H(div).<demos/hdiv_riesz_star.py>
    Auxiliary space patch relaxation multigrid for H(curl).<demos/hcurl_riesz_star.py>
@@ -40,3 +41,4 @@ element systems.
    Reynolds-robust preconditioning of the stationary Navier-Stokes equations.<demos/reynolds_robust_navier_stokes_hdiv.py>
    Eigenvalue problem with guaranteed bounds and adaptive refinement.<demos/poisson_adaptive_eigenvalue.py>
    Geophysical cracks and faults with BrokenMesh.<demos/fault_elasticity.py>
+   Plate bending with nonconforming elements and interpolation operators.<demos/plate_bending.py>

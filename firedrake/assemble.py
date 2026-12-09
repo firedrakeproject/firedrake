@@ -977,6 +977,11 @@ class ParloopFormAssembler(FormAssembler):
         else:
             self._check_tensor(tensor)
             if self._needs_zeroing:
+                if isinstance(tensor, MatrixBase):
+                    # Attach the boundary conditions here, because the EquationBC
+                    # assemblers will add to this matrix with needs_zeroing=False and
+                    # will eliminate the DirichletBC columns in tensor.bcs.
+                    tensor.bcs = self._bcs
                 # This is a big ol' hack to get subfunctions working
                 op3_tensor = self._as_pyop3_type(tensor)
                 # Use >= instead of == so we also work for Real
@@ -1821,7 +1826,10 @@ class ParloopBuilder:
         # A boundary condition only constrains the argument that shares its space.
         row_bcs = [bc for bc in self._bcs
                    if bc.parent_function_space.topological == row_space.topological]
-        col_bcs = [bc for bc in self._bcs
+        # Eliminate the same DirichletBC columns in the domain rows and in the rows of
+        # each EquationBC, because the residual lifts the DirichletBCs in all of these
+        # rows. matrix.bcs includes the DirichletBCs nested inside each EquationBC.
+        col_bcs = [bc for bc in matrix.bcs
                    if isinstance(bc, DirichletBC)
                    and bc.parent_function_space.topological == column_space.topological]
 

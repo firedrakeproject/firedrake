@@ -29,6 +29,7 @@ from pyop3.labeled_tree import (
     MultiComponentLabeledNode,
     MutableLabeledTreeMixin,
 )
+from pyop3.collections import OrderedFrozenSet
 
 
 if TYPE_CHECKING:
@@ -296,6 +297,9 @@ class TabulatedMapComponent(MapComponent):
     def data(self):
         assert False, "old API"
         return self.array
+
+    def collect_buffers(self, visitor):
+        return visitor(self.array)
 
 
 # NOTE: I don't really remember why this type needs to exist
@@ -669,6 +673,14 @@ class Map(AbstractMap):
     def __call__(self, index, /, **kwargs) -> CalledMap:
         return CalledMap(self, index, **kwargs)
 
+    def collect_buffers(self, visitor):
+        return OrderedFrozenSet().union(*(
+            visitor(component)
+            for options in self.connectivity.values()
+            for components in options
+            for component in components
+        ))
+
 
 @pyop3.record.frozenrecord()
 class ScalarMap(AbstractMap):
@@ -700,6 +712,13 @@ class ScalarMap(AbstractMap):
     @cached_method(make_cache=lambda: pyop3.cache.LRUCache(10))
     def __call__(self, index, /, **kwargs) -> UnitCalledMap:
         return UnitCalledMap(self, index, **kwargs)
+
+    def collect_buffers(self, visitor):
+        return OrderedFrozenSet.union(*(
+            visitor(component)
+            for components in self.connectivity.values()
+            for component in components
+        ))
 
 
 class AbstractCalledMap(AxisIndependentIndex):

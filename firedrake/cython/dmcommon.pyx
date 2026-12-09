@@ -3596,7 +3596,7 @@ def orient_cohesive_surfaces(PETSc.DM dm, str label_name, surfaces: Sequence[Seq
                         CHKERR(DMLabelSetValue(junction, closure[2 * closure_index], 1))
                     CHKERR(DMPlexRestoreTransitiveClosure(dm.dm, junctions[i], PETSC_TRUE, &closure_size, &closure))
             with petsctools.inserted_options(
-                parameters={"dm_plex_cohesive_preserve_split_edges": True},
+                parameters={"dm_plex_cohesive_allow_split_boundary": True},
                 options_prefix=dm.getOptionsPrefix() or "",
             ):
                 CHKERR(DMPlexLabelCohesiveComplete(dm.dm, cohesive, junction, 1, PETSC_FALSE, NULL))
