@@ -341,10 +341,9 @@ class LocalStarForest(AbstractStarForest):
     def comm(self) -> MPI.Comm:
         return self._comm
 
+    @pyop3.mpi.collective
     @cached_property
     def sf(self) -> PETSc.SF:
-        # NOTE: lazy creation is only safe if every rank in
-        # self.comm accesses this property or none does.
         sf = PETSc.SF().create(self.comm)
         sf.setGraph(self.size, [], [])
         return sf
@@ -362,6 +361,9 @@ class LocalStarForest(AbstractStarForest):
         return 0
 
     def renumber(self, new_to_old: np.ndarray) -> Self:
+        # Renumbering a star forest involves permuting its leaves
+        # and remote positions on the owning rank. Since a local SF
+        # has neither, renumbering is an identity operation.
         return self
 
     def filter(self, indices) -> Self:
