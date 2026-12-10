@@ -186,7 +186,7 @@ def _compute_layouts_cached_hashkey(axis_tree):
 # )
 def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     if axis_tree.is_empty:
-        return idict({idict(): None}), pyop3.sf.NullStarForest(0)
+        return idict({idict(): None}), pyop3.sf.LocalStarForest(0, axis_tree.comm)
 
     # First traverse the axis tree and compute everything we can.
     to_tabulate = []
@@ -298,11 +298,8 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
             new_sf = pyop3.sf.create_petsc_section_sf(offset_pt_sf.sf, section)
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
-    elif to_tabulate:
-        # there are offsets to tabulate, but no process has leaves -> return an SF without leaves
-        sf = pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
     else:
-        sf = pyop3.sf.NullStarForest(axis_tree.local_size)
+        sf = pyop3.sf.LocalStarForest(axis_tree.local_size, axis_tree.comm)
 
     # Lastly 'freeze' the offset dats so they can no longer be modified
     for _, offset_dat, _, _ in to_tabulate:
@@ -381,14 +378,14 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
 
-            if component_sf is not None and component_sf.has_leaves:
+            if isinstance(component_sf, pyop3.sf.StarForest):
                 # Now get the section and build the new star forest. By default the
                 # section will drop values for all but the first region but here we
                 # don't want this to happen
                 component_sf_sec = offset_axes.regionless().section(component_sf_path)
                 offset_sf = component_sf.with_section(component_sf_sec)
             else:
-                offset_sf = pyop3.sf.local_sf(offset_axes.local_size, offset_axes.comm)
+                offset_sf = pyop3.sf.LocalStarForest(offset_axes.local_size, axis_tree.comm)
 
             to_tabulate.append((offset_axes, offset_dat, steps, offset_sf))
 
