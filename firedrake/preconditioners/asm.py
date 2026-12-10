@@ -13,9 +13,6 @@ import numpy
 from firedrake import utils
 
 
-__all__ = ("ASMPatchPC", "ASMStarPC", "ASMVankaPC", "ASMLinesmoothPC", "ASMExtrudedStarPC")
-
-
 class ASMPatchPC(PCBase):
     ''' PC for PETSc PCASM
 
@@ -112,7 +109,7 @@ class ASMPatchPC(PCBase):
     def get_patches(self, V, *, columns: bool):
         ''' Get the patches used for PETSc PCASM
 
-        :param  V: the :class:`~.FunctionSpace`.
+        :param  V: the :class:`.FunctionSpace`.
 
         :returns: a list of index sets defining the ASM patches in local
             numbering (before lgmap.apply has been called).
@@ -176,15 +173,15 @@ class ASMStarPC(ASMPatchPC):
 
     ASMStarPC is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     _prefix = "pc_star_"
@@ -222,7 +219,7 @@ class ASMStarPC(ASMPatchPC):
 
 
 class ASMVankaPC(ASMPatchPC):
-    '''Patch-based PC using closure of star of mesh entities implmented as an
+    '''Patch-based PC using closure of star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
     ASMVankaPC is an additive Schwarz preconditioner where each patch
@@ -420,23 +417,25 @@ def get_basemesh_nodes(W):
 
 
 class ASMExtrudedStarPC(ASMStarPC):
-    '''Patch-based PC using Star of mesh entities implmented as an
+    '''Patch-based PC using Star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
-    This class is deprecated. You should use ASMStarPC passing the option
-    column=0 instead.
+    .. important ::
 
-    ASMExtrudedStarPC is an additive Schwarz preconditioner where each patch
+       This class is deprecated. You should use :class:`ASMStarPC` passing the
+       option ``column=0`` instead.
+
+    ``ASMExtrudedStarPC`` is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     def __init__(self, *args, **kwargs):
@@ -506,7 +505,7 @@ def get_colors(mesh_dm, use_coloring, depth, distance):
 
     Returns
     -------
-    colors
+    Iterable
         An iterable of PETSc.IS or int defining each color.
     """
     if use_coloring:

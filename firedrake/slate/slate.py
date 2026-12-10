@@ -1603,7 +1603,8 @@ def as_slate(F):
 
     Returns
     -------
-    The slate.TensorBase equivalent expression.
+    slate.TensorBase
+        The equivalent Slate expression.
     """
     if isinstance(F, TensorBase):
         return F

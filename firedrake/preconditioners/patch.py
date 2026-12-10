@@ -72,7 +72,9 @@ class EntityNodeMap:
             and other.integral_type == self.integral_type
         )
 
-    dtype = PETSc.IntType
+    @property
+    def dtype(self):
+        return PETSc.IntType
 
     @cached_property
     def values(self) -> numpy.ndarray:
