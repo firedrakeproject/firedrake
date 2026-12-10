@@ -199,8 +199,8 @@ __all__ += [
     "exscan",
     "loop",
 ]
-from pyop3.sf import StarForest, local_sf, single_star_sf
-__all__ += ["StarForest", "local_sf", "single_star_sf"]
+from pyop3.sf import StarForest, LocalStarForest, single_star_sf
+__all__ += ["StarForest", "LocalStarForest", "single_star_sf"]
 from pyop3.utils import atom
 __all__ += ["atom"]
 from pyop3.visitors import replace
