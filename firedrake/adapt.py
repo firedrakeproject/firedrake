@@ -8,9 +8,10 @@ import petsctools
 import ufl
 from finat.ufl import BrokenElement, FiniteElement
 from petsctools.options import DefaultOptionSet, get_default_options
-from ufl import avg, dS, ds, dx, inner, replace
+from ufl import avg, conj, dS, ds, dx, inner, replace
 
 from firedrake.assemble import assemble
+from firedrake.cofunction import Cofunction
 from firedrake.cython import dmcommon
 from firedrake.cython import mgimpl as impl
 from firedrake.utils import IntType
@@ -166,27 +167,29 @@ def _both(expr):
     return expr("+") + expr("-")
 
 
-def _residual_indicators(F, weight, residual_degree, options_prefix):
+def _residual_indicators(F: ufl.BaseForm, weight: ufl.classes.Expr,
+                         residual_degree: int, options_prefix: str) -> Cofunction:
     """Compute the cellwise contributions of a weighted residual.
 
-    The residual ``F`` is written as a sum of cell and facet integrals
+    Evaluate the exterior-facet integrals of ``F`` at the weight ``w`` and
+    add each integral to the cell adjacent to that facet. This also handles
+    integrals that contain a normal derivative of the test function.
+    Write the remaining residual ``R`` as a sum of cell and facet integrals.
 
     .. math::
 
-        F(v) = \\sum_K (R_K, v)_K + (R_{\\partial K}, v)_{\\partial K},
+        R(v) = \\sum_K (R_K, v)_K + (R_{\\partial K}, v)_{\\partial K},
 
-    where ``R_K`` is a polynomial on the cell ``K`` and ``R_dK`` is a
-    polynomial on each facet of ``K``. This representation is computed
-    from the form ``F``, so the strong form of the equation is not needed.
-    Two sets of local problems give the residuals. Test functions that are
-    a cell bubble times a polynomial vanish on all facets, so testing ``F``
-    against them gives ``R_K``. Test functions that are a facet bubble
-    times a polynomial then give ``R_dK`` from the remainder
-    ``F(v) - (R_K, v)_K``. The contribution of a cell ``K`` with weight ``w`` is
+    Here ``R_K`` is a polynomial on the cell ``K`` and ``R_{\\partial K}``
+    is a polynomial on each facet of ``K``. Test ``R`` against cell bubbles
+    times polynomials to compute ``R_K``. These test functions vanish on the
+    facets. Then test the remainder ``R(v) - (R_K, v)_K`` against facet bubbles
+    times polynomials to compute ``R_{\\partial K}``. Add these terms to the
+    explicit exterior-facet contribution ``F_ext,K(w)`` for cell ``K``.
 
     .. math::
 
-        \\eta_K = (R_K, w)_K + (R_{\\partial K}, w)_{\\partial K},
+        \\eta_K = F_{\\mathrm{ext},K}(w) + (R_K, w)_K + (R_{\\partial K}, w)_{\\partial K},
 
     where the contribution of an interior facet is the average of the
     contributions from its two sides.
@@ -205,7 +208,8 @@ def _residual_indicators(F, weight, residual_degree, options_prefix):
 
     Returns
     -------
-    A DG0 `~firedrake.function.Function` with the signed cellwise contributions.
+    firedrake.cofunction.Cofunction
+        The signed cellwise contributions in the dual of DG0.
 
     References
     ----------
@@ -215,6 +219,24 @@ def _residual_indicators(F, weight, residual_degree, options_prefix):
     v, = F.arguments()
     V = v.function_space()
     mesh = V.mesh().unique()
+
+    indicator_space = FunctionSpace(mesh, "DG", 0)
+    indicator_test = TestFunction(indicator_space)
+    indicator_form = ufl.Form([])
+    exterior_integrals = F.integrals_by_type("exterior_facet") if isinstance(F, ufl.Form) else ()
+    if exterior_integrals:
+        # Substitute the weight before multiplying by the cell indicator.
+        # A derivative of the test function must act on the weight alone.
+        exterior = _replace_arguments(ufl.Form(exterior_integrals), weight)
+        indicator_form = ufl.Form([
+            integral.reconstruct(integrand=integral.integrand() * conj(indicator_test))
+            for integral in exterior.integrals()
+        ])
+        F = ufl.Form([integral for integral in F.integrals()
+                      if integral.integral_type() != "exterior_facet"])
+        if F.empty():
+            return assemble(indicator_form)
+
     dim = mesh.topological_dimension
     degree = V.ufl_element().degree() + residual_degree
     variant = "integral"
@@ -260,10 +282,9 @@ def _residual_indicators(F, weight, residual_degree, options_prefix):
     facet_solver.solve()
     facet_residual = facet_residual_hat / cone
 
-    indicator_space = FunctionSpace(mesh, "DG", 0)
-    indicator_test = TestFunction(indicator_space)
     return assemble(
-        inner(inner(cell_residual, weight), indicator_test) * dx
+        indicator_form
+        + inner(inner(cell_residual, weight), indicator_test) * dx
         + inner(avg(inner(facet_residual, weight)), _both(indicator_test)) * dS
         + inner(inner(facet_residual, weight), indicator_test) * ds
     )

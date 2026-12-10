@@ -5,6 +5,7 @@ from firedrake import *
 from firedrake import dmhooks
 from firedrake.mg.utils import get_level
 from firedrake.petsc import PETSc
+from pytest_mpi.parallel_assert import parallel_assert
 from ufl.domain import extract_unique_domain
 
 
@@ -176,6 +177,35 @@ def test_goal_oriented_marker_effectivity_index(snes_type):
         assert estimate.effectivity_index == estimate.error_estimate / estimate.true_error
         # The marker sees the converged solution, so the solver error is small.
         assert abs(estimate.solver_error) < 1e-10 * abs(estimate.discretisation_error)
+
+
+@pytest.mark.parallel([1, 2])
+def test_goal_oriented_marker_localises_boundary_normal_derivative():
+    mesh = UnitSquareMesh(1, 1)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = Function(V)
+    v = TestFunction(V)
+    bcs = DirichletBC(V, 0, "on_boundary")
+    residual = inner(u - 1, v) * dx
+    goal = inner(FacetNormal(mesh), grad(u)) * ds(4)
+    marker = GoalOrientedMarker(goal)
+    marked = []
+
+    def mark_cells(ctx, current_solution):
+        marked.append(marker(ctx, current_solution))
+        return marked[-1]
+
+    parameters = goal_parameters(1)
+    parameters["goal_marking_fraction"] = 0.5
+    solve(residual == 0, u, bcs=bcs, solver_parameters=parameters,
+          marking_callback=mark_cells)
+
+    # The primal contribution is the same on both triangles. The adjoint
+    # contribution has the same sign and twice that size on the top triangle.
+    M = FunctionSpace(mesh, "DG", 0)
+    cell_test = TestFunction(M)
+    expected = assemble(conj(cell_test) * ds(4))
+    parallel_assert(np.allclose(marked[0].dat.data_ro, expected.dat.data_ro))
 
 
 def estimate_goal_error(problem, goal, estimate_type):
