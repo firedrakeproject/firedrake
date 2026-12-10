@@ -38,6 +38,14 @@ from .size import compute_axis_tree_component_size
 if typing.TYPE_CHECKING:
     from pyop3.types import *
 
+# DEBUG: To be removed
+# from pyop3.visitors import collect_buffers
+# from pyop3.visitors import get_disk_cache_key
+# _keys = []
+# _checks = []
+
+from pyop3.exec import execute_insn
+
 
 @PETSc.Log.EventDecorator()
 def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
@@ -185,32 +193,30 @@ def _compute_layouts_cached_hashkey(axis_tree):
 # )
 def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     if axis_tree.is_empty:
-        return idict({idict(): None}), pyop3.sf.NullStarForest(0)
+        return idict({idict(): None}), pyop3.sf.LocalStarForest(0, axis_tree.comm)
 
-    # If the tree has SFs but no rank has leaves then every ghost region of every component
-    # is empty. Ordering the entries "owned before ghost" is the same as the ordering without the split.
-    # The layout of such tree can be obtained by removing those regions.
-    sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
-    if sfs and not any(sf.has_leaves for sf in sfs):
-        localized_tree = axis_tree.localize()
-        # Localizing the tree removes the "owned" and "ghost" region labels.
-        # We can only process the localized tree if no other region labels remain, otherwise this would change the ordering of the DoFs.
-        # Say we have a mixed function space VxQ where V is restricted, and therefore has the constrained/unconstrained region labels.
-        # If we trip out the owned/ghost labels from both the axis trees of both V and Q, then the DoFs of Q don't match any set of V
-        # and get numbered after all DoFs of V, giving the wrong order.
-        if not localized_tree._all_region_labels:
-            # NOTE: localized tree has no SFs so recursion runs only once.
-            layouts, _ = _compute_layouts_cached(axis_tree.localize())
-            return layouts, pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
+    with PETSc.Log.Event("compute_layouts_cached: localize axis tree"):
+        sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
+        localized_tree = None
+        if sfs and all(isinstance(sf, pyop3.sf.LocalStarForest) for sf in sfs):
+            localized_tree = axis_tree.localize()
+            if localized_tree._all_region_labels:
+                localized_tree = None
+
+    if localized_tree is not None:
+        # apply shortcut: recursive call on lozalized_tree
+        layouts, _ = _compute_layouts_cached(localized_tree)
+        with PETSc.Log.Event("compute_layouts_cached: build SF for localized axis tree"):
+            sf = pyop3.LocalStarForest(axis_tree.local_size, axis_tree.comm)
+        return layouts, sf
 
     # First traverse the axis tree and compute everything we can.
     to_tabulate = []
     tabulated = {}
-    with PETSc.Log.Event("layouts: prepare_layouts"):
+    with PETSc.Log.Event("compute_layouts_cached: prepare_layouts"):
         layouts = _prepare_layouts(axis_tree, idict(), 0, to_tabulate, tabulated, ())
     # add zero for the root
     layouts = layouts | {idict(): 0}
-
     # Now tweak the offsets for multi-region components. This is necessary because
     # the initial traversal treats axis components in isolation and so the strides
     # across regions are not yet known.
@@ -254,55 +260,46 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
     # component or no matching regions) where it is sufficient to do an affine
     # layout instead of tabulating a start expression. We currently do not detect
     # this.
-    with PETSc.Log.Event("layouts: fill offsets per region"):
+    with PETSc.Log.Event("compute_layouts_cached: fill offsets per region"):
         starts = [0] * len(to_tabulate)
         visited_regions_per_offset_dat = collections.defaultdict(set)
         for regions in axis_tree.region_sets:
             for i, (offset_axes, offset_dat, _, _) in enumerate(to_tabulate):
                 matching_regions = regions.intersection(offset_axes._all_region_labels)
-
                 # Axes do not match the current region set, this means that it is
                 # zero-sized.
                 if not matching_regions:
                     continue
-
                 # Also skip if we've already looked at this region set for this dat.
                 # For example if one tree branch only has owned/ghost whereas the
                 # other has owned/ghost and unconstrained/constrained then we only want
                 # to visit once.
                 if matching_regions in visited_regions_per_offset_dat[offset_dat]:
                     continue
-
                 visited_regions_per_offset_dat[offset_dat].add(matching_regions)
-
                 # Set 'allow_missing' to true because not all axes will reference the
                 # fullest set of regions
                 regioned_axes = offset_axes.with_region_labels(regions, allow_missing=True)
                 assert not regioned_axes._all_region_labels  # confusing!
-
                 # Add the global offset to the values in this region
                 if starts[i] != 0:  # don't bother adding 0 to things
                     loop_(ix := regioned_axes.iter(), offset_dat[ix].iassign(starts[i]), eager=True)
-
                 # Figure out how large the looped-over part of the tree is (including subaxes)
                 # as this will inform the stride size.
                 step_size = axis_tree.linearize(offset_axes.leaf_path, partial=True).with_region_labels(regions, allow_missing=True).size or 1
-
                 # We have to make sure that step_size is a unique buffer, as it can
                 # crop up in the layout expressions of offset_dat, causing chaos.
                 if isinstance(step_size, pyop3.expr.ScalarBufferExpression):
                     new_buffer = step_size.buffer_view.buffer.copy()
                     new_buffer_view = step_size.buffer_view.record_new(buffer=new_buffer)
                     step_size = step_size.record_new(buffer_view=new_buffer_view)
-
                 # Add to the starting offset for all arrays apart from the current one
                 for j, _ in enumerate(starts):
                     if i != j:
                         starts[j] = starts[j] + step_size
-
-    with PETSc.Log.Event("layouts: build SFs"):
+    with PETSc.Log.Event("compute_layouts_cached: build SFs"):
         # Construct the star forest for the axis tree.
-        if any(offset_pt_sf.has_leaves for *_, offset_pt_sf in to_tabulate):
+        if any(isinstance(offset_pt_sf, pyop3.sf.StarForest) for *_, offset_pt_sf in to_tabulate):
             # sf stuff
             offset_sfs = []
             for _, offset_dat, sizes, offset_pt_sf in to_tabulate:
@@ -312,20 +309,15 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
                 section = create_section_with_arrays(
                     offset_pt_sf.comm, sizes, offset_dat.data_ro.ravel(),
                 )
-
                 new_sf = pyop3.sf.create_petsc_section_sf(offset_pt_sf.sf, section)
                 offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
             sf = pyop3.sf.StarForest.merge(offset_sfs)
-        elif to_tabulate:
-            # there are offsets to tabulate, but no process has leaves -> return an SF without leaves
-            sf = pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
         else:
-            sf = pyop3.sf.NullStarForest(axis_tree.local_size)
+            sf = pyop3.LocalStarForest(axis_tree.local_size, axis_tree.comm)
 
     # Lastly 'freeze' the offset dats so they can no longer be modified
     for _, offset_dat, _, _ in to_tabulate:
         offset_dat.buffer.freeze()
-
     return layouts, sf
 
 
@@ -375,7 +367,7 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
         # At the bottom region - now can compute layouts involving all regions
         elif component.has_non_trivial_regions and not subtree_has_non_trivial_regions:
             offset_axes = AxisTree.from_iterable(parent_axes_)
-            with PETSc.Log.Event("prepare_layouts: tabulate regions"):
+            with PETSc.Log.Event("prepare_layouts: tabulate_regions"):
                 if subtree:
                     offset_dat, steps = _tabulate_regions(offset_axes, subtree.size, axis_tree.comm)
                 else:
@@ -400,14 +392,14 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
 
-            if component_sf is not None and component_sf.has_leaves:
+            if isinstance(component_sf, pyop3.sf.StarForest):
                 # Now get the section and build the new star forest. By default the
                 # section will drop values for all but the first region but here we
                 # don't want this to happen
                 component_sf_sec = offset_axes.regionless().section(component_sf_path)
                 offset_sf = component_sf.with_section(component_sf_sec)
             else:
-                offset_sf = pyop3.sf.local_sf(offset_axes.local_size, offset_axes.comm)
+                offset_sf = pyop3.sf.LocalStarForest(offset_axes.local_size, axis_tree.comm)
 
             to_tabulate.append((offset_axes, offset_dat, steps, offset_sf))
 
@@ -422,16 +414,18 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
 
         # Tabulate
         else:
-            step_expr = _accumulate_step_sizes(subtree.size, linear_axis, axis_tree.comm)
+            with PETSc.Log.Event("prepare_layouts: accumulate_step_sizes"):
+                step_expr = _accumulate_step_sizes(subtree.size, linear_axis, axis_tree.comm)
 
-            # if linear_axis not in utils.just_one(get_shape(step_expr)).nodes:
-            if linear_axis.label not in {n.label for n in utils.just_one(get_shape(step_expr)).nodes}:
-                step_expr = AxisVar(linear_axis) * step_expr
+                # if linear_axis not in utils.just_one(get_shape(step_expr)).nodes:
+                if linear_axis.label not in {n.label for n in utils.just_one(get_shape(step_expr)).nodes}:
+                    step_expr = AxisVar(linear_axis) * step_expr
 
-            layout_expr_acc_ = layout_expr_acc + step_expr + start
-            layouts[path_acc_] = layout_expr_acc_
+                layout_expr_acc_ = layout_expr_acc + step_expr + start
+                layouts[path_acc_] = layout_expr_acc_
 
-        start += compute_axis_tree_component_size(axis_tree, path_acc, component.label)
+        with PETSc.Log.Event("prepare_layouts: compute_axis_tree_component_size"):
+            start += compute_axis_tree_component_size(axis_tree, path_acc, component.label)
 
         if axis_tree.node_map[path_acc_]:
             sublayouts = _prepare_layouts(axis_tree, path_acc_, layout_expr_acc_, to_tabulate, tabulated, parent_axes_)
@@ -497,7 +491,20 @@ def _accumulate_step_sizes(size_expr: LinearDatBufferExpression, linear_axis: Ax
         )
 
     else:
-        exscan(offset_dat.concretize(linear=True), size_expr, "+", linear_axis, offset_dat.comm, eager=True)
+        # DEBUG: diagnostic code
+        # insn = exscan(offset_dat.concretize(linear=True), size_expr, "+", linear_axis, offset_dat.comm)
+        # key = get_disk_cache_key(insn)
+        # _keys.append(key)
+        # executor = insn._get_execution_context(compiler_parameters=None).compile()
+        # insn_buffers = collect_buffers(insn)
+        # _checks.append(((set(executor.buffer_intents) <= set(insn_buffers)), len(executor.buffer_intents), len(insn_buffers)))
+        # executor({})
+        # insn()
+
+        insn = exscan(offset_dat.concretize(linear=True), size_expr, "+", linear_axis, offset_dat.comm)
+        execute_insn(insn)
+
+        # exscan(offset_dat.concretize(linear=True), size_expr, "+", linear_axis, offset_dat.comm, eager=True)
 
     offset_expr = offset_dat.concretize(linear=True)
 

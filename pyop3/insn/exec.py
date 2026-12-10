@@ -35,6 +35,7 @@ from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW,
 if TYPE_CHECKING:
     from pyop3.types import *
 
+
 # Intent groups for CompiledCodeExecutor._buffer_exchanges_by_type, which runs
 # on every kernel call
 _INTENTS_NEEDING_VALID_DATA = frozenset({READ, RW, MAX_RW, MIN_RW})
@@ -144,6 +145,48 @@ def parse_compiler_parameters(compiler_parameters: CompilerParametersT) -> Parse
         parsed_parameters[key] = value
 
     return ParsedCompilerParameters(**parsed_parameters)
+
+
+def _instruction_cache_key(insn, compiler_parameters=None) -> Hashable:
+    from pyop3.visitors import get_disk_cache_key
+    return (get_disk_cache_key(insn), parse_compiler_parameters(compiler_parameters))
+
+
+@pyop3.cache.memory_cache(
+    hashkey=_instruction_cache_key,
+    make_cache=lambda: pyop3.cache.LRUCache(10),
+    get_comm=lambda insn, compiler_parameters=None: insn.comm,
+)
+def compile_insn(insn, compiler_parameters=None):
+    """Wrapper for compiling an instruction which caches the compiled executor
+    and the instruction buffers.
+    """
+    from pyop3.visitors import collect_buffers
+
+    executor = insn._get_execution_context(compiler_parameters).compile()
+    insn_bufs = collect_buffers(insn)
+    print(f"compile_insn miss: {type(insn).__name__}, {len(insn_bufs)} buffers")
+    assert set(executor.buffer_intents) <= set(insn_bufs), \
+        "the executor holds buffers that do not come from the instruction, " \
+        "so they cannot be swapped"
+    return (executor, insn_bufs)
+
+
+def execute_insn(insn):
+    """Wrapper for executing an instruction, bypassing compilation when the
+    compiled code can be reused.
+    """
+    from pyop3.visitors import collect_buffers
+
+    executor, old_bufs = compile_insn(insn)
+    # Build the buffer swap map
+    swap = {}
+    new_bufs = collect_buffers(insn)
+    for old_buf, new_buf in zip(old_bufs, new_bufs, strict=True):
+        if old_buf in executor.buffer_intents and new_buf is not old_buf:
+            swap[old_buf] = new_buf
+    print(f"execute_insn: swapping {len(swap)} buffers")
+    executor(swap)
 
 
 class InstructionExecutionContext:
@@ -526,7 +569,8 @@ class Executable:
         #
         #   BasicSet("[p_1, p_0] -> {  :  }")
         #
-        return lp.generate_code_v2(self.code).device_code()
+        with PETSc.Log.Event("compile loopy to C"):
+            return lp.generate_code_v2(self.code).device_code()
 
 
 class CompiledCodeExecutor:

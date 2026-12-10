@@ -1901,7 +1901,13 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
 
     @staticmethod
     def _buffer_indices_hashkey(self, *, include_ghosts: bool) -> Hashable:
-        return (self._canonical_cache_key, include_ghosts)
+        already_built = "_canonical_cache_key" in self.__dict__
+        name = "buffer_indices: reuse cache key" if already_built else "buffer_indices: build cache key"
+        with PETSc.Log.Event(name):
+            key = (self._canonical_cache_key, include_ghosts)
+        with PETSc.Log.Event("buffer_indices: hash cache key"):
+            hash(key)
+        return key
 
     # TODO: on_host decorator only required while `compile` strategy does not work for device offloading
     @cached_method()
@@ -1916,7 +1922,8 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
         for leaf_path in self.leaf_paths:
             iterset = self.linearize(leaf_path)
             if iterset.size != 0:
-                pyop3.loop(p := iterset.iter(), mask_dat[p].assign(1, _weakref=False), eager=True)
+                with PETSc.Log.Event("buffer_indices: rebuild indexing loop"):
+                    pyop3.loop(p := iterset.iter(), mask_dat[p].assign(1, _weakref=False), eager=True)
         indices = np.flatnonzero(mask_dat.buffer.data_ro).astype(IntType, copy=False)
 
         if not include_ghosts:

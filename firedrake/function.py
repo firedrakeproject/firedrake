@@ -984,22 +984,27 @@ def _migrate_dg0_dat(cfunc: "CoordinatelessFunction | Cofunction", migration_sf:
     op3.Dat
         A new Dat on the current topology that holds the moved values.
     """
-    space = cfunc.function_space().topological
+    with PETSc.Log.Event("Get the topological FS"):
+        space = cfunc.function_space().topological
 
-    # Check that the function is DG0 (one node per cell). This space naturally fits with the SF-based migration mechanism.
-    # For VOMs, only DG0 can ever be defined but we keep this check here for when we extend the functionality to other meshes.
-    if not space.finat_element.space_dimension() == 1:
-        raise NotImplementedError("SF-based function migration is only supported for DG0 functions.")
+    with PETSc.Log.Event("Check field is DG0"):
+        # Check that the function is DG0 (one node per cell). This space naturally fits with the SF-based migration mechanism.
+        # For VOMs, only DG0 can ever be defined but we keep this check here for when we extend the functionality to other meshes.
+        if not space.finat_element.space_dimension() == 1:
+            raise NotImplementedError("SF-based function migration is only supported for DG0 functions.")
 
     # Accessing dat would trigger the migration again, so we access _dat instead
-    old_vals = cfunc._dat.data_ro
-    space = cfunc.function_space().topological
-    block_size = space.block_size
+    with PETSc.Log.Event("read old values"):
+        old_vals = cfunc._dat.data_ro
+    with PETSc.Log.Event("read FS block size"):
+        block_size = space.block_size
     old_vals = np.ascontiguousarray(old_vals.reshape((old_vals.shape[0], block_size)))
     new_vals = np.empty((space.mesh().num_cells(), block_size), dtype=old_vals.dtype)
-    unit, _ = get_mpi_dtype(old_vals.dtype, block_size)
-    migration_sf.bcastBegin(unit, old_vals, new_vals, MPI.REPLACE)
-    migration_sf.bcastEnd(unit, old_vals, new_vals, MPI.REPLACE)
+    with PETSc.Log.Event("Get MPI data type"):
+        unit, _ = get_mpi_dtype(old_vals.dtype, block_size)
+    with PETSc.Log.Event("SF-broadcast"):
+        migration_sf.bcastBegin(unit, old_vals, new_vals, MPI.REPLACE)
+        migration_sf.bcastEnd(unit, old_vals, new_vals, MPI.REPLACE)
     return space.make_dat(new_vals, name=cfunc._dat.name)
 
 
@@ -1026,6 +1031,8 @@ def _migrate_dg0_coef(coef: "CoordinatelessFunction | Cofunction") -> None:
 
     # For a Real space, there's one global value which doesn't depend on the mesh topology so no migration is needed.
     if not isinstance(coef.function_space().topological, functionspaceimpl.RealFunctionSpace):
-        migration_sf = topology._migration_sf_from(coef._mesh_topology_version)
-        coef._dat = _migrate_dg0_dat(coef, migration_sf)
+        with PETSc.Log.Event("compose migration SFs"):
+            migration_sf = topology._migration_sf_from(coef._mesh_topology_version)
+        with PETSc.Log.Event("transfer function values"):
+            coef._dat = _migrate_dg0_dat(coef, migration_sf)
     coef._mesh_topology_version = topology._topology_version
