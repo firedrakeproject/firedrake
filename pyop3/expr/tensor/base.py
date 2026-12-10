@@ -10,6 +10,7 @@ import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
 
+import pyop3.axis_tree
 import pyop3.cache
 import pyop3.record
 from pyop3.axis_tree.tree import AbstractNonUnitAxisTree
@@ -144,7 +145,61 @@ class Tensor(TerminalExpression, abc.ABC):
         compiler_parameters: pyop3.insn.exec.CompilerParametersT | None = None,
         **kwargs,
     ) -> pyop3.insn.Assignment | None:
-        return self._assign(other, mode, eager=eager, eager_strategy=eager_strategy, compiler_parameters=compiler_parameters, **kwargs)
+        """Assign a value to this tensor.
+
+        Parameters
+        ----------
+        other : pyop3.types.ExpressionT
+            The expression getting assigned to ``self``.
+        mode : typing.Literal["write", "inc", "max", "min"]
+            The assignment mode. Default is ``"write"``.
+        eager : bool
+            Should the assignment be performed eagerly? If :data:`False` then a
+            symbolic :class:`pyop3.Assignment` object is returned and the
+            values held by ``self`` are unchanged. Default is :data:`False`.
+        eager_strategy : typing.Literal["array", "compile"] | None
+            If performing the assignment eagerly, should the operations be done
+            using numpy-style array operations or via the compiler? The former
+            can be faster since it avoids code generation overhead, but cannot
+            account for complex data access patterns. Default behaviour is
+            ``"array"``.
+        compiler_parameters : pyop3.types.CompilerParametersT | None
+            Compiler parameters to pass to the compiler. Only valid for eager
+            assignments with ``eager_strategy`` ``"compile"``.
+        _weakref : bool
+            Should the assignee (``self``) be passed as a weakref to the
+            :class:`pyop3.Assignment` instead of a strong reference? The
+            default value is :data:`True`. This option avoids a reference cycle
+            and hence is useful for reducing load on the generational garbage
+            collector. However, for code like:
+
+            .. code-block:: python
+
+               assignment = dat[subset].assign(x)
+               assignment()
+
+            this will lead to invalid references since ``dat[subset]`` is only a
+            temporary object and will die without a strong reference.
+
+            The option is only accepted when the assignment can be compiled,
+            which means that ``eager`` is :data:`False` or ``eager_strategy``
+            is ``"compile"``.
+
+        Returns
+        -------
+        pyop3.Assignment | None
+            If ``eager`` is :data:`False` this method returns the symbolic assignment
+            instruction. If ``eager`` is :data:`True` then nothing is returned.
+
+        """
+        return self._assign(
+            other,
+            mode,
+            eager=eager,
+            eager_strategy=eager_strategy,
+            compiler_parameters=compiler_parameters,
+            **kwargs,
+        )
 
     def iassign(
         self,
@@ -249,17 +304,19 @@ class Tensor(TerminalExpression, abc.ABC):
     def _array_assign(self, other: ExpressionT, /, mode: Literal["write", "inc", "max", "min"]) -> None:
         from pyop3.expr.visitors import evaluate_arraywise
 
+        # Write all entries, including ghost and constrained ones, so that the
+        # same entries are written as by the compiled assignment
         other_eval = evaluate_arraywise(other)
         match mode:
             case "write":
-                self.data_wo[...] = other_eval
+                self.data_wo_with_halos[...] = other_eval
             case "inc":
-                self.data_rw[...] += other_eval
+                self.data_rw_with_halos[...] += other_eval
             case "max":
-                data = self.data_rw
+                data = self.data_rw_with_halos
                 np.maximum(data, other_eval, out=data)
             case "min":
-                data = self.data_rw
+                data = self.data_rw_with_halos
                 np.minimum(data, other_eval, out=data)
             case _:
                 raise AssertionError(f"Assignment mode '{mode}' not recognised")
@@ -361,4 +418,10 @@ class ReshapeTensorTransform(IdentityTensorTransform):
             type(self),
             axis_trees_key,
             visitor(self.prev),
+        )
+
+    def __record_post_init(self):
+        assert not any(
+            isinstance(t, pyop3.axis_tree.AxisForest)
+            for t in self.axis_trees
         )

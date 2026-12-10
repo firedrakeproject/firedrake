@@ -418,33 +418,27 @@ class AxisComponent(LabeledNodeComponent):
                 flat |= l
         return flat
 
-    # TODO: not used any more?
     @cached_method()
     def localize(self) -> AxisComponent:
-        # Region labels are ("owned", "ghost)
-        # Want to combine them into a single unlabelled region
-        # TODO: implementation is simplified if region labels are always frozensets
-        if self.region_labels == (OWNED_REGION_LABEL, GHOST_REGION_LABEL):
-            new_region = AxisComponentRegion(sum(r.size for r in self.regions), label=None)
-            return self.record_new(regions=(new_region,), sf=None)
-
-        # Region labels are ({"owned", "X"}, {"owned", "Y"}, {"ghost", "X"}, {"ghost", "Y"})
-        # Want to combine them into two regions ("X", "Y")
-        elif utils.strictly_all(
+        # Merge the owned and ghost regions and drop the SF.
+        # Region labels ({"owned"}, {"ghost"}) are merged into a single region with label None
+        # while ({"owned", "X"}, {"owned", "Y"}, {"ghost", "X"}, {"ghost", "Y"} are merged into ("X", "Y")
+        # with labels {"X"} and {"Y"}
+        if utils.strictly_all(
             isinstance(label, frozenset)
             and (OWNED_REGION_LABEL in label or GHOST_REGION_LABEL in label)
             for label in self.region_labels
         ):
-            split_regions = collections.defaultdict(list)
+            merged_regions = collections.defaultdict(list)
             for region in self.regions:
-                new_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
-                split_regions[new_label].append(region)
+                merged_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
+                merged_regions[merged_label].append(region)
 
-            new_regions = []
-            for new_label, regions in split_regions.items():
-                new_region = AxisComponentRegion(sum(r.size for r in regions), label=new_label)
-                new_regions.append(new_region)
-            new_regions = tuple(new_regions)
+            # Use None for an empty label set to avoid tabulation
+            new_regions = tuple(
+                AxisComponentRegion(sum(r.size for r in regions), label=merged_label or None)
+                for merged_label, regions in merged_regions.items()
+            )
             return self.record_new(regions=new_regions, sf=None)
 
         else:
@@ -1104,13 +1098,13 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         for component in axis.components:
             if matching_labels_ := region_labels & set(component.flat_region_labels):
                 matching_labels = matching_labels_
-                new_label = f"{component.label}_{'_'.join(map(str, matching_labels))}"
-                slice_component = RegionSliceComponent(component.label, matching_labels, label=new_label)
+                slice_component = RegionSliceComponent(component.label, matching_labels, label=component.label)
             else:
                 slice_component = AffineSliceComponent(component.label)
             slice_components.append(slice_component)
 
-        slice_ = Slice(axis.label, slice_components)
+        new_label = f"{axis.label}_{'_'.join(map(str, sorted(region_labels)))}"
+        slice_ = Slice(axis.label, slice_components, label=new_label)
         index_tree = IndexTree(slice_)
         for component, slice_component in zip(axis.components, slice_.components, strict=True):
             path_ = path | {axis.label: component.label}
@@ -2285,7 +2279,8 @@ class AxisForest(LoopContextFreeAxisTreeLike):
         else:
             return self._getitem_cached(indices, strict=strict)
 
-    @cached_method()
+    # LRU since indices may hold arrays (e.g. DirichletBC node sets)
+    @cached_method(make_cache=lambda: pyop3.cache.LRUCache(100))
     def _getitem_cached(self, indices, *, strict):
         return self._getitem_uncached(indices, strict=strict)
 

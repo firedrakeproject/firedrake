@@ -10,13 +10,12 @@ import re
 import weakref
 from collections.abc import Callable, Hashable, Mapping
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cachetools
 import loopy as lp
 import loopy.tools
 import numpy as np
-import petsctools
 from immutabledict import immutabledict as idict
 from mpi4py import MPI
 from petsc4py import PETSc
@@ -32,6 +31,9 @@ import pyop3.insn.base
 from pyop3 import utils
 from pyop3.cache import cached_method, memory_cache
 from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW, WRITE
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 # Intent groups for CompiledCodeExecutor._buffer_exchanges_by_type, which runs
 # on every kernel call
@@ -103,9 +105,6 @@ META_COMPILER_PARAMETERS = idict({
 
 class ParsedCompilerParameters(CompilerParameters):
     pass
-
-
-CompilerParametersT = CompilerParameters | Mapping[str, Hashable]
 
 
 def parse_compiler_parameters(compiler_parameters: CompilerParametersT) -> ParsedCompilerParameters:
@@ -254,7 +253,6 @@ class InstructionExecutionContext:
     )
     def _compile(self) -> CompiledCodeExecutor:
         from pyop3.compile.core import _compile_static
-        from pyop3.insn.visitors import collect_compiler_options
 
         # Preprocess the instruction. This is an expensive operation so we
         # want to avoid doing it if at all possible.
@@ -281,10 +279,8 @@ class InstructionExecutionContext:
         assert num_buffers == len(self.preprocessed_buffers)
 
         compiler_parameters = parse_compiler_parameters(self.compiler_parameters)
-        loopy_code, kernel_name_to_buffer_info, buffer_intents = \
+        loopy_code, kernel_name_to_buffer_info, buffer_intents, extra_compiler_options = \
             _compile_static(self, compiler_parameters)
-
-        extra_compiler_options = collect_compiler_options(self._preprocessed)
 
         if compiler_parameters.add_petsc_event:
             petsc_events = (loopy_code.default_entrypoint.name,)
@@ -464,6 +460,10 @@ class Executable:
         The computation to be performed.
     comm
         The communicator.
+    extra_compiler_options
+        The libraries that are needed to compile and link the code.
+    petsc_events
+        The names of the PETSc log events that the code records.
 
     Notes
     -----
@@ -487,17 +487,12 @@ class Executable:
     def _callable(self) -> collections.abc.Callable[[int, ...], None]:
         """Compile the code and return a function pointer."""
         # ideally move this logic somewhere else
-        cppargs = (
-            *petsctools.get_petsc_dirs(prefix="-I", subdir="include"),
-            *(f"-I{incdir}" for incdir in self.extra_compiler_options.include_dirs),
-        )
+        cppargs = tuple(f"-I{incdir}" for incdir in self.extra_compiler_options.include_dirs)
         ldargs = (
-            *petsctools.get_petsc_dirs(prefix="-L", subdir="lib"),
-            *petsctools.get_petsc_dirs(prefix="-Wl,-rpath,", subdir="lib"),
-            "-lpetsc",
-            "-lm",
             *(f"-L{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
+            *(f"-Wl,-rpath,{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
             *(f"-l{lib}" for lib in self.extra_compiler_options.libs),
+            "-lm",
         )
 
         # NOTE: no - instead of this inspect the compiler parameters!!!

@@ -17,12 +17,12 @@ from firedrake.slate.slac.utils import slate_to_gem, merge_loopy
 from firedrake.slate.slac.optimise import optimise
 
 from firedrake import tsfc_interface
-from firedrake.logging import logger
+from firedrake.logging import info_green
 from firedrake.parameters import parameters
-from gem import impero_utils
+from tsfc import impero_utils
 from itertools import chain
 
-from pyop3.mpi import COMM_WORLD
+import pyop3 as op3
 from pyop3.compile import SolveCallable, INVCallable
 from pyop3.cache import memory_and_disk_cache
 
@@ -40,24 +40,6 @@ import copy
 from petsc4py import PETSc
 
 __all__ = ['compile_expression']
-
-GREEN = "\033[1;37;32m%s\033[0m"
-
-BLASLAPACK_LIB = None
-BLASLAPACK_INCLUDE = None
-if COMM_WORLD.rank == 0:
-    petsc_variables = petsctools.get_petscvariables()
-    BLASLAPACK_LIB = petsc_variables.get("BLASLAPACK_LIB", "")
-    BLASLAPACK_LIB = COMM_WORLD.bcast(BLASLAPACK_LIB, root=0)
-    BLASLAPACK_INCLUDE = petsc_variables.get("BLASLAPACK_INCLUDE", "")
-    BLASLAPACK_INCLUDE = COMM_WORLD.bcast(BLASLAPACK_INCLUDE, root=0)
-else:
-    BLASLAPACK_LIB = COMM_WORLD.bcast(None, root=0)
-    BLASLAPACK_INCLUDE = COMM_WORLD.bcast(None, root=0)
-
-# Strip leading '-l' and '-I's
-BLASLAPACK_LIB = tuple(lib[2:] for lib in BLASLAPACK_LIB.split())
-BLASLAPACK_INCLUDE = tuple(incdir[2:] for incdir in BLASLAPACK_INCLUDE.split())
 
 cell_to_facets_dtype = np.dtype(np.int8)
 
@@ -108,7 +90,7 @@ def compile_expression(slate_expr, compiler_parameters=None):
         A `tuple` containing a ``SplitKernel(idx, kinfo)``
     """
     if not isinstance(slate_expr, slate.TensorBase):
-        raise ValueError("Expecting a `TensorBase` object, not %s" % type(slate_expr))
+        raise ValueError(f"Expecting a `TensorBase` object, not {type(slate_expr)}")
 
     # Update default parameters with passed parameters
     # The deepcopy is needed because parameters is a nested dict
@@ -172,7 +154,10 @@ def generate_loopy_kernel(slate_expr, compiler_parameters=None):
     # set default_entrypoint
     loopy_merged = loopy_merged.with_entrypoints(name)
 
-    loopykernel = tsfc_interface.as_pyop3_local_kernel(loopy_merged, len(arguments))
+    # The inverse and solve callables call PETSc and LAPACK.
+    loopykernel = tsfc_interface.as_pyop3_local_kernel(
+        loopy_merged, len(arguments), libraries=(op3.cc.LIBPETSC, op3.cc.LIBBLASLAPACK)
+    )
 
     # map the coefficients in the order that pyop3 needs
     orig_coeffs = orig_expr.coefficients()
@@ -212,7 +197,7 @@ def generate_loopy_kernel(slate_expr, compiler_parameters=None):
     # Cache the resulting kernel
     # Slate kernels are never split, so indicate that with None in the index slot.
     idx = tuple([None]*slate_expr.rank)
-    logger.info(GREEN % "compile_slate_expression finished in %g seconds.", time.time() - cpu_time)
+    info_green(f"compile_slate_expression finished in {time.time() - cpu_time:g} seconds.", stacklevel=2)
     return (SplitKernel(idx, kinfo),)
 
 

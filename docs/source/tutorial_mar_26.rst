@@ -120,7 +120,7 @@ Organising committee
 --------------------
 
 * `Patrick Farrell <https://pefarrell.org>`__, University of Oxford
-* `Pablo Brubeck <https://www.maths.ox.ac.uk/people/pablo.brubeckmartinez>`__, University of Oxford
+* Pablo Brubeck, University of Oxford
 
 Conference photo
 ----------------
