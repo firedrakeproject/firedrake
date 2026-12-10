@@ -368,8 +368,10 @@ def section_permute(section: PETSc.Section, PetscInt[::1] perm) -> PETSc.Section
     return new_section
 
 
+@cython.boundscheck(False)
+@cython.wraparound(False)
 def renumber_map_fixed(
-    PetscInt[:, :] map_data,
+    const PetscInt[:, :] map_data,
     from_dm_indices: np.ndarray | slice,
     from_numbering: PETSc.Section,
     to_numbering: PETSc.Section,
@@ -396,14 +398,17 @@ def renumber_map_fixed(
     cdef:
         PetscInt i, j, arity
         PetscInt from_pt, to_pt, from_pt_renum, to_pt_renum
-        PetscInt[:, :] map_data_renum
+        const PetscInt[::1] from_pts
+        PetscInt[:, ::1] map_data_renum
 
     if isinstance(from_dm_indices, slice):
-        from_dm_indices = range(from_dm_indices.start, from_dm_indices.stop)
+        from_dm_indices = np.arange(from_dm_indices.start, from_dm_indices.stop, dtype=IntType)
+    from_pts = from_dm_indices
 
-    map_data_renum = np.empty_like(map_data)
+    map_data_renum = np.empty((map_data.shape[0], map_data.shape[1]), dtype=IntType)
     arity = map_data.shape[1]
-    for i, from_pt in enumerate(from_dm_indices):
+    for i in range(from_pts.shape[0]):
+        from_pt = from_pts[i]
         CHKERR(PetscSectionGetOffset(from_numbering.sec, from_pt, &from_pt_renum))
         for j in range(arity):
             to_pt = map_data[i, j]
@@ -413,6 +418,7 @@ def renumber_map_fixed(
                 CHKERR(PetscSectionGetOffset(to_numbering.sec, to_pt, &to_pt_renum))
             map_data_renum[from_pt_renum, j] = to_pt_renum
     return np.asarray(map_data_renum)
+
 
 def count_labelled_points(PETSc.DM dm, name,
                           PetscInt start, PetscInt end):
@@ -875,7 +881,7 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
     cdef:
         PETSc.DM dm
         PetscInt tdim, cell, v_start, v_end
-        PetscInt vi, vj, ei, ej, fi, vert, edge, facet
+        PetscInt vi, vj, ei, ej, fi, v, vert, edge, facet
         PetscInt cell_offset_plex, facet_offset_plex, edge_offset_plex, vert_offset_plex
         PetscInt cell_offset_fiat, facet_offset_fiat, edge_offset_fiat, vert_offset_fiat
         PetscInt nverts_per_cell, nedges_per_cell, nfacets_per_cell
@@ -891,8 +897,10 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
         const PetscInt *edge_verts=NULL
         PetscInt[:, :] closures
         PetscInt[:, :] closure_perms
+        PETSc.Section vertex_numbering
 
     dm = mesh.topology_dm
+    vertex_numbering = mesh._global_old_to_new_vertex_numbering
     tdim = mesh.dimension
     assert tdim <= 3
 
@@ -938,7 +946,7 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
             closures[cell, vert_offset_fiat+vi] = vert
 
             verts[vi] = vert
-            v = mesh._global_old_to_new_vertex_numbering.getOffset(vert)
+            CHKERR(PetscSectionGetOffset(vertex_numbering.sec, vert, &v))
 
             # Correct -ve offsets for non-owned entities
             if v >= 0:
@@ -1043,7 +1051,7 @@ def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
 @cython.boundscheck(False)
 @cython.wraparound(False)
 @cython.cdivision(True)
-def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
+def cell_closures_and_perms_quad(mesh, const PetscInt[::1] cell_orientations):
     """Return cell closures and orientation permutations for a quadrilateral mesh.
 
     Parameters
@@ -1064,12 +1072,12 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
     """
     cdef:
         PETSc.DM plex
-        PETSc.Section cell_numbering
+        PETSc.Section cell_numbering, vertex_numbering
         PetscInt c, cStart, cEnd, cell
         PetscInt fStart, fEnd, vStart, vEnd
         PetscInt ncells
         PetscInt nclosure, p, vi, vj, fi, fj, i
-        PetscInt start_v, off
+        PetscInt start_v, off, g_vertex
         PetscInt *closure = NULL
         PetscInt closure_tmp[2*9]
         PetscInt c_vertices[4]
@@ -1092,6 +1100,7 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
     (_, horiz_per), (_, vert_per) = _get_periodicity(plex)
 
     cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
+    vertex_numbering = mesh._global_old_to_new_vertex_numbering
 
     ncells = cEnd - cStart
     cell_closure = np.empty((ncells, 9), dtype=IntType)
@@ -1166,7 +1175,8 @@ def cell_closures_and_perms_quad(mesh, np.ndarray cell_orientations):
             pt = closure[2*p]
             if vStart <= pt < vEnd:
                 c_vertices[vi] = pt
-                g_vertices[vi] = cabs(mesh._global_old_to_new_vertex_numbering.getOffset(pt))
+                CHKERR(PetscSectionGetOffset(vertex_numbering.sec, pt, &g_vertex))
+                g_vertices[vi] = cabs(g_vertex)
                 vi += 1
             elif fStart <= pt < fEnd:
                 c_facets[fi] = pt
@@ -3173,7 +3183,11 @@ def quadrilateral_facet_orientations(PETSc.DM plex, PETSc.Section vertex_numberi
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orientations):
+def orientations_facet2cell(
+    mesh,
+    const PetscInt[::1] cell_ranks,
+    const np.int8_t[::1] facet_orientations,
+):
     """Converts local quadrilateral facet orientations into
     global quadrilateral cell orientations.
 
@@ -3191,10 +3205,13 @@ def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orient
         const PetscInt *cone_orient = NULL
         np.int8_t dst_orient[4]
         int i, off
-        PetscInt facet, v
-        np.ndarray cell_orientations
+        PetscInt facet, v, g_vertex
+        PETSc.Section cell_numbering, vertex_numbering
+        PetscInt[::1] cell_orientations
 
     plex = mesh.topology_dm
+    cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
+    vertex_numbering = mesh._global_old_to_new_vertex_numbering
 
     get_height_stratum(plex.dm, 0, &cStart, &cEnd)
     get_height_stratum(plex.dm, 1, &fStart, &fEnd)
@@ -3204,7 +3221,7 @@ def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orient
 
     for c in range(cStart, cEnd):
         if cell_ranks[c - cStart] < 0:
-            cell = mesh._dm_to_entity_numbering_sec("cell").getOffset(c)
+            CHKERR(PetscSectionGetOffset(cell_numbering.sec, c, &cell))
 
             CHKERR(DMPlexGetCone(plex.dm, c, &cone))
             CHKERR(DMPlexGetConeOrientation(plex.dm, c, &cone_orient))
@@ -3260,9 +3277,10 @@ def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orient
                 v = cone[0]
             else:
                 v = cone[1]
-            cell_orientations[cell] = cabs(mesh._global_old_to_new_vertex_numbering.getOffset(v))
+            CHKERR(PetscSectionGetOffset(vertex_numbering.sec, v, &g_vertex))
+            cell_orientations[cell] = cabs(g_vertex)
 
-    return cell_orientations
+    return np.asarray(cell_orientations)
 
 
 @cython.boundscheck(False)
