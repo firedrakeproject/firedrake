@@ -185,8 +185,8 @@ class ObjectConcretizer(pyop3.node.NodeVisitor):
     @process.register(pyop3.expr.Mat)
     def _(self, mat: pyop3.expr.Mat, /, *, axis_trees) -> pyop3.expr.MatBufferExpression:
         row_tree, col_tree = axis_trees
-        row_axes = pyop3.axis_tree.tree.matching_axis_tree(mat.row_axes, row_tree)
-        column_axes = pyop3.axis_tree.tree.matching_axis_tree(mat.column_axes, col_tree)
+        row_axes = pyop3.axis_tree.tree.matching_axis_tree(mat.row_axes.owned, row_tree)
+        column_axes = pyop3.axis_tree.tree.matching_axis_tree(mat.column_axes.owned, col_tree)
         return self._explode_nest(mat.buffer, row_axes, column_axes, nest_indices=())
 
     def _explode_nest(self, buffer, row_axes, column_axes, *, nest_indices):
