@@ -44,7 +44,7 @@ if typing.TYPE_CHECKING:
 # _keys = []
 # _checks = []
 
-from pyop3.exec import execute_insn
+from pyop3.insn.exec import execute_insn
 
 
 @PETSc.Log.EventDecorator()

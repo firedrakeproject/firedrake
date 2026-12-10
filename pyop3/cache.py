@@ -648,9 +648,8 @@ def parallel_cache(
                 try:
                     cache = comm_caches[cache_id]
                 except KeyError:
-                    cache = _InstrumentedCache(cache_id, comm, func, make_cache())
+                    cache = _InstrumentedCache(comm, func, make_cache(), singleton=True)
                     comm_caches[cache_id] = cache
-
                 key = hashkey(*args, **kwargs)
                 value = cache.get(key, CACHE_MISS)
 
