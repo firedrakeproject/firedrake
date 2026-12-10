@@ -12,13 +12,28 @@ Trivia:
 
 from abc import ABCMeta, abstractmethod
 
+import gem.pprint
 from gem.node import Node as NodeBase
+
+
+def _gem_to_str(expr):
+    ctx = gem.pprint.Context()
+    return gem.pprint.to_str(expr, ctx)
 
 
 class Node(NodeBase):
     """Base class of all Impero nodes"""
 
     __slots__ = ()
+
+    def __str__(self) -> str:
+        return self._pretty_string(indent=0)
+
+    @abstractmethod
+    def _pretty_string(self, *, indent: int) -> str:
+        raise NotImplementedError(
+            f"_pretty_string not implemented for {type(self).__name__}"
+        )
 
 
 class Terminal(Node, metaclass=ABCMeta):
@@ -51,6 +66,9 @@ class Evaluate(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.expression)
 
+    def _pretty_string(self, *, indent: int) -> str:
+        return f"{' ' * indent}evaluate({_gem_to_str(self.expression)})"
+
 
 class Initialise(Terminal):
     """Initialise an :class:`gem.IndexSum`."""
@@ -63,6 +81,9 @@ class Initialise(Terminal):
 
     def loop_shape(self, free_indices):
         return free_indices(self.indexsum)
+
+    def _pretty_string(self, *, indent: int) -> str:
+        return f"{' ' * indent}init({_gem_to_str(self.indexsum)})"
 
 
 class Accumulate(Terminal):
@@ -77,6 +98,9 @@ class Accumulate(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.indexsum.children[0])
 
+    def _pretty_string(self, *, indent: int) -> str:
+        return f"{' ' * indent}acc({_gem_to_str(self.indexsum)})"
+
 
 class Noop(Terminal):
     """No-op terminal. Does not generate code, but wraps a GEM
@@ -90,6 +114,10 @@ class Noop(Terminal):
 
     def loop_shape(self, free_indices):
         return free_indices(self.expression)
+
+    def _pretty_string(self, *, indent: int) -> str:
+        ii = ",".join(map(_gem_to_str, self.expression.free_indices))
+        return f"{' ' * indent}noop({ii})"
 
 
 class Return(Terminal):
@@ -108,6 +136,9 @@ class Return(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.variable)
 
+    def _pretty_string(self, *, indent: int) -> str:
+        return f"{' '*indent}{_gem_to_str(self.variable)} = {_gem_to_str(self.expression)}"
+
 
 class ReturnAccumulate(Terminal):
     """Accumulate an :class:`gem.IndexSum` directly into a return
@@ -125,6 +156,9 @@ class ReturnAccumulate(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.indexsum.children[0])
 
+    def _pretty_string(self, *, indent: int) -> str:
+        return f"{' '*indent}{_gem_to_str(self.variable)} += {_gem_to_str(self.indexsum)}"
+
 
 class Block(Node):
     """An ordered set of Impero expressions.  Corresponds to a curly
@@ -134,6 +168,9 @@ class Block(Node):
 
     def __init__(self, statements):
         self.children = tuple(statements)
+
+    def _pretty_string(self, *, indent: int) -> str:
+        return "\n".join(c._pretty_string(indent=indent) for c in self.children)
 
 
 class For(Node):
@@ -157,3 +194,14 @@ class For(Node):
     def __init__(self, index, statement):
         self.index = index
         self.children = (statement,)
+
+    @property
+    def statement(self) -> Node:
+        stmt, = self.children
+        return stmt
+
+    def _pretty_string(self, *, indent: int) -> str:
+        prefix = f"{' '*indent}for ({self.index}) {{"
+        body = self.statement._pretty_string(indent=indent+2)
+        suffix = f"{' '*indent}}}"
+        return "\n".join((prefix, body, suffix))
