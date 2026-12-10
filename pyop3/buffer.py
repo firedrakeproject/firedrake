@@ -362,7 +362,8 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         ####
 
         assert isinstance(self.sf, pyop3.sf.AbstractStarForest)
-        assert self.sf.size == self.size
+        if isinstance(self.sf, pyop3.sf.StarForest):
+            assert self.sf.size == self.size
         curr_dev = get_current_device()
         if self.rank_equal:
             assert self.constant
