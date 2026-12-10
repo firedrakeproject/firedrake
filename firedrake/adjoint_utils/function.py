@@ -3,7 +3,7 @@ import ufl
 from ufl.domain import extract_unique_domain
 from pyadjoint.overloaded_type import create_overloaded_object, FloatingType
 from pyadjoint.tape import annotate_tape, stop_annotating, get_working_tape
-from firedrake.adjoint_utils.blocks import FunctionAssignBlock, ProjectBlock, SubfunctionBlock, FunctionMergeBlock, SupermeshProjectBlock
+from firedrake.adjoint_utils.blocks import AssembleBlock, FunctionAssignBlock, ProjectBlock, SubfunctionBlock, FunctionMergeBlock, SupermeshProjectBlock
 import firedrake
 from .checkpointing import disk_checkpointing, CheckpointFunction, \
     CheckpointBase, checkpoint_init_data, DelegatedFunctionCheckpoint
@@ -146,7 +146,7 @@ class FunctionMixin(FloatingType):
             ad_block_tag = kwargs.pop("ad_block_tag", None)
             annotate = annotate_tape(kwargs)
             if annotate:
-                block = FunctionAssignBlock(func, self + other, ad_block_tag=ad_block_tag)
+                block = func._ad_assign_block(self + other, ad_block_tag=ad_block_tag)
                 tape = get_working_tape()
                 tape.add_block(block)
                 block.add_output(func.create_block_variable())
@@ -165,7 +165,7 @@ class FunctionMixin(FloatingType):
             ad_block_tag = kwargs.pop("ad_block_tag", None)
             annotate = annotate_tape(kwargs)
             if annotate:
-                block = FunctionAssignBlock(func, self - other, ad_block_tag=ad_block_tag)
+                block = func._ad_assign_block(self - other, ad_block_tag=ad_block_tag)
                 tape = get_working_tape()
                 tape.add_block(block)
                 block.add_output(func.create_block_variable())
@@ -184,7 +184,7 @@ class FunctionMixin(FloatingType):
             ad_block_tag = kwargs.pop("ad_block_tag", None)
             annotate = annotate_tape(kwargs)
             if annotate:
-                block = FunctionAssignBlock(func, self*other, ad_block_tag=ad_block_tag)
+                block = func._ad_assign_block(self*other, ad_block_tag=ad_block_tag)
                 tape = get_working_tape()
                 tape.add_block(block)
                 block.add_output(func.create_block_variable())
@@ -203,7 +203,7 @@ class FunctionMixin(FloatingType):
             ad_block_tag = kwargs.pop("ad_block_tag", None)
             annotate = annotate_tape(kwargs)
             if annotate:
-                block = FunctionAssignBlock(func, self/other, ad_block_tag=ad_block_tag)
+                block = func._ad_assign_block(self/other, ad_block_tag=ad_block_tag)
                 tape = get_working_tape()
                 tape.add_block(block)
                 block.add_output(func.create_block_variable())
@@ -211,6 +211,12 @@ class FunctionMixin(FloatingType):
             return func
 
         return wrapper
+
+    def _ad_assign_block(
+        self, expr: ufl.core.expr.Expr, ad_block_tag: str | None = None
+    ) -> FunctionAssignBlock:
+        """Return the block that records an in-place assignment of ``expr`` to this object."""
+        return FunctionAssignBlock(self, expr, ad_block_tag=ad_block_tag)
 
     def _ad_create_checkpoint(self):
         if disk_checkpointing():
@@ -344,6 +350,16 @@ class FunctionMixin(FloatingType):
 
 
 class CofunctionMixin(FunctionMixin):
+
+    def _ad_assign_block(
+        self, expr: ufl.form.BaseForm, ad_block_tag: str | None = None
+    ) -> AssembleBlock:
+        """Return the block that records an in-place assignment of ``expr`` to this object.
+
+        A combination of Cofunctions is a FormSum. The block assembles it, as
+        ``Cofunction.assign`` does.
+        """
+        return AssembleBlock(expr, ad_block_tag=ad_block_tag)
 
     def _ad_dot(self, other):
         return firedrake.assemble(firedrake.action(self, other))

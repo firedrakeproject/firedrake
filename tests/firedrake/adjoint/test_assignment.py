@@ -1,3 +1,5 @@
+import operator
+
 import pytest
 
 from firedrake import *
@@ -327,3 +329,53 @@ def test_adjoint_cleanup(scheduler, rg):
     dtemp = rg.uniform(u_0.function_space())
 
     assert taylor_test(reduced_functional, u_0, dtemp) > 1.99999999
+
+
+def _cofunction_inplace_functional(update):
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    x, y = SpatialCoordinate(mesh)
+    f = assemble(interpolate(1 + x*y, V))
+    v = TestFunction(V)
+    b = assemble(f**2*v*dx)
+    b2 = assemble(sin(f)*v*dx)
+    update(b, b2)
+    J = assemble(action(b, f))
+    return J, f
+
+
+_cofunction_inplace_updates = [
+    pytest.param(lambda b, b2: operator.imul(b, 2.0), id="imul"),
+    pytest.param(operator.iadd, id="iadd"),
+    pytest.param(operator.isub, id="isub"),
+]
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parametrize("update", _cofunction_inplace_updates)
+def test_cofunction_inplace_replay(update):
+    J, f = _cofunction_inplace_functional(update)
+    rf = ReducedFunctional(J, Control(f))
+
+    assert_allclose(rf(f), J, rtol=1e-10)
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parametrize("update", _cofunction_inplace_updates)
+def test_cofunction_inplace_gradient(update, rg):
+    J, f = _cofunction_inplace_functional(update)
+    rf = ReducedFunctional(J, Control(f))
+    h = rg.uniform(f.function_space())
+
+    assert taylor_test(rf, f, h) > 1.9
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parametrize("update", _cofunction_inplace_updates)
+def test_cofunction_inplace_hessian(update, rg):
+    J, f = _cofunction_inplace_functional(update)
+    rf = ReducedFunctional(J, Control(f))
+    h = rg.uniform(f.function_space())
+    rates = taylor_to_dict(rf, f, h)
+
+    assert min(rates["R2"]["Rate"]) > 2.9
