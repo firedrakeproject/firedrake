@@ -17,6 +17,13 @@ from pyop3.labeled_tree import as_path
 if typing.TYPE_CHECKING:
     from pyop3.types import *
 
+# DEBUG: To be removed
+# from pyop3.visitors import collect_buffers
+from pyop3.visitors import get_disk_cache_key
+_keys = []
+# _checks = []
+
+from pyop3.insn.exec import execute_insn
 
 # NOTE: This is a very generic operation and I probably do something very similar elsewhere
 def compute_axis_tree_size(axis_tree: AxisTree):
@@ -120,7 +127,12 @@ def compute_axis_tree_component_size(axis_tree: AbstractNonUnitAxisTree, path: P
         component_size = pyop3.visitors.replace(component_size, axis_to_loop_var_replace_map)
         subtree_size_expr = pyop3.visitors.replace(subtree_size_tmp, axis_to_loop_var_replace_map)
 
-        pyop3.loop(i, component_size.iassign(subtree_size_expr), eager=True)
+        # pyop3.loop(i, component_size.iassign(subtree_size_expr), eager=True)
+        insn = pyop3.loop(i, component_size.iassign(subtree_size_expr))
+        # key = get_disk_cache_key(insn)
+        # _keys.append(key)
+        # insn()
+        execute_insn(insn)
 
         if component_size_axes is UNIT_AXIS_TREE:
             # ick way to make sure that if we have sizes wrapped up into Scalars that this

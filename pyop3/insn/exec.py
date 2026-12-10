@@ -35,6 +35,7 @@ from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW,
 if TYPE_CHECKING:
     from pyop3.types import *
 
+_misses = []
 
 # Intent groups for CompiledCodeExecutor._buffer_exchanges_by_type, which runs
 # on every kernel call
@@ -146,7 +147,9 @@ def parse_compiler_parameters(compiler_parameters: CompilerParametersT) -> Parse
 
     return ParsedCompilerParameters(**parsed_parameters)
 
-
+# NOTE: This computes the key on the unpreprocessed instruction
+# pre-processing an instruction is expensive and we want to avoid doing it
+# on every call, including hits.
 def _instruction_cache_key(insn, compiler_parameters=None) -> Hashable:
     from pyop3.visitors import get_disk_cache_key
     return (get_disk_cache_key(insn), parse_compiler_parameters(compiler_parameters))
@@ -154,7 +157,7 @@ def _instruction_cache_key(insn, compiler_parameters=None) -> Hashable:
 
 @pyop3.cache.memory_cache(
     hashkey=_instruction_cache_key,
-    make_cache=lambda: pyop3.cache.LRUCache(10),
+    make_cache=lambda: pyop3.cache.LRUCache(50),
     get_comm=lambda insn, compiler_parameters=None: insn.comm,
 )
 def compile_insn(insn, compiler_parameters=None):
@@ -162,10 +165,10 @@ def compile_insn(insn, compiler_parameters=None):
     and the instruction buffers.
     """
     from pyop3.visitors import collect_buffers
-
+    _misses.append(type(insn).__name__)
     executor = insn._get_execution_context(compiler_parameters).compile()
     insn_bufs = collect_buffers(insn)
-    print(f"compile_insn miss: {type(insn).__name__}, {len(insn_bufs)} buffers")
+    # print(f"compile_insn miss: {type(insn).__name__}, {len(insn_bufs)} buffers")
     assert set(executor.buffer_intents) <= set(insn_bufs), \
         "the executor holds buffers that do not come from the instruction, " \
         "so they cannot be swapped"
@@ -185,7 +188,7 @@ def execute_insn(insn):
     for old_buf, new_buf in zip(old_bufs, new_bufs, strict=True):
         if old_buf in executor.buffer_intents and new_buf is not old_buf:
             swap[old_buf] = new_buf
-    print(f"execute_insn: swapping {len(swap)} buffers")
+    # print(f"execute_insn: swapping {len(swap)} buffers")
     executor(swap)
 
 

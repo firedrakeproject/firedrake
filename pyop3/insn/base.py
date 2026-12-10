@@ -823,6 +823,20 @@ class Assignment(AbstractAssignment):
 
         return pyop3.visitors.common_comm([self.assignee, self.expression])
 
+    def get_disk_cache_key(self, visitor) -> Hashable:
+        return (
+            type(self),
+            visitor(self.assignee),
+            visitor(self.expression),
+            self.assignment_type,
+        )
+
+    def collect_buffers(self, visitor) -> OrderedFrozenSet[pyop3.buffer.ConcreteBuffer]:
+        return OrderedFrozenSet().union(
+            visitor(self.assignee),
+            visitor(self.expression),
+        )
+
 
 # TODO: rename NonEmptyAssignment, is this even needed?
 @pyop3.record.frozenrecord()
