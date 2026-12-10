@@ -322,7 +322,6 @@ class LocalStarForest(AbstractStarForest):
         star forest in ``sfs``."""
         assert all(isinstance(sf, cls) for sf in sfs)
         size = sum(sf.size for sf in sfs)
-        # raises if pieces are on different comms
         comm = utils.single_valued(sf.comm for sf in sfs)
         return cls(size, comm)
 
