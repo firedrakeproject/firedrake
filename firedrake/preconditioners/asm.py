@@ -317,13 +317,11 @@ class ASMLinesmoothPC(ASMPatchPC):
         assert mesh.extruded
 
         base_dm = mesh._base_mesh.topology_dm
-        section = V._base_mesh_section
         # Obtain the codimensions to loop over from options, if present
         opts = PETSc.Options(self.prefix)
         codim_list = list(map(int, opts.getString("codims", "0, 1").split(",")))
 
-        if len(V) > 1:
-            raise NotImplementedError("Not implemeneted for mixed spaces")
+        sections = [Vi._base_mesh_section for Vi in V]
         V_local_ises_indices = get_local_ises_indices(V)
 
         # Build index sets for the patches
@@ -334,13 +332,15 @@ class ASMLinesmoothPC(ASMPatchPC):
                 if base_dm.getLabelValue("firedrake_is_ghost", base_p) != -1:
                     continue
 
-                dof = section.getDof(base_p)
-                if dof <= 0:
-                    continue
-                off = section.getOffset(base_p)
-
-                indices = V_local_ises_indices[0][off:off+dof]
+                subspace_indices = []
+                for section, local_indices in zip(sections, V_local_ises_indices):
+                    dof = section.getDof(base_p)
+                    off = section.getOffset(base_p)
+                    subspace_indices.append(local_indices[off:off+dof])
+                indices = numpy.concatenate(subspace_indices)
                 indices = indices[indices >= 0]
+                if len(indices) == 0:
+                    continue
                 iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)
                 ises.append(iset)
 

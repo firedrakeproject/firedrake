@@ -41,8 +41,8 @@ def fine_node_to_coarse_node_map(Vf, Vc):
         fine_to_coarse = hierarchy.fine_to_coarse_cells[levelf]
         fine_to_coarse_nodes = impl.fine_to_coarse_nodes(Vf, Vc, fine_to_coarse)
 
-        # Detect fine nodes that only touch orphaned fine cells with no coarse parent
-        orphaned = (fine_to_coarse_nodes[:Vf.axes.owned.local_size//Vf.block_size] < 0).all(axis=1).any()
+        # Detect free fine nodes that only touch fine cells with no coarse parent.
+        orphaned = (fine_to_coarse_nodes[:Vf.axes.free.local_size // Vf.block_size] < 0).all(axis=1).any()
         with op3.mpi.temp_internal_comm(Vf.comm) as icomm:
             orphaned = icomm.allreduce(bool(orphaned), op=MPI.LOR)
         if orphaned:
@@ -94,7 +94,10 @@ def coarse_node_to_fine_node_map(Vc, Vf):
         # location, so a repeated entry changes nothing.
         valid = coarse_to_fine_nodes >= 0
         nonempty = valid.any(axis=1)
-        if not Vc.comm.allreduce(bool(nonempty[:Vc.axes.owned.local_size//Vc.block_size].all()), op=MPI.LAND):
+        free_nonempty = nonempty[:Vc.axes.free.local_size // Vc.block_size].all()
+        with op3.mpi.temp_internal_comm(Vc.comm) as icomm:
+            free_nonempty = icomm.allreduce(bool(free_nonempty), op=MPI.LAND)
+        if not free_nonempty:
             raise RuntimeError("Adaptive coarse-to-fine map has empty node candidates")
         replacement = numpy.zeros(coarse_to_fine_nodes.shape[0],
                                   dtype=coarse_to_fine_nodes.dtype)
@@ -165,11 +168,11 @@ def split_unrefined_nodes(
     Vc: firedrake.functionspaceimpl.WithGeometry,
     Vf: firedrake.functionspaceimpl.WithGeometry,
 ) -> tuple[op3.Slice | types.EllipsisType, op3.Slice | None, op3.ScalarMap | None]:
-    """Split the owned fine nodes into refined nodes and unrefined nodes.
+    """Split the owned, unconstrained fine nodes into refined and unrefined nodes.
 
-    Unrefined nodes are chosen as the fine nodes on points that were not split
-    by adaptive refinement. All fine nodes are treated as refined if the spaces
-    have different elements, or if every coarse cell was split.
+    Unrefined nodes are the free fine nodes on points that were not split by
+    adaptive refinement. Treat all free fine nodes as refined if the spaces have
+    different elements or boundary sets, or if every coarse cell was split.
 
     The values at unrefined nodes will be copied from their coarse nodes. Only
     the refined nodes will be evaluated by the transfer kernels.
@@ -184,9 +187,9 @@ def split_unrefined_nodes(
     Returns
     -------
     refined : pyop3.index_tree.tree.Slice or Ellipsis
-        The owned fine nodes on points that were split by refinement.
+        The owned, unconstrained fine nodes on points that were split by refinement.
     unrefined : pyop3.index_tree.tree.Slice or None
-        The owned fine nodes on points that were not split by refinement.
+        The owned, unconstrained fine nodes on points that were not split by refinement.
     coarse_node : pyop3.index_tree.tree.ScalarMap or None
         The map from the unrefined fine nodes to their coarse nodes.
 
@@ -217,14 +220,14 @@ def split_unrefined_nodes(
                                        return_counts=True)
         unrefined_points = numpy.where(numpy.isin(fine_to_coarse_points, sources[counts == 1]),
                                        fine_to_coarse_points, -1)
-        coarse_nodes = dmcommon.make_node_to_node_map(unrefined_points, Vf.local_section,
-                                                      Vc.local_section, Vf.block_size)
+        coarse_nodes = dmcommon.make_node_to_node_map(unrefined_points, Vf._restricted_section,
+                                                      Vc._restricted_section, Vf.block_size)
 
-        # Visit only the owned fine nodes. Otherwise restriction would add the
-        # values at ghost fine nodes to their coarse nodes twice.
-        owned = coarse_nodes[:Vf.axes.owned.local_size // Vf.block_size]
-        refined = firedrake.assign.parse_subset(numpy.flatnonzero(owned < 0))
-        unrefined = firedrake.assign.parse_subset(numpy.flatnonzero(owned >= 0))
+        # The transfer skips constrained nodes in a RestrictedFunctionSpace
+        # and visits each free fine node on its owning rank.
+        free = coarse_nodes[:Vf.axes.free.local_size // Vf.block_size]
+        refined = firedrake.assign.parse_subset(numpy.flatnonzero(free < 0))
+        unrefined = firedrake.assign.parse_subset(numpy.flatnonzero(free >= 0))
         coarse_node = op3.ScalarMap({
             idict({"nodes": None}): [
                 op3.TabulatedMapComponent("nodes", None, op3.Dat(Vf.nodes, data=coarse_nodes), label=None)
