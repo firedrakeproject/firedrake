@@ -284,7 +284,7 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
                     starts[j] = starts[j] + step_size
 
     # Construct the star forest for the axis tree.
-    if any(offset_pt_sf.has_leaves for *_, offset_pt_sf in to_tabulate):
+    if any(isinstance(offset_pt_sf, pyop3.sf.StarForest) for *_, offset_pt_sf in to_tabulate):
         # sf stuff
         offset_sfs = []
         for _, offset_dat, sizes, offset_pt_sf in to_tabulate:
