@@ -8,6 +8,7 @@ from numpy.typing import ArrayLike
 import ctypes
 from contextlib import contextmanager
 import os
+import re
 import sys
 from pyop3.cache import cached_on
 import ufl
@@ -52,7 +53,7 @@ from firedrake.logging import logger
 from firedrake.parameters import parameters
 from firedrake.petsc import PETSc, DEFAULT_PARTITIONER
 from firedrake.adjoint_utils import MeshGeometryMixin
-from firedrake.exceptions import VertexOnlyMeshMissingPointsError, NonUniqueMeshSequenceError, FunctionMigrationError
+from firedrake.exceptions import VertexOnlyMeshMissingPointsError, NonUniqueMeshSequenceError, FunctionMigrationError, InvalidMeshOverlapError
 import gem
 
 try:
@@ -74,7 +75,7 @@ __all__ = [
     'DEFAULT_MESH_NAME', 'MeshGeometry', 'MeshTopology',
     'AbstractMeshTopology', 'ExtrudedMeshTopology', 'VertexOnlyMeshTopology',
     'MeshSequenceGeometry', 'MeshSequenceTopology',
-    'Submesh'
+    'Submesh', 'DistributedMeshOverlapSpec'
 ]
 
 
@@ -101,9 +102,89 @@ DEFAULT_MESH_NAME = "firedrake_default"
 
 DISTRIBUTION_PARAMETERS_NOOP = {
     "partition": False,
-    "overlap_type": (DistributedMeshOverlapType.NONE, 0),
+    "overlap_type": (DistributedMeshOverlapType.MANUAL, 0),
 }
 """Distribution parameters for derived meshes (RelabeledMesh/Submesh)."""
+
+
+_OVERLAP_TYPE_ORDER = (
+    DistributedMeshOverlapType.NONE,
+    DistributedMeshOverlapType.FACET,
+    DistributedMeshOverlapType.RIDGE,
+    DistributedMeshOverlapType.VERTEX,
+)
+"""The overlap types ordered by the codimension of the entities whose stars
+they share. The index of NONE, FACET and RIDGE is that codimension. VERTEX
+shares the vertices, whose codimension is the dimension of the mesh."""
+
+
+@dataclasses.dataclass(frozen=True)
+class DistributedMeshOverlapSpec:
+    """The partition overlap that a mesh is guaranteed to have.
+
+    The overlap types are ordered by the codimension of the entities whose
+    stars they share, NONE < FACET < RIDGE < VERTEX. Two overlaps are compared
+    with the product order on (type, size): ``a <= b`` holds if both the type
+    and the size of ``a`` are at most those of ``b``. So ``(RIDGE, 1)`` and
+    ``(FACET, 2)`` are not comparable, and an overlap of size 0 adds no halo.
+
+    ``(MANUAL, 0)`` is the overlap of a plex that Firedrake did not overlap.
+    Firedrake does not know this overlap and skips its overlap checks. It is
+    comparable only with itself, and a submesh of such a mesh also has
+    ``(MANUAL, 0)``.
+
+    Parameters
+    ----------
+    overlap_type
+        The entities whose stars are shared with the neighbouring ranks.
+    size
+        The number of overlap layers.
+    """
+
+    overlap_type: DistributedMeshOverlapType
+    size: int
+
+    def __post_init__(self):
+        if self.overlap_type == DistributedMeshOverlapType.MANUAL and self.size != 0:
+            raise ValueError(f"A MANUAL overlap must have size 0, not {self.size}")
+
+    def __le__(self, other: DistributedMeshOverlapSpec) -> bool:
+        if not isinstance(other, DistributedMeshOverlapSpec):
+            return NotImplemented
+        if DistributedMeshOverlapType.MANUAL in {self.overlap_type, other.overlap_type}:
+            return self == other
+        return (
+            _OVERLAP_TYPE_ORDER.index(self.overlap_type) <= _OVERLAP_TYPE_ORDER.index(other.overlap_type)
+            and self.size <= other.size
+        )
+
+    def for_codim(self, codim: int) -> DistributedMeshOverlapSpec:
+        """Return the overlap that a submesh of a given codimension is guaranteed to have.
+
+        Parameters
+        ----------
+        codim
+            The codimension of the submesh relative to the mesh with this overlap.
+
+        Returns
+        -------
+        DistributedMeshOverlapSpec
+            The overlap of the submesh.
+        """
+        if self.overlap_type == DistributedMeshOverlapType.MANUAL:
+            return self
+        if self.overlap_type == DistributedMeshOverlapType.VERTEX:
+            # The star of a vertex in the submesh is part of its star in the mesh,
+            # which a VERTEX overlap shares.
+            return self
+        # An entity of codimension c in the submesh has codimension c + codim
+        # in the parent mesh.
+        entity_codim = _OVERLAP_TYPE_ORDER.index(self.overlap_type) - codim
+        if entity_codim <= 0:
+            return DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0)
+        else:
+            return DistributedMeshOverlapSpec(_OVERLAP_TYPE_ORDER[entity_codim], self.size)
+
 
 cached_property_until_topology_changes = cached_property_until(
     lambda self: self._topology_version
@@ -170,7 +251,44 @@ def _generate_default_mesh_topology_distribution_name(comm_size, dist_param):
                      str(comm_size),
                      str(dist_param["partition"]).replace(' ', ''),
                      str(dist_param["partitioner_type"]),
-                     "(" + dist_param["overlap_type"][0].name + "," + str(dist_param["overlap_type"][1]) + ")"])
+                     "(" + dist_param["overlap_type"].overlap_type.name + "," + str(dist_param["overlap_type"].size) + ")"])
+
+
+def _overlap_from_default_distribution_name(distribution_name: str, comm_size: int) -> DistributedMeshOverlapSpec:
+    """Return the overlap that a default distribution name records.
+
+    Parameters
+    ----------
+    distribution_name
+        The name of a distribution, for example from a checkpoint file.
+    comm_size
+        The number of processes of the distribution.
+
+    Returns
+    -------
+    DistributedMeshOverlapSpec
+        The overlap in the name. ``(MANUAL, 0)`` if the name does not have
+        the form of a default name for ``comm_size`` processes, or if it
+        records ``"partition": False`` with ``(NONE, 0)``. With these
+        parameters, the plex can have an overlap that the name does not show.
+
+    Notes
+    -----
+    A user can give a distribution a name of the default form with a
+    different overlap. This function cannot detect that.
+    """
+    manual = DistributedMeshOverlapSpec(DistributedMeshOverlapType.MANUAL, 0)
+    # The partition entry is free-form text. The PETSc partitioner type has no underscore.
+    match = re.fullmatch(r"firedrake_default_(\d+)_(.*)_[^_]*_\((\w+),(\d+)\)", distribution_name, flags=re.DOTALL)
+    if match is None:
+        return manual
+    name_comm_size, partition, type_name, size = match.groups()
+    if int(name_comm_size) != comm_size or type_name not in {t.name for t in _OVERLAP_TYPE_ORDER}:
+        return manual
+    overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType[type_name], int(size))
+    if partition == "False" and overlap == DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0):
+        return manual
+    return overlap
 
 
 def _generate_default_mesh_topology_permutation_name(reorder):
@@ -525,6 +643,17 @@ class AbstractMeshTopology(abc.ABC):
     def _add_overlap(self):
         """Add overlap."""
         pass
+
+    @property
+    def overlap_spec(self) -> DistributedMeshOverlapSpec:
+        """The partition overlap that this mesh is guaranteed to have.
+
+        A derived mesh, such as a `Submesh` or a mesh loaded with its saved
+        distribution, records the overlap that its plex has, which is not
+        always the overlap that was used to distribute it. ``(MANUAL, 0)``
+        means that Firedrake does not know the overlap.
+        """
+        return self._distribution_parameters["overlap_type"]
 
     @cached_method_until_topology_changes()
     def get_work_function_cache(self, ufl_element):
@@ -1279,6 +1408,24 @@ class AbstractMeshTopology(abc.ABC):
             all_integer_subdomain_ids = {}
         if not all_integer_subdomain_ids.get(integral_type) and subdomain_id == "otherwise":
             subdomain_id = "everywhere"
+
+        # An owned interior facet needs both of its cells on the owning rank.
+        # With one rank there is no halo, and Firedrake adds no overlap.
+        if integral_type in {"interior_facet", "interior_facet_vert"} and self.comm.size > 1:
+            overlap = self.overlap_spec
+            if (
+                overlap.overlap_type != DistributedMeshOverlapType.MANUAL
+                and not DistributedMeshOverlapSpec(DistributedMeshOverlapType.FACET, 1) <= overlap
+            ):
+                raise InvalidMeshOverlapError(
+                    "Interior facet integrals in parallel need a partition overlap of at least "
+                    f"(FACET, 1), but this mesh only has ({overlap.overlap_type.name}, {overlap.size}). "
+                    "For a codim-1 Submesh, construct the parent mesh with distribution_parameters="
+                    "{\"overlap_type\": (DistributedMeshOverlapType.RIDGE, 1)} or VERTEX. "
+                    "For a codim-2 Submesh, use VERTEX. For a plex that was distributed and overlapped "
+                    "before it was given to Mesh, use \"partition\": False and "
+                    "(DistributedMeshOverlapType.MANUAL, 0)."
+                )
 
         match integral_type:
             case "cell":
@@ -2257,16 +2404,24 @@ class MeshTopology(AbstractMeshTopology):
         """
         if distribution_parameters is None:
             distribution_parameters = {}
-        self._distribution_parameters = {}
         distribute = distribution_parameters.get("partition")
         if distribute is None:
             distribute = True
-        self._distribution_parameters["partition"] = distribute
         partitioner_type = distribution_parameters.get("partitioner_type")
         self._set_partitioner(plex, distribute, partitioner_type)
-        self._distribution_parameters["partitioner_type"] = self._get_partitioner(plex).getType()
-        self._distribution_parameters["overlap_type"] = distribution_parameters.get("overlap_type",
-                                                                                    (DistributedMeshOverlapType.FACET, 1))
+        overlap = distribution_parameters.get("overlap_type", (DistributedMeshOverlapType.FACET, 1))
+        if not isinstance(overlap, DistributedMeshOverlapSpec):
+            overlap = DistributedMeshOverlapSpec(*overlap)
+        if overlap.overlap_type == DistributedMeshOverlapType.MANUAL and distribute is not False:
+            raise ValueError(
+                "A MANUAL overlap needs \"partition\": False, because Firedrake adds no overlap "
+                "to the partition that it makes"
+            )
+        self._distribution_parameters = idict({
+            "partition": distribute,
+            "partitioner_type": self._get_partitioner(plex).getType(),
+            "overlap_type": overlap,
+        })
         # Disable auto distribution and reordering before setFromOptions is called.
         plex.distributeSetDefault(False)
         plex.reorderSetDefault(PETSc.DMPlex.ReorderDefaultFlag.FALSE)
@@ -2291,7 +2446,8 @@ class MeshTopology(AbstractMeshTopology):
             # once distributed.
 
     def _add_overlap(self):
-        overlap_type, overlap = self._distribution_parameters["overlap_type"]
+        overlap_type = self.overlap_spec.overlap_type
+        overlap = self.overlap_spec.size
         if overlap < 0:
             raise ValueError("Overlap depth must be >= 0")
         if overlap_type == DistributedMeshOverlapType.NONE:
@@ -2312,6 +2468,8 @@ class MeshTopology(AbstractMeshTopology):
             self.topology_dm.setName(original_name)
             self.sfBC = self.sfBC.compose(sfBC) if self.sfBC else sfBC
             self._grown_halos = True
+        elif overlap_type == DistributedMeshOverlapType.MANUAL:
+            pass
         else:
             raise ValueError(f"Unknown overlap type {overlap_type!r}")
 
@@ -3314,9 +3472,11 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         """
         if MPI.Comm.Compare(parentmesh.comm, swarm.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
             raise ValueError("Parent mesh communicator and swarm communicator are not congruent")
-        self._distribution_parameters = {"partition": False,
-                                         "partitioner_type": None,
-                                         "overlap_type": (DistributedMeshOverlapType.NONE, 0)}
+        self._distribution_parameters = idict({
+            "partition": False,
+            "partitioner_type": None,
+            "overlap_type": DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0),
+        })
         self.input_ordering_swarm = input_ordering_swarm
         self._parent_mesh = parentmesh
 
@@ -4788,7 +4948,6 @@ def make_mesh_from_coordinates(coordinates, name, tolerance=0.5):
     mesh._made_from_coordinates = True
     mesh._tolerance = tolerance
     mesh._did_reordering = orig_mesh._did_reordering
-    mesh._distribution_parameters = orig_mesh._distribution_parameters
     return mesh
 
 
@@ -4990,7 +5149,10 @@ def Mesh(
         - ``"overlap_type"``, a 2-tuple indicating how to grow
           the mesh overlap.  The first entry should be a
           :class:`DistributedMeshOverlapType` instance, and the
-          second the number of levels of overlap.
+          second the number of levels of overlap. A
+          :class:`DistributedMeshOverlapSpec` is also accepted.
+          ``(DistributedMeshOverlapType.MANUAL, 0)`` needs
+          ``"partition": False``.
     distribution_name : str | None
         The name of parallel distribution used when checkpointing.
         If not given, the name is automatically generated.
@@ -5139,7 +5301,6 @@ def Mesh(
             temp.netgen_flags = mesh.netgen_flags
             temp.sfBC = mesh.sfBC
             temp.sfBC_orig = mesh.sfBC_orig
-            temp._distribution_parameters = mesh._distribution_parameters
             temp._did_reordering = mesh._did_reordering
             mesh = temp
 
@@ -6047,8 +6208,8 @@ def RelabeledMesh(mesh, indicator_functions, subdomain_ids, **kwargs):
     rmesh.name = name1
     rmesh._tolerance = mesh.tolerance
 
-    # Tag the relabeled mesh with the original distribution parameters
-    rmesh._distribution_parameters = mesh._distribution_parameters
+    # The relabeled topology has the halo of the original mesh.
+    rmesh.topology._distribution_parameters = mesh._distribution_parameters
     rmesh._did_reordering = mesh._did_reordering
     return rmesh
 
@@ -6134,7 +6295,11 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     ``DistributedMeshOverlapType`` of {`VERTEX``, ``RIDGE``}, and the
     facets of the parent mesh must have been labeled such that the
     ridges (entities of co-dim 2) to be contained in the submesh are
-    shared by at most two facets.
+    shared by at most two facets. A submesh of co-dimension 2, made as a
+    submesh of a submesh, needs ``VERTEX`` for interior facet integration.
+    In parallel, interior facet integration raises an
+    `~.InvalidMeshOverlapError` if the ``overlap_spec`` of the
+    submesh is not at least ``(FACET, 1)``.
 
     Currently, to make a quadrilateral submesh from a hexahedral mesh,
     the facets of the hex mesh must have been labeled such that the
@@ -6207,8 +6372,13 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
         reorder=reorder,
         distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
     )
-    # Tag the relabeled mesh with the original distribution parameters
-    submesh._distribution_parameters = mesh._distribution_parameters
+    # Record the overlap that the submesh plex is guaranteed to have, which can
+    # be smaller than the overlap of the parent mesh.
+    if ignore_halo:
+        overlap = DistributedMeshOverlapSpec(DistributedMeshOverlapType.NONE, 0)
+    else:
+        overlap = mesh.overlap_spec.for_codim(mesh.topological_dimension - submesh.topological_dimension)
+    submesh.topology._distribution_parameters = idict({**mesh._distribution_parameters, "overlap_type": overlap})
     return submesh
 
 

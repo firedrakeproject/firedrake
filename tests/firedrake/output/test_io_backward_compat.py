@@ -9,10 +9,12 @@ import os
 from os.path import abspath, dirname, join, exists
 import shutil
 
+import numpy as np
 import pytest
 
 from firedrake import *
-from firedrake.mesh import make_mesh_from_coordinates
+from firedrake.mesh import make_mesh_from_coordinates, DistributedMeshOverlapSpec
+from pyop3.mpi import COMM_WORLD
 from firedrake.utils import complex_mode
 
 
@@ -269,6 +271,44 @@ def test_io_backward_compat_timestepping_append(version, tmpdir):
             f_ = Function(V_)
             _initialise_function(f_, _get_expr_timestepping(V_, i))
             assert assemble(inner(f - f_, f - f_) * dx) < 1.e-16
+
+
+@pytest.mark.parallel(3)
+def test_io_backward_compat_interior_facet_load():
+    # This file stores a distribution for 3 processes without its overlap, so
+    # load_mesh reads the (FACET, 1) overlap from the default distribution name.
+    filename = join(filedir, "_".join([basename, "2024_01_27", "tetrahedron.h5"]))
+    with CheckpointFile(filename, "r") as afile:
+        mesh = afile.load_mesh(mesh_name)
+    # Interior faces of UnitCubeMesh(n, n, n): 3(n-1) from the grid planes and
+    # 3*sqrt(2)*n from the six tetrahedra around the diagonal of each cube.
+    n = 16
+    assert np.isclose(assemble(Constant(1) * dS(domain=mesh)), 3 * (n - 1) + 3 * np.sqrt(2) * n)
+
+
+@pytest.mark.parallel(2)
+@pytest.mark.parametrize("distribution_name,expected", [
+    (None, (DistributedMeshOverlapType.RIDGE, 1)),
+    ("my_distribution", (DistributedMeshOverlapType.MANUAL, 0)),
+])
+def test_io_backward_compat_overlap_from_distribution_name(tmpdir, distribution_name, expected):
+    fname = COMM_WORLD.bcast(join(str(tmpdir), "test_io_backward_compat_overlap.h5"), root=0)
+    fname2 = COMM_WORLD.bcast(join(str(tmpdir), "test_io_backward_compat_overlap2.h5"), root=0)
+    mesh = UnitSquareMesh(4, 4, distribution_parameters={"overlap_type": (DistributedMeshOverlapType.RIDGE, 1)},
+                          distribution_name=distribution_name, name=mesh_name)
+    with CheckpointFile(fname, "w") as afile:
+        afile.save_mesh(mesh)
+        # Files of earlier versions do not store the overlap.
+        del afile.h5pyfile[afile._path_to_partition_overlap(mesh.topology.name, mesh.topology._distribution_name)]
+    with CheckpointFile(fname, "r") as afile:
+        mesh = afile.load_mesh(mesh_name)
+    assert mesh.overlap_spec == DistributedMeshOverlapSpec(*expected)
+    # A new file stores the overlap of the loaded mesh.
+    with CheckpointFile(fname2, "w") as afile:
+        afile.save_mesh(mesh)
+    with CheckpointFile(fname2, "r") as afile:
+        mesh = afile.load_mesh(mesh_name)
+    assert mesh.overlap_spec == DistributedMeshOverlapSpec(*expected)
 
 
 if __name__ == "__main__":
