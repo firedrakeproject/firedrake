@@ -1509,7 +1509,7 @@ class AbstractMeshTopology(abc.ABC):
         from_dim = self.cell_label
 
         map_components = defaultdict(list)
-        for to_dim, size in self._closure_sizes[from_dim].items():
+        for to_dim in self._closure_sizes[from_dim]:
             closure_dat = self._closure_dats(from_dim)[to_dim]
             cpt = op3.TabulatedMapComponent(self._uid, to_dim, closure_dat, label=to_dim)
             map_components["owned+ghost"].append(cpt)
@@ -1540,8 +1540,8 @@ class AbstractMeshTopology(abc.ABC):
             The mesh entities whose closures are sought. Currently only cell
             closures are supported.
 
-        Return
-        ------
+        Returns
+        -------
         immutabledict.immutabledict
             Mapping from target "dim" (e.g. edge or vertex labels) to
             :class:`pyop3.Dat` containing the per-entity mapping.
@@ -1571,7 +1571,7 @@ class AbstractMeshTopology(abc.ABC):
             # are renumbered by turning DM points into values for the final
             # axis component. For example it might transform DM point 17 into
             # cell 3.
-            to_dim_closures = self._renumber_map_fixed(
+            to_dim_closures = dmcommon.renumber_map_fixed(
                 dm_closures[to_dim],
                 from_dm_idxs,
                 from_numbering_sec,
@@ -1587,7 +1587,7 @@ class AbstractMeshTopology(abc.ABC):
 
         The returned arrays have been permuted to agree with the FIAT closure
         ordering, but entities have not yet been permuted to ensure a consistent
-        orientation (see :method:`_flat_dm_closures_oriented`), nor have they
+        orientation (see :meth:`_flat_dm_closures_oriented`), nor have they
         been renumbered.
 
         Parameters
@@ -1635,7 +1635,7 @@ class AbstractMeshTopology(abc.ABC):
         """Return the oriented DM points in the closure of each cell.
 
         In comparison with :method:`_flat_dm_closures`, the closure array
-        has been permuted to ensure that the orientation of shared faces are
+        has been permuted to ensure that the orientations of shared faces are
         globally consistent. This enables one to perform packing without any
         runtime orientation transformations.
 
@@ -1757,7 +1757,7 @@ class AbstractMeshTopology(abc.ABC):
             )
             return dmcommon.cell_closures_and_perms_quad(self, cell_orientations)
 
-    @cached_property
+    @cached_property_until_topology_changes
     def _cell_closure_perms_extruded(self) -> idict:
         """The permutations that orient the cell closures of an extruded mesh."""
         # To orient an extruded mesh we have to permute the unoriented cell closures
@@ -1804,35 +1804,6 @@ class AbstractMeshTopology(abc.ABC):
 
     def star(self, index, *, k=None):
         return self._star(k=k)(index)
-
-    def _renumber_map_fixed(
-        self,
-        map_data: np.ndarray,
-        from_dm_indices: np.ndarray | slice,
-        from_numbering_sec: PETSc.Section,
-        to_numbering_sec: PETSc.Section,
-    ):
-        """
-        Parameters
-        ----------
-        map_data
-            Array of points (plex numbering)
-        """
-        if isinstance(from_dm_indices, slice):
-            from_dm_indices = range(from_dm_indices.start, from_dm_indices.stop)
-
-        map_data_renum = np.empty_like(map_data)
-        for i, (from_pt, to_pts) in enumerate(zip(from_dm_indices, map_data, strict=True)):
-            from_pt = from_dm_indices[i]
-            from_pt_renum = from_numbering_sec.getOffset(from_pt)
-            for j, to_pt in enumerate(to_pts):
-                if to_pt == -1:
-                    to_pt_renum = -1
-                else:
-                    to_pt_renum = to_numbering_sec.getOffset(to_pt)
-                map_data_renum[from_pt_renum, j] = to_pt_renum
-        # return readonly(map_data_renum)
-        return map_data_renum  # FIXME
 
     def _renumber_map_ragged(self, *args, **kwargs):
         raise NotImplementedError
@@ -1953,7 +1924,7 @@ class AbstractMeshTopology(abc.ABC):
             to_numbering_sec = self._dm_to_entity_numbering_sec(
                 _to_selector, name=to_name, dim=to_dim, stratum=to_stratum
             )
-            return self._renumber_map_fixed(
+            return dmcommon.renumber_map_fixed(
                 map_, from_plex_indices, from_numbering_sec, to_numbering_sec
             )
         else:
@@ -2748,7 +2719,7 @@ class MeshTopology(AbstractMeshTopology):
         to_numbering_sec = to_mesh._dm_to_entity_numbering_sec(to_selector)
 
         subpoints = plex_index_map[from_dm_idxs][:, np.newaxis]  # arity 1 map between plex points
-        values = self._renumber_map_fixed(subpoints, from_dm_idxs, from_numbering_sec, to_numbering_sec)
+        values = dmcommon.renumber_map_fixed(subpoints, from_dm_idxs, from_numbering_sec, to_numbering_sec)
         to_label = to_set.component.label
         map_dat = op3.Dat(from_set, data=values.ravel())
         return op3.ScalarMap(
