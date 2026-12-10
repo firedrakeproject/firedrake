@@ -571,19 +571,10 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property_until_topology_changes
     def flat_points(self):
-        # NOTE: In serial the point SF isn't set up in a valid state so we do this. It
-        # would be nice to avoid this branch.
-        if self.comm.size > 1:
-            point_sf = self.topology_dm.getPointSF()
-        else:
-            point_sf = op3.local_sf(self.num_points, self.comm).sf
-
-        point_sf_renum = op3.sf.renumber_petsc_sf(point_sf, self._new_to_old_point_numbering)
-        point_sf_renum = op3.StarForest(point_sf_renum, self.comm)
-
+        renumbered_point_sf = self.point_sf.renumber(self._new_to_old_point_numbering)
         # TODO: Allow the label here to be None
         return op3.Axis(
-            [op3.AxisComponent(self.num_points, sf=point_sf_renum)],
+            [op3.AxisComponent(self.num_points, sf=renumbered_point_sf)],
             label="mesh",
         )
 
@@ -1765,11 +1756,11 @@ class AbstractMeshTopology(abc.ABC):
         return self.comm
 
     @cached_property_until_topology_changes
-    def point_sf(self) -> op3.StarForest:
+    def point_sf(self) -> op3.LocalStarForest | op3.StarForest:
         if self.comm.size == 1:
-            return op3.sf.local_sf(self.num_points, self.comm)
+            return op3.LocalStarForest(self.num_points, self.comm)
         else:
-            return op3.StarForest(self.topology_dm.getPointSF(), self.num_points)
+            return op3.StarForest(self.topology_dm.getPointSF(), self.comm)
 
     @property
     def topology(self):
@@ -3018,12 +3009,10 @@ class ExtrudedMeshTopology(MeshTopology):
         base_mesh_axis = self._base_mesh.flat_points
         npoints = base_mesh_axis.component.local_size * column_height
 
-        point_sf = self.point_sf.sf
-        point_sf_renum = op3.sf.renumber_petsc_sf(point_sf, self._new_to_old_point_numbering)
-        point_sf_renum = op3.StarForest(point_sf_renum, self.comm)
+        renumbered_point_sf = self.point_sf.renumber(self._new_to_old_point_numbering)
 
         return op3.Axis(
-            [op3.AxisComponent(npoints, sf=point_sf_renum)],
+            [op3.AxisComponent(npoints, sf=renumbered_point_sf)],
             label="mesh",
         )
 
@@ -3530,6 +3519,15 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
     @property
     def num_points(self) -> int:
         return self.num_vertices()
+
+    @cached_property_until_topology_changes
+    def point_sf(self) -> op3.LocalStarForest:
+        # Until ghost VoM points will be supported,
+        # each point is owned by exactly one rank,
+        # so the pointSF has no leaves on any rank.
+        _, ilocal, _ = self.topology_dm.getPointSF().getGraph()
+        assert len(ilocal) == 0
+        return op3.LocalStarForest(self.num_points, self.comm)
 
     def num_cells(self) -> int:
         return self.num_vertices()
