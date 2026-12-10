@@ -943,7 +943,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.Dat` that maps from a cell index to the local
+        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -999,9 +999,9 @@ class AbstractMeshTopology(abc.ABC):
 
         Returns
         -------
-        pyop3.LoopIndex
+        pyop3.index_tree.tree.LoopIndex
             A loop index object representing the iteration that can be used
-            inside a `pyop3.Loop`.
+            inside a `pyop3.insn.base.Loop`.
 
         """
         if all_integer_subdomain_ids is None:
@@ -2129,7 +2129,7 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.Dat` that maps from a cell index to the local
+        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -2593,7 +2593,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
 
     Parameters
     ----------
-    iterset : pyop3.IndexedAxisTree
+    iterset : pyop3.axis_tree.tree.IndexedAxisTree
         The pyop3 iteration set.
     mesh : firedrake.mesh.MeshGeometry
         The mesh being iterated over.

@@ -73,7 +73,7 @@ def Mesh(
           ``"ptscotch"``, ``"parmetis"``, or ``"shell"``.
         - ``"overlap_type"``, a 2-tuple indicating how to grow
           the mesh overlap.  The first entry should be a
-          :class:`DistributedMeshOverlapType` instance, and the
+          :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` instance, and the
           second the number of levels of overlap.
     distribution_name : str | None
         The name of parallel distribution used when checkpointing.

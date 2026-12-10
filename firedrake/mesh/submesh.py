@@ -188,7 +188,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     Currently, one can only make submeshes of co-dimension 0 or 1.
 
     To make a submesh of co-dimension 1, the parent mesh must have
-    been overlapped with :class:`DistributedMeshOverlapType` of
+    been overlapped with :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` of
     {``None``, `VERTEX``, ``RIDGE``}; see ``distribution_parameters``
     kwarg of :func:`~.Mesh`.
 

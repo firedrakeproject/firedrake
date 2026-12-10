@@ -931,7 +931,7 @@ def make_mesh_from_coordinates(coordinates, name, tolerance=0.5):
         The name of the mesh.
     tolerance : numbers.Number
         The tolerance; see `Mesh`.
-    comm: mpi4py.Intracomm
+    comm: mpi4py.MPI.Intracomm
         Communicator.
 
     Returns

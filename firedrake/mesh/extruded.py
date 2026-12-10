@@ -538,8 +538,8 @@ def ExtrudedMesh(
     periodic : bool
         The flag for periodic extrusion. Can be used with any ``extrusion_type``
         to make annulus, torus, etc.
-    kernel : pyop3.Function | None
-        A :class:`pyop3.Function` to produce coordinates for the extruded mesh.
+    kernel : pyop3.insn.base.Function | None
+        A :class:`pyop3.insn.base.Function` to produce coordinates for the extruded mesh.
         See :func:`firedrake.extrusion_utils.make_extruded_coords` for more details.
     gdim : int | None
         The number of spatial dimensions of the resulting mesh (this is only used
