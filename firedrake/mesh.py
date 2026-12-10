@@ -572,7 +572,6 @@ class AbstractMeshTopology(abc.ABC):
     @cached_property_until_topology_changes
     def flat_points(self):
         renumbered_point_sf = self.point_sf.renumber(self._new_to_old_point_numbering)
-        # TODO: Allow the label here to be None
         return op3.Axis(
             [op3.AxisComponent(self.num_points, sf=renumbered_point_sf)],
             label="mesh",
