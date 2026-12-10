@@ -191,7 +191,7 @@ def to_reference_coords_newton_step(ufl_coordinate_element, parameters, x0_dtype
     loopy_args.append(lp.GlobalArg("dX", dtype=dX_dtype, shape=(dim,)))
     assignments = [(gem.Indexed(return_variable, (i,)), e)
                    for i, e in enumerate(ir)]
-    impero_c = impero_utils.compile_gem(assignments, ())
+    impero_c = impero_utils.compile_gem(assignments, (), ScalarType)
     kernel, _ = tsfc.loopy.generate(
         impero_c, loopy_args, ScalarType,
         kernel_name="to_reference_coords_newton_step")

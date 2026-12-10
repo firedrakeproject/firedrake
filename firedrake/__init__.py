@@ -44,11 +44,6 @@ if _is_logging:
     atexit.register(lambda: _main_event.end())
     del atexit
 
-# Set defaults for GEM
-import gem.config as _gem_config
-_gem_config.default_index_dtype = _PETSc.IntType
-_gem_config.default_tensor_dtype = _PETSc.ScalarType
-
 import ufl as _ufl  # Required for ufl.__all__
 from ufl import *
 __all__ = list(_ufl.__all__)

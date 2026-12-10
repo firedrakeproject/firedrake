@@ -8,7 +8,6 @@ from functools import singledispatch
 from collections import defaultdict, OrderedDict
 
 from gem import gem
-from gem.node import Memoizer
 
 import islpy as isl
 import loopy as lp
@@ -19,6 +18,7 @@ from loopy.symbolic import SubArrayRef
 from pytools import UniqueNameGenerator
 
 from tsfc import impero as imp
+from tsfc.impero_utils import assign_dtypes
 from tsfc.parameters import is_complex
 
 from contextlib import contextmanager
@@ -39,84 +39,6 @@ def profile_insns(kernel_name, instructions, log=False):
         return instructions, event_name, [("99"+"_"+kernel_name, preamble)]
     else:
         return instructions, None, None
-
-
-@singledispatch
-def _assign_dtype(expression, self):
-    return set.union(*map(self, expression.children))
-
-
-@_assign_dtype.register(gem.Terminal)
-def _assign_dtype_terminal(expression, self):
-    return {expression.dtype or self.scalar_type}
-
-
-@_assign_dtype.register(gem.Variable)
-def _assign_dtype_variable(expression, self):
-    return {expression.dtype or self.scalar_type}
-
-
-@_assign_dtype.register(gem.Zero)
-@_assign_dtype.register(gem.Identity)
-@_assign_dtype.register(gem.Delta)
-def _assign_dtype_real(expression, self):
-    return {expression.dtype or self.real_type}
-
-
-@_assign_dtype.register(gem.Literal)
-def _assign_dtype_identity(expression, self):
-    return {expression.array.dtype}
-
-
-@_assign_dtype.register(gem.Power)
-def _assign_dtype_power(expression, self):
-    # Conservative
-    return {expression.dtype or self.scalar_type}
-
-
-@_assign_dtype.register(gem.MathFunction)
-def _assign_dtype_mathfunction(expression, self):
-    if expression.name in {"abs", "real", "imag"}:
-        return {expression.dtype or self.real_type}
-    elif expression.name == "sqrt":
-        return {expression.dtype or self.scalar_type}
-    else:
-        return set.union(*map(self, expression.children))
-
-
-@_assign_dtype.register(gem.MinValue)
-@_assign_dtype.register(gem.MaxValue)
-def _assign_dtype_minmax(expression, self):
-    # UFL did correctness checking
-    return {expression.dtype or self.real_type}
-
-
-@_assign_dtype.register(gem.Conditional)
-def _assign_dtype_conditional(expression, self):
-    return set.union(*map(self, expression.children[1:]))
-
-
-@_assign_dtype.register(gem.Comparison)
-@_assign_dtype.register(gem.LogicalNot)
-@_assign_dtype.register(gem.LogicalAnd)
-@_assign_dtype.register(gem.LogicalOr)
-def _assign_dtype_logical(expression, self):
-    return {expression.dtype or numpy.int8}
-
-
-def assign_dtypes(expressions, scalar_type):
-    """Assign numpy data types to expressions.
-
-    Used for declaring temporaries when converting from Impero to lower level code.
-
-    :arg expressions: List of GEM expressions.
-    :arg scalar_type: Default scalar type.
-
-    :returns: list of tuples (expression, dtype)."""
-    mapper = Memoizer(_assign_dtype)
-    mapper.scalar_type = scalar_type
-    mapper.real_type = numpy.finfo(scalar_type).dtype
-    return [(e, numpy.result_type(*mapper(e))) for e in expressions]
 
 
 class LoopyContext:
