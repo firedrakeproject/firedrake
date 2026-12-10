@@ -3960,7 +3960,7 @@ def cell_closures_oriented_submesh(
     PETSc.DM dm,
     const PetscInt[:, ::1] cell_closure,
     np.ndarray entity_per_subcell,
-):
+) -> np.ndarray:
     """Return the oriented cell closures inherited from the submesh parent.
 
     Parameters
@@ -4044,7 +4044,7 @@ def cell_closures_oriented_submesh(
         restore_transitive_closure(subdm.dm, subc, PETSC_TRUE, &nsubclosure, &subclosure)
     CHKERR(PetscFree(subpoint_indices_inv))
     CHKERR(ISRestoreIndices(subpoint_is.iset, &subpoint_indices))
-    return subcell_closure
+    return np.asarray(subcell_closure)
 
 
 @cython.boundscheck(False)
