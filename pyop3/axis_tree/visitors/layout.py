@@ -190,7 +190,7 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
 
     # If the axis tree has SFs but no rank has leaves for any of these SFs, then every ghost region of every component is empty.
     sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
-    if sfs and not any(sf.has_leaves for sf in sfs):
+    if sfs and not all(isinstance(sf, pyop3.sf.LocalStarForest) for sf in sfs):
         localized_tree = axis_tree.localize()
         # Localizing the tree removes the "owned" and "ghost" region labels.
         # We can only process the localized tree if no other region labels remain,
@@ -203,7 +203,7 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
         if not localized_tree._all_region_labels:
             # NOTE: localized tree has no SFs so recursion runs only once.
             layouts, _ = _compute_layouts_cached(localized_tree)
-            return layouts, pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
+            return layouts, pyop3.LocalStarForest(axis_tree.local_size, axis_tree.comm)
 
     # First traverse the axis tree and compute everything we can.
     to_tabulate = []
