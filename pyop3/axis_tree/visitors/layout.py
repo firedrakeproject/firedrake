@@ -190,7 +190,7 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
 
     # If the axis tree has SFs but no rank has leaves for any of these SFs, then every ghost region of every component is empty.
     sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
-    if sfs and not all(isinstance(sf, pyop3.sf.LocalStarForest) for sf in sfs):
+    if sfs and all(isinstance(sf, pyop3.sf.LocalStarForest) for sf in sfs):
         localized_tree = axis_tree.localize()
         # Localizing the tree removes the "owned" and "ghost" region labels.
         # We can only process the localized tree if no other region labels remain,
@@ -390,7 +390,7 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
             component_sf = None
             component_sf_path = {}
             for offset_axis in offset_axes.axes:
-                if offset_axis.component.sf is not None:
+                if isinstance(offset_axis.component.sf, pyop3.sf.StarForest):
                     component_sf = offset_axis.component.sf
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
