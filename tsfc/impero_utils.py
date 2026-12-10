@@ -297,12 +297,12 @@ class TemporaryMaterialiser:
         # Evaluates nest, so do any necessary internal replacements first
         replaced_expr = self._replace(expr)
         temp = self._make_temp_for_expr(expr, "eval")
-        return self._make_assignment(temp, replaced_expr)
+        return imp.Assignment(temp, replaced_expr)
 
     @__call__.register
     def _(self, init: imp.Initialise) -> imp.Initialise:
         temp = self._make_temp_for_expr(init.indexsum, "acc")
-        return self._make_assignment(temp, gem.Literal(0))
+        return imp.Assignment(temp, gem.Literal(0))
 
     @__call__.register
     def _(self, ret: imp.Return) -> imp.Return:
@@ -316,15 +316,15 @@ class TemporaryMaterialiser:
     def _(self, acc: imp.Accumulate):
         rhs = self._replace(acc.indexsum.summand)
         lhs = self.temporaries[acc.indexsum]
-        return self._make_assignment(lhs, lhs+rhs)
+        return imp.Assignment(lhs, lhs+rhs)
 
     @__call__.register
     def _(self, acc: imp.ReturnAccumulate) -> imp.Return:
         assert acc.variable not in self.temporaries, \
             "Cannot replace LHS with a temporary"
         var = self._replace(acc.variable)
-        expr = self._replace(acc.indexsum)
-        return type(acc)(var, expr)
+        expr = self._replace(acc.indexsum.summand)
+        return imp.Assignment(var, var+expr)
 
     def _replace(self, expr):
         new_expr, used = replace(expr, self.temporaries, return_used=True)
@@ -333,20 +333,14 @@ class TemporaryMaterialiser:
 
     def _make_temp_for_expr(self, expr, prefix: str):
         (_, dtype), = assign_dtypes([expr], self.scalar_type)
+        loop_idxs = self.temp_indices[expr]
+        shape = tuple(i.extent for i in loop_idxs) + expr.shape
         temp = gem.Temporary(self.name_gen(prefix),
-                             shape=expr.shape,
+                             shape=shape,
                              dtype=dtype)
-        self.temporaries[expr] = temp
-        return temp
-
-    def _make_assignment(self, lhs, rhs):
-        # Make sure that LHS and RHS are scalar-valued by wrapping in extra
-        # for loops
-        ii = tuple(gem.Index(extent=s) for s in lhs.shape)
-        insn = imp.Assignment(lhs[ii], rhs[ii])
-        for i in reversed(ii):
-            insn = imp.For(i, imp.Block([insn]))
-        return insn
+        indexed_temp = temp[*loop_idxs]
+        self.temporaries[expr] = indexed_temp
+        return indexed_temp
 
 
 def temp_refcount(temporaries, op):

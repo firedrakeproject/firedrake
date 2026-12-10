@@ -45,6 +45,7 @@ class LoopyContext:
     def __init__(self, target=None):
         name_generator = UniqueNameGenerator()
         name_generator("const")  # pre-reserve this name because we don't want it
+        name_generator("eval")  # pre-reserve this name because we don't want it
 
         self.indices = {}  # indices for declarations and referencing values, from ImperoC
         self.active_indices = {}  # gem index -> pymbolic variable
@@ -490,34 +491,32 @@ def _expression_conditional(expr, ctx):
     return p.If(*[expression(c, ctx) for c in expr.children])
 
 
-@_expression.register
-def _(literal: gem.Literal, ctx):
-    try:
-        temp = ctx.temporaries[literal]
-    except KeyError:
-        name = ctx.name_gen("const")
-        temp = lp.TemporaryVariable(
-            name,
-            shape=literal.shape,
-            dtype=literal.dtype,
-            initializer=literal.array,
-            address_space=lp.AddressSpace.LOCAL,
-            read_only=True,
-        )
-        ctx.temporaries[literal] = temp
-    return p.Variable(temp.name)
-
-
 @_expression.register(gem.Constant)
 def _expression_scalar(expr, ctx):
-    assert not expr.shape
-    v = expr.value
-    if numpy.isnan(v):
-        return p.Variable("NAN")
-    r = numpy.round(v, 1)
-    if r and numpy.abs(v - r) < ctx.epsilon:
-        return r
-    return v
+    if expr.shape:
+        try:
+            temp = ctx.temporaries[expr]
+        except KeyError:
+            name = ctx.name_gen("const")
+            temp = lp.TemporaryVariable(
+                name,
+                shape=expr.shape,
+                dtype=expr.dtype,
+                initializer=expr.array,
+                address_space=lp.AddressSpace.LOCAL,
+                read_only=True,
+            )
+            ctx.temporaries[expr] = temp
+        return p.Variable(temp.name)
+
+    else:
+        v = expr.value
+        if numpy.isnan(v):
+            return p.Variable("NAN")
+        r = numpy.round(v, 1)
+        if r and numpy.abs(v - r) < ctx.epsilon:
+            return r
+        return v
 
 
 @_expression.register(gem.Tensor)
