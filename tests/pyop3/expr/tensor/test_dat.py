@@ -12,6 +12,17 @@ def dat():
     return op3.Dat.zeros(axes)
 
 
+@pytest.mark.parametrize("mode", ["buffer", "array"])
+def test_passing_data_does_not_copy(dat, mode):
+    if mode == "buffer":
+        new_dat = op3.Dat(dat.axes, buffer=dat.buffer)
+    else:
+        new_dat = op3.Dat(dat.axes, data=dat.data_rw)
+
+    dat.data_wo.ravel()[1] = 666
+    assert new_dat.data_ro.ravel()[1] == 666
+
+
 def test_copy(dat):
     new_dat = dat.copy()
     dat.assign(1, eager=True)
@@ -154,6 +165,19 @@ def test_accessing_data_with_halos_increments_dat_version(dat):
     assert dat.dat_version == 0
     dat.data_rw_with_halos
     assert dat.dat_version == 1
+
+
+def test_nested_vec_context_raises(dat):
+    with dat.vec_ro:
+        with pytest.raises(op3.exceptions.NestedVecContextException):
+            with dat.vec_ro:
+                pass
+
+
+def test_data_write_inside_vec_context_raises(dat):
+    with dat.vec_rw:
+        with pytest.raises(op3.exceptions.FrozenBufferException):
+            dat.data_wo[...] = 1
 
 
 class TestDatLinalg:
@@ -342,3 +366,23 @@ def test_linear_reshaped_assign(reshaped):
     lhs.assign(rhs, eager=True, eager_strategy="compile")
 
     assert np.equal(dat2.data_ro.ravel(), dat1.data_ro[::2].ravel()).all()
+
+
+@pytest.mark.parametrize("reshaped", ["lhs", "rhs"])
+def test_reshaped_indexed_assign_array_raises(reshaped):
+    axes1 = op3.AxisTree.from_iterable([10, 3])
+    axes2 = op3.AxisTree(op3.Axis(15))
+
+    dat1 = op3.Dat(axes1, data=np.arange(30))
+    dat2 = op3.Dat.zeros(axes2, dtype=dat1.dtype)
+
+    dat1_reshaped = dat1[::2].reshape(dat2.axes)
+
+    if reshaped == "lhs":
+        lhs, rhs = dat1_reshaped, dat2
+    else:
+        assert reshaped == "rhs"
+        lhs, rhs = dat2, dat1_reshaped
+
+    with pytest.raises(op3.exceptions.InvalidArrayAccessException):
+        lhs.assign(rhs, eager=True, eager_strategy="array")

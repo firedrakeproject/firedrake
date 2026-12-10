@@ -28,8 +28,8 @@ on:
         description: 'Path to the Dockerfile required to build image'
         required: true
         type: string
-      arch:
-        description: 'Firedrake arch to build'
+      scalar-type:
+        description: 'Firedrake scalar type to build'
         required: false
         type: string
         default: 'default'
@@ -80,7 +80,7 @@ jobs:
           platforms: ${{ inputs.platform }}
           file: ${{ inputs.dockerfile }}
           build-args: |
-            ARCH=${{ inputs.arch }}
+            SCALAR_TYPE=${{ inputs.scalar-type }}
             BRANCH=${{ inputs.branch }}
             X86=1
           outputs: type=image,name=firedrakeproject/${{ inputs.target }},push-by-digest=true,name-canonical=true,push=true
@@ -137,7 +137,7 @@ jobs:
           platforms: ${{ inputs.platform }}
           file: ${{ inputs.dockerfile }}
           build-args: |
-            ARCH=${{ inputs.arch }}
+            SCALAR_TYPE=${{ inputs.scalar-type }}
             BRANCH=${{ inputs.branch }}
             ARM64=1
           outputs: type=image,name=firedrakeproject/${{ inputs.target }},push-by-digest=true,name-canonical=true,push=true

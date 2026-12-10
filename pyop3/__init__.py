@@ -35,6 +35,7 @@ from pyop3.axis_tree import (
     AxisTarget,
     AxisTree,
     IndexedAxisTree,
+    UnitIndexedAxisTree,
 )
 __all__ += [
     "Axis",
@@ -44,6 +45,7 @@ __all__ += [
     "AxisTarget",
     "AxisTree",
     "IndexedAxisTree",
+    "UnitIndexedAxisTree",
 ]
 from pyop3.buffer import (
     ArrayBuffer,
@@ -146,6 +148,8 @@ __all__ += [
     "replace_terminals",
 ]
 from pyop3.index_tree import (
+    AbstractMap,
+    AbstractCalledMap,
     AbstractLoopIndex,
     AffineSliceComponent,
     CalledMap,
@@ -162,6 +166,8 @@ from pyop3.index_tree import (
     TabulatedMapComponent,
 )
 __all__ += [
+    "AbstractMap",
+    "AbstractCalledMap",
     "AbstractLoopIndex",
     "AffineSliceComponent",
     "CalledMap",
