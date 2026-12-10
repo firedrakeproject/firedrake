@@ -112,7 +112,7 @@ def test_fieldsplit_solve_releases_subspace_coefficient():
     # pushes its split context.
     mesh = UnitSquareMesh(4, 4)
     V = FunctionSpace(mesh, "CG", 1)
-    Q = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "DG", 0)
     Z = V * Q
     f = Function(V).assign(1)
     z = Function(Z)
