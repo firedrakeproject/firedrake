@@ -6,7 +6,8 @@ What this module does is independent of the generated code target.
 """
 
 import collections
-from functools import singledispatch
+import contextlib
+from functools import singledispatch, singledispatchmethod
 from itertools import chain, groupby
 
 from gem import gem, optimise
@@ -91,6 +92,10 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
 
     # Determine declarations
     indices = place_declarations(tree, temporaries, get_indices)
+
+    # I think? means more cleanup
+    assert indices.keys() == set(temporaries)
+    tree = materialise_temporaries(tree, indices)
 
     # Prepare ImperoC (Impero AST + other data for code generation)
     return ImperoC(tree, temporaries, indices)
@@ -249,6 +254,61 @@ def place_declarations(tree, temporaries, get_indices):
     return indices
 
 
+def materialise_temporaries(tree, temp_indices):
+    return TemporaryMaterialiser(temp_indices)(tree)
+
+
+class ImperoVisitor:
+    def __init__(self):
+        self._active_indices = []
+
+    @contextlib.contextmanager
+    def active_index(self, index):
+        self.active_indices.append(index)
+        yield
+        self.active_indices.pop(-1)
+
+
+class TemporaryMaterialiser(ImperoVisitor):
+    def __init__(self, temp_indices):
+        self.temp_indices = temp_indices  # needed at all?
+        self.temporaries = {}
+        super().__init__()
+
+    @singledispatchmethod
+    def __call__(self, insn):
+        raise TypeError(f"dont know for {type(insn).__name__}")
+
+    @__call__.register
+    def _(self, block: imp.Block) -> imp.Block:
+        return block.reconstruct((self(c) for c in block.children))
+
+    @__call__.register
+    def _(self, for_: imp.For) -> imp.For:
+        return for_.reconstruct(self(for_.statement))
+
+    @__call__.register
+    def _(self, evaluate: imp.Evaluate) -> imp.For | imp.Assignment:
+        expr = evaluate.expression
+        temp = gem.Temporary(f"eval_{len(self.temporaries)}",
+                             shape=expr.shape,
+                             dtype=expr.dtype)
+        self.temporaries[expr] = temp
+
+        # Make sure that LHS and RHS are scalar-valued by wrapping in extra
+        # for loops
+        ii = tuple(gem.Index(s) for s in expr.shape)
+        insn = imp.Assignment(temp[ii], expr[ii])
+        for i in reversed(ii):
+            insn = imp.For(i, imp.Block([insn]))
+        return insn
+
+    @__call__.register
+    def _(self, return_: imp.Return) -> imp.Return:
+        expr = replace(return_.expression, self.temporaries)
+        return imp.Return(return_.variable, expr)
+
+
 def temp_refcount(temporaries, op):
     """Collects the number of times temporaries are referenced when
     generating code for an Impero terminal.
@@ -295,3 +355,52 @@ def temp_refcount(temporaries, op):
         raise AssertionError("unhandled operation: %s" % type(op))
 
     return counter
+
+
+def replace(insn, replace_map):
+    return Replacer(replace_map)(insn)
+
+
+class Replacer:
+    def __init__(self, replace_map):
+        self.replace_map = replace_map
+
+    def __call__(self, insn):
+        try:
+            return self.replace_map[insn]
+        except KeyError:
+            return self.process(insn)
+
+    @singledispatchmethod
+    def process(self, insn):
+        raise TypeError("huh, ", type(insn).__name__)
+
+    # @__call__.register
+    # def _(self, block: imp.Block):
+    #     return imp.Block([self(c) for c in block.children])
+    #
+    # @__call__.register
+    # def _(self, for_: imp.For):
+    #     return imp.For(for_.index, [self(c) for c in for_.children])
+    #
+    # @__call__.register
+    # def _(self, for_: imp.For):
+    #     return imp.For(for_.index, [self(c) for c in for_.children])
+
+    @process.register
+    def _(self, var: gem.Terminal):
+        return var
+
+    @process.register
+    def _(self, indexed: gem.Indexed):
+        return indexed.reconstruct(self(indexed.aggregate))
+
+    @process.register
+    def _(self, indexed: gem.FlexiblyIndexed, /):
+        return indexed.reconstruct(self(indexed.variable))
+
+    @process.register(gem.Sum)  # gem.Operator?
+    @process.register(gem.Product)
+    @process.register(gem.Division)
+    def _(self, op):
+        return op.reconstruct(*(self(c) for c in op.children))

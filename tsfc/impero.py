@@ -12,6 +12,7 @@ Trivia:
 
 from abc import ABCMeta, abstractmethod
 
+from gem.gem import as_gem
 from gem.node import Node as NodeBase
 
 
@@ -157,3 +158,48 @@ class For(Node):
     def __init__(self, index, statement):
         self.index = index
         self.children = (statement,)
+
+    @property
+    def statement(self):
+        stmt, = self.children
+        return stmt
+
+
+class Assignment(Node):
+    """Assignment instruction.
+
+    Parameters
+    ----------
+    assignee
+        The assignee GEM expression, must have scalar shape.
+    expression
+        The GEM expression that is getting assigned to ``assignee``
+
+    """
+    __slots__ = ("assignee", "expression")
+
+    def __init__(self, assignee, expression):
+        self.assignee = assignee
+        self.expression = as_gem(expression)
+
+    def __eq__(self, other):
+        return type(other) == type(self) and other._key == self._key
+
+    def __hash__(self):
+        return hash(self._key)
+
+    @property
+    def _key(self):
+        return (type(self), self.assignee, self.expression)
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self.assignee!r}, {self.expression!r})"
+
+    # needed?
+    # def loop_shape(self, free_indices):
+    #     # possibly this is fine now...
+    #     import pyop3.collections
+    #     indices = pyop3.collections.OrderedSet()
+    #     for obj in [self.assignee, self.expression]:
+    #         indices.update(free_indices(obj))
+    #     return tuple(indices)
