@@ -376,7 +376,7 @@ class LocalStarForest(AbstractStarForest):
     # }}}
 
     def __repr__(self, /) -> str:
-        return f"LocalStarForest({self.size})"
+        return f"LocalStarForest({self.size}, {self.comm.name})"
 
     def reduce_begin(self, *args):
         pass
