@@ -325,64 +325,6 @@ class ExtrudedMeshTopology(MeshTopology):
     # }}}
 
     @cached_property
-    def _plex_closures(self) -> tuple[np.ndarray, ...]:
-        raise NotImplementedError
-
-    @cached_property
-    def _plex_closures_renumbered(self) -> tuple[np.ndarray, ...]:
-        raise NotImplementedError
-
-    @cached_property
-    def _plex_closures_localized(self) -> tuple[tuple[np.ndarray, ...], ...]:
-        raise NotImplementedError
-
-    @cached_property
-    def _fiat_cell_closures(self) -> np.ndarray:
-        assert False, "not needed for extruded meshes"
-
-    @cached_property
-    def _fiat_cell_closures_renumbered(self) -> np.ndarray:
-        assert False, "not needed for extruded meshes"
-
-    # TODO: I think I should be able to avoid a lot of this if the base closure ordering can be expressed as a permutation
-    @cached_property
-    def _fiat_cell_closures_localized(self) -> tuple[np.ndarray, ...]:
-        nlayers = int(self.layers) - 1
-
-        closures = {}
-        for base_dest_dim in range(self._base_mesh.dimension+1):
-            base_closures = self._base_mesh._fiat_cell_closures_localized[base_dest_dim]
-            for extr_dest_dim in range(2):
-                dest_dim = (base_dest_dim, extr_dest_dim)
-                closure_size = self._closure_sizes[self.cell_label][dest_dim]
-
-                n_base_cells = base_closures.shape[0]  # always the same
-                idxs = np.empty((n_base_cells, nlayers, closure_size), dtype=base_closures.dtype)
-
-                num_extr_pts = nlayers+1 if extr_dest_dim == 0 else nlayers
-                if self.periodic and extr_dest_dim == 0:
-                    real_column_height = num_extr_pts - 1
-                else:
-                    real_column_height = num_extr_pts
-
-                if extr_dest_dim == 0:
-                    # 'vertex' extrusion, twice as many points in the closure
-                    for ci in range(n_base_cells):
-                        for j in range(nlayers):
-                            for k in range(base_closures.shape[1]):
-                                idxs[ci, j, 2*k] = base_closures[ci, k] * real_column_height + j
-                                idxs[ci, j, 2*k+1] = base_closures[ci, k] * real_column_height + ((j + 1) % real_column_height)
-                else:
-                    # 'edge' extrusion, only one point in the closure
-                    for ci in range(n_base_cells):
-                        for j in range(nlayers):
-                            # for k in range(closure_size):
-                            for k in range(base_closures.shape[1]):
-                                idxs[ci, j, k] = base_closures[ci, k] * num_extr_pts + j
-                closures[dest_dim] = idxs.reshape((-1, closure_size))
-        return closures
-
-    @cached_property
     def extr_cell_to_base_cell_map(self) -> op3.Map:
         """Return the map from extruded cells to cells of the base mesh."""
         base_cell_nums = np.arange(
