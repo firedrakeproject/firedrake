@@ -26,6 +26,7 @@ from petsc4py import PETSc
 import pyop3.collections
 import pyop3.config
 import pyop3.constants
+import pyop3.log
 from pyop3 import utils
 from pyop3.mpi import MPI, comm_cache_keyval, temp_internal_comm
 
@@ -519,7 +520,24 @@ class DictLikeDiskAccess(MutableMapping):
         self.extension = extension
 
     def __getitem__(self, key: Hashable) -> Any:
-        """Retrieve a value from the disk cache."""
+        """Retrieve a value from the disk cache.
+
+        Parameters
+        ----------
+        key : collections.abc.Hashable
+            The cache key.
+
+        Returns
+        -------
+        typing.Any
+            The value that is stored under ``key``.
+
+        Raises
+        ------
+        KeyError
+            If the file for ``key`` does not exist or cannot be read.
+
+        """
         key = as_hexdigest(key)
 
         filepath = Path(self.cachedir, key[:2], key[2:])
@@ -528,6 +546,14 @@ class DictLikeDiskAccess(MutableMapping):
                 value = self.read(fh)
         except FileNotFoundError:
             raise KeyError("File not on disk, cache miss")
+        except (OSError, EOFError, pickle.UnpicklingError) as e:
+            # A damaged file is a miss, not an error, so that the ranks can
+            # still agree on hit or miss in 'parallel_cache'.
+            pyop3.log.warning(
+                f"Cannot read the cache file {filepath.with_suffix(self.extension)} "
+                f"({e}), so it counts as a cache miss"
+            )
+            raise KeyError("File on disk cannot be read, cache miss") from e
         return value
 
     def __setitem__(self, key: Hashable, value: Any) -> None:
@@ -628,25 +654,37 @@ def parallel_cache(
 
     Parameters
     ----------
-    hashkey :
+    hashkey : collections.abc.Callable
         Callable taking ``*args`` and ``**kwargs`` and returning a hash.
-    get_comm :
+    get_comm : collections.abc.Callable
         Callable taking ``*args`` and ``**kwargs`` and returning the
         appropriate communicator.
-    make_cache :
+    make_cache : collections.abc.Callable[[], collections.abc.Mapping]
         Callable that will build a new cache (if one does not exist).
         This will be called every time the decorated function is called, and must return an instance
         of the same type every time it is called.
-    bcast :
+    bcast : bool
         If `True`, then generate the new cache value on one rank and broadcast
         to the others. If `False` then values are generated on all ranks.
         This option can only be `True` if the operation can be executed in
         serial; else it will deadlock.
-    heavy :
+
+        With a disk cache, the wrapper is collective for both values of
+        ``bcast``, so all ranks of the communicator must call it. With
+        ``memory_and_disk_cache`` this holds on every miss of the memory
+        cache. With ``bcast=False`` the ranks use the value from disk only if
+        every rank has it. Otherwise all ranks call the function, which can
+        therefore be collective itself.
+    heavy : bool
         Do the objects stored in the cache have a large memory footprint? If
         yes then this cache is only used when a 'heavy' cache is set (see the
         `heavy_cache` context manager) and the lifetime of the objects in the
         cache are tied to the lifetime of the cache.
+
+    Returns
+    -------
+    collections.abc.Callable
+        A decorator that adds the cache to a function.
 
     """
     # Store a unique integer for each 'parallel_cache' decorator so we can
@@ -792,7 +830,13 @@ def parallel_cache(
                                 cache[key] = value
 
                         else:
-                            if value is CACHE_MISS:
+                            # The function can be collective ('make_so'), and
+                            # the disk caches of the ranks can differ (node-local
+                            # directories, or a writer between two lookups). Use
+                            # the value from disk only if every rank has it, so
+                            # that the ranks call the function together.
+                            all_hit = comm.allreduce(value is not CACHE_MISS, op=MPI.LAND)
+                            if not all_hit:
                                 value = func(*args, **kwargs)
                                 cache[key] = value
 

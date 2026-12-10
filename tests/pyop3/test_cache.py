@@ -31,6 +31,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
 # OF THE POSSIBILITY OF SUCH DAMAGE.
 
+import glob
 import os
 import tempfile
 import time
@@ -431,6 +432,194 @@ def test_no_spmd_strict_disk_cache_race_condition(bcast, slow_rank, tmpdir):
         with temp_internal_comm(subcomm) as tcomm:
             received = tcomm.bcast(sent, root=0)
         parallel_assert(lambda: received == sent)
+
+
+class cache_dir:
+    """Context manager that sets ``pyop3.config.cache_dir`` on this rank."""
+    def __init__(self, path):
+        self._path = str(path)
+
+    def __enter__(self):
+        self._orig_cache_dir = pyop3.config.cache_dir
+        pyop3.config.cache_dir = self._path
+
+    def __exit__(self, *args, **kwargs):
+        pyop3.config.cache_dir = self._orig_cache_dir
+
+
+@pytest.mark.parallel([2, 3])
+@pytest.mark.parametrize("warm_rank", [0, 1])
+def test_compile_with_different_disk_caches_on_each_rank(warm_rank, tmpdir):
+    """Compile on ranks whose disk caches hold different files.
+
+    This happens with node-local cache directories (one node has already
+    compiled the code, another has not) and when other processes write to the
+    cache between the lookups of two ranks. Compilation is collective, so the
+    ranks must agree on hit or miss, or the ranks with a miss wait forever for
+    the ranks with a hit.
+    """
+    # Code that no other test compiles, the same on all ranks
+    token = COMM_WORLD.bcast(next(tempfile._get_candidate_names()), root=0)
+    code = dedent(f"""\
+        int different_disk_caches_{token}(int x)
+        {{
+          return x + 1;
+        }}
+        """)
+
+    # One cache directory per rank
+    rank_cache_dir = os.path.join(str(tmpdir), f"rank{COMM_WORLD.rank}")
+
+    # Only 'warm_rank' has the code in its disk cache
+    # (a new communicator, so that its caches use this directory)
+    if COMM_WORLD.rank == warm_rank:
+        self_comm = COMM_SELF.Dup()
+        with cache_dir(rank_cache_dir):
+            load(code, "c", comm=self_comm)
+        self_comm.Free()
+
+    # A new communicator has new in-memory caches (which read
+    # pyop3.config.cache_dir when they are made) and no compilation
+    # communicator yet
+    comm = COMM_WORLD.Dup()
+    with cache_dir(rank_cache_dir):
+        dll = load(code, "c", comm=comm)
+    result = getattr(dll, f"different_disk_caches_{token}")(1)
+
+    # The ranks must still be in step
+    with temp_internal_comm(comm) as icomm:
+        received = icomm.bcast("in step", root=0)
+    parallel_assert(result == 2 and received == "in step")
+    comm.Free()
+
+
+@pytest.mark.parallel(2)
+def test_compile_with_different_disk_caches_existing_compilation_comm(tmpdir):
+    """As above, but the communicator has already compiled other code.
+
+    The ranks then disagree inside the compilation itself (a broadcast over
+    the ranks of a node), not in the creation of the compilation communicator.
+    """
+    token = COMM_WORLD.bcast(next(tempfile._get_candidate_names()), root=0)
+    code = dedent(f"""\
+        int existing_compilation_comm_{token}(int x)
+        {{
+          return x + 2;
+        }}
+        """)
+    other_code = code.replace("x + 2", "x + 3").replace("existing_", "other_")
+    rank_cache_dir = os.path.join(str(tmpdir), f"rank{COMM_WORLD.rank}")
+
+    comm = COMM_WORLD.Dup()
+    with cache_dir(rank_cache_dir):
+        # Make the compilation communicator with code that no rank has
+        load(other_code, "c", comm=comm)
+        # Rank 0 gets the code into its disk cache, rank 1 does not. Rank 0
+        # is the root of the broadcast in the compilation, so rank 1 would
+        # wait for it.
+        if COMM_WORLD.rank == 0:
+            self_comm = COMM_SELF.Dup()
+            load(code, "c", comm=self_comm)
+            self_comm.Free()
+        dll = load(code, "c", comm=comm)
+    result = getattr(dll, f"existing_compilation_comm_{token}")(1)
+
+    with temp_internal_comm(comm) as icomm:
+        received = icomm.bcast("in step", root=0)
+    parallel_assert(result == 3 and received == "in step")
+    comm.Free()
+
+
+@pytest.mark.parallel(2)
+def test_compile_with_different_disk_caches_root_misses(tmpdir):
+    """The root of the broadcast in the compilation misses, another rank hits.
+
+    The root then broadcasts the library path to a rank that does not wait for
+    it. That rank must not receive this old message in a later compilation,
+    because it would load the wrong library. All generated kernels export the
+    same symbol, so the wrong library would run without an error.
+    """
+    token = COMM_WORLD.bcast(next(tempfile._get_candidate_names()), root=0)
+
+    def code(value):
+        return f"/* {token} */\nint root_misses(int x) {{ return x + {value}; }}\n"
+
+    rank_cache_dir = os.path.join(str(tmpdir), f"rank{COMM_WORLD.rank}")
+    comm = COMM_WORLD.Dup()
+    with cache_dir(rank_cache_dir):
+        # Make the compilation communicator
+        load(code(0), "c", comm=comm)
+        # Only rank 1 has the next code in its disk cache
+        if COMM_WORLD.rank == 1:
+            self_comm = COMM_SELF.Dup()
+            load(code(100), "c", comm=self_comm)
+            self_comm.Free()
+        first = load(code(100), "c", comm=comm).root_misses(0)
+        # No rank has this code
+        second = load(code(200), "c", comm=comm).root_misses(0)
+    parallel_assert(first == 100 and second == 200)
+    comm.Free()
+
+
+@pytest.mark.parallel(2)
+def test_memory_and_disk_cache_collective_function_with_different_disk_caches(tmpdir):
+    """Call a collective function on ranks whose disk caches hold different files."""
+    rank_cache_dir = os.path.join(str(tmpdir), f"rank{COMM_WORLD.rank}")
+
+    def bcast_from_root(x, comm):
+        with temp_internal_comm(comm) as icomm:
+            return icomm.bcast(x, root=0)
+
+    # Only rank 0 has the value in its disk cache
+    if COMM_WORLD.rank == 0:
+        memory_and_disk_cache(cachedir=rank_cache_dir)(bcast_from_root)(1, COMM_SELF)
+
+    result = memory_and_disk_cache(cachedir=rank_cache_dir)(bcast_from_root)(1, COMM_WORLD)
+    with temp_internal_comm(COMM_WORLD) as icomm:
+        received = icomm.bcast("in step", root=0)
+    parallel_assert(result == 1 and received == "in step")
+
+
+@pytest.mark.parallel(2)
+def test_memory_and_disk_cache_same_value_on_all_ranks_with_different_disk_caches(tmpdir):
+    """Return the new value on all ranks when only one rank has a value on disk.
+
+    The value on disk can come from an earlier run that stored another value
+    under the same cache key.
+    """
+    rank_cache_dir = os.path.join(str(tmpdir), f"rank{COMM_WORLD.rank}")
+
+    def old(x, comm):
+        return "old"
+
+    def new(x, comm):
+        return "new"
+
+    if COMM_WORLD.rank == 0:
+        memory_and_disk_cache(cachedir=rank_cache_dir)(old)(1, COMM_SELF)
+
+    result = memory_and_disk_cache(cachedir=rank_cache_dir)(new)(1, COMM_WORLD)
+    parallel_assert(result == "new")
+
+
+@pytest.mark.parallel(2)
+@pytest.mark.parametrize("bcast", [False, True])
+def test_disk_cache_damaged_file_is_a_miss(bcast, tmpdir):
+    """Treat a file in the disk cache that cannot be read as a cache miss."""
+    rank_cache_dir = os.path.join(str(tmpdir), f"rank{COMM_WORLD.rank}")
+
+    def twice(x, comm):
+        return 2 * x
+
+    # Only rank 0 has a file for the value, and the file is cut in half
+    if COMM_WORLD.rank == 0:
+        disk_only_cache(cachedir=rank_cache_dir)(twice)(1, COMM_SELF)
+        (filename,) = glob.glob(os.path.join(rank_cache_dir, "*", "*.pickle"))
+        with open(filename, "r+b") as fh:
+            fh.truncate(os.path.getsize(filename) // 2)
+
+    result = disk_only_cache(cachedir=rank_cache_dir, bcast=bcast)(twice)(1, COMM_WORLD)
+    parallel_assert(result == 2)
 
 
 if __name__ == '__main__':
