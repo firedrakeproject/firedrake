@@ -68,6 +68,9 @@ del petsctools
 from firedrake.petsc import PETSc
 __all__ += ["PETSc"]
 
+from firedrake.adapt import GoalOrientedMarker
+__all__ += ["GoalOrientedMarker"]
+
 from firedrake.assemble import assemble
 __all__ += ["assemble"]
 
@@ -95,12 +98,12 @@ __all__ += ["DeflatedSNES", "Deflation"]
 from firedrake.exceptions import (
     FiredrakeException, ConvergenceError, MismatchingDomainError,
     VertexOnlyMeshMissingPointsError, DofNotDefinedError, DofTypeError,
-    SerialExecutionOnlyError, PointNotInDomainError,
+    SerialExecutionOnlyError, PointNotInDomainError, MismatchingFunctionSpaceError
 )
 __all__ += [
     "FiredrakeException", "ConvergenceError", "MismatchingDomainError",
     "VertexOnlyMeshMissingPointsError", "DofNotDefinedError", "DofTypeError",
-    "SerialExecutionOnlyError", "PointNotInDomainError",
+    "SerialExecutionOnlyError", "PointNotInDomainError", "MismatchingFunctionSpaceError"
 ]
 
 from firedrake.function import (
