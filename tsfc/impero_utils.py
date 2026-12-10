@@ -254,25 +254,24 @@ def place_declarations(tree, temporaries, get_indices):
     return indices
 
 
-def materialise_temporaries(tree, temp_indices):
-    return TemporaryMaterialiser(temp_indices)(tree)
+def materialise_temporaries(insn, temp_indices):
+    visitor = TemporaryMaterialiser(temp_indices)
+    new_insn = visitor(insn)
+    print(new_insn)
+    breakpoint()
+    unused = set(visitor.temporaries.keys()).difference(visitor.used)
+    assert not unused, (
+        "All temporaries that we create must be used inside another expression, "
+        f"found {unused} remaining"
+    )
+    return new_insn
 
 
-class ImperoVisitor:
-    def __init__(self):
-        self._active_indices = []
-
-    @contextlib.contextmanager
-    def active_index(self, index):
-        self.active_indices.append(index)
-        yield
-        self.active_indices.pop(-1)
-
-
-class TemporaryMaterialiser(ImperoVisitor):
+class TemporaryMaterialiser:
     def __init__(self, temp_indices):
         self.temp_indices = temp_indices  # needed at all?
         self.temporaries = {}
+        self.used = set()
         super().__init__()
 
     @singledispatchmethod
@@ -290,23 +289,59 @@ class TemporaryMaterialiser(ImperoVisitor):
     @__call__.register
     def _(self, evaluate: imp.Evaluate) -> imp.For | imp.Assignment:
         expr = evaluate.expression
+        # Evaluates nest, so do any necessary internal replacements first
+        replaced_expr = self._replace(expr)
+        temp = self._make_temp_for_expr(expr)
+        return self._make_assignment(temp, replaced_expr)
+
+    @__call__.register
+    def _(self, init: imp.Initialise) -> imp.Initialise:
+        temp = self._make_temp_for_expr(init.indexsum)
+        return self._make_assignment(temp, gem.Literal(0))
+
+    @__call__.register
+    def _(self, ret: imp.Return) -> imp.Return:
+        assert ret.variable not in self.temporaries, \
+            "Cannot replace LHS with a temporary"
+        var = self._replace(ret.variable)
+        expr = self._replace(ret.expression)
+        return type(ret)(var, expr)
+
+    @__call__.register
+    def _(self, acc: imp.Accumulate):
+        rhs = self._replace(acc.indexsum.summand)
+        lhs = self.temporaries[acc.indexsum]
+        return self._make_assignment(lhs, lhs+rhs)
+
+    @__call__.register
+    def _(self, acc: imp.ReturnAccumulate) -> imp.Return:
+        assert acc.variable not in self.temporaries, \
+            "Cannot replace LHS with a temporary"
+        var = self._replace(acc.variable)
+        expr = self._replace(acc.indexsum)
+        return type(acc)(var, expr)
+
+    def _replace(self, expr):
+        new_expr, used = replace(expr, self.temporaries, return_used=True)
+        self.used.update(used)
+        return new_expr
+
+    def _make_temp_for_expr(self, expr):
+        assert expr.dtype is not None
         temp = gem.Temporary(f"eval_{len(self.temporaries)}",
                              shape=expr.shape,
                              dtype=expr.dtype)
         self.temporaries[expr] = temp
+        return temp
 
+    def _make_assignment(self, lhs, rhs):
         # Make sure that LHS and RHS are scalar-valued by wrapping in extra
         # for loops
-        ii = tuple(gem.Index(s) for s in expr.shape)
-        insn = imp.Assignment(temp[ii], expr[ii])
+        ii = tuple(gem.Index(extent=s) for s in lhs.shape)
+        insn = imp.Assignment(lhs[ii], rhs[ii])
         for i in reversed(ii):
             insn = imp.For(i, imp.Block([insn]))
         return insn
-
-    @__call__.register
-    def _(self, return_: imp.Return) -> imp.Return:
-        expr = replace(return_.expression, self.temporaries)
-        return imp.Return(return_.variable, expr)
 
 
 def temp_refcount(temporaries, op):
@@ -357,19 +392,25 @@ def temp_refcount(temporaries, op):
     return counter
 
 
-def replace(insn, replace_map):
-    return Replacer(replace_map)(insn)
+def replace(insn, replace_map, *, return_used: bool = False):
+    replacer = Replacer(replace_map)
+    replaced = replacer(insn)
+    return (replaced, replacer.used) if return_used else replaced
 
 
 class Replacer:
     def __init__(self, replace_map):
         self.replace_map = replace_map
+        self.used = set()
 
-    def __call__(self, insn):
+    def __call__(self, expr):
         try:
-            return self.replace_map[insn]
+            replaced = self.replace_map[expr]
         except KeyError:
-            return self.process(insn)
+            return self.process(expr)
+        else:
+            self.used.add(expr)
+            return replaced
 
     @singledispatchmethod
     def process(self, insn):
@@ -404,3 +445,11 @@ class Replacer:
     @process.register(gem.Division)
     def _(self, op):
         return op.reconstruct(*(self(c) for c in op.children))
+
+    @process.register
+    def _(self, indexsum: gem.IndexSum):
+        return indexsum.reconstruct(self(indexsum.summand))
+
+    @process.register
+    def _(self, func: gem.MathFunction):
+        return func.reconstruct(*(self(c) for c in func.children))

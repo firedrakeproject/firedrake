@@ -119,7 +119,7 @@ def assign_dtypes(expressions, scalar_type):
     return [(e, numpy.result_type(*mapper(e))) for e in expressions]
 
 
-class LoopyContext(object):
+class LoopyContext:
     def __init__(self, target=None):
         name_generator = UniqueNameGenerator()
         name_generator("const")  # pre-reserve this name because we don't want it
@@ -131,6 +131,8 @@ class LoopyContext(object):
         self.name_gen = name_generator
         self.target = target
         self.loop_priorities = set()  # used to avoid disadvantageous loop interchanges
+        self.temporaries = {}  # mapping from gem expr to loopy temporary variable
+        self.used_temporaries = set()
 
     def fetch_multiindex(self, multiindex):
         indices = []
@@ -241,7 +243,6 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
     :returns: loopy kernel
     """
     ctx = LoopyContext(target=target)
-    ctx.temporaries = {}
     ctx.indices = impero_c.indices
     ctx.index_names = defaultdict(lambda: "i", index_names)
     ctx.epsilon = numpy.finfo(scalar_type).resolution
