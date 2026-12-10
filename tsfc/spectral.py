@@ -2,14 +2,14 @@ from collections import OrderedDict, defaultdict, namedtuple
 from functools import partial
 from itertools import chain, zip_longest
 
-from gem.gem import (Constant, Delta, FlexiblyIndexed, Indexed, IndexSum,
-                     JaggedIndex, Node, Product, Sum, Zero, index_sum, one)
+from gem.gem import (Constant, Delta, FlexiblyIndexed, Indexed, JaggedIndex,
+                     Node, Sum, index_sum, one)
 from gem.node import Memoizer, MemoizerArg
 from gem.cost import estimate_cost
 from gem.optimise import (cancel_indirect_deltas, contraction, filtered_replace_indices,
                           has_linear_maps, tabulate_indirect_contractions)
 from gem.optimise import delta_elimination as _delta_elimination
-from gem.optimise import replace_division, unroll_indexsum
+from gem.optimise import make_product, make_sum, replace_division, unroll_indexsum
 from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomials
 from gem.unconcatenate import unconcatenate
 from gem.utils import groupby
@@ -130,10 +130,45 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
     return tuple(plan)
 
 
+def scatter(pairs):
+    """Cancel the Deltas of each assignment against its variable indices.
+
+    A Delta between an argument index and an indirect index of summed
+    indices selects one entry of the variable for each value of those
+    indices.  Cancelling it writes each term into that entry.
+
+    :arg pairs: output variables and their integrands
+    :returns: the narrowed output variables and their integrands
+    """
+    index_replacer = MemoizerArg(filtered_replace_indices)
+    delta_inside = Memoizer(_delta_inside)
+    scattered = OrderedDict()
+    for free_indices, pair_group in groupby(pairs, _group_key):
+        variables, expressions = zip(*pair_group)
+        classifier = partial(classify, set(free_indices), delta_inside=delta_inside)
+        monomial_sums = collect_monomials(expressions, classifier)
+        for variable, monomial_sum in zip(variables, monomial_sums):
+            for monomial in monomial_sum:
+                var, s, a, r = delta_elimination(variable, *monomial, index_replacer)
+                scattered.setdefault(var, []).append(make_product([*a, r], tuple(s)))
+    argument_indices = set().union(*(variable.free_indices for variable, _ in pairs))
+    if all(argument_indices.issuperset(variable.free_indices) for variable in scattered):
+        return pairs
+    return [(variable, make_sum(terms)) for variable, terms in scattered.items()]
+
+
 def factorise_lattice_monomials(monomial_sum: MonomialSum) -> Node:
-    """Sum-factorise each term with its tensor-product quadrature weights exposed."""
-    return Sum(Zero(), *(contraction(IndexSum(Product(*term.atomics, term.rest), term.sum_indices))
-                         for term in monomial_sum))
+    """Sum-factorise each term with its tensor-product quadrature weights exposed.
+
+    Argument factors that do not depend on the summation indices multiply
+    the sum of the contractions they share.
+    """
+    groups = OrderedDict()
+    for term in monomial_sum:
+        outer = tuple(a for a in term.atomics if not set(a.free_indices).intersection(term.sum_indices))
+        inner = [a for a in term.atomics if a not in outer]
+        groups.setdefault(outer, []).append(contraction(make_product([*inner, term.rest], term.sum_indices)))
+    return make_sum([make_product([*outer, make_sum(terms)]) for outer, terms in groups.items()])
 
 
 def flatten(var_reps, index_cache):
@@ -159,6 +194,10 @@ def flatten(var_reps, index_cache):
 
     # Split Concatenate nodes
     pairs = unconcatenate(pairs, cache=index_cache)
+
+    # Scatter into the entries selected by indirect argument Deltas, so that
+    # the factorisation sees the indices those entries depend on.
+    pairs = scatter(pairs)
 
     # Expanding a linear map exposes scalar factorisation across its
     # entries, preserving one exposes a tabulation that several argument
@@ -216,7 +255,11 @@ def delta_elimination(variable, sum_indices, args, rest, index_replacer):
     variable = factors.pop()
     args = [f for f in factors if f != one]
 
-    assert set(var_indices) == set(variable.free_indices)
+    # A Delta between a variable index and an indirect index of summed
+    # indices scatters each term into the variable entry it selects, so
+    # those summed indices become free indices of the variable.
+    sum_indices = [i for i in sum_indices if i not in variable.free_indices]
+    assert set(var_indices) <= set(variable.free_indices)
     return variable, sum_indices, args, rest
 
 

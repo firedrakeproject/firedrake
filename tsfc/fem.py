@@ -13,16 +13,13 @@ import ufl
 from FIAT.orientation_utils import Orientation as FIATOrientation
 from FIAT.reference_element import UFCHexahedron, UFCQuadrilateral, UFCSimplex, make_affine_mapping
 from FIAT.reference_element import TensorProductCell
-from finat.duffy import DuffyElement, LatticeTabulation
 from finat.physically_mapped import (NeedsCoordinateMappingElement,
                                      PhysicalGeometry)
 from finat.finiteelementbase import FiniteElementBase
 from finat.point_set import PointSet, PointSingleton
-from finat.point_set import AbstractPointSet, CollapsedTensorProductPointSet, UnknownPointSet
+from finat.point_set import AbstractPointSet, UnknownPointSet
 from finat.quadrature import make_quadrature
 from finat.element_factory import as_fiat_cell, create_element
-from gem.gem import one
-from gem.jagged import clone_multiindex, simplex_lattice_ranks
 from gem.node import traversal
 from gem.optimise import constant_fold_zero, ffc_rounding
 from gem.unconcatenate import split_contraction
@@ -33,11 +30,10 @@ from ufl.classes import (Argument, CellCoordinate, CellEdgeVectors,
                          JacobianDeterminant, NegativeRestricted,
                          PositiveRestricted, QuadratureWeight,
                          ReferenceCellEdgeVectors, ReferenceCellVolume,
-                         ReferenceFacetVolume, ReferenceGrad, ReferenceNormal, ReferenceValue,
+                         ReferenceFacetVolume, ReferenceNormal,
                          SpatialCoordinate)
 from ufl.corealg.map_dag import map_expr_dag, map_expr_dags
 from ufl.corealg.multifunction import MultiFunction
-from ufl.corealg.traversal import unique_pre_traversal
 from ufl.domain import extract_unique_domain
 from ufl.algorithms import extract_arguments
 
@@ -46,8 +42,7 @@ from tsfc.kernel_interface import ProxyKernelInterface
 from tsfc.kernel_interface import common
 from tsfc.modified_terminals import (analyse_modified_terminal,
                                      ModifiedTerminal,
-                                     construct_modified_terminal,
-                                     strip_modified_terminal)
+                                     construct_modified_terminal)
 from tsfc.parameters import is_complex
 from tsfc.ufl_utils import (ModifiedTerminalMixin, PickRestriction,
                             TSFCConstantMixin, entity_avg, one_times,
@@ -464,10 +459,7 @@ class PointSetContext(ContextBase):
         'quadrature_rule',
         'point_set',
         'weight_expr',
-        'factorise_lattice',
     )
-
-    factorise_lattice = False
 
     @cached_property
     def quadrature_rule(self):
@@ -488,67 +480,6 @@ class PointSetContext(ContextBase):
     @cached_property
     def weight_expr(self):
         return self.quadrature_rule.weight_expression
-
-    @cached_property
-    def lattice_arguments(self) -> dict[int, tuple[LatticeTabulation, tuple[gem.Index, ...]]]:
-        return {}
-
-    def lattice_output(self, integrand: ufl.core.expr.Expr, output: gem.Node
-                       ) -> tuple[gem.Node, gem.Node, gem.Node, tuple[gem.Index, ...]]:
-        """Bind lattice arguments and return their quadrature and output indices."""
-        if not isinstance(self.point_set, CollapsedTensorProductPointSet):
-            return output, output, one, ()
-        terminals = {}
-        for expression in unique_pre_traversal(integrand):
-            if not isinstance(expression, (Argument, ReferenceValue, ReferenceGrad)):
-                continue
-            argument = strip_modified_terminal(expression)
-            if isinstance(argument, Argument):
-                mt = analyse_modified_terminal(expression)
-                previous = terminals.setdefault(argument, mt)
-                if mt.local_derivatives > previous.local_derivatives:
-                    terminals[argument] = mt
-
-        argument_indices = list(self.argument_multiindices)
-        raw_indices, dof_indices, factors, slots = [], [], [], []
-        for argument, mt in terminals.items():
-            number = argument.number()
-            indices = self.argument_multiindices[number]
-            if len(indices) != 1 or mt.restriction is not None:
-                continue
-            element = self.create_element(argument.ufl_element(), restriction=None)
-            if not isinstance(element, DuffyElement):
-                continue
-            domain = extract_unique_domain(argument)
-            if tuple(self.entity_ids(domain)) != (0,):
-                continue
-            tabulation = self.basis_evaluation(element, mt, 0)
-            if not isinstance(tabulation, LatticeTabulation):
-                continue
-            lattice = clone_multiindex(tabulation.lattice)
-            self.lattice_arguments[number] = tabulation, lattice
-            argument_indices[number] = lattice
-            index, factor, entries = tabulation.lattice_dofs(lattice)
-            if entries:
-                rank = gem.Literal(simplex_lattice_ranks(lattice), dtype=gem.uint_type)
-                raw_index = gem.VariableIndex(gem.Indexed(rank, lattice))
-            else:
-                raw_index = index
-            raw_indices.append((indices[0], raw_index))
-            dof_indices.append((indices[0], index))
-            factors.append(factor)
-            slots.extend(entries)
-
-        # A sparse scatter uses all argument axes together. Element wrappers
-        # can split an assignment into several blocks.
-        if slots and len(self.lattice_arguments) != len(self.argument_multiindices):
-            self.lattice_arguments.clear()
-            return output, output, one, ()
-
-        self.argument_multiindices = tuple(argument_indices)
-        raw, = gem.optimise.remove_componenttensors((output,), tuple(raw_indices))
-        target, = gem.optimise.remove_componenttensors((output,), tuple(dof_indices))
-        return raw, target, gem.Product(*factors), tuple(slots)
 
     @staticmethod
     def _make_basis_evaluation_key(finat_element, mt, entity_id):
@@ -897,14 +828,9 @@ def fiat_to_ufl(fiat_dict, order):
 @translate.register(Argument)
 def translate_argument(terminal, mt, ctx):
     element = ctx.create_element(terminal.ufl_element(), restriction=mt.restriction)
-    plan = ctx.lattice_arguments.get(terminal.number()) if isinstance(ctx, PointSetContext) else None
 
     def callback(entity_id):
-        if plan is None:
-            finat_dict = ctx.basis_evaluation(element, mt, entity_id)
-        else:
-            tabulation, lattice = plan
-            finat_dict = tabulation.lattice_values(mt.local_derivatives, lattice)
+        finat_dict = ctx.basis_evaluation(element, mt, entity_id)
         # Filter out irrelevant derivatives
         filtered_dict = {alpha: finat_dict[alpha]
                          for alpha in finat_dict
@@ -923,9 +849,8 @@ def translate_argument(terminal, mt, ctx):
         quad_multiindex_permuted = _make_quad_multiindex_permuted(domain, mt, ctx)
         mapper = gem.node.MemoizerArg(gem.optimise.filtered_replace_indices)
         table = mapper(table, tuple(zip(quad_multiindex, quad_multiindex_permuted)))
-    if plan is not None:
-        return table
-    return gem.partial_indexed(table, ctx.argument_multiindices[terminal.number()])
+    argument_multiindex = ctx.argument_multiindices[terminal.number()]
+    return gem.partial_indexed(table, argument_multiindex)
 
 
 @translate.register(TSFCConstantMixin)
@@ -964,16 +889,8 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
 
     # Collect FInAT tabulation for all entities
     per_derivative = collections.defaultdict(list)
-    entities = ctx.entity_ids(domain)
-    lattice = ()
-    for entity_id in entities:
+    for entity_id in ctx.entity_ids(domain):
         finat_dict = ctx.basis_evaluation(element, mt, entity_id)
-        if (len(entities) == 1 and isinstance(ctx, PointSetContext)
-                and ctx.factorise_lattice and isinstance(finat_dict, LatticeTabulation)):
-            lattice = clone_multiindex(finat_dict.lattice)
-            dof, weight, entries = finat_dict.lattice_dofs(lattice)
-            vec_beta = gem.IndexSum(gem.Product(weight, gem.Indexed(vec, (dof,))), entries)
-            finat_dict = finat_dict.lattice_values(mt.local_derivatives, lattice)
         for alpha, table in finat_dict.items():
             # Filter out irrelevant derivatives
             if sum(alpha) == mt.local_derivatives:
@@ -984,7 +901,7 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
                 per_derivative[alpha].append(table)
 
     # Merge entity tabulations for each derivative
-    if len(entities) == 1:
+    if len(ctx.entity_ids(domain)) == 1:
         def take_singleton(xs):
             x, = xs  # asserts singleton
             return x
@@ -1006,10 +923,9 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
                           for alpha, table in per_derivative.items()}
 
     # Coefficient evaluation
-    beta = lattice or ctx.index_cache.setdefault(ufl_element, element.get_indices())
+    beta = ctx.index_cache.setdefault(ufl_element, element.get_indices())
     zeta = element.get_value_indices()
-    if not lattice:
-        vec_beta = gem.Indexed(vec, beta)
+    vec_beta = gem.Indexed(vec, beta)
     # The value indices, the form's own quadrature points and the argument
     # indices are bound outside this contraction, so they stay free.  An
     # interpolated value also carries its interpolation points, which are
@@ -1018,17 +934,6 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
     unsummed_indices.update(ctx.unsummed_coefficient_indices)
     value_dict = {}
     for alpha, table in per_derivative.items():
-        if lattice:
-            # Keep the transposed coefficient map outside the tabulation factors.
-            summands = []
-            for term in gem.optimise.traverse_sum(table):
-                indices, factors = gem.optimise.traverse_product(term)
-                extras = tuple(i for i in vec_beta.free_indices
-                               if i not in unsummed_indices and i not in beta and i not in indices)
-                indices = tuple(indices) + beta + extras
-                summands.append(gem.optimise.sum_factorise(indices, (*factors, vec_beta)))
-            value_dict[alpha] = gem.optimise.make_sum(summands)
-            continue
         table_qi = gem.Indexed(table, beta + zeta)
         summands = []
         for expr, indices in split_contraction(gem.Product(table_qi, vec_beta), beta, ctx.index_cache):

@@ -238,7 +238,7 @@ def expanded(monkeypatch):
         collect_monomials = tsfc.spectral.collect_monomials
         monkeypatch.setattr(
             tsfc.spectral, "collect_monomials",
-            lambda expressions, classifier, _: collect_monomials(
+            lambda expressions, classifier, *_: collect_monomials(
                 expressions, classifier))
     return force
 

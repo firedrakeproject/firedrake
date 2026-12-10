@@ -182,11 +182,13 @@ def compile_integral(integral_data, form_data, prefix, parameters, *, diagonal=F
         integral_data_info, form_data.constants, parameters, diagonal=diagonal,
     )
     builder.set_coordinates(tuple(integral_data_info.domain_integral_type_map))
-    ctx = builder.create_context(return_increments=return_increments)
+    ctx = builder.create_context()
     for integral in integral_data.integrals:
         params = parameters.copy()
         params.update(integral.metadata())  # integral metadata overrides
-        builder.compile_integrand(integral.integrand(), params, ctx)
+        integrand_exprs = builder.compile_integrand(integral.integrand(), params, ctx)
+        integral_exprs = builder.construct_integrals(integrand_exprs, params)
+        builder.stash_integrals(integral_exprs, params, ctx)
     return builder.construct_kernel(kernel_name, ctx, log=parameters["add_petsc_events"],
                                     return_increments=return_increments)
 

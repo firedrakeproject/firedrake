@@ -47,6 +47,8 @@ def flatten(var_reps, index_cache):
     assignments = unconcatenate([(variable, reduce(Sum, reps))
                                  for variable, reps in var_reps],
                                 cache=index_cache)
+    # Scatter into the entries selected by indirect argument Deltas.
+    assignments = spectral.scatter(assignments)
 
     def group_key(assignment):
         variable, expression = assignment

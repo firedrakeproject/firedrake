@@ -10,9 +10,8 @@ import logging
 
 import numpy
 
-from gem.gem import (ComponentTensor, FlattenedTensor, Index, Indexed,
-                     IndexSum, Literal, one)
-from gem.node import MemoizerArg, traversal
+from gem.gem import ComponentTensor, Index, Indexed, IndexSum, Literal, one
+from gem.node import MemoizerArg
 from gem.cost import has_arithmetic
 from gem.optimise import (filtered_replace_indices,
                           make_sum, make_product, traverse_sum)
@@ -270,9 +269,6 @@ def _share_linear_maps(monomial_sum, linear_indices):
             involved = linear_set.intersection(atomic.free_indices)
             if len(involved) != 1:
                 continue
-            if any(isinstance(node, FlattenedTensor)
-                   for node in traversal((atomic,))):
-                continue
             index, = involved
             normal = replacer(atomic, ((index, canonical[index.extent]),))
             key = _additive_map_key(normal)
@@ -305,46 +301,15 @@ def _share_linear_maps(monomial_sum, linear_indices):
     return result
 
 
-def optimise_monomial_sum(
-        monomial_sum, linear_indices, contraction_order=()):
+def optimise_monomial_sum(monomial_sum, linear_indices):
     """Choose optimal common atomic subexpressions and factorise a
     :class:`MonomialSum` object to create a GEM expression.
 
     :arg monomial_sum: a :class:`MonomialSum` object
     :arg linear_indices: tuple of linear indices
-    :arg contraction_order: contraction indices, outermost first
 
     :returns: factorised GEM expression
     """
-    if contraction_order:
-        grouped = defaultdict(MonomialSum)
-        order = {}
-        remaining = frozenset(contraction_order)
-        for monomial in monomial_sum:
-            inner_indices = tuple(index for index in monomial.sum_indices
-                                  if index in remaining)
-            involved = frozenset(inner_indices)
-            inner_atomics = tuple(
-                atomic for atomic in monomial.atomics
-                if involved.intersection(atomic.free_indices))
-            outer_indices = tuple(index for index in monomial.sum_indices
-                                  if index not in remaining)
-            outer_atomics = tuple(
-                atomic for atomic in monomial.atomics
-                if atomic not in inner_atomics)
-            key = outer_indices, outer_atomics
-            order.setdefault(key, None)
-            grouped[key].add(
-                inner_indices, inner_atomics, monomial.rest)
-
-        outer_sum = MonomialSum()
-        for outer_indices, outer_atomics in order:
-            inner = optimise_monomial_sum(
-                grouped[(outer_indices, outer_atomics)],
-                linear_indices, contraction_order[1:])
-            outer_sum.add(outer_indices, outer_atomics, inner)
-        monomial_sum = outer_sum
-
     monomial_sum = _share_linear_maps(monomial_sum, linear_indices)
     groups = groupby(monomial_sum, key=lambda m: frozenset(m.sum_indices))
     new_monomials = []

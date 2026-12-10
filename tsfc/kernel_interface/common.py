@@ -234,7 +234,7 @@ class KernelBuilderMixin:
         return reps
 
     def compile_integrand(self, integrand, params, ctx):
-        """Compile a UFL integrand to GEM and store its integral representations.
+        """Compile UFL integrand.
 
         :arg integrand: UFL integrand.
         :arg params: a dict containing "quadrature_rule".
@@ -252,21 +252,11 @@ class KernelBuilderMixin:
         config['argument_multiindices'] = self.argument_multiindices
         config['quadrature_rule'] = quad_rule
         config['index_cache'] = ctx['index_cache']
-        config['factorise_lattice'] = params['mode'] in {'spectral', 'coffee'}
 
-        context = fem.PointSetContext(**config)
-        outputs = self.return_variables
-        if (context.factorise_lattice and ctx['return_increments'] and not self.diagonal and info.integral_type == 'cell'
-                and len(outputs) == 1 and not has_type(integrand, Interpolate)):
-            raw, target, weight, slots = context.lattice_output(integrand, outputs[0])
-            if slots:
-                ctx['lattice_outputs'][raw] = target, weight, slots
-            outputs = (raw,)
-        expressions = fem.compile_ufl(integrand, context)
+        expressions = fem.compile_ufl(integrand,
+                                      fem.PointSetContext(**config))
         ctx['quadrature_indices'].extend(quad_rule.point_set.indices)
-        reps = self.construct_integrals(expressions, params,
-                                        argument_multiindices=context.argument_multiindices)
-        self.stash_integrals(reps, params, ctx, outputs=outputs)
+        return expressions
 
     def construct_integrals(self, integrand_expressions, params,
                             quadrature_multiindex=None,
@@ -276,7 +266,10 @@ class KernelBuilderMixin:
         :arg integrand_expressions: gem expressions for integrands.
         :arg params: a dict containing "mode" and "quadrature_rule".
 
-        Integrand expressions must be indexed with :arg:`argument_multiindices`.
+        integrand_expressions must be indexed with :attr:`argument_multiindices`;
+        these gem expressions are obtained by calling :meth:`compile_integrand`
+        method or by modifying the gem expressions returned by
+        :meth:`compile_integrand`.
 
         quadrature_multiindex is the sequence of indices to contract. When it
         is not given, use the point indices from the quadrature rule.
@@ -296,22 +289,19 @@ class KernelBuilderMixin:
                               argument_multiindices,
                               params)
 
-    def stash_integrals(self, reps, params, ctx, outputs=None):
+    def stash_integrals(self, reps, params, ctx):
         """Stash integral representations in ctx.
 
         :arg reps: integral representations.
         :arg params: a dict containing "mode".
         :arg ctx: context in which reps are stored.
-        :arg outputs: the output variables for this integral.
 
         See :meth:`create_context` for typical calling sequence.
         """
         mode = pick_mode(params["mode"])
         mode_irs = ctx['mode_irs']
         mode_irs.setdefault(mode, collections.OrderedDict())
-        if outputs is None:
-            outputs = self.return_variables
-        for var, rep in zip(outputs, reps):
+        for var, rep in zip(self.return_variables, reps):
             mode_irs[mode].setdefault(var, []).append(rep)
 
     def compile_gem(self, ctx):
@@ -330,15 +320,7 @@ class KernelBuilderMixin:
         for mode, var_reps in mode_irs.items():
             assignments.extend(mode.flatten(var_reps.items(), ctx['index_cache']))
 
-        scatter_slots = []
         if assignments:
-            # Rewrite flat FlattenedTensor scatters as jagged lattice loops
-            assignments = impero_utils.unflatten_returns(assignments)
-            for i, (variable, expression) in enumerate(assignments):
-                if variable in ctx['lattice_outputs']:
-                    target, weight, slots = ctx['lattice_outputs'][variable]
-                    assignments[i] = target, gem.Product(weight, expression)
-                    scatter_slots.extend(slots)
             return_variables, expressions = zip(*assignments)
         else:
             return_variables = []
@@ -363,7 +345,7 @@ class KernelBuilderMixin:
         assignments = list(zip(return_variables, expressions))
         candidates = []
         for index_ordering in index_orderings(
-                ctx['quadrature_indices'], return_variables, assignments, scatter_slots):
+                ctx['quadrature_indices'], return_variables, assignments):
             try:
                 candidates.append(impero_utils.compile_gem(
                     assignments, index_ordering, remove_zeros=True))
@@ -392,7 +374,7 @@ class KernelBuilderMixin:
                     integration_dim=integration_dim,
                     scalar_type=self.fem_scalar_type)
 
-    def create_context(self, return_increments=True):
+    def create_context(self):
         """Create builder context.
 
         *index_cache*
@@ -433,15 +415,15 @@ class KernelBuilderMixin:
             ctx = builder.create_context()
             for integral in integral_data.integrals:
                 integrand = integral.integrand()
-                builder.compile_integrand(integrand, params, ctx)
+                integrand_exprs = builder.compile_integrand(integrand, params, ctx)
+                integral_exprs = builder.construct_integrals(integrand_exprs, params)
+                builder.stash_integrals(integral_exprs, params, ctx)
             kernel = builder.construct_kernel(kernel_name, ctx)
 
         """
         return {'index_cache': {},
                 'quadrature_indices': [],
                 'finalise_options': {},
-                'lattice_outputs': {},
-                'return_increments': return_increments,
                 'mode_irs': collections.OrderedDict()}
 
 
@@ -516,7 +498,7 @@ def _spans_output(node, output_indices):
             and set(node.free_indices) == output_indices)
 
 
-def _terminal_reductions(assignments, scatter_slots):
+def _terminal_reductions(assignments):
     """Quadrature indices whose reduction cannot shrink what it accumulates.
 
     Such a reduction has no tensor smaller than the output to accumulate
@@ -527,7 +509,7 @@ def _terminal_reductions(assignments, scatter_slots):
     """
     terminal = set()
     for variable, expression in assignments:
-        output_indices = set(variable.free_indices).difference(scatter_slots)
+        output_indices = set(variable.free_indices)
         if _spans_output(expression, output_indices):
             # A root reduction accumulates straight into the output, so
             # the outer placement costs nothing extra.
@@ -547,7 +529,7 @@ def get_index_ordering(quadrature_indices, return_variables, assignments=()):
                            assignments)[0]
 
 
-def index_orderings(quadrature_indices, return_variables, assignments=(), scatter_slots=()):
+def index_orderings(quadrature_indices, return_variables, assignments=()):
     """Return the candidate outermost loop orderings, best guess first.
 
     Quadrature loops run outside the argument loops, which keeps every
@@ -556,17 +538,16 @@ def index_orderings(quadrature_indices, return_variables, assignments=(), scatte
     that placement also forces an output-shaped temporary, so the
     ordering that runs it innermost is offered as an alternative.
     """
-    split_argument_indices = tuple(index for var in return_variables
-                                   for index in var.index_ordering() if index not in scatter_slots)
-    scatter_slots = tuple(scatter_slots)
+    split_argument_indices = tuple(chain(*(var.index_ordering()
+                                           for var in return_variables)))
     quadrature_indices = tuple(quadrature_indices)
-    default = quadrature_indices + split_argument_indices + scatter_slots
-    terminal = _terminal_reductions(assignments, scatter_slots)
+    default = quadrature_indices + split_argument_indices
+    terminal = _terminal_reductions(assignments)
     if not terminal:
         return (default,)
     head = tuple(i for i in quadrature_indices if i not in terminal)
     tail = tuple(i for i in quadrature_indices if i in terminal)
-    return (default, head + split_argument_indices + tail + scatter_slots)
+    return (default, head + split_argument_indices + tail)
 
 
 def _storage_cost(impero_c):
