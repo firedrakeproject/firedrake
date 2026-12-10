@@ -22,10 +22,11 @@ class Node(NodeBase):
     __slots__ = ()
 
     def __str__(self) -> str:
-        return self._pretty_string(indent=0)
+        ctx = PPrintContext()
+        return self._pretty_string(indent=0, ctx=ctx)
 
     @abstractmethod
-    def _pretty_string(self, *, indent: int) -> str:
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         raise NotImplementedError(
             f"_pretty_string not implemented for {type(self).__name__}"
         )
@@ -61,8 +62,7 @@ class Evaluate(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.expression)
 
-    def _pretty_string(self, *, indent: int) -> str:
-        ctx = PPrintContext()
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         return f"{' ' * indent}evaluate({gem_to_str(self.expression, ctx)})"
 
 
@@ -78,8 +78,7 @@ class Initialise(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.indexsum)
 
-    def _pretty_string(self, *, indent: int) -> str:
-        ctx = PPrintContext()
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         return f"{' ' * indent}init({gem_to_str(self.indexsum, ctx)})"
 
 
@@ -95,8 +94,7 @@ class Accumulate(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.indexsum.children[0])
 
-    def _pretty_string(self, *, indent: int) -> str:
-        ctx = PPrintContext()
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         return f"{' ' * indent}acc({gem_to_str(self.indexsum, ctx)})"
 
 
@@ -113,8 +111,7 @@ class Noop(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.expression)
 
-    def _pretty_string(self, *, indent: int) -> str:
-        ctx = PPrintContext()
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         ii = ",".join((gem_to_str(i, ctx) for i in self.expression.free_indices))
         return f"{' ' * indent}noop({ii})"
 
@@ -135,8 +132,7 @@ class Return(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.variable)
 
-    def _pretty_string(self, *, indent: int) -> str:
-        ctx = PPrintContext()
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.variable, ctx)
         rhs = gem_to_str(self.expression, ctx)
         return f"{' '*indent}{lhs} = {rhs}"
@@ -158,8 +154,7 @@ class ReturnAccumulate(Terminal):
     def loop_shape(self, free_indices):
         return free_indices(self.indexsum.children[0])
 
-    def _pretty_string(self, *, indent: int) -> str:
-        ctx = PPrintContext()
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.variable, ctx)
         rhs = gem_to_str(self.indexsum, ctx)
         return f"{' '*indent}{lhs} += {rhs}"
@@ -174,8 +169,8 @@ class Block(Node):
     def __init__(self, statements):
         self.children = tuple(statements)
 
-    def _pretty_string(self, *, indent: int) -> str:
-        return "\n".join(c._pretty_string(indent=indent) for c in self.children)
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
+        return "\n".join(c._pretty_string(indent=indent, ctx=ctx) for c in self.children)
 
 
 class For(Node):
@@ -205,8 +200,8 @@ class For(Node):
         stmt, = self.children
         return stmt
 
-    def _pretty_string(self, *, indent: int) -> str:
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         prefix = f"{' '*indent}for ({self.index}) {{"
-        body = self.statement._pretty_string(indent=indent+2)
+        body = self.statement._pretty_string(indent=indent+2, ctx=ctx)
         suffix = f"{' '*indent}}}"
         return "\n".join((prefix, body, suffix))

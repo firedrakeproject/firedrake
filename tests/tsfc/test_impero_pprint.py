@@ -25,11 +25,11 @@ evaluate(B)"""
 
 def test_pprint_for():
     index = gem.Index("i0")
-    body = imp.Block((imp.Evaluate(gem.Variable("A", ())),))
+    body = imp.Block((imp.Evaluate(gem.Variable("A", (2,))[index]),))
     loop = imp.For(index, body)
     expected = """\
 for (i0) {
-  evaluate(A)
+  evaluate(A[i0])
 }"""
     assert str(loop) == expected
 
