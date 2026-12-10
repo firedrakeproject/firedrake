@@ -1,4 +1,38 @@
+from __future__ import annotations
 
+from collections import OrderedDict, defaultdict
+import ctypes
+import dataclasses
+from functools import cached_property
+import numbers
+import os
+import sys
+from textwrap import dedent
+from typing import TYPE_CHECKING
+import warnings
+import weakref
+
+import finat.ufl
+import firedrake_rtree
+import numpy as np
+from numpy.typing import ArrayLike
+import petsctools
+import pyop3 as op3
+from pyop3.cache import cached_property_until
+from pyop3.mpi import MPI, collective, temp_internal_comm
+import ufl
+from ufl.classes import ReferenceGrad
+
+from firedrake import utils
+from firedrake.adjoint_utils import MeshGeometryMixin
+from firedrake.cython import dmcommon, rtree
+from firedrake.exceptions import CellOrientationError
+from firedrake.petsc import PETSc
+from firedrake.utils import IntType, IntType_c, RealType, RealType_c, as_ctypes
+
+if TYPE_CHECKING:
+    from firedrake.function import CoordinatelessFunction, Function
+    from firedrake.mesh.topology import AbstractMeshTopology
 
 
 _supported_embedded_cell_types_and_gdims = [('interval', 2),
@@ -15,8 +49,6 @@ def _generate_default_mesh_coordinates_name(name):
     :returns: the default mesh coordinates name.
     """
     return "_".join([name, "coordinates"])
-
-
 
 
 class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
@@ -45,7 +77,7 @@ class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
             topology = coordinates.function_space().mesh()
 
         # this is codegen information so we attach it to the MeshGeometry rather than its cargo
-        self.extruded = isinstance(topology, ExtrudedMeshTopology)
+        self.extruded = topology.extruded
         self.variable_layers = self.extruded and topology.variable_layers
         self._base_mesh = None  # this is set by extruded meshes in a later step
         # these are set by firedrake.adapt.refine_marked_elements
@@ -192,6 +224,7 @@ values from f.)"""
         Hence the bounding box will contain the entire element.
         """
         from firedrake import function, functionspace
+        from firedrake.mesh.constructor import Mesh
 
         coord_element = self.ufl_coordinate_element()
         coord_degree = coord_element.degree()
@@ -595,6 +628,8 @@ values from f.)"""
         will still be present here in their originally supplied order.
 
         """
+        from firedrake.mesh.vertexonly import VertexOnlyMeshTopology, make_vom_from_vom_topology
+
         if not isinstance(self.topology, VertexOnlyMeshTopology):
             raise AttributeError("Input ordering is only defined for vertex-only meshes.")
         _input_ordering = make_vom_from_vom_topology(self.topology.input_ordering, self.name + "_input_ordering")
@@ -621,7 +656,7 @@ values from f.)"""
         # Storing `_cell_orientations` in `MeshTopology` would make the `MeshTopology`
         # object only useful for specific definition of "cell normals".
         if not hasattr(self, '_cell_orientations'):
-            raise CellOrientationsRuntimeError("No cell orientations found, did you forget to call init_cell_orientations?")
+            raise CellOrientationError("No cell orientations found, did you forget to call init_cell_orientations?")
         return self._cell_orientations
 
     @PETSc.Log.EventDecorator()
@@ -643,7 +678,7 @@ values from f.)"""
             raise NotImplementedError('Only implemented for intervals embedded in 2d or 3d and triangles and quadrilaterals embedded in 3d')
 
         if hasattr(self, '_cell_orientations'):
-            raise CellOrientationsRuntimeError("init_cell_orientations already called, did you mean to do so again?")
+            raise CellOrientationError("init_cell_orientations already called, did you mean to do so again?")
 
         if not isinstance(expr, ufl.classes.Expr):
             raise TypeError("UFL expression expected!")
@@ -858,6 +893,8 @@ values from f.)"""
         NotImplementedError
             If this mesh is not a vertex-only mesh.
         """
+        from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
+
         if not isinstance(self.topology, VertexOnlyMeshTopology):
             raise NotImplementedError("In-place mutation is currently supported only for vertex-only meshes.")
 
@@ -1044,7 +1081,7 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
     import firedrake.functionspace as functionspace
     import firedrake.function as function
 
-    if not isinstance(topology, ExtrudedMeshTopology) and len(topology.dm_cell_types) > 1:
+    if not topology.extruded and len(topology.dm_cell_types) > 1:
         return _MultiCellTypeDummyCoordinates(topology, element)
 
     (gdim,) = element.reference_value_shape
@@ -1054,4 +1091,3 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
     coords = function.CoordinatelessFunction(coordinates_fs, name=_generate_default_mesh_coordinates_name(topology.name))
     coords.dat.data_wo_with_halos[...] = coordinates_data
     return coords
-

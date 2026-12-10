@@ -1,3 +1,21 @@
+from collections.abc import Sequence
+import numbers
+
+import numpy as np
+import pyop3 as op3
+import ufl
+from ufl.domain import extract_unique_domain
+
+from firedrake.cython import dmcommon
+from firedrake.petsc import PETSc
+from firedrake.utils import IntType
+from firedrake.mesh.constructor import DEFAULT_MESH_NAME, Mesh
+from firedrake.mesh.extruded import ExtrudedMeshTopology
+from firedrake.mesh.geometry import MeshGeometry, _generate_default_mesh_coordinates_name
+from firedrake.mesh.topology import DISTRIBUTION_PARAMETERS_NOOP, MeshTopology, _generate_default_mesh_topology_name
+from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
+
+
 def RelabeledMesh(mesh, indicator_functions, subdomain_ids, **kwargs):
     """Construct a new mesh that has new subdomain ids.
 
@@ -272,4 +290,3 @@ def _generate_default_submesh_name(name):
 
     """
     return "_".join([name, "submesh"])
-

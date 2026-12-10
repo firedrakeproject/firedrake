@@ -1,3 +1,28 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from functools import cached_property
+import numbers
+from typing import Literal
+
+import finat.ufl
+from immutabledict import immutabledict as idict
+import numpy as np
+import petsctools
+import pyop3 as op3
+from pyop3.cache import cached_method
+from pyop3.mpi import MPI
+import ufl
+
+from firedrake import extrusion_utils as eutils, utils
+from firedrake.cython import dmcommon
+from firedrake.petsc import PETSc
+from firedrake.utils import IntType
+from firedrake.mesh.geometry import MeshGeometry, _generate_default_mesh_coordinates_name, make_mesh_from_coordinates
+from firedrake.mesh.topology import MeshTopology
+from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
+
+
 class ExtrudedMeshTopology(MeshTopology):
     """Representation of an extruded mesh topology."""
 
@@ -605,4 +630,3 @@ def ExtrudedMesh(
 
 def _make_is_general(indices):
     return PETSc.IS().createGeneral(indices, comm=MPI.COMM_SELF)
-

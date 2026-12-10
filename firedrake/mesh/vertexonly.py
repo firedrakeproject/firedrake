@@ -1,3 +1,35 @@
+from __future__ import annotations
+
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+import enum
+from functools import cached_property
+import warnings
+import weakref
+
+import finat.ufl
+from immutabledict import immutabledict as idict
+import numpy as np
+from numpy.typing import ArrayLike
+import petsctools
+import pyop3 as op3
+from pyop3.mpi import MPI
+import ufl
+
+from firedrake import utils
+from firedrake.cython import dmcommon, rtree
+from firedrake.cython.dmcommon import DistributedMeshOverlapType
+from firedrake.exceptions import FunctionMigrationError, VertexOnlyMeshMissingPointsError
+from firedrake.parameters import parameters
+from firedrake.petsc import PETSc
+from firedrake.utils import IntType, RealType
+from firedrake.mesh.geometry import MeshGeometry, coordinates_from_topology
+from firedrake.mesh.topology import (
+    AbstractMeshTopology, _cells, _generate_default_mesh_topology_name,
+    cached_property_until_topology_changes,
+)
+
+
 # TODO: Could this be merged with MeshTopology given that dmcommon.pyx
 # now covers DMSwarms and DMPlexes?
 class VertexOnlyMeshTopology(AbstractMeshTopology):
@@ -347,7 +379,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         NotImplementedError
             If the parent mesh is extruded.
         """
-        if isinstance(self._parent_mesh, ExtrudedMeshTopology):
+        if self._parent_mesh.extruded:
             raise NotImplementedError(
                 "The mutation of vertex-only meshes is not yet supported "
                 "for extruded parent-mesh topologies."
@@ -1311,7 +1343,6 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
     return vmesh
 
 
-
 def _generate_default_mesh_reference_coordinates_name(name):
     """Generate the default mesh reference coordinates name from the mesh name.
 
@@ -1319,4 +1350,3 @@ def _generate_default_mesh_reference_coordinates_name(name):
     :returns: the default mesh reference coordinates name.
     """
     return "_".join([name, "reference_coordinates"])
-

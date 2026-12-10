@@ -413,16 +413,3 @@ def extract_unique_domain(func):
         return ufl.domain.extract_unique_domain(func)
 
 
-def get_mesh_topologies(expr) -> frozenset[AbstractMeshTopology]:
-    """Return all `AbstractMeshTopology` objects associated with the expression.
-
-    This valuable as we often like to use the mesh topologies as 'heavy' caches.
-
-    """
-    # FIXME: This isn't valid for certain inputs (e.g. ZeroBaseForm) but this
-    # is a very heavy-handed way to fix that
-    try:
-        return op3.collections.OrderedFrozenSet([d_.topology for d in extract_domains(expr) for d_ in d])
-    except:  # noqa: E722
-        return ()
-

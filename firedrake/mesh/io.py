@@ -1,3 +1,13 @@
+import os
+
+import numpy as np
+from pyop3.mpi import COMM_WORLD, temp_internal_comm
+
+from firedrake.cython import dmcommon
+from firedrake.petsc import PETSc
+from firedrake.mesh.topology import plex_from_cell_list
+
+
 @PETSc.Log.EventDecorator()
 def _from_gmsh(filename, comm=None):
     """Read a Gmsh .msh file from `filename`.
@@ -99,4 +109,3 @@ def _from_triangle(filename, dim, comm):
                     plex.setLabelValue(dmcommon.FACE_SETS_LABEL, join[0], bid)
 
     return plex
-

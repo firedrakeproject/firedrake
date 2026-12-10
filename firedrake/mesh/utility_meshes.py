@@ -21,17 +21,22 @@ from firedrake import (
     real
 )
 from firedrake.cython import dmcommon
-from firedrake.mesh import (
-    Mesh, DistributedMeshOverlapType, DEFAULT_MESH_NAME, MeshGeometry,
-    plex_from_cell_list, _generate_default_mesh_topology_name,
-    _generate_default_mesh_coordinates_name, MeshTopology,
-    make_mesh_from_mesh_topology,
-    make_mesh_from_coordinates, ExtrudedMesh
-)
+from firedrake.cython.dmcommon import DistributedMeshOverlapType
 from firedrake.parameters import parameters
 from firedrake.petsc import PETSc
 
 from pyadjoint.tape import no_annotations
+
+from firedrake.mesh.constructor import DEFAULT_MESH_NAME, Mesh
+from firedrake.mesh.extruded import ExtrudedMesh
+from firedrake.mesh.geometry import (
+    MeshGeometry, _generate_default_mesh_coordinates_name,
+    make_mesh_from_coordinates, make_mesh_from_mesh_topology,
+)
+from firedrake.mesh.topology import (
+    MeshTopology, _generate_default_mesh_topology_name, 
+    plex_from_cell_list,
+)
 
 
 __all__ = [

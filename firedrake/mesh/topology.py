@@ -1,5 +1,40 @@
-from firedrake.cython.dmcommon import DistributedMeshOverlapType
+from __future__ import annotations
 
+import abc
+from collections import defaultdict
+from collections.abc import Callable
+import functools
+from functools import cached_property
+import itertools
+import numbers
+from typing import Any, Iterable, Literal, TYPE_CHECKING
+import weakref
+
+import FIAT
+import finat.ufl
+from finat.element_factory import as_fiat_cell
+import gem
+from immutabledict import immutabledict as idict
+import numpy as np
+import petsctools
+from petsctools import get_external_packages
+import pyop3 as op3
+from pyop3.cache import cached_method, cached_method_until, cached_on, cached_property_until, with_self_heavy_cache
+from pyop3.mpi import COMM_WORLD, MPI, collective, temp_internal_comm
+from pyop3.utils import readonly
+import ufl
+
+from firedrake import utils
+from firedrake.cython import dmcommon
+from firedrake.cython.dmcommon import DistributedMeshOverlapType
+from firedrake.logging import logger
+from firedrake.petsc import DEFAULT_PARTITIONER, PETSc
+from firedrake.utils import IntType
+
+if TYPE_CHECKING:
+    from firedrake.cofunction import Cofunction
+    from firedrake.function import CoordinatelessFunction
+    from firedrake.mesh.geometry import MeshGeometry
 
 
 _cells = {
@@ -57,6 +92,9 @@ def _generate_default_mesh_topology_permutation_name(reorder):
     return "_".join(["firedrake", "default", str(reorder)])
 
 
+def cached_method_until_topology_changes(*args, **kwargs):
+    """Decorator for caching methods that invalidate when the topology changes."""
+    return cached_method_until(lambda self: self._topology_version, *args, **kwargs)
 
 
 class AbstractMeshTopology(abc.ABC):
@@ -349,7 +387,7 @@ class AbstractMeshTopology(abc.ABC):
             dim_slice = op3.Slice(self._uid, op3.atom(dim))
             return self.points[dim_slice]
         else:
-            if isinstance(self, ExtrudedMeshTopology):
+            if self.extruded:
                 raise NotImplementedError
             else:
                 return self._entity_axes(dim=stratum)
@@ -364,7 +402,7 @@ class AbstractMeshTopology(abc.ABC):
 
         match name:
             case "exterior_facet":
-                if isinstance(self, ExtrudedMeshTopology):
+                if self.extruded:
                     # TODO: arguably over fussy
                     raise TypeError(
                         "Cannot use 'exterior_facets' for extruded meshes, use 'exterior_facets_vert', "
@@ -375,7 +413,7 @@ class AbstractMeshTopology(abc.ABC):
                     label = self.facet_label
 
             case "interior_facet":
-                if isinstance(self, ExtrudedMeshTopology):
+                if self.extruded:
                     # TODO: arguably over fussy
                     raise TypeError(
                         "Cannot use 'interior_facets' for extruded meshes, use 'interior_facets_vert', "
@@ -540,7 +578,7 @@ class AbstractMeshTopology(abc.ABC):
                 #
                 # The vertical exterior facets are simply given by all the points coming
                 # from exterior facets in the base mesh.
-                assert isinstance(self, ExtrudedMeshTopology)
+                assert self.extruded
                 dm_idxs = utils.safe_is(
                     self.topology_dm.getLabel("base_exterior_facets").getStratumIS(1)
                 ).indices
@@ -1289,7 +1327,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property
     def _support(self) -> op3.Map:
-        if isinstance(self, ExtrudedMeshTopology):
+        if self.extruded:
             support_names = [
                 "exterior_facet_top",
                 "exterior_facet_bottom",
@@ -1606,7 +1644,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property
     def extruded_periodic(self) -> bool:
-        return isinstance(self, ExtrudedMeshTopology) and self.periodic
+        return self.extruded and self.periodic
 
     @cached_property_until_topology_changes
     def _plex_closures(self) -> dict[Any, np.ndarray]:
@@ -2507,6 +2545,7 @@ class MeshTopology(AbstractMeshTopology):
             loop_index = map2(loop_index)
         return loop_index, integral_type
 
+
 def plex_from_cell_list(dim, cells, coords, comm, name=None):
     """
     Create a DMPlex from a list of cells and coords.
@@ -2590,7 +2629,16 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
             return super().__str__()
 
 
-def cached_method_until_topology_changes(*args, **kwargs):
-    """Decorator for caching methods that invalidate when the topology changes."""
-    return cached_method_until(lambda self: self._topology_version, *args, **kwargs)
+def get_mesh_topologies(expr) -> frozenset[AbstractMeshTopology]:
+    """Return all `AbstractMeshTopology` objects associated with the expression.
+
+    This valuable as we often like to use the mesh topologies as 'heavy' caches.
+
+    """
+    # FIXME: This isn't valid for certain inputs (e.g. ZeroBaseForm) but this
+    # is a very heavy-handed way to fix that
+    try:
+        return op3.collections.OrderedFrozenSet([d_.topology for d in ufl.domain.extract_domains(expr) for d_ in d])
+    except:  # noqa: E722
+        return ()
 

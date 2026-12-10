@@ -1,3 +1,24 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from functools import cached_property
+from typing import TYPE_CHECKING
+import weakref
+
+import finat.ufl
+import pyop3 as op3
+import ufl
+from ufl.cell import CellSequence
+
+from firedrake.exceptions import NonUniqueMeshSequenceError
+from firedrake.mesh.geometry import MeshGeometry
+from firedrake.mesh.topology import AbstractMeshTopology, MeshTopology
+
+if TYPE_CHECKING:
+    from firedrake.cofunction import Cofunction
+    from firedrake.function import CoordinatelessFunction
+
+
 def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSequenceTopology:
     """Return the unique MeshSequenceTopology for the sequence of topologies in ``topologies``.
 
@@ -213,4 +234,3 @@ def extract_mesh_topologies(mesh) -> frozenset[MeshTopology]:
 
 
 _mesh_sequence_topologies = weakref.WeakValueDictionary()
-
