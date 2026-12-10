@@ -34,7 +34,7 @@ from firedrake.mesh.geometry import (
     make_mesh_from_coordinates, make_mesh_from_mesh_topology,
 )
 from firedrake.mesh.topology import (
-    MeshTopology, _generate_default_mesh_topology_name, 
+    MeshTopology, _generate_default_mesh_topology_name,
     plex_from_cell_list,
 )
 

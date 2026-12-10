@@ -411,5 +411,3 @@ def extract_unique_domain(func):
         return func.function_space().mesh().unique()
     else:
         return ufl.domain.extract_unique_domain(func)
-
-

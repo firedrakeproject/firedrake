@@ -2641,4 +2641,3 @@ def get_mesh_topologies(expr) -> frozenset[AbstractMeshTopology]:
         return op3.collections.OrderedFrozenSet([d_.topology for d in ufl.domain.extract_domains(expr) for d_ in d])
     except:  # noqa: E722
         return ()
-

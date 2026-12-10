@@ -16,4 +16,3 @@ from firedrake.mesh.vertexonly import (  # noqa: F401
     VertexOnlyMesh, VertexOnlyMeshTopology, MissingPointsBehaviour,
     VertexOnlyMeshSF, _pic_swarm_in_mesh,
 )
-
