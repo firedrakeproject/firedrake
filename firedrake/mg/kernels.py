@@ -13,7 +13,6 @@ import loopy as lp
 import pymbolic as pym
 
 import gem
-import gem.impero_utils as impero_utils
 
 import ufl
 import tsfc
@@ -21,6 +20,7 @@ import pyop3 as op3
 
 import tsfc.kernel_interface.firedrake_loopy as firedrake_interface
 
+from tsfc import impero_utils
 from tsfc.loopy import generate as generate_loopy
 from tsfc import fem, kernel_args, ufl_utils, spectral
 from tsfc.driver import TSFCIntegralDataInfo, compile_expression_dual_evaluation
@@ -275,7 +275,7 @@ def prolong_matrix_kernel(Vc, Vf):
 
     Returns
     -------
-    kernel : pyop3.Function
+    kernel : pyop3.insn.base.Function
         A kernel that fills in the local dense matrix of the point evaluation
         prolongation operator, for each fine grid cell and its overlapping
         coarse grid cells.

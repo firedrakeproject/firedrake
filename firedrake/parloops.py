@@ -133,7 +133,7 @@ def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
         :class:`firedrake.function.Function`\s or components of mixed :class:`firedrake.function.Function`\s and
         indicates how these :class:`firedrake.function.Function`\s are to be accessed.
     :arg kernel_kwargs: keyword arguments to be passed to the
-        ``pyop3.Function`` constructor
+        ``pyop3.insn.base.Function`` constructor
     :arg kwargs: additional keyword arguments are passed to the underlying
         ``pyop3.loop``
 

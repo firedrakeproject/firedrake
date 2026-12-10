@@ -2,7 +2,7 @@ Using patch relaxation for H(curl)
 ==================================
 
 Contributed by `Robert Kirby <https://sites.baylor.edu/robert_kirby/>`_
-and `Pablo Brubeck <https://www.maths.ox.ac.uk/people/pablo.brubeckmartinez/>`_.
+and `Pablo Brubeck <mailto:brubeck@protonmail.com>`_.
 
 Multigrid in H(div) and H(curl) also requires relaxation based on topological patches.
 Here, we demonstrate how to do this in the latter case.
@@ -44,7 +44,7 @@ impose homogeneous Dirichlet boundary conditions:
 
       return solver.snes.getLinearSolveIterations()
 
-Having done both :class:`~.ASMStarPC` and :class:`~.PatchPC` in other demos,
+Having done both :class:`.ASMStarPC` and :class:`.PatchPC` in other demos,
 here we simply opt for the former. Arnold, Falk, and Winther show that vertex
 patches yield a robust method.
 
@@ -78,7 +78,7 @@ patches yield a robust method.
 
 Hiptmair proposed a finer space decomposition for Nedelec elements using edge
 patches on the original Nedelec space and vertex patches on the gradient of a Lagrange space. The python type
-preconditioner :class:`~.HiptmairPC` automatically sets up an additive two-level method
+preconditioner :class:`.HiptmairPC` automatically sets up an additive two-level method
 using the auxiliary Lagrange space in a multigrid hierarchy. Therefore, the overall multigrid relaxation composes the edge patches with the auxiliary space relaxation. For the latter, the residual on each level is restricted from the dual of H(curl) into the dual of H1 via the adjoint of the gradient, where a vertex patch relaxation is applied to obtain a correction that is prolonged from H1 into H(curl) via the gradient.
 
 .. code-block:: python

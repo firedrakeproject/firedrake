@@ -392,7 +392,6 @@ def _orient_axis_tree(axes, space: WithGeometry, cell_index: op3.Index, *, depth
         dim_label = dim_axis_component.label
 
         dof_axis_label = f"dof{dim_label}"
-        # dof_axis = utils.single_valued(axis for axis in space.plex_axes.axes if axis.label == dof_axis_label)
         dof_axis = utils.single_valued(axis for axis in axes.axes if axis.label == f"dof{dim_label}")
         if dof_axis.size == 0:
             continue
@@ -420,7 +419,6 @@ def _orient_axis_tree(axes, space: WithGeometry, cell_index: op3.Index, *, depth
         before = utils.just_one(new_targets[path][0])  # hack to get the right one...
         assert before.axis == "dof"
         new_targets[path] = [[before.record_new(
-            # expr=op3.replace_terminals(before.expr, {dof_axis.label: perm_expr}, assert_modified=True)
             expr=op3.replace_terminals(before.expr, {dof_axis.label: perm_expr})
         )]]
 

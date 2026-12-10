@@ -106,17 +106,19 @@ autodoc_docstring_signature = False
 # as Sphinx may struggle to resolve them.
 autodoc_inherit_docstrings = False
 
-# Document __call__ methods
+# Skip some entries that throw some erroneous warnings - these are just
+# attributes that we import into our namespace and it is a Sphinx bug that
+# they are even being parsed.
+exclude_members = [
+    "CallInstruction",
+    "MultiAssignmentBase",
+    "simplify_via_aff",
+]
 autodoc_default_options = {
     'special-members': '__call__,__getitem__',
-    # skip some entries that throw some erroneous warnings - these are just
-    # attributes that we import into our namespace and it is a Sphinx bug that
-    # they are even being parsed.
-    'exclude-members': """
-        CallInstruction,
-        MultiAssignmentBase,
-        simplify_via_aff,
-    """,
+    'exclude-members': ",".join(exclude_members),
+    # Do not document things in __all__ as they are documented elsewhere and can clash
+    'ignore-module-all': True,
 }
 
 # Add any paths that contain templates here, relative to this directory.
