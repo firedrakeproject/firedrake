@@ -656,7 +656,7 @@ class AxisConstraint:
 
     Parameters
     ----------
-    axis: pyop3.Axis
+    axis: pyop3.axis_tree.tree.Axis
         The axis.
     within_axes: Mapping[str, str]
         Axis, component label pairs that this axis must be beneath. For instance
@@ -1712,8 +1712,9 @@ class FunctionSpace(AbstractFunctionSpace):
         This is different to the usual section where restricted values are
         skipped.
 
-        This section should only be used to apply boundary condition values
-        to restricted function spaces.
+        This section numbers the DoFs in the same order as the nodal axis.
+        Use it to find the nodes of a restricted function space, for example
+        the nodes of a boundary condition.
 
         """
         if not self.boundary_set:
@@ -2096,7 +2097,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     def __eq__(self, other):
         if not isinstance(other, MixedFunctionSpace) or len(other) != len(self):
             return False
-        return all(s == o for s, o in zip(self, other))
+        return self._labels == other._labels and all(s == o for s, o in zip(self, other))
 
     def __ne__(self, other):
         return not self.__eq__(other)
@@ -2223,7 +2224,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     # NOTE: This function is exactly the same as make_dat for a non-mixed space
     @_with_mesh_heavy_cache
     def make_dat(self, val=None, valuetype=None, name=None):
-        """Return a newly allocated :class:`pyop3.Dat` for this space."""
+        """Return a newly allocated :class:`pyop3.expr.tensor.dat.Dat` for this space."""
         if val is not None and val.size != self.axes.local_size:
             raise ValueError("Provided array has the wrong number of entries")
 
@@ -2268,7 +2269,7 @@ class ProxyFunctionSpace(FunctionSpace):
     r"""An optional identifier, for debugging purposes."""
 
     no_dats = False
-    r"""Can this proxy make :class:`pyop3.Dat` objects"""
+    r"""Can this proxy make :class:`pyop3.expr.tensor.dat.Dat` objects"""
 
     def collapse(self) -> "FunctionSpace":
         """Drop the proxy metadata, returning a plain function space.
@@ -2282,7 +2283,7 @@ class ProxyFunctionSpace(FunctionSpace):
 
     @_with_mesh_heavy_cache
     def make_dat(self, *args, **kwargs):
-        r"""Create a :class:`pyop3.Dat`.
+        r"""Create a :class:`pyop3.expr.tensor.dat.Dat`.
 
         :raises ValueError: if :attr:`no_dats` is ``True``.
         """
@@ -2322,7 +2323,7 @@ class ProxyRestrictedFunctionSpace(RestrictedFunctionSpace):
     r"""An optional identifier, for debugging purposes."""
 
     no_dats = False
-    r"""Can this proxy make :class:`pyop3.Dat` objects"""
+    r"""Can this proxy make :class:`pyop3.expr.tensor.dat.Dat` objects"""
 
     def collapse(self) -> "RestrictedFunctionSpace":
         """Drop the proxy metadata, returning a plain restricted space.
@@ -2341,7 +2342,7 @@ class ProxyRestrictedFunctionSpace(RestrictedFunctionSpace):
 
     @_with_mesh_heavy_cache
     def make_dat(self, *args, **kwargs):
-        r"""Create a :class:`pyop3.Dat`.
+        r"""Create a :class:`pyop3.expr.tensor.dat.Dat`.
 
         :raises ValueError: if :attr:`no_dats` is ``True``.
         """

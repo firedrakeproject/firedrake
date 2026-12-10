@@ -373,7 +373,7 @@ def internal_comm(comm: MPI.Comm, obj: Any) -> MPI.Comm:
 
     Returns
     -------
-    pyop2_comm : MPI.Comm
+    mpi4py.MPI.Comm
         A pyop3 internal communicator
     """
     # Parse inputs
@@ -542,7 +542,7 @@ def compilation_comm(comm, obj):
 
     :arg comm: The input communicator, must be a PyOP2 comm.
     :arg obj: The object which the comm is an attribute of
-    (usually `self`)
+       (usually `self`)
 
     :returns: A communicator used for compilation (may be smaller)
     """
@@ -605,7 +605,7 @@ def common_comm(comms: Iterable[MPI.Comm], *, default: MPI.Comm | None = None) -
 
     Returns
     -------
-    MPI.Comm
+    mpi4py.MPI.Comm
         A communicator that the provided objects are safely collective over.
 
     """

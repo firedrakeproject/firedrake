@@ -52,7 +52,7 @@ def test_assemble_split_derivative_coefficient_tuple(mat_type):
         assert A.norm(PETSc.NormType.NORM_FROBENIUS) < 1e-12
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="The derivative of u*p*dx does not conjugate the test function.")
+@pytest.mark.skipcomplex(reason="The derivative of u*p*dx does not conjugate the test function.")
 @pytest.mark.parallel([1, 2])
 def test_assemble_split_gradient_coefficient_tuple():
     """Assemble the gradient of a functional wrt a tuple of coefficients."""
@@ -90,7 +90,7 @@ def test_function_split_raises():
         derivative(phi, f)
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="u**2 not complex Gateaux differentiable.")
+@pytest.mark.skipcomplex(reason="u**2 not complex Gateaux differentiable.")
 def test_split_function_derivative():
     mesh = UnitSquareMesh(1, 1)
     V = FunctionSpace(mesh, "DG", 0)
@@ -116,7 +116,7 @@ def test_split_function_derivative():
     assert np.allclose(actual.M.values, expect.M.values)
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="inner(grad(u), grad(u)) not complex Gateaux differentiable.")
+@pytest.mark.skipcomplex(reason="inner(grad(u), grad(u)) not complex Gateaux differentiable.")
 def test_assemble_split_mixed_derivative():
     """Assemble the derivative of a form wrt part of mixed function."""
     mesh = UnitSquareMesh(1, 1)
@@ -222,3 +222,38 @@ def test_split_action_composition():
         expected = matrix.createSubMatrix(ises[i], ises[j])
         actual.axpy(-1, expected, structure=PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN)
         assert actual.norm(PETSc.NormType.NORM_FROBENIUS) < 1e-12
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("cofunction", [True, False])
+def test_split_duplicate_mixed_spaces(cofunction):
+    mesh = UnitSquareMesh(2, 2)
+    V = VectorFunctionSpace(mesh, "CG", 2)
+    Q = FunctionSpace(mesh, "CG", 1)
+    W = V * Q * V * Q
+    expected = Function(W)
+    for i, sub in enumerate(expected.subfunctions):
+        sub.assign(i + 1)
+
+    w = Function(W)
+    u0, p0, u1, p1 = split(w)
+    v0, q0, v1, q1 = TestFunctions(W)
+    F = (inner(u0, v0) + inner(grad(u0), grad(v0)) - inner(p0, div(v0)) + inner(div(u0), q0)
+         + inner(u1, v1) + inner(grad(u1), grad(v1)) - inner(p1, div(v1)) + inner(div(u1), q1)) * dx
+    forcing = replace(F, {w: expected})
+    if cofunction:
+        forcing = assemble(forcing)
+    F -= forcing
+
+    splitter = ExtractSubBlock()
+    blocks = [splitter.split(F, (fields,)) for fields in ((0, 1), (2, 3))]
+    W_01, W_23 = [block.arguments()[0].function_space() for block in blocks]
+    assert W_01 != W_23
+    assert len({W_01, W_23}) == 2
+    assert TestFunction(W_01) != TestFunction(W_23)
+
+    w.assign(expected)
+    for block in blocks:
+        residual = assemble(block)
+        with residual.dat.vec_ro as vec:
+            assert vec.norm() < 1e-10
