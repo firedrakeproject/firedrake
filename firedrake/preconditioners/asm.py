@@ -173,15 +173,15 @@ class ASMStarPC(ASMPatchPC):
 
     ASMStarPC is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     _prefix = "pc_star_"
@@ -420,20 +420,22 @@ class ASMExtrudedStarPC(ASMStarPC):
     '''Patch-based PC using Star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
-    This class is deprecated. You should use ASMStarPC passing the option
-    column=0 instead.
+    .. important ::
 
-    ASMExtrudedStarPC is an additive Schwarz preconditioner where each patch
+       This class is deprecated. You should use :class:`ASMStarPC` passing the
+       option ``column=0`` instead.
+
+    ``ASMExtrudedStarPC`` is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     def __init__(self, *args, **kwargs):
