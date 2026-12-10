@@ -27,10 +27,9 @@ from firedrake.petsc import PETSc
 
 from pyadjoint.tape import no_annotations
 
-from firedrake.mesh.constructor import DEFAULT_MESH_NAME, Mesh
 from firedrake.mesh.extruded import ExtrudedMesh
 from firedrake.mesh.geometry import (
-    MeshGeometry, _generate_default_mesh_coordinates_name,
+    DEFAULT_MESH_NAME, Mesh, MeshGeometry, _generate_default_mesh_coordinates_name,
     make_mesh_from_coordinates, make_mesh_from_mesh_topology,
 )
 from firedrake.mesh.topology import (
