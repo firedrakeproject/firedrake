@@ -9,6 +9,7 @@ import cython
 import numpy as np
 from mpi4py import MPI
 
+import ufl
 import firedrake
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType, ScalarType
@@ -367,6 +368,58 @@ def section_permute(section: PETSc.Section, PetscInt[::1] perm) -> PETSc.Section
     return new_section
 
 
+@cython.boundscheck(False)
+@cython.wraparound(False)
+def renumber_map_fixed(
+    const PetscInt[:, :] map_data,
+    from_dm_indices: np.ndarray | slice,
+    from_numbering: PETSc.Section,
+    to_numbering: PETSc.Section,
+) -> np.ndarray:
+    """Renumber a map with fixed arity from DM to entity indices.
+
+    Parameters
+    ----------
+    map_data : numpy.ndarray
+        2D array of DM indices that are the points mapped to.
+    from_dm_indices : numpy.ndarray | slice
+        Source DM indices.
+    from_numbering : petsc4py.PETSc.Section
+        Source renumbering mapping DM indices to entity numbers.
+    to_numbering : petsc4py.PETSc.Section
+        Destination renumbering mapping DM indices to entity numbers.
+
+    Returns
+    -------
+    numpy.ndarray
+        The renumbered array. Has the same shape as ``map_data``.
+
+    """
+    cdef:
+        PetscInt i, j, arity
+        PetscInt from_pt, to_pt, from_pt_renum, to_pt_renum
+        const PetscInt[::1] from_pts
+        PetscInt[:, ::1] map_data_renum
+
+    if isinstance(from_dm_indices, slice):
+        from_dm_indices = np.arange(from_dm_indices.start, from_dm_indices.stop, dtype=IntType)
+    from_pts = from_dm_indices
+
+    map_data_renum = np.empty((map_data.shape[0], map_data.shape[1]), dtype=IntType)
+    arity = map_data.shape[1]
+    for i in range(from_pts.shape[0]):
+        from_pt = from_pts[i]
+        CHKERR(PetscSectionGetOffset(from_numbering.sec, from_pt, &from_pt_renum))
+        for j in range(arity):
+            to_pt = map_data[i, j]
+            if to_pt == -1:
+                to_pt_renum = -1
+            else:
+                CHKERR(PetscSectionGetOffset(to_numbering.sec, to_pt, &to_pt_renum))
+            map_data_renum[from_pt_renum, j] = to_pt_renum
+    return np.asarray(map_data_renum)
+
+
 def count_labelled_points(PETSc.DM dm, name,
                           PetscInt start, PetscInt end):
     """Return the number of points in the chart [start, end)
@@ -410,33 +463,33 @@ def local_facet_number(mesh, facet_type):
         np.ndarray closure_facets
 
     plex = mesh.topology_dm
-    cell_numbering = mesh._plex_to_entity_numbering_sec(stratum=mesh.dimension)
+    cell_numbering = mesh._dm_to_entity_numbering_sec(stratum=mesh.dimension)
 
     if facet_type == "exterior":
-        closure_facets = mesh._fiat_cell_closures_localized[mesh.facet_label]
+        closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_label].data_ro_with_halos
         ncells_per_facet = 1
         facets = mesh._entity_dm_indices("exterior_facet")
-        facet_numbering = mesh._plex_to_entity_numbering_sec(dim=mesh.dimension-1)
-        specific_numbering = mesh._plex_to_entity_numbering_sec("exterior_facet")
+        facet_numbering = mesh._dm_to_entity_numbering_sec(dim=mesh.dimension-1)
+        specific_numbering = mesh._dm_to_entity_numbering_sec("exterior_facet")
     elif facet_type == "interior":
-        closure_facets = mesh._fiat_cell_closures_localized[mesh.facet_label]
+        closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_label].data_ro_with_halos
         ncells_per_facet = 2
         facets = mesh._entity_dm_indices("interior_facet")
-        facet_numbering = mesh._plex_to_entity_numbering_sec(dim=mesh.dimension-1)
-        specific_numbering = mesh._plex_to_entity_numbering_sec("interior_facet")
+        facet_numbering = mesh._dm_to_entity_numbering_sec(dim=mesh.dimension-1)
+        specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet")
     elif facet_type == "exterior_vert":
-        closure_facets = mesh._fiat_cell_closures_localized[mesh.facet_vert_label]
+        closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_vert_label].data_ro_with_halos
         ncells_per_facet = 1
         facets = mesh._entity_dm_indices("exterior_facet_vert")
-        facet_numbering = mesh._plex_to_entity_numbering_sec("facet_vert")
-        specific_numbering = mesh._plex_to_entity_numbering_sec("exterior_facet_vert")
+        facet_numbering = mesh._dm_to_entity_numbering_sec("facet_vert")
+        specific_numbering = mesh._dm_to_entity_numbering_sec("exterior_facet_vert")
     else:
         assert facet_type == "interior_vert"
-        closure_facets = mesh._fiat_cell_closures_localized[mesh.facet_vert_label]
+        closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_vert_label].data_ro_with_halos
         ncells_per_facet = 2
         facets = mesh._entity_dm_indices("interior_facet_vert")
-        facet_numbering = mesh._plex_to_entity_numbering_sec("facet_vert")
-        specific_numbering = mesh._plex_to_entity_numbering_sec("interior_facet_vert")
+        facet_numbering = mesh._dm_to_entity_numbering_sec("facet_vert")
+        specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_vert")
 
     nfacets_in_closure = closure_facets.shape[1]
     nfacets = len(facets)
@@ -527,13 +580,13 @@ cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def reorder_closure_fiat_hex(plex_closures: np.ndarray) -> np.ndarray:
-    """Reorder DMPlex closures to match FIAT entity numbering for hexes.
+def flat_cell_closures_hex(PETSc.DM dm) -> np.ndarray:
+    """Gather DMPlex closures and reorder to match FIAT entity numbering for hexes.
 
     Parameters
     ----------
-    plex_closures
-        2D array of cell closures in DMPlex canonical ordering.
+    dm : PETSc.DMPlex
+        The DMPlex of the mesh topology.
 
     Returns
     -------
@@ -543,6 +596,11 @@ def reorder_closure_fiat_hex(plex_closures: np.ndarray) -> np.ndarray:
         numbering here. Only the *order* is changing.
 
     """
+    cdef:
+        PetscInt c, ncells, nclosure
+        PetscInt *dm_closure=NULL
+        PetscInt[:, ::1] fiat_closure
+
     # UFCHexahedron:            3--19---7     3--19---7
     #                         13.       |   13  25  15|
     # cell = 26               1 9  23  11   1--17---5 11
@@ -568,88 +626,291 @@ def reorder_closure_fiat_hex(plex_closures: np.ndarray) -> np.ndarray:
     # >>> mesh.topology_dm.viewFromOptions("-dm_view")
     # >>> closure, _ = mesh.topology_dm.getTransitiveClosure(0)
     # >>> print(closure)
+    c_start, c_end = dm.getHeightStratum(0)
+    ncells = c_end - c_start
+    fiat_closure = np.empty((ncells, 27), dtype=IntType)
+    for c in range(ncells):
+        get_transitive_closure(dm.dm, c, PETSC_TRUE, &nclosure, &dm_closure)
+        fiat_closure[c, 0] = dm_closure[2*19]
+        fiat_closure[c, 1] = dm_closure[2*23]
+        fiat_closure[c, 2] = dm_closure[2*20]
+        fiat_closure[c, 3] = dm_closure[2*26]
+        fiat_closure[c, 4] = dm_closure[2*22]
+        fiat_closure[c, 5] = dm_closure[2*24]
+        fiat_closure[c, 6] = dm_closure[2*21]
+        fiat_closure[c, 7] = dm_closure[2*25]
+        fiat_closure[c, 8] = dm_closure[2*16]
+        fiat_closure[c, 9] = dm_closure[2*17]
+        fiat_closure[c, 10] = dm_closure[2*15]
+        fiat_closure[c, 11] = dm_closure[2*18]
+        fiat_closure[c, 12] = dm_closure[2*7]
+        fiat_closure[c, 13] = dm_closure[2*14]
+        fiat_closure[c, 14] = dm_closure[2*9]
+        fiat_closure[c, 15] = dm_closure[2*12]
+        fiat_closure[c, 16] = dm_closure[2*10]
+        fiat_closure[c, 17] = dm_closure[2*11]
+        fiat_closure[c, 18] = dm_closure[2*8]
+        fiat_closure[c, 19] = dm_closure[2*13]
+        fiat_closure[c, 20] = dm_closure[2*6]
+        fiat_closure[c, 21] = dm_closure[2*5]
+        fiat_closure[c, 22] = dm_closure[2*3]
+        fiat_closure[c, 23] = dm_closure[2*4]
+        fiat_closure[c, 24] = dm_closure[2*1]
+        fiat_closure[c, 25] = dm_closure[2*2]
+        fiat_closure[c, 26] = dm_closure[2*0]
 
-    cell_closure = np.empty_like(plex_closures)
-    for c in range(len(plex_closures)):
-        cell_closure[c, 0] = plex_closures[c, 19]
-        cell_closure[c, 1] = plex_closures[c, 23]
-        cell_closure[c, 2] = plex_closures[c, 20]
-        cell_closure[c, 3] = plex_closures[c, 26]
-        cell_closure[c, 4] = plex_closures[c, 22]
-        cell_closure[c, 5] = plex_closures[c, 24]
-        cell_closure[c, 6] = plex_closures[c, 21]
-        cell_closure[c, 7] = plex_closures[c, 25]
-        cell_closure[c, 8] = plex_closures[c, 16]
-        cell_closure[c, 9] = plex_closures[c, 17]
-        cell_closure[c, 10] = plex_closures[c, 15]
-        cell_closure[c, 11] = plex_closures[c, 18]
-        cell_closure[c, 12] = plex_closures[c, 7]
-        cell_closure[c, 13] = plex_closures[c, 14]
-        cell_closure[c, 14] = plex_closures[c, 9]
-        cell_closure[c, 15] = plex_closures[c, 12]
-        cell_closure[c, 16] = plex_closures[c, 10]
-        cell_closure[c, 17] = plex_closures[c, 11]
-        cell_closure[c, 18] = plex_closures[c, 8]
-        cell_closure[c, 19] = plex_closures[c, 13]
-        cell_closure[c, 20] = plex_closures[c, 6]
-        cell_closure[c, 21] = plex_closures[c, 5]
-        cell_closure[c, 22] = plex_closures[c, 3]
-        cell_closure[c, 23] = plex_closures[c, 4]
-        cell_closure[c, 24] = plex_closures[c, 1]
-        cell_closure[c, 25] = plex_closures[c, 2]
-        cell_closure[c, 26] = plex_closures[c, 0]
-    return cell_closure
+    if dm_closure != NULL:
+        restore_transitive_closure(dm.dm, 0, PETSC_TRUE, &nclosure, &dm_closure)
+    return np.asarray(fiat_closure)
 
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def closure_ordering(mesh, closure_data_plex):
-    """Apply FEniCS local numbering to a cell closure.
+def flat_cell_closures_extruded(mesh) -> np.ndarray:
+    """Reorder DMPlex closures to match FIAT entity numbering for extruded meshes.
+
+    Parameters
+    ----------
+    mesh : MeshTopology
+        The mesh topology.
+
+    Returns
+    -------
+    numpy.ndarray
+        2D array of cell closures using the FIAT canonical ordering. Note
+        that things are not renumbered: we are still using DMPlex entity
+        numbering here. Only the *order* is changing.
+
+    """
+    cdef:
+        PETSc.DM dm = mesh.topology_dm
+        PetscInt[::1] closure_perm
+        PetscInt[:, ::1] closures
+        PetscInt nclosure, cell, i
+        PetscInt *closure = NULL
+        PetscInt[27] closure_tmp
+        bint xper = False, yper = False, zper = False
+
+    # To gather the cell closures of an extruded mesh we have to permute the
+    # closure ordering given to us by DMPlex into the one expected by FIAT.
+    # To determine these permutations you have to: (1) construct a single cell
+    # mesh of the required type and see how DMPlex numbers the entities, and (2)
+    # run `mesh.topology_dm.getTransitiveClosure(0)` to see how the entities
+    # are ordered within the closure.
+    if mesh._base_mesh.ufl_cell() == ufl.interval:
+        #      FIAT           DMPlex
+        #
+        #   1----7----3     5----4----6
+        #   |         |     |         |
+        #   4    8    5     7    0    8
+        #   |         |     |         |
+        #   0----6----2     2----1----3
+        closure_perm = np.asarray([2, 5, 3, 6, 7, 8, 1, 4, 0], dtype=IntType)
+    elif mesh._base_mesh.ufl_cell() == ufl.triangle:
+        #         FIAT                    DMPlex
+        #
+        #           5                       14
+        #          /.\                      /.\
+        #         / . \                    / . \
+        #        /  .  \                  /  .  \
+        #      14   .  13               11   .  10
+        #      /   (8)   \              /  (20)   \
+        #     /    19     \            /     8     \
+        #    /      .      \          /      .      \
+        #   1------12-------3       12-------9-------13
+        #   |       .       |        |       .       |
+        #   | (17) (4) (16) |        | (17) (7) (16) |
+        #   |      . .      |        |      . .      |
+        #   |     .   .     |        |     .   .     |
+        #   6    . 15  .    7       18    . 15  .   19
+        #   |  (11)   (10)  |        |  (4)     (3)  |
+        #   |  .  (18)   .  |        |  .   (1)   .  |
+        #   | .           . |        | .           . |
+        #   |.             .|        |.             .|
+        #   0-------9-------2        5-------2-------6
+        #
+        #      (cell = 20)               (cell = 0)
+        closure_perm = np.asarray(
+            [5, 12, 6, 13, 7, 14, 18, 19, 20, 2, 3, 4, 9, 10, 11, 15, 16, 17, 1, 8, 0],
+            dtype=IntType,
+        )
+    elif mesh._base_mesh.ufl_cell() == ufl.quadrilateral:
+        #                 FIAT                                    DMPlex
+        #
+        #          1---------19----------7               15---------14---------18
+        #         /.                    /|               /.                    /|
+        #        / .                   / |              / .                   / |
+        #      13  .      25         15  |             3  .      10          5  |
+        #      /  (8)      (23)      /   11           / (23)      (22)      /   26
+        #     /    .                /    |           /    .                /    |
+        #    3---------17----------5     |         16---------12---------17     |
+        #    |     .               |  21 |          |     .               |  20 |
+        #    |(20)(0). . . .(18) . | . . 6          |(19)(6). . . .(13) . | . . 9
+        #    |    .                |    /           |    .                |    /
+        #    9   .     22         10   /           24   .      21         25  /
+        #    | (12)     (24)       |  14            | (2)      (1)        |  4
+        #    | .                   | /              | .                   | /
+        #    |.                    |/               |.                    |/
+        #    2---------16----------4                7---------11----------8
+        #
+        #          (cell = 26)                            (cell = 0)
+        closure_perm = np.asarray(
+            [
+                6, 15, 7, 16, 8, 17, 9, 18, 23, 24, 25, 26, 2, 3, 4, 5, 11,
+                12, 13, 14, 19, 20, 21, 22, 1, 10, 0,
+            ],
+            dtype=IntType,
+        )
+
+        # Am I unit periodic in any direction? (only implemented for quads)
+        (_, xper), (_, yper), (_, zper) = _get_periodicity(dm)
+        if sum((xper, yper)) == 2:
+            raise NotImplementedError("Cannot be unit periodic in both x and y")
+        if zper:
+            raise NotImplementedError("Unit periodicity in the z direction is not supported")
+    else:
+        raise NotImplementedError("Extrusion of this type is not yet supported")
+
+    c_start, c_end = dm.getHeightStratum(0)
+    ncells = c_end - c_start
+    nclosure = closure_perm.size
+    closures = np.empty((ncells, nclosure), dtype=IntType)
+    for cell in range(c_start, c_end):
+        get_transitive_closure(dm.dm, cell, PETSC_TRUE, &nclosure, &closure)
+
+        if xper or yper:
+            # If we are periodic in the x or y directions (extruded quad only)
+            # then we have to duplicate the degenerate entries in the closure.
+            # Figuring out the right permutations is a frustratingly manual
+            # process. The best approach I found was to intersect the entries
+            # in the closure with the output from
+            # `mesh._entity_dm_indices("interior_facet_vert")` etc to figure
+            # out which points are the degenerate entries.
+            if xper:
+                closure_tmp[0] = closure[2*0]
+                closure_tmp[1] = closure[2*1]
+                closure_tmp[2] = closure[2*2]
+                closure_tmp[3] = closure[2*3]
+                closure_tmp[4] = closure[2*4]
+                closure_tmp[5] = closure[2*3]
+                closure_tmp[6] = closure[2*5]
+                closure_tmp[7] = closure[2*6]
+                closure_tmp[8] = closure[2*6]
+                closure_tmp[9] = closure[2*5]
+                closure_tmp[10] = closure[2*7]
+                closure_tmp[11] = closure[2*8]
+                closure_tmp[12] = closure[2*9]
+                closure_tmp[13] = closure[2*10]
+                closure_tmp[14] = closure[2*9]
+                closure_tmp[15] = closure[2*11]
+                closure_tmp[16] = closure[2*12]
+                closure_tmp[17] = closure[2*12]
+                closure_tmp[18] = closure[2*11]
+                closure_tmp[19] = closure[2*13]
+                closure_tmp[20] = closure[2*14]
+                closure_tmp[21] = closure[2*15]
+                closure_tmp[22] = closure[2*14]
+                closure_tmp[23] = closure[2*17]
+                closure_tmp[24] = closure[2*18]
+                closure_tmp[25] = closure[2*18]
+                closure_tmp[26] = closure[2*17]
+            else:
+                closure_tmp[0] = closure[2*0]
+                closure_tmp[1] = closure[2*1]
+                closure_tmp[2] = closure[2*2]
+                closure_tmp[3] = closure[2*3]
+                closure_tmp[4] = closure[2*3]
+                closure_tmp[5] = closure[2*4]
+                closure_tmp[6] = closure[2*5]
+                closure_tmp[7] = closure[2*6]
+                closure_tmp[8] = closure[2*6]
+                closure_tmp[9] = closure[2*5]
+                closure_tmp[10] = closure[2*7]
+                closure_tmp[11] = closure[2*8]
+                closure_tmp[12] = closure[2*9]
+                closure_tmp[13] = closure[2*9]
+                closure_tmp[14] = closure[2*10]
+                closure_tmp[15] = closure[2*11]
+                closure_tmp[16] = closure[2*12]
+                closure_tmp[17] = closure[2*12]
+                closure_tmp[18] = closure[2*11]
+                closure_tmp[19] = closure[2*13]
+                closure_tmp[20] = closure[2*14]
+                closure_tmp[21] = closure[2*14]
+                closure_tmp[22] = closure[2*16]
+                closure_tmp[23] = closure[2*17]
+                closure_tmp[24] = closure[2*18]
+                closure_tmp[25] = closure[2*18]
+                closure_tmp[26] = closure[2*17]
+            for i in range(27):
+                closures[cell, i] = closure_tmp[closure_perm[i]]
+
+        else:
+            for i in range(nclosure):
+                closures[cell, i] = closure[2*closure_perm[i]]
+        restore_transitive_closure(dm.dm, 0, PETSC_TRUE, &nclosure, &closure)
+
+    return np.asarray(closures)
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+def cell_closures_and_perms_simplex(mesh) -> tuple[np.ndarray, np.ndarray]:
+    """Collect cell closures and determine orientation permutations.
 
     The reordering is achieved by ordering vertices according to their global
     number and by ordering edges and facets according to a lexicographical
-    order of the non-incident vertices.
+    order of the non-incident vertices. It is used to ensure that cell closures
+    are always packed in a globally oriented way.
 
     Parameters
     ----------
     mesh : MeshTopology
         The mesh providing the closures.
-    closure_data_plex : numpy.ndarray
-        Array storing cell closure information.
 
     Returns
     -------
     numpy.ndarray
-        Array storing the reordered cell closures.
-
-    Notes
-    -----
-    The returned closure array stores entities in the preferred FIAT order
-    (vertices, edges, faces, cells) which differs from the input DMPlex order
-    (cells, faces, edges, vertices).
+        Array storing the cell closures. These have been permuted to align with
+        the FIAT ordering of a closure, but have not been oriented or renumbered.
+    numpy.ndarray
+        Array storing the entity-wise permutation per cell closure needed to
+        orient them.
 
     """
     cdef:
         PETSc.DM dm
         PetscInt tdim, cell, v_start, v_end
+        PetscInt vi, vj, ei, ej, fi, v, vert, edge, facet
+        PetscInt cell_offset_plex, facet_offset_plex, edge_offset_plex, vert_offset_plex
+        PetscInt cell_offset_fiat, facet_offset_fiat, edge_offset_fiat, vert_offset_fiat
         PetscInt nverts_per_cell, nedges_per_cell, nfacets_per_cell
         PetscInt *verts=NULL
-        PetscInt *facets=NULL
         PetscInt *edge_incident_verts=NULL
         PetscInt *edges=NULL
         PetscInt *global_verts=NULL
+        PetscInt *closure=NULL
+        PetscInt nclosure
         PetscInt *facet_closure=NULL
         PetscInt nfacet_closure
         PetscInt *facet_verts=NULL
         const PetscInt *edge_verts=NULL
+        PetscInt[:, :] closures
+        PetscInt[:, :] closure_perms
+        PETSc.Section vertex_numbering
 
     dm = mesh.topology_dm
+    vertex_numbering = mesh._global_old_to_new_vertex_numbering
     tdim = mesh.dimension
     assert tdim <= 3
+
+    c_start, c_end = dm.getHeightStratum(0)
+    ncells = c_end - c_start
 
     nverts_per_cell = mesh._closure_sizes[tdim][0] if tdim > 0 else 0
     nedges_per_cell = mesh._closure_sizes[tdim][1] if tdim > 2 else 0
     nfacets_per_cell = mesh._closure_sizes[tdim][tdim-1] if tdim > 1 else 0
+    nclosure = nverts_per_cell + nedges_per_cell + nfacets_per_cell + 1
 
     v_start, v_end = dm.getDepthStratum(0)
 
@@ -665,7 +926,6 @@ def closure_ordering(mesh, closure_data_plex):
 
     CHKERR(PetscMalloc1(nverts_per_cell, &verts))
     CHKERR(PetscMalloc1(nedges_per_cell, &edges))
-    CHKERR(PetscMalloc1(nfacets_per_cell, &facets))
     CHKERR(PetscMalloc1(nverts_per_cell, &global_verts))
     CHKERR(PetscMalloc1(nedges_per_cell, &edge_incident_verts))
 
@@ -675,12 +935,18 @@ def closure_ordering(mesh, closure_data_plex):
     # Must call this before loop collectively.
     mesh._global_old_to_new_vertex_numbering
 
-    closure_data_reord = np.empty_like(closure_data_plex)
-    for cell in range(*dm.getHeightStratum(0)):
+    closures = np.empty((ncells, nclosure), dtype=IntType)
+    closure_perms = np.empty_like(closures)
+    for cell in range(c_start, c_end):
+        get_transitive_closure(dm.dm, cell, PETSC_TRUE, &nclosure, &closure)
+
         # 1. Order vertices
-        for vi, vert in enumerate(closure_data_plex[cell, vert_offset_plex:]):
+        for vi in range(nverts_per_cell):
+            vert = closure[2*(vert_offset_plex+vi)]
+            closures[cell, vert_offset_fiat+vi] = vert
+
             verts[vi] = vert
-            v = mesh._global_old_to_new_vertex_numbering.getOffset(vert)
+            CHKERR(PetscSectionGetOffset(vertex_numbering.sec, vert, &v))
 
             # Correct -ve offsets for non-owned entities
             if v >= 0:
@@ -691,17 +957,22 @@ def closure_ordering(mesh, closure_data_plex):
         # Sort vertices by their global number
         CHKERR(PetscSortIntWithArray(nverts_per_cell, global_verts, verts))
 
-        # Insert into the closure
+        # Record the permutation
         for vi in range(nverts_per_cell):
             # Correct 1D edge numbering
             vert = verts[vi] if tdim != 1 else verts[nverts_per_cell-vi-1]
-            closure_data_reord[cell, vert_offset_fiat+vi] = vert
+            for vj in range(nverts_per_cell):
+                if closure[2*(vert_offset_plex+vj)] == vert:
+                    closure_perms[cell, vert_offset_fiat+vi] = vj
+                    break
 
         # 2. Order edges (3D only, in 2D facets and edges are equivalent)
         if tdim > 2:
             # Edges are tricky because we need a lexicographical sort with two
             # keys (the local numbers of the two non-incident vertices)
-            for ei, edge in enumerate(closure_data_plex[cell, edge_offset_plex:vert_offset_plex]):
+            for ei in range(nedges_per_cell):
+                edge = closure[2*(edge_offset_plex+ei)]
+                closures[cell, edge_offset_fiat+ei] = edge
                 edges[ei] = edge
 
                 # Collect incident vertices
@@ -713,7 +984,7 @@ def closure_ordering(mesh, closure_data_plex):
                 for vi in range(nverts_per_cell):
                     incident = False
                     for vj in range(2):
-                        if edge_verts[vj] == closure_data_reord[cell, vert_offset_fiat+vi]:
+                        if edge_verts[vj] == verts[vi]:
                             incident = True
                             break
                     if not incident:
@@ -725,11 +996,15 @@ def closure_ordering(mesh, closure_data_plex):
 
             # Insert into the closure
             for ei in range(nedges_per_cell):
-                closure_data_reord[cell, edge_offset_fiat+ei] = edges[ei]
+                for ej in range(nedges_per_cell):
+                    if closure[2*(edge_offset_plex+ej)] == edges[ei]:
+                        closure_perms[cell, edge_offset_fiat+ei] = ej
+                        break
 
         # 3. Order facets
         if tdim > 1:
-            for facet in closure_data_plex[cell, facet_offset_plex:edge_offset_plex]:
+            for fi in range(nfacets_per_cell):
+                facet = closure[2*(facet_offset_plex+fi)]
                 # Collect vertices that are in the closure of the facet
                 get_transitive_closure(
                     dm.dm, facet, PETSC_TRUE, &nfacet_closure, &facet_closure
@@ -745,49 +1020,64 @@ def closure_ordering(mesh, closure_data_plex):
                 for vi in range(nverts_per_cell):
                     incident = False
                     for vj in range(nverts_per_cell-1):
-                        if facet_verts[vj] == closure_data_reord[cell, vert_offset_fiat+vi]:
+                        if facet_verts[vj] == verts[vi]:
                             incident = True
                             break
                     # Only one non-incident vertex per facet, so the local facet
                     # number is the same as the non-incident vertex number
                     if not incident:
-                        closure_data_reord[cell, facet_offset_fiat+vi] = facet
+                        closures[cell, facet_offset_fiat+fi] = facet
+                        closure_perms[cell, facet_offset_fiat+vi] = fi
                         break
 
         # 4. And finally the cell
-        closure_data_reord[cell, cell_offset_fiat] = closure_data_plex[cell, cell_offset_plex]
+        closures[cell, cell_offset_fiat] = cell
+        closure_perms[cell, cell_offset_fiat] = 0
 
     # Cleanup
     CHKERR(PetscFree(verts))
     CHKERR(PetscFree(edges))
-    CHKERR(PetscFree(facets))
     CHKERR(PetscFree(global_verts))
     CHKERR(PetscFree(edge_incident_verts))
     CHKERR(PetscFree(facet_verts))
+    if closure != NULL:
+        restore_transitive_closure(dm.dm, 0, PETSC_TRUE, &nclosure, &closure)
     if facet_closure != NULL:
         restore_transitive_closure(dm.dm, 0, PETSC_TRUE, &nfacet_closure, &facet_closure)
 
-    return closure_data_reord
+    return np.asarray(closures), np.asarray(closure_perms)
 
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
 @cython.cdivision(True)
-def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
-    """Cellwise orders mesh entities according to the given cell orientations.
+def cell_closures_and_perms_quad(mesh, const PetscInt[::1] cell_orientations):
+    """Return cell closures and orientation permutations for a quadrilateral mesh.
 
-    :arg plex: The DMPlex object encapsulating the mesh topology
-    :arg cell_numbering: Section describing the cell numbering
-    :arg cell_orientations: Specifies the starting vertex for each cell,
-                            and the order of traversal (CCW or CW).
+    Parameters
+    ----------
+    mesh : firedrake.mesh.MeshTopology
+        The mesh topology.
+    cell_orientations : numpy.ndarray
+        Cell orientation array that specifies the starting vertex for each cell,
+        and the order of traversal (CCW or CW).
+
+    Returns
+    -------
+    numpy.ndarray
+        2D array of unoriented cell closures.
+    numpy.ndarray
+        2D array of permutations that would yield an oriented cell closure.
+
     """
     cdef:
         PETSc.DM plex
+        PETSc.Section cell_numbering, vertex_numbering
         PetscInt c, cStart, cEnd, cell
         PetscInt fStart, fEnd, vStart, vEnd
         PetscInt ncells
-        PetscInt nclosure, p, vi, fi, i
-        PetscInt start_v, off
+        PetscInt nclosure, p, vi, vj, fi, fj, i
+        PetscInt start_v, off, g_vertex
         PetscInt *closure = NULL
         PetscInt closure_tmp[2*9]
         PetscInt c_vertices[4]
@@ -796,21 +1086,27 @@ def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
         PetscInt vertices[4]
         PetscInt facets[4]
         const PetscInt *cell_cone = NULL
+        PetscInt[4] vert_perm = [0, 1, 3, 2]
+        PetscInt[4] facet_perm = [0, 3, 1, 2]
+        PetscInt[:, :] cell_closure
+        PetscInt[:, :] closure_perms
 
     plex = mesh.topology_dm
-
     get_height_stratum(plex.dm, 0, &cStart, &cEnd)
     get_height_stratum(plex.dm, 1, &fStart, &fEnd)
     get_depth_stratum(plex.dm, 0, &vStart, &vEnd)
 
+    # Is the mesh one cell thick in either direction?
+    (_, horiz_per), (_, vert_per) = _get_periodicity(plex)
+
+    cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
+    vertex_numbering = mesh._global_old_to_new_vertex_numbering
+
     ncells = cEnd - cStart
-    entity_per_cell = 4 + 4 + 1
-
+    cell_closure = np.empty((ncells, 9), dtype=IntType)
+    closure_perms = np.empty_like(cell_closure)
     CHKERR(PetscMalloc1(2*9, &closure))
-
-    cell_closure = np.empty((ncells, entity_per_cell), dtype=IntType)
     for c in range(cStart, cEnd):
-        cell = mesh._plex_to_entity_numbering_sec("cell").getOffset(c)
         get_transitive_closure(plex.dm, c, PETSC_TRUE, &nclosure, &closure)
 
         # Here we assume that DMPlex gives entities in the order:
@@ -843,15 +1139,9 @@ def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
         #
         # and only have 6 entries instead of 9. For the following to work we have
         # to blow this out to a 9 entry array including the repeats.
-        if nclosure == 4:
-            raise NotImplementedError("Single-cell periodic quad meshes are "
-                                      "not supported")
-        elif nclosure == 6:
-            horiz_periodicity, vert_periodicity = _get_periodicity(plex)
-            (_, horiz_unit_periodic) = horiz_periodicity
-            (_, vert_unit_periodic) = vert_periodicity
-            if vert_unit_periodic:
-                assert not horiz_unit_periodic
+        if horiz_per or vert_per:
+            if vert_per:
+                assert not horiz_per
                 closure_tmp[2*0] = closure[2*0]
                 closure_tmp[2*1] = closure[2*1]
                 closure_tmp[2*2] = closure[2*2]
@@ -862,8 +1152,8 @@ def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
                 closure_tmp[2*7] = closure[2*5]
                 closure_tmp[2*8] = closure[2*4]
             else:
-                assert horiz_unit_periodic
-                assert not vert_unit_periodic
+                assert horiz_per
+                assert not vert_per
                 closure_tmp[2*0] = closure[2*0]
                 closure_tmp[2*1] = closure[2*1]
                 closure_tmp[2*2] = closure[2*2]
@@ -873,23 +1163,20 @@ def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
                 closure_tmp[2*6] = closure[2*4]
                 closure_tmp[2*7] = closure[2*5]
                 closure_tmp[2*8] = closure[2*5]
-
-            nclosure = 9
             for i in range(9):
                 closure[2*i] = closure_tmp[2*i]
-        else:
-            assert nclosure == 9
 
         # Extract the facets (edges) and the vertices
         # from the transitive closure into c_facets and c_vertices.
         # For the vertices, we also retrieve the global numbers into g_vertices.
         vi = 0
         fi = 0
-        for p in range(nclosure):
+        for p in range(9):
             pt = closure[2*p]
             if vStart <= pt < vEnd:
                 c_vertices[vi] = pt
-                g_vertices[vi] = cabs(mesh._global_old_to_new_vertex_numbering.getOffset(pt))
+                CHKERR(PetscSectionGetOffset(vertex_numbering.sec, pt, &g_vertex))
+                g_vertices[vi] = cabs(g_vertex)
                 vi += 1
             elif fStart <= pt < fEnd:
                 c_facets[fi] = pt
@@ -898,6 +1185,7 @@ def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
         assert fi == 4
 
         # The first vertex is given by the entry in cell_orientations.
+        CHKERR(PetscSectionGetOffset(cell_numbering.sec, c, &cell))
         start_v = cell_orientations[cell]
 
         # Based on the cell orientation, we reorder the vertices and facets
@@ -940,6 +1228,17 @@ def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
             for i in range(3, off-1, -1):
                 facets[off + (3-i)] = c_facets[i]
 
+        # Save the closures
+        cell_closure[c, 0] = c_vertices[0]
+        cell_closure[c, 1] = c_vertices[1]
+        cell_closure[c, 2] = c_vertices[2]
+        cell_closure[c, 3] = c_vertices[3]
+        cell_closure[c, 4] = c_facets[0]
+        cell_closure[c, 5] = c_facets[1]
+        cell_closure[c, 6] = c_facets[2]
+        cell_closure[c, 7] = c_facets[3]
+        cell_closure[c, 8] = c
+
         # At this point the cell "has" the right starting vertex
         # and order of traversal. If the starting vertex is one with an X,
         # and arrows on the edges show the order of traversal:
@@ -975,19 +1274,20 @@ def quadrilateral_closure_ordering(mesh, np.ndarray cell_orientations):
         #   o--2--o
         #
         # So let us permute.
-        cell_closure[c, 0] = vertices[0]
-        cell_closure[c, 1] = vertices[1]
-        cell_closure[c, 2] = vertices[3]
-        cell_closure[c, 3] = vertices[2]
-        cell_closure[c, 4 + 0] = facets[0]
-        cell_closure[c, 4 + 1] = facets[2]
-        cell_closure[c, 4 + 2] = facets[3]
-        cell_closure[c, 4 + 3] = facets[1]
-        cell_closure[c, 8] = c
+        for vi in range(4):
+            for vj in range(4):
+                if c_vertices[vj] == vertices[vi]:
+                    closure_perms[c, vert_perm[vi]] = vj
+                    break
+        for fi in range(4):
+            for fj in range(4):
+                if c_facets[fj] == facets[fi]:
+                    closure_perms[c, 4+facet_perm[fi]] = fj
+                    break
+        closure_perms[c, 8] = 0
 
     CHKERR(PetscFree(closure))
-
-    return cell_closure
+    return np.asarray(cell_closure), np.asarray(closure_perms)
 
 
 cdef inline PetscInt _fact(PetscInt m):
@@ -1131,7 +1431,7 @@ cdef inline PetscInt _compute_orientation_interval_tensor_product(PetscInt *fiat
 @cython.boundscheck(False)
 @cython.wraparound(False)
 cdef inline PetscInt _compute_orientation(PETSc.DM dm,
-                                          PetscInt[:, ::1] cell_closure,
+                                          const PetscInt[:, ::1] cell_closure,
                                           PetscInt cell,
                                           PetscInt e,
                                           PetscInt *fiat_cone,
@@ -1232,7 +1532,7 @@ def entity_orientations(mesh, np.ndarray cell_closure):
         PetscInt *plex_cone_copy = NULL
         PetscInt *entity_cone_map = NULL
         PetscInt *entity_cone_map_offset = NULL
-        PetscInt[:, ::1] cell_closure_view
+        const PetscInt[:, ::1] cell_closure_view
         PetscInt[:, ::1] entity_orientations
 
     if not isinstance(mesh, firedrake.mesh.MeshTopology):
@@ -1927,12 +2227,15 @@ def _get_periodicity(dm: PETSc.DM) -> tuple[tuple[bool, bool], ...]:
         const PetscReal *maxCell
         const PetscReal *L
 
-    dim = dm.getCoordinateDim()
+    dim = dm.getDimension()
     CHKERR(DMGetPeriodicity(dm.dm, &maxCell, NULL, &L))
-    return tuple(
-        (L[d] >= 0, maxCell[d] >= L[d])
-        for d in range(dim)
-    )
+    if L == NULL:  # not periodic in any direction
+        return tuple((False, False) for _ in range(dim))
+    else:
+        return tuple(
+            (L[d] >= 0, L[d] >= 0 and maxCell[d] >= L[d])
+            for d in range(dim)
+        )
 
 
 @cython.boundscheck(False)
@@ -2159,7 +2462,6 @@ def partition_renumbering(PETSc.DM dm, PetscInt[::1] serial_new_to_old_numbering
         DMLabel ghost_label_c
         PetscInt n_owned_c, n_ghost_c, is_ghost_c
         PetscInt owned_ptr_c, ghost_ptr_c, i_c, pt_c
-        PetscInt *parallel_new_to_old_renumbering_c = NULL
 
     parallel_new_to_old_numbering = np.empty_like(serial_new_to_old_numbering)
     parallel_view = parallel_new_to_old_numbering
@@ -2881,7 +3183,11 @@ def quadrilateral_facet_orientations(PETSc.DM plex, PETSc.Section vertex_numberi
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orientations):
+def orientations_facet2cell(
+    mesh,
+    const PetscInt[::1] cell_ranks,
+    const np.int8_t[::1] facet_orientations,
+):
     """Converts local quadrilateral facet orientations into
     global quadrilateral cell orientations.
 
@@ -2899,10 +3205,13 @@ def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orient
         const PetscInt *cone_orient = NULL
         np.int8_t dst_orient[4]
         int i, off
-        PetscInt facet, v
-        np.ndarray cell_orientations
+        PetscInt facet, v, g_vertex
+        PETSc.Section cell_numbering, vertex_numbering
+        PetscInt[::1] cell_orientations
 
     plex = mesh.topology_dm
+    cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
+    vertex_numbering = mesh._global_old_to_new_vertex_numbering
 
     get_height_stratum(plex.dm, 0, &cStart, &cEnd)
     get_height_stratum(plex.dm, 1, &fStart, &fEnd)
@@ -2912,7 +3221,7 @@ def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orient
 
     for c in range(cStart, cEnd):
         if cell_ranks[c - cStart] < 0:
-            cell = mesh._plex_to_entity_numbering_sec("cell").getOffset(c)
+            CHKERR(PetscSectionGetOffset(cell_numbering.sec, c, &cell))
 
             CHKERR(DMPlexGetCone(plex.dm, c, &cone))
             CHKERR(DMPlexGetConeOrientation(plex.dm, c, &cone_orient))
@@ -2968,9 +3277,10 @@ def orientations_facet2cell(mesh, np.ndarray cell_ranks, np.ndarray facet_orient
                 v = cone[0]
             else:
                 v = cone[1]
-            cell_orientations[cell] = cabs(mesh._global_old_to_new_vertex_numbering.getOffset(v))
+            CHKERR(PetscSectionGetOffset(vertex_numbering.sec, v, &g_vertex))
+            cell_orientations[cell] = cabs(g_vertex)
 
-    return cell_orientations
+    return np.asarray(cell_orientations)
 
 
 @cython.boundscheck(False)
@@ -3663,30 +3973,29 @@ def submesh_update_facet_labels(PETSc.DM dm, PETSc.DM subdm):
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
-def submesh_create_cell_closure(
+def cell_closures_oriented_submesh(
     PETSc.DM subdm,
     PETSc.DM dm,
-    PETSc.Section subcell_numbering,
-    PETSc.Section cell_numbering,
-    np.ndarray cell_closure,
+    const PetscInt[:, ::1] cell_closure,
     np.ndarray entity_per_subcell,
-):
-    """Inherit cell_closure from parent.
+) -> np.ndarray:
+    """Return the oriented cell closures inherited from the submesh parent.
 
     Parameters
     ----------
     subdm : PETSc.DM
-        The subdm.
+        The sub DM.
     dm : PETSc.DM
-        The parent dm.
-    subcell_numbering : PETSc.Section
-        The cell_numbering of the submesh.
-    cell_numbering : PETSc.Section
-        The cell_numbering of the parent mesh.
+        The parent DM.
     cell_closure : numpy.ndarray
         The cell_closure of the parent mesh.
     entity_per_subcell : numpy.ndarray
         List of the number of entity points in each dimension on subcell.
+
+    Returns
+    -------
+    numpy.ndarray
+        Oriented cell closures for the submesh.
 
     """
     cdef:
@@ -3694,12 +4003,12 @@ def submesh_create_cell_closure(
         const PetscInt *subpoint_indices = NULL
         PetscInt *subpoint_indices_inv = NULL
         PetscInt dim, subdim
-        PetscInt subpStart, subpEnd, subp, subcStart, subcEnd, subc, subcell
-        PetscInt pStart, pEnd, p, cStart, cEnd, c, cell
+        PetscInt subpStart, subpEnd, subp, subcStart, subcEnd, subc
+        PetscInt pStart, pEnd, p, cStart, cEnd, c
         PetscInt nclosure, cl, nsubclosure, subcl, nsupport
         PetscInt *subclosure = NULL
         const PetscInt *support
-        np.ndarray subcell_closure
+        PetscInt[:, ::1] subcell_closure
 
     dim = get_topological_dimension(dm)
     subdim = get_topological_dimension(subdm)
@@ -3709,11 +4018,13 @@ def submesh_create_cell_closure(
     get_height_stratum(subdm.dm, 0, &subcStart, &subcEnd)
     get_chart(dm.dm, &pStart, &pEnd)
     get_height_stratum(dm.dm, 0, &cStart, &cEnd)
+
     subpoint_is = subdm.getSubpointIS()
     CHKERR(ISGetIndices(subpoint_is.iset, &subpoint_indices))
     CHKERR(PetscMalloc1(pEnd - pStart, &subpoint_indices_inv))
     for p in range(pStart, pEnd):
         subpoint_indices_inv[p - pStart] = -1
+
     subcell_closure = np.empty((subcEnd - subcStart, sum(entity_per_subcell)), dtype=IntType)
     nclosure = cell_closure.shape[1]
     nsubclosure = subcell_closure.shape[1]
@@ -3728,22 +4039,22 @@ def submesh_create_cell_closure(
                 raise RuntimeError(f"Num. support = {nsupport} (<= 0) for parent facet {c}")
             # Assume single cell type mesh and pick arbitrary side.
             c = support[0]
-        CHKERR(PetscSectionGetOffset(subcell_numbering.sec, subc, &subcell))
-        CHKERR(PetscSectionGetOffset(cell_numbering.sec, c, &cell))
         get_transitive_closure(subdm.dm, subc, PETSC_TRUE, &nsubclosure, &subclosure)
         for subcl in range(nsubclosure):
             subp = subclosure[2*subcl]
             p = subpoint_indices[subp]
             subpoint_indices_inv[p - pStart] = subp  # set to non-negative subp.
+
         subcl = 0
         for cl in range(nclosure):
-            p = cell_closure[cell, cl]
+            p = cell_closure[c, cl]
             subp = subpoint_indices_inv[p]
             if subp >= 0:
-                subcell_closure[subcell, subcl] = subp
+                subcell_closure[subc, subcl] = subp
                 subcl += 1
         if subcl != nsubclosure:
             raise RuntimeError(f"subcl {(subcl)} != nsubclosure {(nsubclosure)}")
+
         for subcl in range(nsubclosure):
             subp = subclosure[2*subcl]
             p = subpoint_indices[subp]
@@ -3751,7 +4062,7 @@ def submesh_create_cell_closure(
         restore_transitive_closure(subdm.dm, subc, PETSC_TRUE, &nsubclosure, &subclosure)
     CHKERR(PetscFree(subpoint_indices_inv))
     CHKERR(ISRestoreIndices(subpoint_is.iset, &subpoint_indices))
-    return subcell_closure
+    return np.asarray(subcell_closure)
 
 
 @cython.boundscheck(False)
@@ -3890,34 +4201,19 @@ def get_extruded_base_point_map(base_dm, dm, nlayers, periodic):
 
             stratum_off, _ = dm.getDepthStratum(stratum_self)
 
-            # print(f"{dim_self = } {dim_other = }")
-
             strata_order = extruded_plex_strata_order(dm.getDimension())
             if dim_other not in strata_order:
                 # No other base points produce this stratum (e.g. vertices are only ever
                 # produced by base vertices)
-                # print("A")
                 per_stratum_off = 0
             elif strata_order.index(dim_self) < strata_order.index(dim_other):
-                # print("B")
                 per_stratum_off = 0
             else:
                 # How many base points from another base dimension also produce points matching
                 # this dimension?
                 start_other, end_other = base_dm.getDepthStratum(base_dim_other)
-                # print(f"{start_other = }")
-                # print(f"{end_other = }")
                 num_base_pts_other = end_other - start_other
                 per_stratum_off = num_base_pts_other * num_cols_other
-
-            # x, y = base_dm.getDepthStratum(base_dim)
-            # nbase = y-x
-            # print(f"({base_dim}, {extr_dim}) has {nbase*num_cols_self} and is preceded by {stratum_off} + {per_stratum_off}")
-
-            # print(f"{stratum_off = }")
-            # print(f"{per_stratum_off = }")
-            # print(f"{num_cols_self = }")
-            # print(f"{num_cols_other = }")
 
             for ib, base_pt in enumerate(range(*base_dm.getDepthStratum(base_dim))):
                 for ie in range(num_cols_self):
