@@ -1,3 +1,64 @@
+from firedrake.cython.dmcommon import DistributedMeshOverlapType
+
+
+
+_cells = {
+    0: {0: "vertex"},
+    1: {2: "interval"},
+    2: {3: "triangle", 4: "quadrilateral"},
+    3: {4: "tetrahedron", 6: "hexahedron"}
+}
+
+UNMARKED = -1
+"""A mesh marker that selects all entities that are not explicitly marked."""
+
+
+DISTRIBUTION_PARAMETERS_NOOP = {
+    "partition": False,
+    "overlap_type": (DistributedMeshOverlapType.NONE, 0),
+}
+"""Distribution parameters for derived meshes (RelabeledMesh/Submesh)."""
+
+
+cached_property_until_topology_changes = cached_property_until(
+    lambda self: self._topology_version
+)
+
+
+def _generate_default_mesh_topology_name(name):
+    """Generate the default mesh topology name from the mesh name.
+
+    :arg name: the mesh name.
+    :returns: the default mesh topology name.
+    """
+    return "_".join([name, "topology"])
+
+
+def _generate_default_mesh_topology_distribution_name(comm_size, dist_param):
+    """Generate the default mesh topology permutation name.
+
+    :arg comm_size: the size of comm.
+    :arg dist_param: the distribution_parameter dict.
+    :returns: the default mesh topology distribution name.
+    """
+    return "_".join(["firedrake", "default",
+                     str(comm_size),
+                     str(dist_param["partition"]).replace(' ', ''),
+                     str(dist_param["partitioner_type"]),
+                     "(" + dist_param["overlap_type"][0].name + "," + str(dist_param["overlap_type"][1]) + ")"])
+
+
+def _generate_default_mesh_topology_permutation_name(reorder):
+    """Generate the default mesh topology permutation name.
+
+    :arg reorder: the flag indicating if the reordering happened or not.
+    :returns: the default mesh topology permutation name.
+    """
+    return "_".join(["firedrake", "default", str(reorder)])
+
+
+
+
 class AbstractMeshTopology(abc.ABC):
     """A representation of an abstract mesh topology without a concrete
         PETSc DM implementation"""
@@ -2527,4 +2588,9 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
             return f"{self.mesh.name}.iter('{self.integral_type}')"
         else:
             return super().__str__()
+
+
+def cached_method_until_topology_changes(*args, **kwargs):
+    """Decorator for caching methods that invalidate when the topology changes."""
+    return cached_method_until(lambda self: self._topology_version, *args, **kwargs)
 

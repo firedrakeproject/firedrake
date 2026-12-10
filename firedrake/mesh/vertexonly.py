@@ -1310,3 +1310,13 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
         vmesh.reference_coordinates = None
     return vmesh
 
+
+
+def _generate_default_mesh_reference_coordinates_name(name):
+    """Generate the default mesh reference coordinates name from the mesh name.
+
+    :arg name: the mesh name.
+    :returns: the default mesh reference coordinates name.
+    """
+    return "_".join([name, "reference_coordinates"])
+

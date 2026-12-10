@@ -603,3 +603,6 @@ def ExtrudedMesh(
     return self
 
 
+def _make_is_general(indices):
+    return PETSc.IS().createGeneral(indices, comm=MPI.COMM_SELF)
+

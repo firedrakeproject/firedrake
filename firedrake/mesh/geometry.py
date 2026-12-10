@@ -1,6 +1,23 @@
 
 
 
+_supported_embedded_cell_types_and_gdims = [('interval', 2),
+                                            ('interval', 3),
+                                            ('triangle', 3),
+                                            ("quadrilateral", 3),
+                                            ("interval * interval", 3)]
+
+
+def _generate_default_mesh_coordinates_name(name):
+    """Generate the default mesh coordinates name from the mesh name.
+
+    :arg name: the mesh name.
+    :returns: the default mesh coordinates name.
+    """
+    return "_".join([name, "coordinates"])
+
+
+
 
 class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
     """A representation of mesh topology and geometry."""
@@ -1005,4 +1022,36 @@ def make_mesh_from_mesh_topology(topology, name, tolerance=0.5):
     mesh.name = name
     mesh._tolerance = tolerance
     return mesh
+
+
+def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl.FiniteElement) -> "CoordinatelessFunction":
+    """Convert DMPlex coordinates into Firedrake coordinates.
+
+    Parameters
+    ----------
+    topology :
+        The mesh topology.
+    element :
+        The finite element defining the coordinate function space.
+
+    Returns
+    -------
+    CoordinatelessFunction :
+        The coordinates of the DMPlex reordered to agree with Firedrake's
+        element numbering.
+
+    """
+    import firedrake.functionspace as functionspace
+    import firedrake.function as function
+
+    if not isinstance(topology, ExtrudedMeshTopology) and len(topology.dm_cell_types) > 1:
+        return _MultiCellTypeDummyCoordinates(topology, element)
+
+    (gdim,) = element.reference_value_shape
+    coordinates_fs = functionspace.FunctionSpace(topology, element)
+    coordinates_data = dmcommon.reordered_coords(topology.topology_dm, coordinates_fs.dm.getLocalSection(),
+                                                 (topology.num_vertices(), gdim))
+    coords = function.CoordinatelessFunction(coordinates_fs, name=_generate_default_mesh_coordinates_name(topology.name))
+    coords.dat.data_wo_with_halos[...] = coordinates_data
+    return coords
 
