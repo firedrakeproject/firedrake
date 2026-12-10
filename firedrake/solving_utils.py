@@ -427,9 +427,7 @@ class _SNESContext:
                     if dm != solution_dm:
                         dmhooks.push_appctx(dm, self)
                         stack.callback(dmhooks.pop_appctx, dm, self)
-            # A coefficient DM can be the DM of a subspace, onto which a field
-            # decomposition pushes a split context. Enter add_hooks last, so that its
-            # teardown pops the split context before the callbacks above pop this context.
+            # Entered last, so that the fieldsplit contexts on a subspace DM are popped first.
             stack.enter_context(dmhooks.add_hooks(solution_dm, self, appctx=self))
             yield
 
