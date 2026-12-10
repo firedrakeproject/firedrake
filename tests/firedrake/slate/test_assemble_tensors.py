@@ -337,6 +337,25 @@ def test_diagonal(mass, matrix_mixed_nofacet):
     assert np.allclose(ref3, np.diag(res3), rtol=1e-14)
 
 
+def test_diagonal_of_diagonal_tensor():
+    mesh = UnitIntervalMesh(3)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(u, v)*dx
+
+    # Check that taking the diagonal twice gives the same diagonal matrix.
+    a_diagonal = DiagonalTensor(Tensor(a))
+    a_nested = DiagonalTensor(a_diagonal)
+    actual = assemble(a_nested).M.values
+
+    a_full = assemble(a).M.values
+    expected = np.zeros_like(a_full)
+    np.fill_diagonal(expected, np.diag(a_full))
+
+    assert np.allclose(actual, expected, rtol=1e-14)
+
+
 def test_reciprocal(mesh):
     function_space = FunctionSpace(mesh, "DG", 0)
     # test reciprocal of vector built from diagonal
