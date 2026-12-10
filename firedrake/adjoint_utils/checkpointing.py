@@ -398,7 +398,7 @@ class CheckpointBase(ABC):
 class CheckpointFunction(CheckpointBase, OverloadedType):
     """Metadata for a Function checkpointed to disk.
 
-    An object of this class replaces the :class:`~firedrake.Function` stored as
+    An object of this class replaces the :class:`firedrake.function.Function` stored as
     the checkpoint value in a `pyadjoint.BlockVariable`.
 
     Upon instantiation the Function will be saved to the current checkpoint
@@ -406,7 +406,7 @@ class CheckpointFunction(CheckpointBase, OverloadedType):
 
     Parameters
     ----------
-    function : firedrake.Function
+    function : firedrake.function.Function
         The Function to be stored.
     """
     _checkpoint_index = 0

@@ -42,9 +42,6 @@ import os
 import tempfile
 
 
-__all__ = ("FDMPC", "PoissonFDMPC")
-
-
 class FDMPC(PCBase):
     """
     A preconditioner for tensor-product elements that changes the shape
@@ -1277,6 +1274,7 @@ def matmult_kernel_code(a, prefix="form", fcp=None, matshell=False):
     matmult_call : callable
         - ``x``: the pointer name of the input vector (`str`).
         - ``y``: the pointer name of the output vector (`str`).
+
         A lambda to generate the C code calling the matrix-vector product.
     ctx_struct : str
         The signature of the kernel.
@@ -2421,7 +2419,7 @@ def fdm_setup_ipdg(fdm_element, eta, comm=None):
     Compute sparsified interval stiffness and mass matrices
     and tabulate the normal derivative of the shape functions.
 
-    :arg fdm_element: a :class:`FIAT.FDMElement`
+    :arg fdm_element: a :class:`FIAT.fdm_element.FDMFiniteElement`
     :arg eta: penalty coefficient as a `float`
     :arg comm: an mpi4py communicator
 
@@ -2614,7 +2612,7 @@ def generate_key_evaluate_dual(source, target, derivative=None):
 
 @serial_cache(hashkey=generate_key_evaluate_dual)
 def compare_element(e1, e2):
-    """Numerically compare two :class:`FIAT.elements`.
+    """Numerically compare two :class:`FIAT.finite_element.FiniteElement` objects.
        Equality is satisfied if e2.dual_basis(e1.primal_basis) == identity."""
     if e1 is e2:
         return True
@@ -2661,7 +2659,7 @@ def get_permutation_to_nodal_elements(V):
     prolongation of NCE or NCF accross vector components, by permuting all
     components into a common TensorProductElement.
 
-    This is temporary while we wait for dual evaluation of :class:`finat.EnrichedElement`.
+    This is temporary while we wait for dual evaluation of :class:`finat.enriched.EnrichedElement`.
 
     Parameters
     ----------
@@ -2671,7 +2669,7 @@ def get_permutation_to_nodal_elements(V):
     Returns
     -------
     A 3-tuple of the DOF permutation, the unique terms in expansion
-    as a list of tuples of :class:`FIAT.FiniteElements`, and the cyclic
+    as a list of tuples of :class:`FIAT.finite_element.FiniteElement` objects, and the cyclic
     permutations of the axes to form the element given by their shifts
     in list of `int` tuples
     """
@@ -2745,9 +2743,9 @@ def evaluate_dual(source, target, derivative=None):
     Parameters
     ----------
     source :
-        A :class:`FIAT.CiarletElement` to interpolate.
+        A :class:`FIAT.finite_element.CiarletElement` to interpolate.
     target :
-        A :class:`FIAT.CiarletElement` defining the interpolation space.
+        A :class:`FIAT.finite_element.CiarletElement` defining the interpolation space.
     derivative : ``str`` or ``None``
         An optional differential operator to apply on the source expression,
         either "grad", "curl", or "div".

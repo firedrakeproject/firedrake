@@ -89,7 +89,7 @@ Multigrid methods
 
 Firedrake has support for rediscretised geometric multigrid on both
 normal and extruded meshes, with regular refinement. This is obtained
-by constructing a :func:`mesh hierarchy <.MeshHierarchy>`
+by constructing a :func:`.MeshHierarchy`
 and then using ``"pc_type": "mg"``. In addition to this basic support,
 it also has out of the box support for a number of problem-specific
 preconditioners.
@@ -134,19 +134,19 @@ with PETSc's ``"jacobi"`` preconditioner, since they can provide their
 diagonal cheaply. For more complicated things, one must assemble an
 operator instead.
 
-:class:`.AssembledPC`
+:class:`AssembledPC <firedrake.preconditioners.assembled.AssembledPC>`
    Assemble an operator as a sparse matrix and
    then apply an inner preconditioner. For example, this might be used
    to assemble a coarse grid in an (otherwise matrix-free) multigrid
    solver.
-:class:`.AuxiliaryOperatorPC`
+:class:`AuxiliaryOperatorPC <firedrake.preconditioners.assembled.AuxiliaryOperatorPC>`
    Abstract base class for preconditioners built from assembled
    auxiliary operators. One should subclass this preconditioner and
    override the :meth:`.PCSNESBase.form` method. This can be
    used to provide bilinear forms to the solver that were not there
    in the original problem, for example, the pressure mass matrix for
    block preconditioners of the Stokes equations.
-:class:`.FDMPC`
+:class:`FDMPC <firedrake.preconditioners.fdm.FDMPC>`
    An auxiliary operator that uses piecewise-constant coefficients
    that is assembled in the basis of shape functions that diagonalize
    separable problems in the interior of each cell. Currently
@@ -154,9 +154,9 @@ operator instead.
    matrix becomes as sparse as a low-order refined preconditioner, to
    which one may apply other preconditioners such as :class:`.ASMStarPC`.
    See details in :cite:`Brubeck2022` and :cite:`Brubeck2024`.
-:class:`.MassInvPC`
+:class:`MassInvPC <firedrake.preconditioners.massinv.MassInvPC>`
    Preconditioner for applying an inverse mass matrix.
-:class:`~.PCDPC`
+:class:`PCDPC <firedrake.preconditioners.pcd.PCDPC>`
    A preconditioner providing the Pressure-Convection-Diffusion
    approximation to the Schur complement for the Navier-Stokes
    equations. Note that this implementation only treats problems with
@@ -170,13 +170,13 @@ Firedrake has a number of preconditioners that use the :mod:`Slate
 <.slate.slate>` facility for element-wise linear algebra on
 assembled tensors. These are described in detail in :cite:`Gibson2018`.
 
-:class:`.HybridizationPC`
+:class:`HybridizationPC <firedrake.slate.static_condensation.hybridization.HybridizationPC>`
    A preconditioner for hybridisable H(div) mixed methods that breaks
    the vector-valued space, and enforces continuity through
    introduction of a trace variable. The (now-broken) problem is
    eliminated element-wise onto the trace space to leave a
    single-variable global problem, whose solver can be configured.
-:class:`.SCPC`
+:class:`SCPC <firedrake.slate.static_condensation.scpc.SCPC>`
    A preconditioner that performs element-wise static condensation
    onto a single field.
 
