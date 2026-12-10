@@ -123,9 +123,7 @@ def test_place_declarations_counts_equal_impero_subtrees():
     ])
     temporaries = impero_utils.collect_temporaries(tree)
 
-    declare, indices = impero_utils.place_declarations(
+    indices = impero_utils.place_declarations(
         tree, temporaries, lambda node: node.free_indices)
 
-    assert declare[tree] == []
     assert indices[expression] == ()
-    assert all(declare[statement] for statement in tree.children)

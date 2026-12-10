@@ -20,9 +20,8 @@ from tsfc import impero as imp, scheduling
 # Attributes:
 #     tree        - Impero AST describing the loop structure and operations
 #     temporaries - List of GEM expressions which have assigned temporaries
-#     declare     - Where to declare temporaries to get correct C code
 #     indices     - Indices for declarations and referencing values
-ImperoC = collections.namedtuple('ImperoC', ['tree', 'temporaries', 'declare', 'indices'])
+ImperoC = collections.namedtuple('ImperoC', ['tree', 'temporaries', 'indices'])
 
 
 class NoopError(Exception):
@@ -124,10 +123,10 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     temporaries = collect_temporaries(tree)
 
     # Determine declarations
-    declare, indices = place_declarations(tree, temporaries, get_indices)
+    indices = place_declarations(tree, temporaries, get_indices)
 
     # Prepare ImperoC (Impero AST + other data for code generation)
-    return ImperoC(tree, temporaries, declare, indices)
+    return ImperoC(tree, temporaries, indices)
 
 
 def make_prefix_ordering(indices, prefix_ordering):
@@ -316,7 +315,6 @@ def place_declarations(tree, temporaries, get_indices):
     assert set(total_refcount) == set(temporaries)
 
     # Result
-    declare = {}
     indices = {}
 
     @singledispatch
@@ -342,10 +340,6 @@ def place_declarations(tree, temporaries, get_indices):
 
     @recurse.register(imp.Block)
     def recurse_block(expr, loop_indices):
-        # Temporaries declared at the beginning of the block are
-        # collected here
-        declare[expr] = []
-
         # Collect reference counts for the block
         refcount = collections.Counter()
         for statement in expr.children:
@@ -358,12 +352,6 @@ def place_declarations(tree, temporaries, get_indices):
                 # block is the right place to declare the temporary.
                 assert loop_indices == get_indices(e)[:len(loop_indices)]
                 indices[e] = get_indices(e)[len(loop_indices):]
-                if indices[e]:
-                    # Scalar-valued temporaries are not declared until
-                    # their value is assigned.  This does not really
-                    # matter, but produces a more compact and nicer to
-                    # read C code.
-                    declare[expr].append(e)
                 # Remove expression from the ``refcount`` so it will
                 # not be declared again.
                 del refcount[e]
@@ -373,22 +361,7 @@ def place_declarations(tree, temporaries, get_indices):
     remainder = recurse(tree, ())
     assert not remainder
 
-    # Set in ``declare`` for Impero terminals whether they should
-    # declare the temporary that they are writing to.
-    for node in traversal((tree,)):
-        if isinstance(node, imp.Terminal):
-            declare[node] = False
-            if isinstance(node, imp.Evaluate):
-                e = node.expression
-            elif isinstance(node, imp.Initialise):
-                e = node.indexsum
-            else:
-                continue
-
-            if len(indices[e]) == 0:
-                declare[node] = True
-
-    return declare, indices
+    return indices
 
 
 def temp_refcount(temporaries, op):
