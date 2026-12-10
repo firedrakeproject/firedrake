@@ -53,7 +53,7 @@ def sphere_mesh(request):
 
 @pytest.fixture
 def func1d(mesh1d):
-    V = FunctionSpace(mesh1d, "CG", 2)
+    V = FunctionSpace(mesh1d, "CG", 5)
     x = SpatialCoordinate(mesh1d)
     f = Function(V).interpolate(x[0]*(1.0 - x[0]))
     return f
@@ -106,3 +106,22 @@ def test_sphere(sphere_mesh):
     f = sphere_mesh.coordinates
     point = [+0.57735026919, 0.57735026919, +0.57735026919]
     assert np.allclose(f(point), point, rtol=1.e-3)
+
+
+if __name__ == "__main__":
+    for i in range(720):
+        if i % 10 == 0:
+            print(i)
+        firedrake.mesh.SELECTOR = i
+
+        m= PeriodicUnitSquareMesh(12, 12)
+        V = FunctionSpace(m, "CG", 2)
+        x = SpatialCoordinate(m)
+        f = Function(V).interpolate(cos(pi*(x[1] - 0.5))*sin(pi*x[0]))
+        try:
+            test_2d(f)
+        except AssertionError:
+            pass
+        else:
+            print("wot")
+            breakpoint()

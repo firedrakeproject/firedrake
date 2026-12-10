@@ -45,12 +45,12 @@ def _(const: firedrake.constant.Constant, index: MeshLoopIndex, **kwargs) -> op3
 @_pack.register(Cofunction)
 @_pack.register(CoordinatelessFunction)
 def _(func, loop_index: MeshLoopIndex, **kwargs):
-    return pack(func.dat, loop_index, func.function_space(), **kwargs)
+    return _pack(func.dat, loop_index, func.function_space(), **kwargs)
 
 
 @_pack.register(Matrix)
 def _(matrix: Matrix, loop_index, **kwargs):
-    return pack(matrix.M, loop_index, *matrix.ufl_function_spaces(), **kwargs)
+    return _pack(matrix.M, loop_index, *matrix.ufl_function_spaces(), **kwargs)
 
 
 def _pack_map(loop_index: MeshLoopIndex, mesh) -> op3.Index:
@@ -342,37 +342,22 @@ def _orient_dat_dofs(
         i_dof -> perm[ort[i_cell, i_edge], i_dof]
 
     """
-    try:
-        space.finat_element.entity_permutations  # noqa: F401
-    except NotImplementedError:
-        return packed_axes
-
-    if space.mesh().dimension == 0:  # i.e. a VoM
+    if space.mesh()._is_globally_orientable:
         return packed_axes
     else:
         return _orient_axis_tree(packed_axes, space, cell_index, depth=depth)
 
 
 def _orient_mat_dofs(packed_mat: op3.Mat, row_space: WithGeometry, column_space: WithGeometry, row_cell_index: op3.Index, column_cell_index: op3.Index, *, row_depth: int, column_depth: int) -> op3.Mat:
-    try:
-        row_space.finat_element.entity_permutations  # noqa: F401
-    except NotImplementedError:
-        permuted_row_axes = packed_mat.row_axes
+    if row_space.mesh()._is_globally_orientable:
+        row_axes = packed_mat.row_axes
     else:
-        if row_space.mesh().dimension > 0:  # i.e. not a VoM
-            permuted_row_axes = _orient_axis_tree(packed_mat.row_axes, row_space, row_cell_index, depth=row_depth)
-        else:
-            permuted_row_axes = packed_mat.row_axes
-    try:
-        column_space.finat_element.entity_permutations  # noqa: F401
-    except NotImplementedError:
-        permuted_column_axes = packed_mat.column_axes
+        row_axes = _orient_axis_tree(packed_mat.row_axes, row_space, row_cell_index, depth=row_depth)
+    if column_space.mesh()._is_globally_orientable:
+        column_axes = packed_mat.column_axes
     else:
-        if column_space.mesh().dimension > 0:  # i.e. not a VoM
-            permuted_column_axes = _orient_axis_tree(packed_mat.column_axes, column_space, column_cell_index, depth=column_depth)
-        else:
-            permuted_column_axes = packed_mat.column_axes
-    return packed_mat.with_axes(permuted_row_axes, permuted_column_axes)
+        column_axes = _orient_axis_tree(packed_mat.column_axes, column_space, column_cell_index, depth=column_depth)
+    return packed_mat.with_axes(row_axes, column_axes)
 
 
 def _orient_axis_tree(axes, space: WithGeometry, cell_index: op3.Index, *, depth: int) -> op3.IndexedAxisTree:

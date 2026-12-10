@@ -4954,8 +4954,10 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
     parent_tdim = topology._parent_mesh.ufl_cell().topological_dimension
     if parent_tdim > 0:
         reference_coordinates_fs = functionspace.VectorFunctionSpace(topology, "DG", 0, dim=parent_tdim)
+
+        eperm = _entity_permutations_array(reference_coordinates_fs)
         reference_coordinates_data = dmcommon.reordered_coords(topology.topology_dm, reference_coordinates_fs.dm.getLocalSection(),
-                                                               (topology.num_vertices(), parent_tdim),
+                                                               (topology.num_vertices(), parent_tdim), eperm, topology.entity_orientations,
                                                                reference_coord=True)
         reference_coordinates = function.CoordinatelessFunction(reference_coordinates_fs, name=_generate_default_mesh_reference_coordinates_name(name))
         reference_coordinates.dat.data_wo_with_halos[...] = reference_coordinates_data
@@ -6241,6 +6243,28 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     return submesh
 
 
+def _entity_permutations_array(V):
+    # only needed for DG
+    ee = V.finat_element
+    entity_dofs = ee.entity_dofs()
+    entity_permutations = ee.entity_permutations
+    entity_permutations_list = []
+    dim = V.mesh().cell_label
+    for entity_num in range(len(entity_dofs[dim])):
+        perm = entity_permutations[dim][entity_num]
+        # Remember number of possible orientations for this entity
+        # num_orientations_list.append(len(perm))
+        # Assert orientations are [0, 1, 2, ..., n-1]
+        assert sorted(perm) == list(range(len(perm)))
+        for orient in sorted(perm):
+            # Concatenate all permutation arrays
+            entity_permutations_list.append(perm[orient])
+    eperm = np.asarray(entity_permutations_list, dtype=IntType)
+    # return np.asarray([np.arange(eperm.shape[1], dtype=IntType) for _ in eperm])
+    return eperm
+
+SELECTOR=-1
+
 def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl.FiniteElement) -> "CoordinatelessFunction":
     """Convert DMPlex coordinates into Firedrake coordinates.
 
@@ -6266,8 +6290,114 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
 
     (gdim,) = element.reference_value_shape
     coordinates_fs = functionspace.FunctionSpace(topology, element)
+
+    eperm = _entity_permutations_array(coordinates_fs)
+
+    # manually figured out
+    # eperm = np.asarray([
+    #     [0, 1, 2],
+    #     [0, 2, 1],
+    #     [1, 0, 2],
+    #     [2, 0, 1],
+    #     [1, 2, 0],
+    #     [2, 1, 0],
+    # ], dtype=IntType)
+    #
+    # eperm = np.asarray([
+    #     [2, 1, 0],
+    #     [1, 0, 2],
+    #     [2, 0, 1],
+    #     [0, 1, 2],
+    #     [1, 2, 0],
+    #     [0, 2, 1],
+    # ], dtype=IntType)
+
+    # if eperm.size > 1:
+    #     pp = np.asarray(list(itertools.permutations(range(6)))[SELECTOR])
+    #     eperm = eperm[pp]
+    #     print(pp, eperm)
+
+
+
+
+
+
+
+
+
+
+
+    # result [0.44444444 0.22222222 0.22222222 0.         0.11111111 0.22222222
+    #  0.22222222 0.22222222 0.11111111]
+    # eperm = np.asarray([
+    #     [0, 2, 1],
+    #     [0, 1, 2],
+    #     [1, 0, 2],
+    #     [1, 2, 0],
+    #     [2, 0, 1],
+    #     [2, 1, 0],
+    # ], dtype=IntType)
+    # result [0.44444444 0.44444444 0.         0.         0.11111111 0.22222222
+    #  0.11111111 0.22222222 0.22222222]
+    # print("eperm", eperm)
+
+    # this is pretty close!
+    # eperm = np.asarray([
+    #     [0, 1, 2],
+    #     [1, 2, 0],
+    #     [0, 2, 1],
+    #     [2, 0, 1],
+    #     [1, 0, 2],
+    #     [2, 1, 0],
+    # ], dtype=IntType)
+    # result [0.33333333 0.22222222 0.         0.         0.         0.22222222
+    #  0.22222222 0.22222222 0.11111111]
+
+    # eperm = np.asarray([  # worse
+    #     [0, 1, 2],
+    #     [1, 2, 0],
+    #     [0, 2, 1],
+    #     [2, 0, 1],
+    #     [2, 1, 0],
+    #     [1, 0, 2],
+    # ], dtype=IntType)
+
+    # eperm = np.asarray([  # really close
+    #     [1, 2, 0],  # pin
+    #     [0, 1, 2],  # pin?
+    #     [2, 1, 0],
+    #     [2, 0, 1],  # think this needs to be here
+    #     [0, 2, 1],
+    #     [1, 0, 2],  # pin
+    # ], dtype=IntType)
+    # eperm = np.asarray([  # also super close
+    #     [1, 2, 0],
+    #     [0, 1, 2],
+    #     [2, 0, 1],
+    #     [0, 2, 1],
+    #     [1, 0, 2],
+    #     [2, 1, 0],
+    # ], dtype=IntType)
+    # eperm = np.asarray([  # best before undoing the cell numbering thing...
+    #     [1, 2, 0],
+    #     [0, 1, 2],
+    #     [2, 0, 1],  # swapping with below has no impact
+    #     [0, 2, 1],
+    #     [1, 0, 2],
+    #     [2, 1, 0],
+    # ], dtype=IntType)
+    # eperm = np.asarray([  # best before undoing the cell numbering thing...
+    #     [0, 1, 2],
+    #     [1, 2, 0],
+    #     [1, 0, 2],
+    #     [2, 0, 1],  # swapping with below has no impact
+    #     [0, 2, 1],
+    #     [2, 1, 0],
+    # ], dtype=IntType)
+
+
     coordinates_data = dmcommon.reordered_coords(topology.topology_dm, coordinates_fs.dm.getLocalSection(),
-                                                 (topology.num_vertices(), gdim))
+                                                 (topology.num_vertices(), gdim), eperm, topology.entity_orientations)
     coords = function.CoordinatelessFunction(coordinates_fs, name=_generate_default_mesh_coordinates_name(topology.name))
     coords.dat.data_wo_with_halos[...] = coordinates_data
     return coords
