@@ -49,6 +49,20 @@ def test_appctx_cleanup():
         "mg_coarse_pc_type": "lu",
     })
 
+    # f lives on V, whose DM is also the DM of the subspace Z.sub(0).
+    Z = V * FunctionSpace(mesh, "DG", 0)
+    f = Function(V).assign(1)
+    w = Function(Z)
+    u, p = TrialFunctions(Z)
+    v, q = TestFunctions(Z)
+    solve((inner(u, v) + inner(p, q)) * dx == inner(f, v) * dx, w, solver_parameters={
+        "ksp_type": "preonly",
+        "pc_type": "fieldsplit",
+        "pc_fieldsplit_type": "additive",
+        "fieldsplit_ksp_type": "preonly",
+        "fieldsplit_pc_type": "lu",
+    })
+
     while hasattr(V, "_coarse"):
         assert dmhooks.get_appctx(V.dm) is None
         V = V._coarse

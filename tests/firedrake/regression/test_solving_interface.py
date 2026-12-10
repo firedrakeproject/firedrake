@@ -4,7 +4,6 @@ from firedrake import *
 from firedrake.petsc import PETSc
 from numpy.linalg import norm as np_norm
 import gc
-import weakref
 
 
 def count_refs(cls):
@@ -105,31 +104,6 @@ def test_nonlinear_solver_gced(a_L_out):
     after = count_refs(NonlinearVariationalSolver)
 
     assert before == after
-
-
-def test_fieldsplit_solve_releases_subspace_coefficient():
-    # V.dm is also the DM of the subspace Z.sub(0), onto which the fieldsplit
-    # pushes its split context.
-    mesh = UnitSquareMesh(4, 4)
-    V = FunctionSpace(mesh, "CG", 1)
-    Q = FunctionSpace(mesh, "DG", 0)
-    Z = V * Q
-    f = Function(V).assign(1)
-    z = Function(Z)
-    u, p = TrialFunctions(Z)
-    v, q = TestFunctions(Z)
-    a = (inner(u, v) + inner(p, q)) * dx
-    L = inner(f, v) * dx
-    solve(a == L, z, solver_parameters={"ksp_type": "preonly",
-                                        "pc_type": "fieldsplit",
-                                        "pc_fieldsplit_type": "additive",
-                                        "fieldsplit_ksp_type": "preonly",
-                                        "fieldsplit_pc_type": "lu"})
-
-    f_ref = weakref.ref(f)
-    del f, L
-    gc.collect()
-    assert f_ref() is None
 
 
 def test_nonlinear_solver_api(a_L_out):
