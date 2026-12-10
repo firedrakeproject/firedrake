@@ -501,11 +501,14 @@ def _spans_output(node, output_indices):
 def _terminal_reductions(assignments):
     """Quadrature indices whose reduction cannot shrink what it accumulates.
 
-    Such a reduction has no tensor smaller than the output to accumulate
-    into, so running its loop outside the argument loops costs an
-    output-shaped temporary.  Placing it innermost instead makes the
-    accumulator a scalar, at the cost of giving every stage that feeds it
-    a quadrature axis, so neither placement dominates and both are costed.
+    A reduction whose free indices all index the output is never
+    contracted again, so no tensor smaller than its free indices can hold
+    it.  Running its loop outside the argument loops then costs a temporary
+    over those indices: the whole output, or the whole argument lattice
+    when the output scatters the lattice through a sparse map.  Placing it
+    innermost instead makes the accumulator a scalar, at the cost of giving
+    every stage that feeds it a quadrature axis, so neither placement
+    dominates and both are costed.
     """
     terminal = set()
     for variable, expression in assignments:
@@ -515,7 +518,8 @@ def _terminal_reductions(assignments):
             # the outer placement costs nothing extra.
             continue
         for node in traversal((expression,)):
-            if _spans_output(node, output_indices):
+            if (isinstance(node, gem.IndexSum)
+                    and set(node.free_indices) <= output_indices):
                 terminal.update(node.multiindex)
     return terminal
 
