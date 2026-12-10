@@ -1,5 +1,3 @@
-import pytest
-
 from gem import gem
 
 from tsfc import impero as imp

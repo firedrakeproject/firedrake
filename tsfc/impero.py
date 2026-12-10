@@ -12,13 +12,8 @@ Trivia:
 
 from abc import ABCMeta, abstractmethod
 
-import gem.pprint
 from gem.node import Node as NodeBase
-
-
-def _gem_to_str(expr):
-    ctx = gem.pprint.Context()
-    return gem.pprint.to_str(expr, ctx)
+from gem.pprint import Context as PPrintContext, to_str as gem_to_str
 
 
 class Node(NodeBase):
@@ -67,7 +62,8 @@ class Evaluate(Terminal):
         return free_indices(self.expression)
 
     def _pretty_string(self, *, indent: int) -> str:
-        return f"{' ' * indent}evaluate({_gem_to_str(self.expression)})"
+        ctx = PPrintContext()
+        return f"{' ' * indent}evaluate({gem_to_str(self.expression, ctx)})"
 
 
 class Initialise(Terminal):
@@ -83,7 +79,8 @@ class Initialise(Terminal):
         return free_indices(self.indexsum)
 
     def _pretty_string(self, *, indent: int) -> str:
-        return f"{' ' * indent}init({_gem_to_str(self.indexsum)})"
+        ctx = PPrintContext()
+        return f"{' ' * indent}init({gem_to_str(self.indexsum, ctx)})"
 
 
 class Accumulate(Terminal):
@@ -99,7 +96,8 @@ class Accumulate(Terminal):
         return free_indices(self.indexsum.children[0])
 
     def _pretty_string(self, *, indent: int) -> str:
-        return f"{' ' * indent}acc({_gem_to_str(self.indexsum)})"
+        ctx = PPrintContext()
+        return f"{' ' * indent}acc({gem_to_str(self.indexsum, ctx)})"
 
 
 class Noop(Terminal):
@@ -116,7 +114,8 @@ class Noop(Terminal):
         return free_indices(self.expression)
 
     def _pretty_string(self, *, indent: int) -> str:
-        ii = ",".join(map(_gem_to_str, self.expression.free_indices))
+        ctx = PPrintContext()
+        ii = ",".join((gem_to_str(i, ctx) for i in self.expression.free_indices))
         return f"{' ' * indent}noop({ii})"
 
 
@@ -137,7 +136,10 @@ class Return(Terminal):
         return free_indices(self.variable)
 
     def _pretty_string(self, *, indent: int) -> str:
-        return f"{' '*indent}{_gem_to_str(self.variable)} = {_gem_to_str(self.expression)}"
+        ctx = PPrintContext()
+        lhs = gem_to_str(self.variable, ctx)
+        rhs = gem_to_str(self.expression, ctx)
+        return f"{' '*indent}{lhs} = {rhs}"
 
 
 class ReturnAccumulate(Terminal):
@@ -157,7 +159,10 @@ class ReturnAccumulate(Terminal):
         return free_indices(self.indexsum.children[0])
 
     def _pretty_string(self, *, indent: int) -> str:
-        return f"{' '*indent}{_gem_to_str(self.variable)} += {_gem_to_str(self.indexsum)}"
+        ctx = PPrintContext()
+        lhs = gem_to_str(self.variable, ctx)
+        rhs = gem_to_str(self.indexsum, ctx)
+        return f"{' '*indent}{lhs} += {rhs}"
 
 
 class Block(Node):
