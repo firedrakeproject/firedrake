@@ -2388,7 +2388,7 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def cell_facet_coord_transforms_dat(self):
-        """Computes affine reference coordinate transforms between neighbouring cells across a given facet.
+        """Compute affine reference coordinate transforms between neighbouring cells across a given facet.
 
         For each cell `c` and local facet `i`, this method constructs the affine map
 
