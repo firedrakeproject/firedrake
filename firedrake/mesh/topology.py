@@ -1177,17 +1177,17 @@ class AbstractMeshTopology(abc.ABC):
 
         Parameters
         ----------
-        index : pyop3.Index
+        index : pyop3.index_tree.tree.Index
             Index representing an iteration over some mesh entity. This will be
-            either a :class:`pyop3.LoopIndex`, or another :class:`pyop3.CalledMap`
+            either a :class:`~pyop3.index_tree.tree.LoopIndex`, or another :class:`~pyop3.index_tree.tree.CalledMap`
             (if composing maps).
         **kwargs
-            Extra keyword arguments are passed to the :class:`pyop3.CalledMap`
+            Extra keyword arguments are passed to the :class:`~pyop3.index_tree.tree.CalledMap`
             constructor.
 
         Returns
         -------
-        pyop3.CalledMap
+        pyop3.index_tree.tree.CalledMap
             An object representing the closure of the provided index.
 
         """
@@ -2680,13 +2680,13 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
     """Object representing a loop over mesh entities.
 
     Users are not expected to instantiate this class directly. Instead they
-    should use :meth:`firedrake.mesh.AbstractMeshTopology.iter`.
+    should use :meth:`firedrake.mesh.topology.AbstractMeshTopology.iter`.
 
     Parameters
     ----------
     iterset : pyop3.axis_tree.tree.IndexedAxisTree
         The pyop3 iteration set.
-    mesh : firedrake.mesh.MeshGeometry
+    mesh : firedrake.mesh.geometry.MeshGeometry
         The mesh being iterated over.
     integral_type : str
         The integral type (e.g. ``"cell"`` or ``"interior_facet_horiz"``).

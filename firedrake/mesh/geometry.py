@@ -183,7 +183,7 @@ values from f.)"""
 
         Increase this if points at mesh boundaries (either rank local or
         global) are reported as being outside the mesh, for example when
-        creating a :class:`VertexOnlyMesh`. Note that this tolerance uses an L1
+        creating a :func:`~firedrake.mesh.vertexonly.VertexOnlyMesh`. Note that this tolerance uses an L1
         distance (aka 'manhattan', 'taxicab' or rectilinear distance) so will
         scale with the dimension of the mesh.
 
@@ -1176,7 +1176,7 @@ def Mesh(
         considered to be in the cell. Defaults to 0.5. Increase
         this if point at mesh boundaries (either rank local or global) are
         reported as being outside the mesh, for example when creating a
-        :class:`VertexOnlyMesh`. Note that this tolerance uses an L1
+        :func:`~firedrake.mesh.vertexonly.VertexOnlyMesh`. Note that this tolerance uses an L1
         distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
         will scale with the dimension of the mesh.
     netgen_flags : dict | None

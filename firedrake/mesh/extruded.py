@@ -440,7 +440,7 @@ def ExtrudedMesh(
 
     Parameters
     ----------
-    mesh : firedrake.mesh.MeshGeometry
+    mesh : firedrake.mesh.geometry.MeshGeometry
         The unstructured base mesh.
     layers : numbers.Integral
         The number of extruded cell layers in the "vertical" direction.
