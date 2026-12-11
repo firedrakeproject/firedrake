@@ -79,12 +79,16 @@ NOTEBOOK_PROFILE = $(BUILDDIR)/ipython/profile_default/ipython_kernel_config.py
 # Build all generated notebooks.
 source/notebooks: $(NOTEBOOKS)
 
+NOTEBOOK_DIR = source/notebooks/from_py
 ifeq ($(EXECUTE_NOTEBOOKS),1)
-# Rebuild each notebook with an .unexecuted file. The recipe removes this
-# file after the notebook runs successfully.
-.PHONY: force_notebook_execution
-$(basename $(wildcard source/notebooks/*.ipynb.unexecuted)): force_notebook_execution
+NOTEBOOK_DIR = source/notebooks/executed
 endif
+
+# Compare the contents so that switching execution modes updates the Sphinx
+# source even when the selected notebook is older.
+.PHONY: force_notebook_copy
+$(NOTEBOOKS): source/notebooks/%.ipynb: $(NOTEBOOK_DIR)/%.ipynb force_notebook_copy | $(NOTEBOOK_ASSETS)
+	cmp -s $< $@ || cp $< $@
 
 # Copy each notebook asset (geometry, mesh, or image file) from notebooks/ to the
 # matching path under source/notebooks/. Keep each asset as a separate target so
@@ -99,28 +103,29 @@ $(NOTEBOOK_PROFILE): ipython_kernel_config.py
 	mkdir -p $(dir $@)
 	cp $< $@
 
-# Convert each Jupytext-formatted Python source to a Jupyter notebook, then
-# execute it by default. Sphinx renders the stored output when available. Each
-# generated notebook has its own target, so editing one Python source rebuilds
-# only its corresponding notebook, and `make -j` can build them in parallel.
+# Convert each Jupytext-formatted Python source to a Jupyter notebook.
+$(patsubst source/notebooks/%,source/notebooks/from_py/%,$(NOTEBOOKS)): \
+		source/notebooks/from_py/%.ipynb: notebooks/%.py
+	mkdir -p $(dir $@)
+	jupytext --to ipynb --output $@ $<
+
+# Run each notebook from source/notebooks so that it can read the assets there.
 # nbconvert skips cells tagged `skip-execution` and allows cells tagged
 # `raises-exception` to raise an exception.
 # The `|` makes notebook assets and the IPython profile order-only prerequisites.
 # Make builds the notebook assets and IPython profile first, but changes to these
 # prerequisites do not cause the generated notebook to run again.
-source/notebooks/%.ipynb: notebooks/%.py | $(NOTEBOOK_ASSETS) $(NOTEBOOK_PROFILE)
-	mkdir -p $(dir $@)
-	touch $@.unexecuted
-	jupytext --to ipynb --output $@ $<
-ifeq ($(EXECUTE_NOTEBOOKS),1)
-	env IPYTHONDIR=$(CURDIR)/$(BUILDDIR)/ipython OMP_NUM_THREADS=1 jupyter nbconvert \
+$(patsubst source/notebooks/%,source/notebooks/executed/%,$(NOTEBOOKS)): \
+		source/notebooks/executed/%.ipynb: source/notebooks/from_py/%.ipynb | $(NOTEBOOK_ASSETS) $(NOTEBOOK_PROFILE)
+	cd source/notebooks && \
+		env IPYTHONDIR=$(abspath $(BUILDDIR)/ipython) OMP_NUM_THREADS=1 jupyter nbconvert \
+		--stdin \
 		--execute \
 		--to notebook \
-		--inplace \
+		--output $(notdir $@) \
+		--output-dir executed \
 		--ExecutePreprocessor.timeout=600 \
-		$@
-	rm -f $@.unexecuted
-endif
+		< $(abspath $<)
 
 # Remove the generated notebooks and notebook assets, then rebuild them.
 copy_notebooks:

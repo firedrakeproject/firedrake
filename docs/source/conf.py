@@ -46,11 +46,8 @@ extensions = [
     'nbsphinx',
 ]
 
-# Render the tutorial notebooks. They are generated as .ipynb from the
-# py:percent sources in docs/notebooks and *executed* by the ``copy_notebooks``
-# Makefile target, so nbsphinx only needs to render the stored output. This
-# avoids re-executing the (heavy) notebooks once per Sphinx builder
-# (html/latex/latexpdf/linkcheck all run in the docs CI job).
+# Render the tutorial notebooks that Make generates, with stored outputs when
+# execution is enabled. Each Sphinx builder uses the same notebook files.
 nbsphinx_execute = 'never'
 
 # Add a "Run on Colab" banner to the top of every rendered notebook, pointing at
@@ -160,7 +157,7 @@ version = ".".join(release.split(".")[:3])
 
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
-exclude_patterns = []
+exclude_patterns = ['notebooks/from_py', 'notebooks/executed']
 
 # The reST default role (used for this markup: `text`) to use for all documents.
 #default_role = None
