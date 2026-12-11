@@ -323,7 +323,6 @@ def test_nlvs_callback(callback, rg):
     assert taylor_test(Jhat, c.copy(deepcopy=True), h, dJdm=dJdm, Hm=Hm) > 2.9
 
 
-
 @pytest.mark.skipcomplex
 @pytest.mark.parametrize("with_bc", [False, True])
 def test_hessian_solve_output_without_tlm(with_bc):
