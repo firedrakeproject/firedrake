@@ -12,7 +12,7 @@ from functools import cached_property
 
 from firedrake import functionspaceimpl
 from firedrake import function
-from firedrake.adjoint_utils import annotate_project, ProjectorMixin
+from firedrake.adjoint_utils import annotate_project, annotate_super_project, ProjectorMixin
 
 
 __all__ = ['project', 'Projector']
@@ -109,19 +109,21 @@ def project(
         solver_parameters=solver_parameters,
         form_compiler_parameters=form_compiler_parameters,
         use_slate_for_inverse=use_slate_for_inverse,
-        quadrature_degree=quadrature_degree
+        quadrature_degree=quadrature_degree,
+        ad_block_tag=ad_block_tag,
     ).project()
     val.rename(name)
     return val
 
 
 class Assigner:
-    def __init__(self, source, target):
+    def __init__(self, source, target, **kwargs):
         self.source = source
         self.target = target
+        self._kwargs = kwargs
 
     def project(self):
-        self.target.assign(self.source)
+        self.target.assign(self.source, **self._kwargs)
         return self.target
 
 
@@ -227,13 +229,12 @@ class ProjectorBase(metaclass=abc.ABCMeta):
     def rhs(self):
         pass
 
-    @ProjectorMixin._ad_annotate_project
     def project(self):
         self.apply_massinv(self.target, self.rhs)
         return self.target
 
 
-class BasicProjector(ProjectorBase):
+class BasicProjector(ProjectorBase, ProjectorMixin):
     """
     A basic projector projects a UFL expression into a function space
     and places the result in a function from that function space,
@@ -241,6 +242,10 @@ class BasicProjector(ProjectorBase):
     :class:`.SupermeshProjector` is that both function spaces are
     defined on the same mesh.
     """
+
+    def __init__(self, *args, ad_block_tag=None, **kwargs):
+        ProjectorBase.__init__(self, *args, **kwargs)
+        ProjectorMixin.__init__(self, ad_block_tag=ad_block_tag)
 
     @cached_property
     def rhs_form(self):
@@ -269,6 +274,10 @@ class BasicProjector(ProjectorBase):
             form = firedrake.inner(self.source, v)*firedrake.dx
         return form
 
+    @ProjectorMixin._ad_annotate_project
+    def project(self):
+        return super().project()
+
     @cached_property
     def assembler(self):
         from firedrake.assemble import get_assembler
@@ -282,6 +291,11 @@ class BasicProjector(ProjectorBase):
 
 
 class SupermeshProjector(ProjectorBase):
+    def __init__(self, *args, **kwargs):
+        self._target_is_function = kwargs.pop("target_is_function", True)
+        self.ad_block_tag = kwargs.pop("ad_block_tag", None)
+        super().__init__(*args, **kwargs)
+
     @cached_property
     def mixed_mass(self):
         from firedrake.supermeshing import assemble_mixed_mass_matrix
@@ -294,6 +308,10 @@ class SupermeshProjector(ProjectorBase):
             self.mixed_mass.mult(u, v)
         return self.residual
 
+    @annotate_super_project
+    def project(self):
+        return super().project()
+
 
 @PETSc.Log.EventDecorator()
 def Projector(
@@ -304,7 +322,8 @@ def Projector(
     form_compiler_parameters: Optional[dict] = None,
     constant_jacobian: Optional[bool] = True,
     use_slate_for_inverse: Optional[bool] = False,
-    quadrature_degree: Optional[Union[int, tuple[int]]] = None
+    quadrature_degree: Optional[Union[int, tuple[int]]] = None,
+    ad_block_tag: Optional[str] = None,
 ):
     """ Projection class.
 
@@ -336,6 +355,8 @@ def Projector(
         function spaces)(only valid for DG function spaces).
     quadrature_degree
         Quadrature degree to use when approximating integrands.
+    ad_block_tag
+        String for tagging the resulting block on the Pyadjoint tape.
     """
     target = create_output(v_out)
     source = sanitise_input(v, target.function_space())
@@ -343,14 +364,15 @@ def Projector(
     if source.ufl_shape != target.ufl_shape:
         raise ValueError(f"Shape mismatch between source {source.ufl_shape} and target {target.ufl_shape} in project")
     if isinstance(v, function.Function) and not bcs and v.function_space() == target.function_space():
-        return Assigner(source, target)
+        return Assigner(source, target, ad_block_tag=ad_block_tag)
     elif source_mesh == target_mesh:
         return BasicProjector(
             source, target, bcs=bcs, solver_parameters=solver_parameters,
             form_compiler_parameters=form_compiler_parameters,
             constant_jacobian=constant_jacobian,
             use_slate_for_inverse=use_slate_for_inverse,
-            quadrature_degree=quadrature_degree
+            quadrature_degree=quadrature_degree,
+            ad_block_tag=ad_block_tag,
         )
     else:
         if bcs is not None:
@@ -362,5 +384,7 @@ def Projector(
             form_compiler_parameters=form_compiler_parameters,
             constant_jacobian=constant_jacobian,
             use_slate_for_inverse=use_slate_for_inverse,
-            quadrature_degree=quadrature_degree
+            quadrature_degree=quadrature_degree,
+            target_is_function=isinstance(v_out, firedrake.Function),
+            ad_block_tag=ad_block_tag,
         )
