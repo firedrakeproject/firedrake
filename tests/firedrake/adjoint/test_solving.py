@@ -254,6 +254,91 @@ def test_singular_nonsymmetric_linear_problem_tlm(solver_type, rg):
     assert taylor_test(rf, f, h, dJdm=rf.tlm(h)) > 1.95
 
 
+@pytest.mark.skipcomplex
+def test_tlm_solver_uses_preconditioner_form():
+    """Check the tangent linear value of a Stokes solve whose preconditioner needs aP.
+
+    The pressure block of the Stokes operator is zero, so its LU
+    factorisation needs the pressure mass matrix of aP. J is quadratic in
+    the control, so a central difference of the replay is exact.
+    """
+    mesh = UnitSquareMesh(4, 4)
+    x, y = SpatialCoordinate(mesh)
+    V = VectorFunctionSpace(mesh, "CG", 2)
+    Q = FunctionSpace(mesh, "CG", 1)
+    W = V * Q
+    f = Function(Q).interpolate(1 + x*y)
+    h = Function(Q).interpolate(sin(3*x)*y)
+    z = Function(W)
+    u, p = TrialFunctions(W)
+    v, q = TestFunctions(W)
+    a = inner(grad(u), grad(v))*dx - p*div(v)*dx - q*div(u)*dx
+    aP = inner(grad(u), grad(v))*dx + p*q*dx
+    L = f*v[1]*dx
+    bc = DirichletBC(W.sub(0), 0, "on_boundary")
+    nullspace = MixedVectorSpaceBasis(W, [W.sub(0), VectorSpaceBasis(constant=True, comm=mesh.comm)])
+    parameters = {
+        "ksp_type": "minres",
+        "ksp_rtol": 1e-12,
+        "pc_type": "fieldsplit",
+        "pc_fieldsplit_type": "additive",
+        "fieldsplit_ksp_type": "preonly",
+        "fieldsplit_pc_type": "lu",
+    }
+    problem = LinearVariationalProblem(a, L, z, bcs=bc, aP=aP)
+    solver = LinearVariationalSolver(problem, solver_parameters=parameters, nullspace=nullspace)
+    solver.solve()
+    u_z, _ = split(z)
+    Jhat = ReducedFunctional(assemble(inner(u_z, u_z)*dx), Control(f))
+
+    result = Jhat.tlm(h)
+    f_plus = Function(Q).assign(f + h)
+    f_minus = Function(Q).assign(f - h)
+    expected = (Jhat(f_plus) - Jhat(f_minus))/2
+    assert result == pytest.approx(expected, rel=1e-8)
+
+
+class AppctxMassPC(AuxiliaryOperatorPC):
+    """Precondition with a mass matrix scaled by the entry "scale" of the appctx."""
+
+    def form(self, pc, test, trial):
+        return self.get_appctx(pc)["scale"]*inner(trial, test)*dx, None
+
+
+@pytest.mark.skipcomplex
+def test_tlm_solver_uses_appctx():
+    """Check the tangent linear value of a solve whose preconditioner needs the appctx.
+
+    J is quadratic in the control, so a central difference of the replay is
+    exact.
+    """
+    mesh = UnitSquareMesh(4, 4)
+    x, y = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    f = Function(V).interpolate(1 + x*y)
+    h = Function(V).interpolate(sin(3*x)*y)
+    uh = Function(V)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    parameters = {
+        "ksp_type": "cg",
+        "ksp_rtol": 1e-12,
+        "pc_type": "python",
+        "pc_python_type": __name__ + ".AppctxMassPC",
+        "aux_pc_type": "lu",
+    }
+    problem = LinearVariationalProblem((inner(grad(u), grad(v)) + u*v)*dx, f*v*dx, uh)
+    solver = LinearVariationalSolver(problem, solver_parameters=parameters, appctx={"scale": 2.0})
+    solver.solve()
+    Jhat = ReducedFunctional(assemble(uh**2*dx), Control(f))
+
+    result = Jhat.tlm(h)
+    f_plus = Function(V).assign(f + h)
+    f_minus = Function(V).assign(f - h)
+    expected = (Jhat(f_plus) - Jhat(f_minus))/2
+    assert result == pytest.approx(expected, rel=1e-8)
+
+
 def _singular_symmetric_problem(solver_type, ksp, nullspaces="nullspace"):
     """Return a pure Neumann Poisson problem with a functional of its solution.
 

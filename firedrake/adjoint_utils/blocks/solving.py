@@ -858,8 +858,8 @@ class GenericSolveBlock(Block):
 
 
 def solve_init_params(self, args, kwargs, varform):
-    # The adjoint and tangent linear solves do not use the application
-    # context or the callbacks of the forward solver.
+    # The adjoint and tangent linear solves do not use the callbacks of the
+    # forward solver, and the adjoint solve does not use its application context.
     forward_only_kwargs = ("appctx", "pre_jacobian_callback", "post_jacobian_callback",
                            "pre_function_callback", "post_function_callback",
                            "marking_callback")
@@ -907,10 +907,11 @@ def solve_init_params(self, args, kwargs, varform):
 
     if hasattr(self, "tlm_kwargs") and len(self.tlm_kwargs) <= 0:
         # The tangent linear operator is the forward Jacobian, so the tangent
-        # linear solve keeps the forward nullspace and transpose_nullspace.
+        # linear solve keeps the forward nullspace, transpose_nullspace and appctx.
         self.tlm_kwargs = self.forward_kwargs.copy()
         for key in forward_only_kwargs:
-            self.tlm_kwargs.pop(key, None)
+            if key != "appctx":
+                self.tlm_kwargs.pop(key, None)
 
     solver_params = kwargs.get("solver_parameters", None)
     if solver_params is not None and "mat_type" in solver_params:

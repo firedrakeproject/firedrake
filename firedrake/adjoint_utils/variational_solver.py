@@ -297,6 +297,7 @@ class NonlinearVariationalSolverMixin:
         # TODO: solver_parameters
         lvp = LinearVariationalProblem(
             dFdu, dFdm, dudm,
+            aP=nlvp.Jp,
             bcs=self._ad_forward_cache.bcs,
             form_compiler_parameters=nlvp.form_compiler_parameters,
             constant_jacobian=nlvp._constant_jacobian,
