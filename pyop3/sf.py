@@ -341,8 +341,8 @@ class LocalStarForest(AbstractStarForest):
     def comm(self) -> MPI.Comm:
         return self._comm
 
-    @pyop3.mpi.collective
     @cached_property
+    @pyop3.mpi.collective
     def sf(self) -> PETSc.SF:
         sf = PETSc.SF().create(self.comm)
         sf.setGraph(self.size, [], [])
