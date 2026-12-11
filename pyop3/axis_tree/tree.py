@@ -1151,38 +1151,6 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
     def section(self, path: PathT, component: AxisComponentLike = pyop3.constants.NOTHING, indices=idict()) -> PETSc.Section:
         pass
 
-    # TODO: refactor/move
-    def _match_path_and_exprs(self, tree):
-        """
-        Find the set of paths and expressions that match the given tree. This is
-        needed because we have multiple such expressions for intermediate indexing.
-
-        If we retained an order then this might be easier to index with 0 and -1.
-        """
-        map_path = None
-        map_exprs = None
-        for paths_and_exprs in self.paths_and_exprs:
-            matching = True
-            for key, (mypath, myexprs) in paths_and_exprs.items():
-                # check if mypath is consistent with the labels of tree
-                # NOTE: should probably also check component labels
-                if not (mypath.keys() <= tree.node_labels):
-                    matching = False
-                    break
-
-            if not matching:
-                continue
-
-            assert map_path is None and map_exprs is None
-            # do an accumulation
-            map_path = {}
-            map_exprs = {}
-            for key, (mypath, myexprs) in paths_and_exprs.items():
-                map_path[key] = mypath
-                map_exprs[key] = myexprs
-        assert map_path is not None and map_exprs is not None
-        return map_path, map_exprs
-
     @property
     @abc.abstractmethod
     def targets(self) -> tuple[idict[ConcretePathT, tuple[AxisTarget, ...]], ...]:

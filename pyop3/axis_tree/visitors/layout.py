@@ -546,7 +546,6 @@ def _tabulate_regions(offset_axes, step, comm):
 
         offset_expr = utils.just_one(regioned_offset_axes.leaf_subst_layouts.values())
 
-        # nooo, should be offset!!!
         region_offset_dat.assign(offset_expr, eager=True, eager_strategy="compile")
 
         region_size = regioned_offset_axes.local_size
