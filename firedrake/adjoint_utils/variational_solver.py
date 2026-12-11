@@ -367,17 +367,10 @@ class NonlinearVariationalSolverMixin:
         dFdm_adj_forms = []
         for m in self._ad_forward_cache.replaced_deps:
             # Action of adjoint solution on dFdm
-            # TODO: Which of the two implementations should we use?
             dFdm = derivative(-F, m, TrialFunction(m.function_space()))
 
-            # 1. from previous cached implementation
             dFdm = adjoint(dFdm)
-            if isinstance(dFdm, Argument):
-                #  Corner case. Should be fixed more permanently upstream in UFL.
-                #  See: https://github.com/FEniCS/ufl/issues/395
-                dFdm = Action(dFdm, adj_sol)
-            else:
-                dFdm = dFdm * adj_sol
+            dFdm = action(dFdm, adj_sol)
 
             dFdm_adj_forms.append(dFdm)
 
