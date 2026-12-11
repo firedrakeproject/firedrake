@@ -10,8 +10,6 @@ from .interface import assemble_prolongation_aij
 from finat.element_factory import create_element
 from .utils import get_level
 
-__all__ = ("TransferManager",)
-
 
 class Op(IntEnum):
     PROLONG = 0

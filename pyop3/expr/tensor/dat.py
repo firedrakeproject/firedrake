@@ -422,6 +422,39 @@ class Dat(Tensor):
         *,
         include_ghosts: bool = False,
     ) -> ArrayT:
+        """Return the entries of the dat as an array.
+
+        Parameters
+        ----------
+        mode : typing.Literal["ro", "wo", "rw"]
+            The access mode. ``"ro"`` gives read-only access, ``"wo"`` gives
+            write-only access and ``"rw"`` gives read-write access.
+        block_shape : tuple[numbers.Integral, ...] | None
+            The trailing shape of the returned array. Default is the block shape
+            of the axes.
+        include_ghosts : bool
+            Whether to include the ghost and constrained entries. Default is
+            :data:`False`.
+
+        Returns
+        -------
+        numpy.ndarray | pyop3.arrayref.ArrayReference
+            A view of the buffer, or a reference that writes back to the buffer
+            if the entries are not a slice of the buffer and the mode is not
+            read-only.
+
+        Raises
+        ------
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
+        """
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as an array. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
+
         if block_shape is None:
             block_shape = self.axes.block_shape
 
@@ -487,6 +520,33 @@ class Dat(Tensor):
         mode: Literal["ro", "rw", "wo"],
         block_shape: collections.abc.Iterable[int, ...] | int | None = None,
     ) -> GeneratorType[PETSc.Vec]:
+        """Return a context manager that gives a PETSc Vec wrapping the data.
+
+        Parameters
+        ----------
+        mode : typing.Literal["ro", "rw", "wo"]
+            The access mode. ``"ro"`` gives read-only access, ``"rw"`` gives
+            read-write access and ``"wo"`` gives write-only access.
+        block_shape : collections.abc.Iterable[int] | int | None
+            The block shape that sets the block size of the Vec. Default is the
+            block size of the axes.
+
+        Returns
+        -------
+        contextlib.AbstractContextManager[PETSc.Vec]
+            A context manager that yields a PETSc Vec wrapping the data.
+
+        Raises
+        ------
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
+        """
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as a PETSc Vec. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
         if self.dtype != PETSc.ScalarType:
             raise RuntimeError(
                 f"Cannot create a PETSc Vec with data type '{self.dtype}', "

@@ -63,9 +63,9 @@ class CoordinatelessFunction(ufl.Coefficient):
             The primal space on which to build this :class:`CoordinatelessFunction`.
             If another :class:`firedrake.function.Function` is passed here, its
             function space will be used to build this :class:`CoordinatelessFunction`.
-        val : array_like or pyop3.Dat or CoordinatelessFunction, optional
+        val : array_like or pyop3.expr.tensor.dat.Dat or CoordinatelessFunction, optional
             The initial values of this coordinateless function.
-            If ``val`` is a :class:`pyop3.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
+            If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
         name : str, optional
             A user-defined name for this :class:`CoordinatelessFunction`.
         dtype : numpy.dtype, optional
@@ -306,7 +306,7 @@ class Function(ufl.Coefficient, FunctionMixin):
             Alternatively, another :class:`Function` may be passed here and its function space
             will be used to build this :class:`Function`.  In this
             case, the function values are copied.
-        :param val: NumPy array-like (or :class:`pyop3.Dat`) providing initial values (optional).
+        :param val: NumPy array-like (or :class:`pyop3.expr.tensor.dat.Dat`) providing initial values (optional).
             If val is an existing :class:`Function`, then the data will be shared.
         :param name: user-defined name for this :class:`Function` (optional).
         :param dtype: optional data type for this :class:`Function`
@@ -474,7 +474,7 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Parameters
         ----------
-        subset : pyop3.Index | None
+        subset : pyop3.index_tree.tree.Index | None
              A subset of the domain indicating the nodes to zero.
              If `None` then the whole function is zeroed.
 
@@ -497,7 +497,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         ----------
         expr : ufl.core.expr.Expr
             Expression to be assigned.
-        subset : pyop3.Index
+        subset : pyop3.index_tree.tree.Index
             Subset of nodes to assign to.
         allow_missing_dofs : bool
             Permit assignment between objects with mismatching nodes. If `True` then

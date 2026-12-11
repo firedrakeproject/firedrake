@@ -306,6 +306,7 @@ jobs:
   test_linux_extra:
     name: Test Linux extra
     needs: gen_linux_extra_matrix
+    if: needs.gen_linux_extra_matrix.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:

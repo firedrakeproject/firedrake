@@ -572,7 +572,7 @@ def _generate_function_space_name(V):
 
 
 class TemporaryFunctionCheckpointFile:
-    """An HDF5 file for saving and loading :class:`~.Function` data on a sub-communicator.
+    """An HDF5 file for saving and loading :class:`firedrake.function.Function` data on a sub-communicator.
 
     This class has a deliberately narrow contract that differs from
     :class:`CheckpointFile` in several important ways:
@@ -581,7 +581,7 @@ class TemporaryFunctionCheckpointFile:
       COMM_WORLD (e.g. ``COMM_SELF`` for per-rank files, or a node-local
       communicator for per-node files). All I/O is collective only on that
       communicator — no COMM_WORLD operations are performed.
-    - It stores and retrieves :class:`~.Function` *data* (the local Vec
+    - It stores and retrieves :class:`firedrake.function.Function` *data* (the local Vec
       array) only. It has no knowledge of mesh topology, DM sections, or
       PETSc SF. This is why :meth:`load_function` takes a
       :class:`~.FunctionSpace` rather than a mesh: the caller already holds
@@ -591,7 +591,7 @@ class TemporaryFunctionCheckpointFile:
       and restore.
     - The caller is responsible for assigning unique ``name``/``idx`` pairs
       on save and for restoring the correct ``name`` and ``count`` on the
-      returned :class:`~.Function` after load.
+      returned :class:`firedrake.function.Function` after load.
 
     These constraints are intentional. Using :class:`CheckpointFile` with a
     sub-communicator deadlocks on load because the mesh DM operations
@@ -621,11 +621,11 @@ class TemporaryFunctionCheckpointFile:
 
         Parameters
         ----------
-        function : Function
+        function : firedrake.function.Function
             The function whose data to save.
         name : str
             Dataset name. The caller is responsible for uniqueness across
-            saves to this file (see :class:`CheckpointFunction`).
+            saves to this file (see :class:`firedrake.adjoint_utils.checkpointing.CheckpointFunction`).
         idx : int
             Dataset index. Together with ``name`` this uniquely identifies
             the stored dataset.
@@ -656,7 +656,7 @@ class TemporaryFunctionCheckpointFile:
 
         Returns
         -------
-        Function
+        firedrake.function.Function
             A new Function with data loaded from disk. The caller is
             responsible for restoring the correct ``name`` and ``count``
             on the returned Function.

@@ -366,3 +366,23 @@ def test_linear_reshaped_assign(reshaped):
     lhs.assign(rhs, eager=True, eager_strategy="compile")
 
     assert np.equal(dat2.data_ro.ravel(), dat1.data_ro[::2].ravel()).all()
+
+
+@pytest.mark.parametrize("reshaped", ["lhs", "rhs"])
+def test_reshaped_indexed_assign_array_raises(reshaped):
+    axes1 = op3.AxisTree.from_iterable([10, 3])
+    axes2 = op3.AxisTree(op3.Axis(15))
+
+    dat1 = op3.Dat(axes1, data=np.arange(30))
+    dat2 = op3.Dat.zeros(axes2, dtype=dat1.dtype)
+
+    dat1_reshaped = dat1[::2].reshape(dat2.axes)
+
+    if reshaped == "lhs":
+        lhs, rhs = dat1_reshaped, dat2
+    else:
+        assert reshaped == "rhs"
+        lhs, rhs = dat2, dat1_reshaped
+
+    with pytest.raises(op3.exceptions.InvalidArrayAccessException):
+        lhs.assign(rhs, eager=True, eager_strategy="array")

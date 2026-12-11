@@ -146,8 +146,10 @@ source/petsc_configure_options.txt:
 	mv source/petsc_configure_options.tmp source/petsc_configure_options.txt
 
 apidoc: $(GENERATED_FILES) copy_demos
-	sphinx-apidoc -f -T -o source/apidoc ../firedrake '../firedrake/**.so'
-	sphinx-apidoc -f -T -o source/apidoc ../pyop3 '../pyop3/**.so'
+	sphinx-apidoc --separate --force -o source/apidoc ../firedrake '../firedrake/**.so'
+	sphinx-apidoc --separate --force -o source/apidoc ../pyop3 '../pyop3/**.so'
+	@# Add :orphan: directive to modules.rst to avoid a warning
+	sed -i '1i\:orphan:\n' source/apidoc/modules.rst
 
 clean:
 	-rm -rf $(BUILDDIR)/*

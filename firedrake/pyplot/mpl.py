@@ -28,7 +28,6 @@ from firedrake.embedding import get_embedding_dg_element
 from firedrake.mesh import MeshGeometry, VertexOnlyMeshTopology
 from firedrake.petsc import PETSc
 from ufl.domain import extract_unique_domain
-from finat.physically_mapped import NeedsCoordinateMappingElement
 
 
 __all__ = [
@@ -353,7 +352,7 @@ def triplot(mesh, axes=None, interior_kw={}, boundary_kw={}):
         else:
             subset_dm_idxs = mesh.iter(facet_type, int(marker)).dm_indices
             subset_idxs = dmcommon.section_offsets(
-                mesh._plex_to_entity_numbering_sec(facet_type), subset_dm_idxs
+                mesh._dm_to_entity_numbering_sec(facet_type), subset_dm_idxs
             )
 
         return exterior_facet_nodes_per_exterior_facet[subset_idxs]
@@ -1177,7 +1176,7 @@ class FunctionPlotter:
         Q = function.function_space()
         mesh = Q.mesh()
         element = Q.ufl_element()
-        if isinstance(Q.finat_element, NeedsCoordinateMappingElement) or not element.pullback.is_identity:
+        if Q.finat_element.needs_coordinate_mapping or not element.pullback.is_identity:
             # Interpolate into broken Lagrange to sample the physical values
             # with the reference tabulation below.
             element = get_embedding_dg_element(element, Q.value_shape, broken_cg=True)

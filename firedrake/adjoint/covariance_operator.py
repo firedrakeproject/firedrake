@@ -130,8 +130,8 @@ class NoiseBackendBase:
 
     @cached_property
     def riesz_map(self):
-        """A :class:`~firedrake.cofunction.RieszMap` to cache the solver
-        for :meth:`~firedrake.cofunction.Cofunction.riesz_representation`.
+        """A :class:`firedrake.cofunction.RieszMap` to cache the solver
+        for :meth:`firedrake.cofunction.Cofunction.riesz_representation`.
         """
         return RieszMap(self.function_space, "L2", constant_jacobian=True)
 
@@ -613,7 +613,7 @@ class CovarianceOperatorBase:
         r"""Return the weighted norm :math:`\|x\|_{B^{-1}} = x^{T}B^{-1}x`.
 
         Default implementation uses ``apply_inverse`` to first calculate
-        the :class:`~firedrake.cofunction.Cofunction` :math:`y = B^{-1}x`,
+        the :class:`firedrake.cofunction.Cofunction` :math:`y = B^{-1}x`,
         then returns :math:`y(x)`.
 
         Inheriting classes may provide more efficient specialisations.
@@ -659,7 +659,7 @@ class CovarianceOperatorBase:
         Parameters
         ----------
         x :
-            The :class:`~firedrake.cofunction.Cofunction` to apply
+            The :class:`firedrake.cofunction.Cofunction` to apply
             the action to.
         tensor :
             Optional location to place the result into.
