@@ -383,30 +383,21 @@ def _(region_component: RegionSliceComponent, regions, *, parent_exprs) -> tuple
     from pyop3.expr.visitors import replace_terminals as expr_replace
 
     selected_regions = []
-    skip = False
     for region in regions:
         if region_component.region <= region.label:
-            if skip:
-                # We have selected multiple regions but skipped some intermediate ones
-                raise NotImplementedError(
-                    "Cannot index multiple non-contiguous regions"
-                )
-
             # Substitute any parent expressions into the region size. This is necessary
             # for region slices of trees that are both multi-region and ragged. For
             # instance, consider the axis tree:
             #
             #   { mesh: (owned: 3, ghost: 2) }
-            #     { dofs: (unconstrained: [1, 1, 0, 1, 0], unconstrained: [0, 0, 1, 0, 1]) }
+            #     { dof: (unconstrained: [1, 1, 0, 1, 0], unconstrained: [0, 0, 1, 0, 1]) }
             #
             # If we wish to take only the ghost points, then the ragged arrays for
             # the dof axis need to be truncated.
-            label = region.label - region_component.region or None
+            label = (region.label - region_component.region) or None
             size = expr_replace(region.size, parent_exprs)
-            selected_regions.append(region.record_new(label=label, size=size))
-        elif selected_regions:
-            # we have matched to a region already, but not to this one
-            skip = True
+            selected_region = region.record_new(label=label, size=size)
+            selected_regions.append(selected_region)
     return tuple(selected_regions)
 
 
@@ -528,6 +519,23 @@ def _(subset: SubsetSliceComponent, regions, **kwargs) -> tuple:
         loc += region.local_size
         lower_index = upper_index
     return tuple(indexed_regions)
+
+
+def _region_slice_is_contiguous(slice_component, regions) -> bool:
+    match_found = False
+    skip = False
+    for region in regions:
+        if slice_component.region <= region.label:
+            match_found = True
+            if skip:
+                # We have selected multiple regions but skipped some intermediate ones
+                return False
+        elif match_found:
+            # We have matched to a region already, but not to this one. If we
+            # subsequently get another hit then that means that the regions
+            # gettting selected are not contiguous.
+            skip = True
+    return True
 
 
 def convert_region_to_affine_slice(region_slice: RegionSliceComponent, axis_component: pyop3.axis_tree.AxisComponent) -> AffineSliceComponent:
@@ -756,18 +764,13 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
         regions = _prepare_regions_for_slice_component(slice_component, target_component.regions)
         indexed_regions = _index_regions(slice_component, regions, parent_exprs=seen_target_exprs)
 
-        # TODO: do we ever actually need the SF of the indexed thing? And if so would
-        # likely make more sense to do lazily.
+        # TODO: is it actually necessary to construct an SF here?
         if isinstance(target_component.sf, pyop3.sf.StarForest):
             # It is not possible to have a star forest attached to a
             # component with variable extent
             assert isinstance(target_component.local_size, numbers.Integral)
 
             if isinstance(slice_component, RegionSliceComponent):
-                # region_index = target_component.region_labels.index(slice_component.region)
-                # steps = utils.steps([r.local_size for r in target_component.regions], drop_last=False)
-                # start, stop = steps[region_index:region_index+2]
-                # indices = np.arange(start, stop, dtype=pyop3.dtypes.IntType)
                 sf = None
             else:
                 if isinstance(slice_component, AffineSliceComponent):
@@ -788,29 +791,38 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
         else:
             sf = None
 
-        # TODO: Add handling for the other types of slices
-        component_size = None
+        # Now determine the size of the new component. Note that this is an
+        # optional attribute: we always know that its size is the sum of
+        # the sizes of its regions, but we allow one to specify it in cases
+        # where it is meaningful.
         if target_component._size is not None:
             if isinstance(slice_component, AffineSliceComponent):
                 start, stop, step = slice_component.with_size(target_component._size)
                 component_size = (stop-start) // step
-
             elif isinstance(slice_component, RegionSliceComponent):
                 component_size = 0
                 for target_region in target_component.regions:
                     if slice_component.region <= target_region.label:
                         component_size += target_region.size
+            else:
+                # TODO: Add handling for the other types of slices, for now just
+                # drop the size information
+                component_size = None
+        else:
+            component_size = None
+        if component_size is not None:
+            component_size = replace_terminals(component_size, seen_target_exprs)
 
-            if component_size is not None:
-                component_size = replace_terminals(component_size, seen_target_exprs)
-
-        component = pyop3.axis_tree.AxisComponent(indexed_regions, label=slice_component.label, sf=sf, size=component_size)
+        component = pyop3.axis_tree.AxisComponent(
+            indexed_regions, label=slice_component.label, sf=sf, size=component_size
+        )
         components.append(component)
 
     axis_label = slice_.label
     axis = pyop3.axis_tree.Axis(components, label=axis_label)
 
-    # now do target expressions
+    # Now compute the target expressions that map the entries in this new axis
+    # back to the original one.
     targets = {}
     for slice_component, axis_component in zip(slice_.components, axis.components, strict=True):
         index_path = idict({slice_.label: slice_component.label})
@@ -820,23 +832,15 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
         )
 
         linear_axis = axis.linearize(axis_component.label).regionless()
+        av = AxisVar(linear_axis)
 
-        if isinstance(slice_component, RegionSliceComponent):
-            steps = utils.steps([r.size for r in target_component.regions], drop_last=False)
-            # NOTE: This will not work for non-contiguously selected regions, which
-            # raises a NotImplementedError in _index_regions (called above). Here we
-            # take the index of the first matching component and use that as the
-            # offset for the index expr `i + start`. Obviously that won't work for
-            # non-contiguous layouts where a tabulation is needed.
-            for i, lbl in enumerate(target_component.region_labels):
-                if slice_component.region <= lbl:
-                    region_index = i
-                    break
-            slice_expr = AxisVar(linear_axis) + steps[region_index]
-        elif isinstance(slice_component, AffineSliceComponent):
-            slice_expr = AxisVar(linear_axis) * slice_component.step + slice_component.start
-        else:
-            assert isinstance(slice_component, SubsetSliceComponent)
+        if isinstance(slice_component, AffineSliceComponent):
+            # j <- i*step + start
+            slice_expr = av * slice_component.step + slice_component.start
+
+        elif isinstance(slice_component, SubsetSliceComponent):
+            # j <- subset[i]
+
             # replace the index information in the subset buffer
             try:
                 subset_axis_var = utils.just_one(collect_axis_vars(slice_component.array.layout))
@@ -844,14 +848,40 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
                 subset_axis_var = utils.just_one(av for av in collect_axis_vars(slice_component.array.layout) if av.axis_label == axis.label)
 
             if subset_axis_var.axis.label != linear_axis.label:
-                replace_map = {subset_axis_var.axis.label: AxisVar(linear_axis)}
+                replace_map = {subset_axis_var.axis.label: av}
                 slice_expr = replace_terminals(slice_component.array, replace_map, assert_modified=True)
             else:
                 # FIXME: this isn't nice, should the labels ever match here?
                 # labels match, strict=True will cause replace to fail
                 slice_expr = slice_component.array
-        slice_expr = replace_terminals(slice_expr, seen_target_exprs)
 
+        elif isinstance(slice_component, RegionSliceComponent):
+            # Slicing regions is trickier than the other cases because the slice
+            # component can match against multiple regions (e.g. if getting the
+            # owned pieces of a restricted function space then there are two
+            # region sets that match: owned+unconstrained and owned+constrained).
+            # For the case where the regions are contiguous then an affine slice
+            # is suitable, but when there are intermediate regions that are
+            # getting stepped over we need to tabulate things (not implemented).
+            if _region_slice_is_contiguous(slice_component, target_component.regions):
+                # In the contiguous case the offset for the first matching
+                # component is the start for the affine mapping.
+                starts = utils.steps([r.size for r in target_component.regions], drop_last=False)
+                for i, lbl in enumerate(target_component.region_labels):
+                    if slice_component.region <= lbl:
+                        region_index = i
+                        break
+                slice_expr = av + starts[region_index]
+            else:
+                raise NotImplementedError(
+                    "Region slices do not yet work with non-contiguous regions"
+                )
+
+        else:
+            raise TypeError(f"Do not know how to process {utils.pretty_type(slice_component)}")
+
+
+        slice_expr = replace_terminals(slice_expr, seen_target_exprs)
         targets[idict({axis.label: axis_component.label})] = [[
             pyop3.axis_tree.AxisTarget(slice_.axis, slice_component.component, slice_expr),
         ]]
