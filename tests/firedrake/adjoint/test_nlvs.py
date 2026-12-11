@@ -394,6 +394,29 @@ def test_constant_jacobian_solver_reused_on_new_tape():
     assert result == pytest.approx(expected, rel=1e-10)
 
 
+@pytest.mark.skipcomplex
+def test_restricted_problem_annotated_solve():
+    """Check that an annotated solve with restrict=True gives the solution of the unrestricted problem."""
+    mesh = UnitSquareMesh(4, 4)
+    x, y = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    f = Function(V).interpolate(1 + x*y)
+    bc = DirichletBC(V, 0, "on_boundary")
+    v = TestFunction(V)
+
+    def solution(restrict):
+        u = Function(V)
+        F = (inner(grad(u), grad(v)) + u**3*v - f*v)*dx
+        problem = NonlinearVariationalProblem(F, u, bcs=bc, restrict=restrict)
+        NonlinearVariationalSolver(problem).solve()
+        return u
+
+    u_restricted = solution(True)
+    with stop_annotating():
+        u = solution(False)
+    assert errornorm(u, u_restricted) < 1e-10
+
+
 if __name__ == "__main__":
     control_type = "ic_control"
     bc_type = "neumann_bc"

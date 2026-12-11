@@ -165,7 +165,7 @@ class NonlinearVariationalSolverMixin:
         # We need a handle to the new Function being
         # solved for so that we can create an NLVS.
         Fnew = replace(F, replace_map)
-        unew = replace_map[problem.u]
+        unew = replace_map[problem.u_restrict]
 
         Jnew = replace(problem.J, replace_map)
         Jpnew = None
@@ -239,7 +239,7 @@ class NonlinearVariationalSolverMixin:
         self._ad_dependencies_to_add = (*replace_map.keys(), *meshes, *bcs)
 
         return ForwardSolveRecomputeCache(
-            func=self._ad_problem.u,
+            func=problem.u_restrict,
             bcs=bcs_new,
             meshes=meshes,
             solver=nlvs,
