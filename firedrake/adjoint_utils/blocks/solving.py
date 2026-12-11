@@ -264,16 +264,18 @@ class CachedSolverBlock(Block):
 
         if hessian_input is None:
             return
-        if tlm_output is None:
-            return
 
         # 1. Assemble rhs
 
         # hessian input contribution
         hessian_rhs = hessian_input.copy(deepcopy=True)
 
-        # tlm_output contribution
-        self.hessian_cache.tlm_output.assign(tlm_output)
+        # tlm_output contribution, which is zero if the output does not depend
+        # on the tangent linear direction.
+        if tlm_output is None:
+            self.hessian_cache.tlm_output.zero()
+        else:
+            self.hessian_cache.tlm_output.assign(tlm_output)
         if not self.hessian_cache.d2Fdu2_form.empty():
             hessian_rhs -= firedrake.assemble(
                 self.hessian_cache.d2Fdu2_form,

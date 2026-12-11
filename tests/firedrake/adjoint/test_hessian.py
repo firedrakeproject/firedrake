@@ -321,3 +321,50 @@ def test_nlvs_callback(callback, rg):
     dJdm = J.block_variable.tlm_value
     Hm = c.block_variable.hessian_value.dat.inner(h.dat)
     assert taylor_test(Jhat, c.copy(deepcopy=True), h, dJdm=dJdm, Hm=Hm) > 2.9
+
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parametrize("with_bc", [False, True])
+def test_hessian_solve_output_without_tlm(with_bc):
+    """Check the Hessian action through a solve whose output has no tangent linear value.
+
+    u solves (grad u, grad v) + (m1 u, v) = (1, v), and J = int u m2 dx.
+    With a tangent linear value only on m2, the solve gets a Hessian input
+    but no tangent linear value, and the m1 component of the Hessian action,
+    (d2J/dm1 dm2) h2, comes from its second order adjoint. J is linear in
+    m2, so the difference of dJ/dm1 at m2 + h2 and at m2 gives the exact
+    value.
+    """
+    mesh = UnitSquareMesh(4, 4)
+    x, y = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    h2 = Function(V).interpolate(cos(x))
+
+    def taped(m2_expr):
+        tape = Tape()
+        set_working_tape(tape)
+        m1 = Function(V).interpolate(1 + x)
+        m2 = Function(V).interpolate(m2_expr)
+        u = Function(V)
+        w = TrialFunction(V)
+        v = TestFunction(V)
+        bcs = DirichletBC(V, 0, "on_boundary") if with_bc else None
+        solve((inner(grad(w), grad(v)) + m1*w*v)*dx == v*dx, u, bcs=bcs)
+        J = assemble(u*m2*dx)
+        return tape, J, m1, m2
+
+    _, J, m1, _ = taped(1 + y*y)
+    dJdm1 = assemble(action(ReducedFunctional(J, Control(m1)).derivative(), h2))
+    _, J, m1, _ = taped(1 + y*y + cos(x))
+    dJdm1_shifted = assemble(action(ReducedFunctional(J, Control(m1)).derivative(), h2))
+
+    tape, J, m1, m2 = taped(1 + y*y)
+    J.block_variable.adj_value = 1.0
+    m2.block_variable.tlm_value = h2
+    tape.evaluate_adj()
+    tape.evaluate_tlm()
+    J.block_variable.hessian_value = 0
+    tape.evaluate_hessian()
+    Hm = assemble(action(m1.block_variable.hessian_value, h2))
+    assert Hm == pytest.approx(dJdm1_shifted - dJdm1, rel=1e-10)
