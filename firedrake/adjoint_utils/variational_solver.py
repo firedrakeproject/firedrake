@@ -379,13 +379,6 @@ class NonlinearVariationalSolverMixin:
             else:
                 dFdm = dFdm * adj_sol
 
-            # 2. from GenericSolveBlock
-            # if isinstance(dFdm, ufl.Form):
-            #     dFdm = adjoint(dFdm)
-            #     dFdm = action(dFdm, adj_sol)
-            # else:
-            #     dFdm = dFdm(adj_sol)
-
             dFdm_adj_forms.append(dFdm)
 
         for m in self._ad_forward_cache.meshes:
@@ -479,11 +472,10 @@ class NonlinearVariationalSolverMixin:
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
                 dm = TrialFunction(m.function_space())
-                dFdm = expand_derivatives(derivative(-F, m, dm))
 
-                dFdm_star = adjoint(dFdm)
-                dFdm_adj = action(dFdm_star, adj_sol)
-                dFdm_adj2 = action(dFdm_star, adj2_sol)
+                dFdm_star = adjoint(derivative(-F, m, dm))
+                dFdm_adj = expand_derivatives(action(dFdm_star, adj_sol))
+                dFdm_adj2 = expand_derivatives(action(dFdm_star, adj2_sol))
 
             args = (TestFunction(m._ad_function_space()),)
 
