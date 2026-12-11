@@ -646,10 +646,13 @@ def translate_cellorigin(terminal, mt, ctx):
     coords = SpatialCoordinate(domain)
     expression = construct_modified_terminal(mt, coords)
     point_set = PointSingleton((0.0,) * domain.topological_dimension)
+    # The origin is a point of the cell, not of the facet, so evaluate the
+    # coordinates as in a cell integral also in facet integrals.
+    interface = CellKernelInterface(ctx, domain)
 
     config = {name: getattr(ctx, name)
               for name in ["ufl_cell", "index_cache", "scalar_type"]}
-    config.update(interface=ctx, point_set=point_set, use_canonical_quadrature_point_ordering=False)
+    config.update(interface=interface, point_set=point_set, use_canonical_quadrature_point_ordering=False)
     context = PointSetContext(**config)
     return context.translator(expression)
 
