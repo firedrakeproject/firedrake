@@ -20,7 +20,7 @@ The fast diagonalisation method produces a basis of discrete eigenfunctions.
 These are polynomials, and can be efficiently computed on tensor
 product-elements by solving an eigenproblem on the interval. Therefore, we will
 require quadrilateral or hexahedral meshes.  Currently, the solver only supports
-extruded hexahedral meshes, so we must create an :func:`ExtrudedMesh <firedrake.mesh.ExtrudedMesh>`.
+extruded hexahedral meshes, so we must create an :func:`ExtrudedMesh <firedrake.mesh.extruded.ExtrudedMesh>`.
 
 .. code-block:: python
 

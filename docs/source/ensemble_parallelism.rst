@@ -58,7 +58,7 @@ raised if this is not the case.
 
 Then, the spatial sub-communicator ``Ensemble.comm`` must be passed
 to :func:`~.Mesh` (possibly via inbuilt mesh generators in
-:mod:`~.utility_meshes`), so that it will then be used by any
+:mod:`~firedrake.mesh.utility_meshes`), so that it will then be used by any
 :func:`.FunctionSpace` and :class:`Function <firedrake.function.Function>` derived from the mesh.
 
 .. literalinclude:: ../../tests/firedrake/ensemble/test_ensemble_manual.py

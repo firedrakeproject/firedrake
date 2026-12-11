@@ -1084,7 +1084,7 @@ def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
     ValueError
         If ``arg`` is not the runtime tabulation argument.
     TypeError
-        If ``mesh`` is not a :func:`firedrake.mesh.VertexOnlyMesh`.
+        If ``mesh`` is not a :func:`~firedrake.mesh.vertexonly.VertexOnlyMesh`.
 
     """
     # FIXME: name-matching is a stopgap; get this from a coefficient map handed

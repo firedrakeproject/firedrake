@@ -139,7 +139,7 @@ class EnsembleFunctionSpaceBase:
         return self._local_spaces
 
     def mesh(self):
-        """The :class:`~firedrake.mesh.Mesh` on the local ensemble.comm.
+        """The :class:`~firedrake.mesh.geometry.MeshGeometry` on the local ensemble.comm.
         """
         return self._mesh
 

@@ -75,7 +75,7 @@ of standard shapes.  1-dimensional intervals may be constructed with
 :func:`~.RectangleMesh`; and 3-dimensional boxes with
 :func:`~.BoxMesh`.  There are also more specific constructors (for
 example to build unit square meshes).  See
-:mod:`~firedrake.utility_meshes` for full details.
+:mod:`~firedrake.mesh.utility_meshes` for full details.
 
 .. _immersed_manifolds:
 
@@ -130,7 +130,7 @@ is used by Firedrake to ensure that the cell normal on,
 say, the surface of a sphere, uniformly points outwards.  To do this,
 after constructing an immersed mesh, we must initialise the cell
 orientation information.  This is carried out with the function
-:py:meth:`~firedrake.mesh.MeshGeometry.init_cell_orientations`, which
+:py:meth:`~firedrake.mesh.geometry.MeshGeometry.init_cell_orientations`, which
 takes a UFL expression used to produce
 the reference normal direction.  For example, on the sphere mesh of
 the earth defined above we can initialise the cell orientations
@@ -667,7 +667,7 @@ problems.
 .. _icosahedral mesh: https://en.wikipedia.org/wiki/Geodesic_grid
 .. _icosahedron: https://en.wikipedia.org/wiki/Icosahedron
 .. _triangle: http://www.cs.cmu.edu/~quake/triangle.html
-.. _Gmsh: http://gmsh.info/
+.. _Gmsh: https://gmsh.info/
 .. _CGNS: http://cgns.github.io/
 .. _Exodus: https://sandialabs.github.io/seacas-docs/sphinx/html/
 .. _UFL: https://arxiv.org/abs/1211.4047
