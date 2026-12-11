@@ -353,6 +353,6 @@ def _get_eigenfunction(eps: "SLEPc.EPS", problem: LinearEigenproblem,
         with eigenmodes_imag.dat.vec_wo as vi:
             eps.getEigenvector(i, vr, vi)
     if problem.restrict:
-        eigenmodes_real = Function(problem.output_space).interpolate(eigenmodes_real)
-        eigenmodes_imag = Function(problem.output_space).interpolate(eigenmodes_imag)
+        eigenmodes_real = Function(problem.output_space).assign(eigenmodes_real)
+        eigenmodes_imag = Function(problem.output_space).assign(eigenmodes_imag)
     return eigenmodes_real, eigenmodes_imag
