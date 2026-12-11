@@ -59,6 +59,10 @@ class IncompatibleAxisTargetException(Pyop3Exception):
 class NonUnitAxisException(Pyop3Exception):
     pass
 
+
+class MismatchingRegionsException(Pyop3Exception):
+    """Exception raised when axis component regions disagree."""
+
 # }}}
 
 

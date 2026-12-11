@@ -712,25 +712,51 @@ class AbstractAxisTree(LoopContextFreeAxisTreeLike):
     @cached_property
     def owned(self) -> Self:
         """Return the owned portion of the axis tree."""
-        # TODO: can i remove this check and apply universally?
-        if self.comm.size == 1:
-            return self
-        else:
-            return self.with_region_label(OWNED_REGION_LABEL, allow_missing=True)
+        return self.with_region_label(OWNED_REGION_LABEL, allow_missing=True)
 
     @cached_property
     def unconstrained(self):
         """Return the unconstrained portion of the axis tree."""
         return self.with_region_label("unconstrained", allow_missing=True)
 
-    def with_region_labels(self, region_labels: Sequence[AxisComponentRegionLabelT], *, allow_missing: bool = False) -> IndexedAxisTree:
-        """TODO"""
-        if not region_labels or not self._all_region_labels and allow_missing:
-            return self
+    def with_region_labels(
+        self,
+        region_labels: Sequence[AxisComponentRegionLabelT],
+        *,
+        allow_missing: bool = False,
+    ) -> IndexedAxisTree:
+        """Return the axis tree filtered by regions.
 
-        # not sure about this
-        if not allow_missing and set(region_labels) - set(self._all_region_labels):
-            raise ValueError
+        Parameters
+        ----------
+        region_labels : Sequence[pyop3.types.AxisComponentRegionLabelT]
+            The region labels to restrict the axis tree to.
+        allow_missing : bool
+            Is it OK for the entries in ``region_labels`` to not be present in
+            the axis tree? This can happen for example when asking for
+            ``axis_tree.owned`` on a serial axis tree. In such a case ``self``
+            is returned.
+
+        Returns
+        -------
+        AbstractAxisTree
+            The axis tree restricted to the provided region set. If the region
+            set is empty, or if ``allow_missing`` is true and no match is found,
+            then ``self`` is returned.
+
+        """
+        region_labels = frozenset(region_labels)
+
+        if (
+            not region_labels
+            or allow_missing and not region_labels.intersection(self._all_region_labels)
+        ):
+            return self
+        elif not allow_missing and region_labels.difference(self._all_region_labels):
+            raise pyop3.exceptions.MismatchingRegionsException(
+                f"Attempting to filter axis tree using regions {region_labels}, "
+                f"but only {self._all_region_labels} exist"
+            )
 
         return self[self._region_slice(region_labels)]
 
