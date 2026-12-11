@@ -275,7 +275,7 @@ def prolong_matrix_kernel(Vc, Vf):
 
     Returns
     -------
-    kernel : pyop3.Function
+    kernel : pyop3.insn.base.Function
         A kernel that fills in the local dense matrix of the point evaluation
         prolongation operator, for each fine grid cell and its overlapping
         coarse grid cells.
