@@ -17,8 +17,6 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with DOLFIN. If not, see <http://www.gnu.org/licenses/>.
 
-__all__ = ["solve"]
-
 import warnings
 
 import ufl
@@ -53,7 +51,7 @@ def solve(*args, **kwargs):
     to apply and PDEs to solve on the boundaries.
     For the format of ``solver_parameters`` see below.
 
-    Optionally, an argument ``P`` of type :class:`~.MatrixBase` can be passed to
+    Optionally, an argument ``P`` of type :class:`MatrixBase <firedrake.MatrixBase>` can be passed to
     construct any preconditioner from; if none is supplied ``A`` is used to
     construct the preconditioner.
 
@@ -108,7 +106,7 @@ def solve(*args, **kwargs):
 
     The nonlinear solver uses a PETSc SNES object under the hood. To
     pass options to it, use the same options names as you would for
-    pure PETSc code.  See :class:`~.NonlinearVariationalSolver` for more
+    pure PETSc code.  See :class:`.NonlinearVariationalSolver` for more
     details.
 
     .. code-block:: python

@@ -203,9 +203,12 @@ def generate_loopy_kernel(slate_expr, compiler_parameters=None):
 
 def gem_to_loopy(gem_expr, var2terminal, scalar_type):
     """ Method encapsulating stage 2.
+
     Converts the gem expression dag into imperoc first, and then further into loopy.
+
     :return slate_loopy: 2-tuple of loopy kernel for slate operations
-        and loopy GlobalArg for the output variable.
+       and loopy GlobalArg for the output variable.
+
     """
     # Creation of return variables for outer loopy
     shape = gem_expr.shape if len(gem_expr.shape) != 0 else (1,)
