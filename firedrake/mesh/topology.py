@@ -1179,10 +1179,10 @@ class AbstractMeshTopology(abc.ABC):
         ----------
         index : pyop3.index_tree.tree.Index
             Index representing an iteration over some mesh entity. This will be
-            either a :class:`~pyop3.index_tree.tree.LoopIndex`, or another :class:`~pyop3.index_tree.tree.CalledMap`
-            (if composing maps).
+            either a :class:`pyop3.index_tree.tree.LoopIndex`, or another
+            :class:`pyop3.index_tree.tree.CalledMap` (if composing maps).
         **kwargs
-            Extra keyword arguments are passed to the :class:`~pyop3.index_tree.tree.CalledMap`
+            Extra keyword arguments are passed to the :class:`pyop3.index_tree.tree.CalledMap`
             constructor.
 
         Returns
