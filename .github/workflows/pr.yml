@@ -20,6 +20,7 @@ jobs:
           github.base_ref == 'release', 'release',
           'INVALID_BASE_REF'
         ) }}
+      only_docs: ${{ contains(github.event.pull_request.labels.*.name, 'ci:only-docs') }}
       # Run all tests of a specific configuration (e.g. complex) if the right label
       # is on the PR, otherwise do nothing.
       test_complex: ${{ contains(github.event.pull_request.labels.*.name, 'ci:complex') }}
