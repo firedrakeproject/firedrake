@@ -1718,11 +1718,11 @@ class AbstractMeshTopology(abc.ABC):
         return self.comm
 
     @cached_property_until_topology_changes
-    def point_sf(self) -> op3.StarForest:
+    def point_sf(self) -> op3.LocalStarForest | op3.StarForest:
         if self.comm.size == 1:
-            return op3.sf.local_sf(self.num_points, self.comm)
+            return op3.LocalStarForest(self.num_points, self.comm)
         else:
-            return op3.StarForest(self.topology_dm.getPointSF(), self.num_points)
+            return op3.StarForest(self.topology_dm.getPointSF(), self.comm)
 
     @property
     def topology(self):
