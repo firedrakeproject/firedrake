@@ -142,19 +142,25 @@ class NonlinearVariationalSolverMixin:
             DirichletBC,
             MatrixBase,
             NonlinearVariationalProblem,
-            NonlinearVariationalSolver)
+            NonlinearVariationalSolver,
+            LinearVariationalSolver)
 
         problem = self._ad_problem
 
-        # Build a new form so that we can update the coefficient
+        # Build new forms so that we can update the coefficient
         # values without affecting user code.
-        # We do this by copying all coefficients in the form and
+        # We do this by copying all coefficients in the forms and
         # symbolically replacing the old values with the new.
+        # The forward solve also assembles the Jacobian, the
+        # preconditioner and the objective, so their coefficients
+        # are copied too.
         F = problem.F
+        forms = [form for form in (F, problem.J, problem.Jp, problem.E)
+                 if form is not None]
         replace_map = {}
-        for old_coeff in F.coefficients():
-            new_coeff = old_coeff.copy(deepcopy=True)
-            replace_map[old_coeff] = new_coeff
+        for old_coeff in chain.from_iterable(form.coefficients() for form in forms):
+            if old_coeff not in replace_map:
+                replace_map[old_coeff] = old_coeff.copy(deepcopy=True)
 
         # We need a handle to the new Function being
         # solved for so that we can create an NLVS.
@@ -165,6 +171,9 @@ class NonlinearVariationalSolverMixin:
         Jpnew = None
         if problem.Jp and problem.Jp is not problem.J:
             Jpnew = replace(problem.Jp, replace_map)
+        Enew = None
+        if problem.E is not None:
+            Enew = replace(problem.E, replace_map)
 
         # We also need to "replace" all the bcs in
         # the new NLVS so we can modify those values
@@ -205,10 +214,19 @@ class NonlinearVariationalSolverMixin:
             unew,
             J=Jnew,
             Jp=Jpnew,
+            objective=Enew,
             bcs=bcs_fwd,
             form_compiler_parameters=problem.form_compiler_parameters,
         )
-        nlvs = NonlinearVariationalSolver(
+        # is_linear decides how _SNESContext lifts the DirichletBCs
+        # when pre_apply_bcs is False.
+        nlvp.is_linear = problem.is_linear
+
+        # A LinearVariationalSolver replays with its default snes_type ksponly.
+        solver_type = NonlinearVariationalSolver
+        if isinstance(self, LinearVariationalSolver):
+            solver_type = LinearVariationalSolver
+        nlvs = solver_type(
             nlvp,
             *self._ad_args_kwargs.forward_args,
             **self._ad_args_kwargs.forward_kwargs)
@@ -407,7 +425,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_hessian_cache(self):
         from firedrake import (
-            Function, TrialFunction, TestFunction,
+            Function, TestFunction,
             SpatialCoordinate, MeshGeometry,
         )
 
@@ -471,12 +489,14 @@ class NonlinearVariationalSolverMixin:
                 F_adj2 = action(-F, adj2_sol)
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
-                dm = TrialFunction(m.function_space())
-                # XXX should we try inverting this back to the way it was before?
-                dFdm = derivative(F, m, dm)
-
-                dFdm_adj = -expand_derivatives(action(adjoint(dFdm), adj_sol))
-                dFdm_adj2 = -action(adjoint(dFdm), adj2_sol)
+                dm = TestFunction(m.function_space())
+                # Take the action with the adjoint solution before the derivative.
+                # d2Fdm2_adj below differentiates this form again with respect to
+                # the coefficients. UFL cannot differentiate an Adjoint that depends
+                # on the variable, and an Interpolate right-hand side gives such an
+                # Adjoint.
+                dFdm_adj = expand_derivatives(derivative(action(-F, adj_sol), m, dm))
+                dFdm_adj2 = derivative(action(-F, adj2_sol), m, dm)
 
             dFdm_adj2_forms.append(dFdm_adj2)
 

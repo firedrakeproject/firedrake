@@ -98,18 +98,17 @@ def test_singular_linear_problem(rg):
     _test_adjoint(J, f, rg)
 
 
-@pytest.mark.skipcomplex
-@pytest.mark.parallel([1, 2])
-@pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
-def test_singular_nonsymmetric_linear_problem(solver_type, rg):
-    """Check that the adjoint solve swaps nullspace and transpose_nullspace.
+def _singular_nonsymmetric_problem(solver_type):
+    """Return a functional of the solution of a singular nonsymmetric problem.
 
     The pure Neumann form a(u, v) = (grad u, grad(v/g)) is nonsymmetric. Its
     kernel is the constants. Its left kernel is g, because
     sum_i g_i grad(phi_i/g) = grad(g/g) = 0. The adjoint operator is the
     transpose, so its null space is g and its transpose null space is the
-    constants. With the forward spaces given unswapped to the adjoint solve,
-    the gradient is wrong and the Taylor rate drops to 1.
+    constants.
+
+    Return the functional J of the control and two values f and f1 of the
+    control.
     """
     mesh = UnitSquareMesh(8, 8)
     x, y = SpatialCoordinate(mesh)
@@ -141,18 +140,47 @@ def test_singular_nonsymmetric_linear_problem(solver_type, rg):
         return assemble(uh**4*dx)
 
     f = Function(V).interpolate(sin(3*x) + cos(2*y))
+    f1 = Function(V).interpolate(cos(x) - y**2)
+    return J, f, f1
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
+def test_singular_nonsymmetric_linear_problem(solver_type, rg):
+    """Check that the adjoint solve swaps nullspace and transpose_nullspace.
+
+    With the forward spaces given unswapped to the adjoint solve, the gradient
+    is wrong and the Taylor rate drops to 1.
+    """
+    J, f, f1 = _singular_nonsymmetric_problem(solver_type)
     J0 = J(f)
     rf = ReducedFunctional(J0, Control(f))
 
     # Replay the tape at the recorded control and at a new control.
     assert np.isclose(rf(f), J0, rtol=1e-10)
-    f1 = Function(V).interpolate(cos(x) - y**2)
     with stop_annotating():
         J1 = J(f1)
     assert np.isclose(rf(f1), J1, rtol=1e-10)
 
-    h = rg.uniform(V)
+    h = rg.uniform(f.function_space())
     assert taylor_test(rf, f, h) > 1.95
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("solver_type", ("solve", "lvs", "nlvs"))
+def test_singular_nonsymmetric_linear_problem_tlm(solver_type, rg):
+    """Check that the tangent linear solve keeps nullspace and transpose_nullspace.
+
+    The tangent linear operator is the forward operator. With the swapped null
+    spaces of the adjoint solve, the tangent linear value is wrong and the
+    Taylor rate drops to 1.
+    """
+    J, f, _ = _singular_nonsymmetric_problem(solver_type)
+    rf = ReducedFunctional(J(f), Control(f))
+    h = rg.uniform(f.function_space())
+    assert taylor_test(rf, f, h, dJdm=rf.tlm(h)) > 1.95
 
 
 def _singular_symmetric_problem(solver_type, ksp, nullspaces="nullspace"):
@@ -479,7 +507,8 @@ def test_time_dependent():
 
 @pytest.mark.skipcomplex
 @pytest.mark.parametrize("solver_form", ["Jp", "objective"])
-def test_nlvs_replay_with_solver_form(solver_form):
+@pytest.mark.parametrize("c_in_residual", [True, False])
+def test_nlvs_replay_with_solver_form(solver_form, c_in_residual):
     mesh = UnitSquareMesh(4, 4)
     V = FunctionSpace(mesh, "CG", 1)
     R = FunctionSpace(mesh, "R", 0)
@@ -489,7 +518,9 @@ def test_nlvs_replay_with_solver_form(solver_form):
         u = Function(V)
         v = TestFunction(V)
         w = TrialFunction(V)
-        F = inner(grad(u), grad(v))*dx + inner(u, v)*dx - c*x*v*dx
+        # Without c in the residual, only the solver form depends on c.
+        f = c*x if c_in_residual else x
+        F = inner(grad(u), grad(v))*dx + inner(u, v)*dx - f*v*dx
         if solver_form == "Jp":
             # A single LU solve with Jp makes the solution depend on Jp.
             problem = NonlinearVariationalProblem(
@@ -507,7 +538,38 @@ def test_nlvs_replay_with_solver_form(solver_form):
 
     c = Function(R, val=1.0)
     rf = ReducedFunctional(J(c), Control(c))
-    c_new = Function(R, val=2.0)
+    # For c >= 2, the line search step for the objective without c in the
+    # residual reaches snes_linesearch_maxlambda = 1 and does not depend on c.
+    c_new = Function(R, val=0.5)
+    with stop_annotating():
+        J_new = J(c_new)
+    assert_approx_equal(rf(c_new), J_new)
+
+
+@pytest.mark.skipcomplex
+def test_lvs_replay_is_linear_solve():
+    """Check that a taped LinearVariationalSolver replays as one linear solve.
+
+    One conjugate gradient iteration gives an inexact solution. A replay as a
+    Newton solve repeats the linear solve until the residual is small, so it
+    does not reproduce the forward solve.
+    """
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    x, y = SpatialCoordinate(mesh)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    sp = {"ksp_type": "cg", "ksp_max_it": 1, "ksp_convergence_test": "skip", "pc_type": "none"}
+
+    def J(c):
+        uh = Function(V)
+        problem = LinearVariationalProblem(inner(u, v)*dx, inner(c, v)*dx, uh)
+        LinearVariationalSolver(problem, solver_parameters=sp).solve()
+        return assemble(uh**2*dx)
+
+    c = Function(V).interpolate(1 + x*y)
+    rf = ReducedFunctional(J(c), Control(c))
+    c_new = Function(V).interpolate(2 + y**2)
     with stop_annotating():
         J_new = J(c_new)
     assert_approx_equal(rf(c_new), J_new)
