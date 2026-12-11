@@ -36,6 +36,7 @@ ForwardSolveRecomputeCache = namedtuple(
         "meshes",
         "solver",
         "replaced_deps",
+        "recompute_count"
     ]
 )
 
@@ -245,6 +246,7 @@ class NonlinearVariationalSolverMixin:
             meshes=meshes,
             solver=nlvs,
             replaced_deps=tuple(replace_map.values()),
+            recompute_count=[0],
         )
 
     @cached_property
