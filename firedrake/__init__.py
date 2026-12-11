@@ -68,8 +68,8 @@ del petsctools
 from firedrake.petsc import PETSc
 __all__ += ["PETSc"]
 
-from firedrake.adapt import GoalOrientedMarker
-__all__ += ["GoalOrientedMarker"]
+from firedrake.adapt import GoalOrientedMarker, EigenvalueAdaptiveMarker
+__all__ += ["GoalOrientedMarker", "EigenvalueAdaptiveMarker"]
 
 from firedrake.assemble import assemble
 __all__ += ["assemble"]

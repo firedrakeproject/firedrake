@@ -181,7 +181,7 @@ class _SNESContext:
         User-defined function called immediately after residual assembly.
     marking_callback
         User-defined function of the form ``callback(ctx, u)``, called after
-        the nonlinear solve with this :class:`_SNESContext` and the current
+        the solve with this :class:`_SNESContext` and the current
         solution, returning a DG0 Function with cells marked for adaptive
         refinement.
     options_prefix
@@ -234,8 +234,9 @@ class _SNESContext:
         self._post_jacobian_callback = post_jacobian_callback
         self._post_function_callback = post_function_callback
         self._marking_callback = marking_callback
-        # The solver creates the SNES, and sets it with set_snes.
+        # The solver creates the SNES or the EPS, and sets it with set_snes or set_eps.
         self.snes = None
+        self.eps = None
 
         self.fcp = problem.form_compiler_parameters
         # Function to hold current guess
@@ -346,6 +347,25 @@ class _SNESContext:
         if not isinstance(snes, weakref.ProxyTypes):
             snes = weakref.proxy(snes)
         self.snes = snes
+
+    def set_eps(self, eps: "PETSc.Object | weakref.ProxyType") -> None:
+        """Stash a weakref to the EPS that solves the eigenproblem of this _SNESContext.
+
+        Parameters
+        ----------
+        eps
+            The SLEPc EPS associated with this context, or a ``weakref.proxy`` to it.
+
+        Raises
+        ------
+        RuntimeError
+            If an EPS is already associated with this context.
+        """
+        if self.eps is not None:
+            raise RuntimeError("This _SNESContext already has an EPS.")
+        if not isinstance(eps, weakref.ProxyTypes):
+            eps = weakref.proxy(eps)
+        self.eps = eps
 
     def reconstruct(self,
                     problem: "NonlinearVariationalProblem | None" = None,

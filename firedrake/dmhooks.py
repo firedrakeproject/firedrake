@@ -466,7 +466,10 @@ def coarsen(dm, comm):
 
 def _attach_refined_context(dm, ctx, refined_ctx):
     """Attach the refined context to the DMs of the refined problem and return its solution DM."""
-    refined_ctx.set_snes(ctx.snes)
+    if ctx.snes is not None:
+        refined_ctx.set_snes(ctx.snes)
+    if ctx.eps is not None:
+        refined_ctx.set_eps(ctx.eps)
     parent = get_parent(dm)
     coarsener = get_ctx_coarsener(dm)
     solution_dm = refined_ctx._problem.dm
@@ -488,9 +491,10 @@ def _refine_adaptive(dm):
     """
     Return the DM of the `_SNESContext` reconstructed on the adaptively-refined
     mesh using `_SNESContext.marking_callback` to mark the cells to be refined.
-    Return a null DM if the callback returns None, so that SNESSolve()
-    keeps the current DM and stops grid sequencing.
+    Return a null DM if the callback returns None, so that SNESSolve() or
+    EPSSolve() keeps the current DM and stops grid sequencing.
     """
+    from firedrake.adapt import _compute_markers
     from firedrake.mg.mesh import MeshHierarchy
     from firedrake.mg.ufl_utils import refine
     from firedrake.mg.utils import get_level
@@ -498,24 +502,12 @@ def _refine_adaptive(dm):
     ctx = get_appctx(dm)
     if ctx is None:
         raise RuntimeError("No _SNESContext found on DM")
-    current_solution = ctx._x
-    # During a solve, the SNES holds the final iterate. The residual may have
-    # been evaluated at an earlier iterate, so mark the cells of the SNES solution.
-    solution = ctx.snes.getSolution()
-    if solution:
-        with current_solution.dat.vec_wo as x:
-            solution.copy(x)
-    solution_mesh = current_solution.function_space().mesh()
+    solution_mesh = ctx._x.function_space().mesh()
     mesh = solution_mesh.unique()
     hierarchy, level = get_level(mesh)
     if hierarchy is not None and level+1 != len(hierarchy):
-        raise RuntimeError("Adaptive SNES refinement can only add a mesh on top of the finest level")
-    if ctx._marking_callback is None:
-        # Without a marking callback, refine all cells.
-        M = firedrake.FunctionSpace(mesh, "DG", 0)
-        markers = firedrake.Function(M).assign(1)
-    else:
-        markers = ctx._marking_callback(ctx, current_solution)
+        raise RuntimeError("Adaptive refinement can only add a mesh on top of the finest level")
+    markers = _compute_markers(ctx)
     if markers is None:
         return PETSc.DM()
 

@@ -11,8 +11,10 @@ from petsctools.options import DefaultOptionSet, get_default_options
 from ufl import avg, dS, ds, dx, inner, replace
 
 from firedrake.assemble import assemble
+from firedrake.cofunction import Cofunction
 from firedrake.cython import dmcommon
 from firedrake.cython import mgimpl as impl
+from firedrake.eigensolver import LinearEigenproblem, LinearEigensolver, _get_eigenfunction
 from firedrake.utils import IntType
 from firedrake.function import Function
 from firedrake.functionspace import FunctionSpace, TensorFunctionSpace
@@ -269,22 +271,58 @@ def _residual_indicators(F, weight, residual_degree, options_prefix):
     )
 
 
+def _compute_markers(ctx: _SNESContext) -> Function | Cofunction | None:
+    """Mark the cells to refine on the mesh of the current solution.
+
+    Call the marking callback of ``ctx`` with the converged eigenpairs of its
+    EPS, or with its current solution. Mark all cells if there is no marking
+    callback.
+
+    Parameters
+    ----------
+    ctx
+        The `_SNESContext` on the current mesh.
+
+    Returns
+    -------
+    firedrake.function.Function | firedrake.cofunction.Cofunction | None
+        The DG0 markers of the cells to refine, or `None` to stop the refinement.
+    """
+    if ctx.eps is not None:
+        solution = [(ctx.eps.getEigenvalue(i), _get_eigenfunction(ctx.eps, ctx._problem, i))
+                    for i in range(ctx.eps.getConverged())]
+    else:
+        # During a solve, the SNES holds the final iterate. The residual may have
+        # been evaluated at an earlier iterate, so mark the cells of the SNES solution.
+        snes_solution = ctx.snes.getSolution()
+        if snes_solution:
+            with ctx._x.dat.vec_wo as x:
+                snes_solution.copy(x)
+        solution = ctx._x
+    if ctx._marking_callback is None:
+        mesh = ctx._x.function_space().mesh().unique()
+        M = FunctionSpace(mesh, "DG", 0)
+        return Function(M).assign(1)
+    return ctx._marking_callback(ctx, solution)
+
+
 def _dorfler_mark(indicators: Function, fraction: float) -> Function:
     """Mark cells whose error indicators are at least a fraction of the maximum in magnitude.
 
     Parameters
     ----------
     indicators
-        A DG0 `~firedrake.function.Function` with the signed cellwise error indicators.
+        A DG0 `~firedrake.function.Function` with the cellwise error indicators.
     fraction
-        The fraction of the maximum indicator across the mesh, in ``(0, 1]``.
+        The fraction of the maximum indicator magnitude across the mesh, in ``[0, 1]``.
+        All cells are marked if the fraction is 0.
 
     Returns
     -------
     A DG0 `~firedrake.function.Function` with value 1 on marked cells and 0 elsewhere.
     """
-    if not 0 < fraction <= 1:
-        raise ValueError("marking_fraction must lie in (0, 1]")
+    if not 0 <= fraction <= 1:
+        raise ValueError("marking_fraction must lie in [0, 1]")
     with indicators.dat.vec_ro as vec:
         eta_max = vec.norm(PETSc.NormType.NORM_INFINITY)
     markers = Function(indicators.function_space())
@@ -302,6 +340,7 @@ class GoalEstimate:
     ``rho(u_h; v) = -conj(F(u_h; v))``, where ``F`` is the residual form
     evaluated at ``u_h`` with test function ``v``. The adjoint residual is
     ``rho*(u_h, z_h; v) = J'(u_h)[v] - conj(F'(u_h)[v, z_h])``.
+    `EigenvalueAdaptiveMarker` uses the eigenvalue ``lambda_h`` as the goal.
     """
 
     #: The number of degrees of freedom in the primal space.
@@ -606,4 +645,181 @@ class GoalOrientedMarker:
         if adjoint_residual is not None:
             indicators += _residual_indicators(adjoint_residual, 0.5 * primal_error,
                                                residual_degree, prefix)
+        return _dorfler_mark(indicators, marking_fraction)
+
+
+class EigenvalueAdaptiveMarker:
+    """Mark cells for adaptive refinement of an eigenvalue.
+
+    Estimate the error ``lambda - lambda_h`` in the first converged eigenvalue of a
+    symmetric eigenproblem ``A(u, v) = lambda M(u, v)``. The residual of the
+    discrete eigenpair ``(lambda_h, u_h)`` is
+
+    .. math::
+
+        F(u_h; v) = A(u_h, v) - \\lambda_h M(u_h, v).
+
+    Since ``A`` is symmetric, ``F(u_h; u) = (lambda - lambda_h) M(u, u_h)`` for an
+    exact eigenpair ``(lambda, u)``. If ``u`` is scaled so that
+    ``M(u, u_h) = M(u_h, u_h)``, the error is
+
+    .. math::
+
+        \\lambda - \\lambda_h = \\frac{F(u_h; u - u_h) + F(u_h; u_h)}{M(u_h, u_h)}.
+
+    ``u`` is replaced with the eigenfunction ``u_+`` computed in a space of
+    higher degree (Heuveline and Rannacher, 2001). The first term is the
+    discretisation error estimate, and it is distributed over the cells.
+    The second term is the solver error, which is zero when ``lambda_h`` is the
+    Rayleigh quotient of ``u_h``.
+
+    Pass the marker as the ``marking_callback`` of a `~.LinearEigensolver`
+    and set ``eps_grid_sequence``. The marker appends a `GoalEstimate` to
+    ``estimates`` on each mesh and returns the cells to refine. It returns
+    `None` to stop the refinement if the estimate is within the tolerances.
+
+    Parameters
+    ----------
+    exact_eigenvalue
+        The exact eigenvalue, used to compute the true error and the
+        effectivity index of each estimate.
+
+    Notes
+    -----
+    The options are read from the options prefix of the eigensolver:
+
+    ``goal_atol`` (default 1e-50) and ``goal_rtol`` (default 0)
+        Stop the refinement when
+        ``|error_estimate| < max(goal_atol, goal_rtol * |lambda_h|)``.
+        All the cycles of ``eps_grid_sequence`` are run with the default tolerances.
+    ``goal_marking_fraction`` (default 0.5)
+        Refine the cells whose error indicator is at least this fraction of
+        the largest error indicator. All cells are refined if the fraction is 0.
+    ``goal_enrichment_degree`` (default 1) and ``goal_residual_degree`` (default 1)
+        The increases in polynomial degree of the enriched eigenfunction
+        and of the residual indicators.
+    ``goal_monitor`` (default off)
+        Print each estimate.
+
+    The enriched eigenproblem is solved with the options of the eigensolver,
+    overridden by the ``goal_enriched_`` options. The local solves for the
+    cell indicators are configured with the ``goal_cell_`` and
+    ``goal_facet_`` options.
+
+    Examples
+    --------
+    Refine at most ten times, or until the estimate is below ``1e-4``::
+
+        marker = EigenvalueAdaptiveMarker()
+        solver = LinearEigensolver(
+            problem, 1,
+            marking_callback=marker,
+            solver_parameters={"eps_grid_sequence": 10,
+                               "goal_atol": 1e-4},
+        )
+        solver.solve()
+        for estimate in marker.estimates:
+            print(estimate.num_dofs, estimate.error_estimate)
+
+    References
+    ----------
+    Heuveline, V. and Rannacher, R., 2001: "A posteriori error control for
+    finite element approximations of elliptic eigenvalue problems".
+    https://doi.org/10.1023/A:1014291224961
+    """
+
+    def __init__(self, exact_eigenvalue: Number | None = None):
+        #: The exact eigenvalue, or `None` if it is unknown.
+        self.exact_eigenvalue = exact_eigenvalue
+        #: A list of :class:`GoalEstimate` objects, ordered by refinement level.
+        self.estimates: list[GoalEstimate] = []
+
+    def __call__(self, ctx: _SNESContext,
+                 eigenpairs: list[tuple[Number, tuple[Function, Function]]]) -> Function | None:
+        """Estimate the eigenvalue error on the current mesh and mark the cells to refine.
+
+        Parameters
+        ----------
+        ctx
+            The `_SNESContext` of the eigensolver on the current mesh.
+        eigenpairs
+            The converged eigenpairs ``(lambda_h, (real_part, imaginary_part))``
+            on the current mesh.
+
+        Returns
+        -------
+        The DG0 `~firedrake.function.Function` markers, equal to 1 on the cells
+        to refine, or `None` if the estimate is within the tolerances.
+        """
+        problem = ctx._problem
+        eigenvalue, (current_solution, _) = eigenpairs[0]
+        # Read the options from the EPS, because the prefix of a refined
+        # context depends on its level.
+        prefix = ctx.eps.getOptionsPrefix() or ""
+        options = PETSc.Options(prefix)
+        enrichment_degree = options.getInt("goal_enrichment_degree", 1)
+        residual_degree = options.getInt("goal_residual_degree", 1)
+        marking_fraction = options.getReal("goal_marking_fraction", 0.5)
+        V = current_solution.function_space()
+        high_degree = V.ufl_element().degree() + enrichment_degree
+        high_space = V.reconstruct(degree=high_degree)
+        arguments = {arg: arg.reconstruct(function_space=high_space) for arg in problem.A.arguments()}
+        bcs = [bc.reconstruct(V=high_space, indices=bc._indices) for bc in problem.dirichlet_bcs()]
+        Jp = None if problem.Jp is None else replace(problem.Jp, arguments)
+        high_problem = LinearEigenproblem(
+            replace(problem.A, arguments), replace(problem.M, arguments), bcs=bcs,
+            bc_shift=problem.bc_shift, restrict=False, Jp=Jp,
+            form_compiler_parameters=problem.form_compiler_parameters,
+        )
+
+        # Use the options of the outer solver as defaults, except the eps_grid_ options.
+        parameters = get_default_options(DefaultOptionSet(prefix, ("eps_grid_",)))
+        high_solver = LinearEigensolver(
+            high_problem, 1,
+            options_prefix=prefix + "goal_enriched_",
+            solver_parameters=parameters,
+        )
+        high_solver.solve()
+        primal_high, _ = high_solver.eigenfunction(0)
+
+        # Scale u_+ such that M(u_+, u_h) = M(u_h, u_h).
+        mass = assemble(_replace_arguments(problem.M, current_solution, current_solution))
+        scale = mass / assemble(_replace_arguments(problem.M, primal_high, current_solution))
+        primal_error = Function(high_space).interpolate(scale * primal_high - current_solution)
+
+        # F(u_h; v) = A(u_h, v) - lambda_h M(u_h, v), divided by M(u_h, u_h).
+        v, _ = problem.A.arguments()
+        F = (1 / mass) * (_replace_arguments(problem.A, v, current_solution)
+                          - eigenvalue * _replace_arguments(problem.M, v, current_solution))
+        true_error = None
+        if self.exact_eigenvalue is not None:
+            true_error = self.exact_eigenvalue - eigenvalue
+        estimate = GoalEstimate(
+            num_dofs=V.dim(),
+            goal=eigenvalue,
+            discretisation_error=assemble(_replace_arguments(F, primal_error)),
+            solver_error=assemble(_replace_arguments(F, current_solution)),
+            true_error=true_error,
+        )
+        self.estimates.append(estimate)
+
+        if options.getBool("goal_monitor", False):
+            report = [("degrees of freedom", estimate.num_dofs),
+                      ("eigenvalue", estimate.goal),
+                      ("discretisation error", estimate.discretisation_error),
+                      ("solver error F(u_h; u_h)", estimate.solver_error),
+                      ("error estimate eta", estimate.error_estimate),
+                      ("true error", estimate.true_error),
+                      ("effectivity index", estimate.effectivity_index)]
+            for label, value in report:
+                if value is not None:
+                    PETSc.Sys.Print(f"    Eigenvalue {label:<31s}{value: 15.8e}",
+                                    comm=current_solution.comm)
+
+        atol = options.getReal("goal_atol", 1e-50)
+        rtol = options.getReal("goal_rtol", 0.0)
+        if abs(estimate.error_estimate) < max(atol, rtol * abs(estimate.goal)):
+            return None
+
+        indicators = _residual_indicators(F, primal_error, residual_degree, prefix)
         return _dorfler_mark(indicators, marking_fraction)

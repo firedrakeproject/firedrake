@@ -99,6 +99,9 @@ runs:
           exit 1
         fi
 
+        : # DROP BEFORE MERGE: build SLEPc from slepc/slepc!1067
+        EXTRA_CONFIGURE_OPTIONS="$EXTRA_CONFIGURE_OPTIONS --download-slepc-commit=refs/merge-requests/1067/head"
+
         if [ ${{ inputs.os }} = 'linux' ]; then
           NPROCS=8
         elif [ ${{ inputs.os }} = 'macos' ]; then
@@ -120,6 +123,8 @@ runs:
             --download-slepc
         make
         make check
+        : # DROP BEFORE MERGE: record the SLEPc commit that was built
+        git -C "$(ls -d arch-*/externalpackages/git.slepc)" rev-parse HEAD
 
     - name: Install Firedrake
       shell: bash
