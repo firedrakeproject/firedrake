@@ -65,7 +65,7 @@ def solver_parameters(solver_type):
                       "npc_snes_max_it": 1,
                       "npc_snes_convergence_test": "skip"}
     else:
-        raise RuntimeError("Unknown parameter set '%s' request", solver_type)
+        raise RuntimeError(f"Unknown parameter set '{solver_type}' request")
     return parameters
 
 
@@ -74,7 +74,7 @@ def manufacture_solution(V):
     # eigenmode.  This stresses the preconditioner much more.  e.g. 10
     # iterations of ilu fails to converge this problem sufficiently.
     x = SpatialCoordinate(V.mesh())
-    f = function.Function(V)
+    f = Function(V)
     f.interpolate(-0.5*pi*pi*(4*cos(pi*x[0]) - 5*cos(pi*x[0]*0.5) + 2)*sin(pi*x[1]))
 
     exact = Function(V[-1])
@@ -92,7 +92,7 @@ def run_poisson(solver_type, rhs_type="form"):
 
     V = FunctionSpace(mh[-1], 'CG', 2)
     exact, f = manufacture_solution(V)
-    u = function.Function(V)
+    u = Function(V)
     v = TestFunction(V)
 
     L = inner(f, v)*dx
@@ -159,7 +159,7 @@ def test_preconditioner_coarsening(solver_type):
     bcs = DirichletBC(V, 0.0, (1, 2, 3, 4))
     L = inner(alpha * f, v)*dx
 
-    uh = function.Function(V)
+    uh = Function(V)
     parameters = solver_parameters(solver_type)
     parameters.update({
         "snes_type": "ksponly",
@@ -321,3 +321,23 @@ def test_mg_after_another_solver_on_the_same_space():
     solver_mg.solve()
     assert solver_mg.snes.ksp.getIterationNumber() == mg_its
     assert errornorm(u_lu, u_mg) < 1.0E-10 * norm(u_lu)
+
+
+@pytest.mark.parallel([1, 2])
+def test_appctx_coefficient_coarsening():
+    # mu is only in the appctx, so its DM is not a DM of the residual.
+    mh = MeshHierarchy(UnitSquareMesh(4, 4), 1)
+    mesh = mh[-1]
+    V = FunctionSpace(mesh, "CG", 1)
+    u = Function(V)
+    v = TestFunction(V)
+    F = inner(grad(u), grad(v)) * dx - inner(Constant(1), v) * dx
+    bcs = DirichletBC(V, 0, "on_boundary")
+    M = FunctionSpace(mesh, "DG", 0)
+    mu = Function(M)
+    problem = NonlinearVariationalProblem(F, u, bcs=bcs)
+    solver = NonlinearVariationalSolver(problem, solver_parameters=solver_parameters("mg"),
+                                        appctx={"mu": mu})
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", "Creating new TransferManager", RuntimeWarning)
+        solver.solve()

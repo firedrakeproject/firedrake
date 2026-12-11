@@ -12,7 +12,7 @@ from functools import cached_property
 
 from firedrake import functionspaceimpl
 from firedrake import function
-from firedrake.adjoint_utils import annotate_project
+from firedrake.adjoint_utils import annotate_project, ProjectorMixin
 
 
 __all__ = ['project', 'Projector']
@@ -24,7 +24,7 @@ def sanitise_input(v, V):
     elif isinstance(v, ufl.classes.Expr):
         return v
     else:
-        raise ValueError("Can't project from source object %r" % v)
+        raise ValueError(f"Can't project from source object {v!r}")
 
 
 def create_output(V, name=None):
@@ -33,7 +33,7 @@ def create_output(V, name=None):
     elif isinstance(V, function.Function):
         return V
     else:
-        raise ValueError("Can't project into target object %r" % V)
+        raise ValueError(f"Can't project into target object {V!r}")
 
 
 def check_meshes(source, target):
@@ -44,8 +44,7 @@ def check_meshes(source, target):
     if target_mesh is None:
         raise ValueError("Target space must have a mesh")
     if source_mesh.ufl_cell() != target_mesh.ufl_cell():
-        raise ValueError("Mismatching cells in source (%r) and target (%r) meshes" %
-                         (source_mesh.ufl_cell(), target_mesh.ufl_cell()))
+        raise ValueError(f"Mismatching cells in source ({source_mesh.ufl_cell()!r}) and target ({target_mesh.ufl_cell()!r}) meshes")
     return source_mesh, target_mesh
 
 
@@ -69,7 +68,7 @@ def project(
     v
         The :class:`ufl.core.expr.Expr` to project.
     V
-        The :class:`.FunctionSpace` or :class:`.Function` to project into.
+        The :class:`.FunctionSpace` or :class:`firedrake.function.Function` to project into.
     bcs
         Boundary conditions to apply in the projection.
     solver_parameters
@@ -82,14 +81,14 @@ def project(
     quadrature_degree
         Quadrature degree to use when approximating integrands.
     name
-        The name of the resulting :class:`.Function`.
+        The name of the resulting :class:`firedrake.function.Function`.
     ad_block_tag
         String for tagging the resulting block on the Pyadjoint tape.
 
     Returns
     -------
     firedrake.function.Function
-        The :class:`.Function` on the new :class:`.FunctionSpace`.
+        The :class:`firedrake.function.Function` on the new :class:`.FunctionSpace`.
 
     Notes
     -----
@@ -97,10 +96,10 @@ def project(
     It is possible to project onto the trace space 'DGT', but not onto
     other trace spaces e.g. into the restriction of CG onto the facets.
 
-    If ``V`` is a :class:`.Function` then ``v`` is projected into ``V``
+    If ``V`` is a :class:`firedrake.function.Function` then ``v`` is projected into ``V``
     and ``V`` is returned. If `V` is a :class:`.FunctionSpace` then
-    ``v`` is projected into a new :class:`.Function` and that
-    :class:`.Function` is returned.
+    ``v`` is projected into a new :class:`firedrake.function.Function` and that
+    :class:`firedrake.function.Function` is returned.
 
     """
     val = Projector(
@@ -228,6 +227,7 @@ class ProjectorBase(metaclass=abc.ABCMeta):
     def rhs(self):
         pass
 
+    @ProjectorMixin._ad_annotate_project
     def project(self):
         self.apply_massinv(self.target, self.rhs)
         return self.target
@@ -311,7 +311,7 @@ def Projector(
     A projector projects a UFL expression into a function space
     and places the result in a function from that function space,
     allowing the solver to be reused. Projection reverts to an assign
-    operation if ``v`` is a :class:`.Function` and belongs to the same
+    operation if ``v`` is a :class:`firedrake.function.Function` and belongs to the same
     function space as ``v_out``.
     It is possible to project onto the trace space 'DGT', but not onto
     other trace spaces e.g. into the restriction of CG onto the facets.
@@ -321,7 +321,7 @@ def Projector(
     v
         The :class:`ufl.core.expr.Expr` to project.
     v_out
-        The :class:`.FunctionSpace` or :class:`.Function` to project into.
+        The :class:`.FunctionSpace` or :class:`firedrake.function.Function` to project into.
     bcs
         Boundary conditions to apply in the projection.
     solver_parameters
@@ -341,8 +341,7 @@ def Projector(
     source = sanitise_input(v, target.function_space())
     source_mesh, target_mesh = check_meshes(source, target)
     if source.ufl_shape != target.ufl_shape:
-        raise ValueError("Shape mismatch between source %s and target %s in project" %
-                         (source.ufl_shape, target.ufl_shape))
+        raise ValueError(f"Shape mismatch between source {source.ufl_shape} and target {target.ufl_shape} in project")
     if isinstance(v, function.Function) and not bcs and v.function_space() == target.function_space():
         return Assigner(source, target)
     elif source_mesh == target_mesh:
@@ -357,7 +356,7 @@ def Projector(
         if bcs is not None:
             raise ValueError("Haven't implemented supermesh projection with boundary conditions yet, sorry!")
         if not isinstance(source, function.Function) or source.ufl_element().family() == "Real":
-            raise NotImplementedError("Only for source Functions, not %s" % type(source))
+            raise NotImplementedError(f"Only for source Functions, not {type(source)}")
         return SupermeshProjector(
             source, target, bcs=bcs, solver_parameters=solver_parameters,
             form_compiler_parameters=form_compiler_parameters,

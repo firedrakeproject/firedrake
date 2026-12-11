@@ -41,7 +41,8 @@ We use :doc:`netgen <netgen_mesh.py>` to build a curved mesh of order :math:`k=3
 
     Omega = wp.Face()
     
-    # Label the inlets and outlet; the other walls are unlabelled
+    # Name the walls, then assign separate names to the inlets and outlet.
+    Omega.edges.name = "walls"
     Omega.edges.Max(ngocc.Y).name = "inlet_1"
     Omega.edges.Min(ngocc.Y).name = "inlet_2"
     Omega.edges.Max(ngocc.X).name = "outlet"
@@ -62,7 +63,7 @@ We use :doc:`netgen <netgen_mesh.py>` to build a curved mesh of order :math:`k=3
     inlet_1_id = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "inlet_1")
     inlet_2_id = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "inlet_2")
     outlet_id = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "outlet")
-    walls_ids = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "default")
+    walls_ids = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "walls")
 
     # Define the surface and volume measures using a fixed quadrature degree
     deg_max = 3*k
@@ -454,15 +455,15 @@ only apply to the normal component of H(div) functions.
 Elsewhere on the boundary we enforce :math:`J_i \cdot N = 0`. Finally, instead of specifying
 the value of the barycentric velocity :math:`v` on the inflows and outflows,
 we enforce :math:`v = \rho^{-1}(G_1 + G_2)`. Boundary conditions that couple
-unknowns and/or are nonlinear must be implemented with :class:`~.EquationBC` instead of :class:`~.DirichletBC`.
+unknowns and/or are nonlinear must be implemented with :class:`.EquationBC` instead of :class:`.DirichletBC`.
 Since the barycentric velocity is in :math:`[\textrm{CG}_k]^2` it has degrees of freedom located at the points
 where the inlets/outlet meet the walls. Even though the boundary conditions on the inlets/outlet
-and the walls are compatible at these points, :class:`~.EquationBC` enforces the boundary conditions weakly whilst
-:class:`~.DirichletBC` enforces them strongly. Hence, to avoid ambiguity, we set Dirichlet boundary
+and the walls are compatible at these points, :class:`.EquationBC` enforces the boundary conditions weakly whilst
+:class:`.DirichletBC` enforces them strongly. Hence, to avoid ambiguity, we set Dirichlet boundary
 conditions on the boundary of the boundary, i.e. the points where the inlets/outlet meet the walls.
 To enforce these Dirichlet boundary conditions, tuples with the numbers of the boundary edges coincidental
 to these points need to be constructed first. This is then passed on to a Dirichlet boundary condition
-which is passed on to :class:`~.EquationBC`.
+which is passed on to :class:`.EquationBC`.
 
 .. code-block:: python
 
@@ -559,7 +560,7 @@ mathematically valid to do this):
            super().__init__(V, g, bc_point)
 
        @functools.cached_property
-       def _nodes(self):
+       def nodes(self):
            V = self.function_space()
 
            point = [tuple(self.sub_domain)]

@@ -9,17 +9,17 @@ Firedrake uses a high-level language, `UFL`_, to describe variational
 problems.  To do this, we need a number of pieces.  We need a
 representation of the domain we're solving the :abbr:`PDE (partial
 differential equation)` on: Firedrake uses a
-:py:func:`~.Mesh` for this.  On top of this mesh,
-we build :py:class:`~.FunctionSpace`\s which
+:py:func:`.Mesh` for this.  On top of this mesh,
+we build :py:class:`.FunctionSpace`\s which
 define the space in which the solutions to our equation live.  Finally
-we define :py:class:`~.Function`\s in those
+we define :py:class:`Function <firedrake.function.Function>`\s in those
 function spaces to actually hold the solutions.
 
 Constructing meshes
 -------------------
 
 Firedrake can read meshes in `Gmsh`_, `triangle`_, `CGNS`_, and
-`Exodus`_ formats.  To build a mesh one uses the :py:func:`~.Mesh`
+`Exodus`_ formats.  To build a mesh one uses the :py:func:`.Mesh`
 constructor, passing the name of the file as an argument, which see
 for more details.  The mesh type is determined by the file extension,
 for example if the provided filename is ``coastline.msh`` the mesh is
@@ -44,7 +44,7 @@ reordering on the adjacency matrix of the input mesh.  If you know
 your mesh has a good numbering (perhaps your mesh generator uses space
 filling curves to number entities) then you can switch off this
 reordering by passing ``reorder=False`` to the appropriate
-:py:func:`~.Mesh` constructor.  You can control Firedrake's default
+:py:func:`.Mesh` constructor.  You can control Firedrake's default
 behaviour in reordering meshes with the ``"reorder_meshes"``
 parameter.  For example, to turn off mesh reordering globally:
 
@@ -75,7 +75,7 @@ of standard shapes.  1-dimensional intervals may be constructed with
 :func:`~.RectangleMesh`; and 3-dimensional boxes with
 :func:`~.BoxMesh`.  There are also more specific constructors (for
 example to build unit square meshes).  See
-:mod:`~firedrake.utility_meshes` for full details.
+:mod:`~firedrake.mesh.utility_meshes` for full details.
 
 .. _immersed_manifolds:
 
@@ -130,7 +130,7 @@ is used by Firedrake to ensure that the cell normal on,
 say, the surface of a sphere, uniformly points outwards.  To do this,
 after constructing an immersed mesh, we must initialise the cell
 orientation information.  This is carried out with the function
-:py:meth:`~firedrake.mesh.MeshGeometry.init_cell_orientations`, which
+:py:meth:`~firedrake.mesh.geometry.MeshGeometry.init_cell_orientations`, which
 takes a UFL expression used to produce
 the reference normal direction.  For example, on the sphere mesh of
 the earth defined above we can initialise the cell orientations
@@ -159,7 +159,7 @@ Building function spaces
 Now that we have a mesh of our domain, we need to build the function
 spaces the solution to our :abbr:`PDE (partial differential equation)`
 will live in, along with the spaces for the trial and test functions.
-To do so, we use the :py:func:`~.FunctionSpace` constructor.
+To do so, we use the :py:func:`.FunctionSpace` constructor.
 This is the only way to obtain a function space for a scalar variable,
 such as pressure, which has a single value at each point in the
 domain.
@@ -174,14 +174,14 @@ continuous piecewise-cubic polynomials, we write:
 
 There are three main routes to obtaining a function space for a
 vector-valued variable such as velocity. Firstly, you can pass the
-:py:func:`~.FunctionSpace` constructor a natively *vector-valued*
+:py:func:`.FunctionSpace` constructor a natively *vector-valued*
 family such as ``"Raviart-Thomas"``. Secondly, you may use the
-:py:func:`~.VectorFunctionSpace` constructor with a *scalar-valued*
+:py:func:`.VectorFunctionSpace` constructor with a *scalar-valued*
 family, which gives a vector-valued space where each component is
 identical to the appropriate scalar-valued
-:py:class:`~.FunctionSpace`.  Thirdly, you can create a
+:py:class:`.FunctionSpace`.  Thirdly, you can create a
 :py:class:`~finat.ufl.mixedelement.VectorElement` directly (which is itself
-*vector-valued* and pass that to the :py:func:`~.FunctionSpace`
+*vector-valued* and pass that to the :py:func:`.FunctionSpace`
 constructor).
 
 To build a vector-valued function space using the lowest-order
@@ -210,11 +210,11 @@ Advanced usage of ``VectorFunctionSpace``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 By default, the number of components of a
-:py:func:`~.VectorFunctionSpace` is the geometric dimension of the
+:py:func:`.VectorFunctionSpace` is the geometric dimension of the
 mesh (e.g. 3, if the mesh is 3D). However, sometimes we might want
 the number of components in the vector to differ from the geometric
 dimension of the mesh. We can do this by passing a value for the
-``dim`` argument to the :py:func:`~.VectorFunctionSpace` constructor.
+``dim`` argument to the :py:func:`.VectorFunctionSpace` constructor.
 For example, if we wanted a vector-valued function space on the surface
 of a unit sphere mesh with only 2 components, we might write:
 
@@ -262,77 +262,12 @@ an extruded mesh.  We refer the reader to the :doc:`manual section on
 extrusion <extruded-meshes>` for details.
 
 
-.. _supported_elements:
-
 Supported finite elements
 -------------------------
 
-Firedrake supports the use of the following finite elements.
-
-.. csv-table::
-    :header: "Name", "Short name", "Value shape", "Valid cells"
-    :widths: 20, 10, 10, 40
-    :file: element_list.csv
-
-In addition, the
-:py:class:`~finat.ufl.tensorproductelement.TensorProductElement`
-operator can be used to create product elements on extruded meshes.
-
-.. _element_variants:
-
-Element variants
-~~~~~~~~~~~~~~~~
-
-Some finite element spaces offer more than one choice of nodes.  For Q, DQ, DQ
-L2, RTCE, RTCF, NCE, and NCF spaces on intervals, quadrilaterals and hexahedra,
-Firedrake offers both equispaced points and better conditioned Legendre points.
-For discontinuous elements these are the Gauss-Legendre points, and for
-continuous elements these are the Gauss-Lobatto-Legendre points.
-For CG and DG spaces on simplices, Firedrake offers both equispaced points and
-the better conditioned recursive Legendre points from :cite:`Isaac2020` via the
-`recursivenodes`_ module. These are selected by passing ``variant="equispaced"``
-or ``variant="spectral"`` to the :py:class:`~finat.ufl.finiteelement.FiniteElement` or
-:py:func:`~.FunctionSpace` constructors. For example:
-
-.. code-block:: python
-
-    fe = FiniteElement("RTCE", quadrilateral, 2, variant="equispaced")
-
-For CG and DG spaces, and most tensor-product elements, the default is ``variant="spectral"``.
-
-Integral-type degrees of freedom are also available through ``variant="integral"``. These
-enable orthogonal bases for DG on any cell type:
-
-.. code-block:: python
-
-    V = FunctionSpace(mesh, "DG", 1, variant="integral")
-
-In this case, the degrees of freedom are integral moments against a basis of polynomials,
-which need to be computed with a quadrature rule. The degree of accuracy of the quadrature
-can be increased also through the variant option. For instance, ``variant="integral(4)"``
-will use a quadrature that exactly evaluates the degrees of freedom on polynomials of
-4 degrees higher than that of the space.
-Furthermore, the quadrature rule can be specified via the ``"quad_scheme"`` keyword argument.
-For more details, see the manual section on :ref:`quadrature rules <element_quad_scheme>`.
-
-Integral-type degrees of freedom are useful to nearly preserve curl-free or
-divergence-free functions when interpolating into the finite element space.
-H(curl) and H(div) elements, such as Nédélec, Brezzi-Douglas-Marini, and Raviart-Thomas,
-have ``variant="integral"`` as default. These elements also support ``variant="point"``,
-where the degrees of freedom are vector components evaluated at equispaced points.
-
-Macroelements can be constructed by splitting each cell into subcells and tiling
-the element on each subcell, without refining the mesh. For example,
-the continuous Lagrange space where each simplex is subdivided
-by connecting each of its vertices to the barycenter is constructed as
-
-.. code-block:: python
-
-    V = FunctionSpace(mesh, "CG", 1, variant="alfeld")
-
-The space P1-iso-P2 may be similarly constructed with ``variant="iso(2)"``.
-Macroelements also support integral-type degrees of freedom,
-for example ``variant="alfeld,integral(2)"``.
+The element families that Firedrake supports, and how to choose
+between them, are listed on the separate page
+:doc:`/supported-elements`.
 
 
 Expressing a variational problem
@@ -357,14 +292,14 @@ see that the solve is invoked by writing
 
    solve(a == L, s)
 
-but solver reuse can be achieved using :py:class:`~.LinearVariationalSolver`,
+but solver reuse can be achieved using :py:class:`.LinearVariationalSolver`,
 which is usually the most efficient option for timestepping problems.
    
 A nonlinear variational problem is defined in terms of a linear form
 :math:`F[u;v]` which is linear in the test function :math:`v` but may
 be nonlinear in the coefficient :math:`u`. The nonlinear variational
 problem seeks :math:`u\in V` such that :math:`F[u;v]=0\, \forall v\in
-V`. In UFL, the solution variable should be of type :py:class:`~.Function`
+V`. In UFL, the solution variable should be of type :py:class:`Function <firedrake.function.Function>`
 instead of :py:class:`~firedrake.ufl_expr.TrialFunction`.
 
 .. code-block:: python
@@ -372,7 +307,7 @@ instead of :py:class:`~firedrake.ufl_expr.TrialFunction`.
    solve(F == 0, s)
 
 but solver reuse can be achieved using
-:py:class:`~.NonlinearVariationalSolver`, which is usually the most
+:py:class:`.NonlinearVariationalSolver`, which is usually the most
 efficient option for timestepping problems. The solution approach for
 this problems is some form of Newton's method. UFL automates the
 symbolic differentiation of :math:`F` to obtain the Jacobian expressed
@@ -395,7 +330,7 @@ an appropriate space along with a function to hold the solution and
 perhaps a trial function.  Test functions are obtained via a call to
 :py:class:`~firedrake.ufl_expr.TestFunction`, trial functions via
 :py:class:`~firedrake.ufl_expr.TrialFunction` and functions with
-:py:class:`~.Function`.  The former two are purely
+:py:class:`Function <firedrake.function.Function>`.  The former two are purely
 symbolic objects, the latter contains storage for the coefficients of
 the basis functions in the function space.  We use them as follows:
 
@@ -407,7 +342,7 @@ the basis functions in the function space.  We use them as follows:
 
 .. note::
 
-   A newly allocated :py:class:`~.Function` has
+   A newly allocated :py:class:`Function <firedrake.function.Function>` has
    coefficients which are all zero.
 
 If ``V`` above were a
@@ -479,7 +414,7 @@ we will populate with the x component of the coordinate field.
    x = SpatialCoordinate(mesh)
    f.interpolate(x[0])
 
-For details on how :py:meth:`~.Function.interpolate` works, see the
+For details on how :py:meth:`Function.interpolate <firedrake.function.Function.interpolate>` works, see the
 :doc:`appropriate section in the manual <interpolation>`.  The
 variational problem is to find :math:`u \in V` such that
 
@@ -508,7 +443,7 @@ how to do it here.  First we define a function to hold the solution
 
    s = Function(V)
 
-and call :py:func:`~.solve` to solve the variational
+and call :func:`~.solve` to solve the variational
 problem:
 
 .. code-block:: python
@@ -524,13 +459,13 @@ but may vary in time.  For example, a time-varying diffusivity, or a
 time-dependent forcing function.  Although you can create a new form
 for each new value of this constant, this will not be efficient, since
 Firedrake must generate new code each time the value changes.  A
-better option is to use a :py:class:`~.Constant` coefficient.  This
-object behaves exactly like a :py:class:`~.Function`, except that it
+better option is to use a :py:class:`.Constant` coefficient.  This
+object behaves exactly like a :py:class:`Function <firedrake.function.Function>`, except that it
 has a single value over the whole mesh.  One may assign a new value to
-the :py:class:`~.Constant` using the :py:meth:`~.Constant.assign`
+the :py:class:`.Constant` using the :py:meth:`.Constant.assign`
 method.  As an example, let us consider a form which contains a time
 varying constant which we wish to assemble in a time loop.  We can use
-a :py:class:`~.Constant` to do this:
+a :py:class:`.Constant` to do this:
 
 .. code-block:: python
 
@@ -550,7 +485,7 @@ a :py:class:`~.Constant` to do this:
 .. warning::
 
    Although UFL supports computing the derivative of a form with
-   respect to a :py:class:`~.Constant`, the resulting form will have
+   respect to a :py:class:`.Constant`, the resulting form will have
    an unknown in the reals, which is currently unsupported by
    Firedrake.
 
@@ -565,7 +500,7 @@ incorporated into the variational form.  `Essential` (often termed
 of the solution, become prescriptions on the function space.  In
 Firedrake, the former are naturally expressed as part of the
 formulation of the variational problem, the latter are represented as
-:py:class:`~.DirichletBC` objects and are applied when
+:py:class:`.DirichletBC` objects and are applied when
 solving the variational problem.  Construction of such a strong
 boundary condition requires a function space (to impose the boundary
 condition in), a value and a subdomain to apply the boundary condition
@@ -581,8 +516,8 @@ for the various :ref:`utility meshes <utility_mesh_functions>` are
 described in their respective constructor documentation.  For
 externally generated meshes, Firedrake just uses whichever ids the
 mesh generator provided.  The ``value`` may be either a scalar, or
-more generally a UFL expression, for example a :class:`~.Function` or
-:py:class:`~.Constant`, of the appropriate shape.  You may also supply
+more generally a UFL expression, for example a :class:`Function <firedrake.function.Function>` or
+:py:class:`.Constant`, of the appropriate shape.  You may also supply
 an iterable of literal constants:
 
 .. code-block:: python
@@ -634,14 +569,14 @@ Specifying conditions on components of a space
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 When solving a problem defined on either a
-:class:`~.MixedFunctionSpace` or a rank-1 :class:`~.FunctionSpace`, it is
+:class:`~.MixedFunctionSpace` or a rank-1 :class:`.FunctionSpace`, it is
 common to want to specify boundary values for only some of the
 components.  In the former case, this is the only supported method of
 setting boundary values, the latter also supports setting the value
 for all components.  In both cases, the syntax is the same.  When
-defining the :py:class:`~.DirichletBC` we must index the function space
+defining the :py:class:`.DirichletBC` we must index the function space
 used.  For example, to specify that the third component of a
-:py:func:`~.VectorFunctionSpace` should take the boundary value 0, we write:
+:py:func:`.VectorFunctionSpace` should take the boundary value 0, we write:
 
 .. code-block:: python
 
@@ -682,12 +617,12 @@ Time dependent boundary conditions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Imposition of time-dependent boundary conditions can by carried out by
-modifying the value in the appropriate :py:class:`~.DirichletBC`
+modifying the value in the appropriate :py:class:`.DirichletBC`
 object.  Note that if you use a literal value to initialise the
 boundary condition object within the timestepping loop, this will
 necessitate a recompilation of code every time the boundary condition
 changes.  For this reason we either recommend using a
-:py:class:`~.Constant` if the boundary condition is spatially uniform,
+:py:class:`.Constant` if the boundary condition is spatially uniform,
 or a UFL expression if it has both space and
 time-dependence.  For example, a purely time-varying boundary
 condition might be implemented as:
@@ -732,11 +667,10 @@ problems.
 .. _icosahedral mesh: https://en.wikipedia.org/wiki/Geodesic_grid
 .. _icosahedron: https://en.wikipedia.org/wiki/Icosahedron
 .. _triangle: http://www.cs.cmu.edu/~quake/triangle.html
-.. _Gmsh: http://gmsh.info/
+.. _Gmsh: https://gmsh.info/
 .. _CGNS: http://cgns.github.io/
 .. _Exodus: https://sandialabs.github.io/seacas-docs/sphinx/html/
 .. _UFL: https://arxiv.org/abs/1211.4047
 .. _UFL_package: http://fenics-ufl.readthedocs.io/en/latest/
 .. _FIAT: https://github.com/firedrakeproject/fiat
 .. _submanifold: https://en.wikipedia.org/wiki/Submanifold
-.. _recursivenodes: https://tisaac.gitlab.io/recursivenodes/

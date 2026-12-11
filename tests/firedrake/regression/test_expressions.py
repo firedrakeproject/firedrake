@@ -416,7 +416,7 @@ def test_assign_from_mfs_sub(cg1, vcg1):
         v.assign(w1)
 
 
-@pytest.mark.skipif(not utils.complex_mode, reason="Test specific to complex mode")
+@pytest.mark.skipreal(reason="Test specific to complex mode")
 def test_assign_complex_value(cg1):
     f = Function(cg1)
     g = Function(cg1)
@@ -433,7 +433,7 @@ def test_assign_complex_value(cg1):
 
 
 @pytest.mark.parametrize('value', [10, -10],
-                         ids=lambda v: "(f = %d)" % v)
+                         ids=lambda v: f"(f = {v})")
 @pytest.mark.parametrize('expr', ['f', '2*f'])
 def test_math_functions(expr, value):
     mesh = UnitSquareMesh(2, 2)

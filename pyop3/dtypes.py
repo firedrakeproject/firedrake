@@ -4,18 +4,12 @@ import functools
 
 import loopy as lp
 import numpy
-import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
 
 IntType = numpy.dtype(PETSc.IntType)
 RealType = numpy.dtype(PETSc.RealType)
 ScalarType = numpy.dtype(PETSc.ScalarType)
-
-
-# dtypes can either be a numpy dtype object or just a class deriving from np.number
-# return isinstance(obj, np.dtype) or issubclass(obj, np.number)
-DTypeT = np.dtype | type
 
 
 DTypeLimit = collections.namedtuple("DTypeLimit", ["min", "max"])
@@ -153,7 +147,7 @@ def dtype_limits(dtype):
         try:
             info = numpy.iinfo(dtype)
         except ValueError as e:
-            raise ValueError("Unable to determine numeric limits from %s" % dtype) from e
+            raise ValueError(f"Unable to determine numeric limits from {dtype}") from e
     return DTypeLimit(info.min, info.max)
 
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import abc
 import numbers
-import typing
 from functools import cached_property
 from typing import Any, Self
 
@@ -15,10 +14,6 @@ import pyop3.obj
 import pyop3.record
 from pyop3 import utils
 from pyop3.dtypes import IntType, get_mpi_dtype
-
-if typing.TYPE_CHECKING:
-    from pyop3.axis_tree import AxisComponentRegionSizeT
-
 
 from ._sf_cy import (  # noqa: F401
     create_petsc_section_sf,
@@ -60,12 +55,23 @@ class AbstractStarForest(pyop3.obj.Object):
 
     @property
     @abc.abstractmethod
-    def num_owned(self) -> AxisComponentRegionSizeT:
+    def num_owned(self):
         pass
 
     @property
     @abc.abstractmethod
-    def num_ghost(self) -> AxisComponentRegionSizeT:
+    def num_ghost(self):
+        pass
+
+    @property
+    @abc.abstractmethod
+    def has_leaves(self) -> bool:
+        """Records whether any process in the communicator over which
+        this SF is defined has leaves.
+
+        This is a collective property, meaning that all ranks hold the same
+        value.
+        """
         pass
 
     @abc.abstractmethod
@@ -196,6 +202,11 @@ class StarForest(AbstractStarForest):
     def nleaves(self):
         return len(self.ileaf)
 
+    @cached_property
+    def has_leaves(self) -> bool:
+        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
+            return icomm.allreduce(self.nleaves, op=MPI.MAX) > 0
+
     # }}}
 
     @property
@@ -318,12 +329,16 @@ class NullStarForest(AbstractStarForest):
         return np.empty(0, dtype=IntType)
 
     @property
-    def num_owned(self) -> AxisComponentRegionSizeT:
+    def num_owned(self):
         return self.size
 
     @property
     def num_ghost(self) -> int:
         return 0
+
+    @cached_property
+    def has_leaves(self) -> bool:
+        return False
 
     def broadcast_begin(self, *args):
         pass

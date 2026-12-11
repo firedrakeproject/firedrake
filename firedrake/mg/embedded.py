@@ -10,8 +10,6 @@ from .interface import assemble_prolongation_aij
 from finat.element_factory import create_element
 from .utils import get_level
 
-__all__ = ("TransferManager",)
-
 
 class Op(IntEnum):
     PROLONG = 0
@@ -122,7 +120,7 @@ class TransferManager(object):
             # global Vector counting the number of cells that see each
             # dof.
             f = firedrake.Function(V)
-            firedrake.par_loop(("{[i, j]: 0 <= i < A.dofs and 0 <= j < %d}" % V.block_size,
+            firedrake.par_loop((f"{{[i, j]: 0 <= i < A.dofs and 0 <= j < {V.block_size}}}",
                                "A[i, j] = A[i, j] + 1"),
                                firedrake.dx,
                                {"A": (f, firedrake.INC)})
@@ -194,7 +192,7 @@ class TransferManager(object):
                                                    firedrake.TestFunction(V))*firedrake.dx)
             ksp = PETSc.KSP().create(comm=V.comm)
             ksp.setOperators(M.petscmat)
-            ksp.setOptionsPrefix("{}_prolongation_mass_".format(V.ufl_element()._short_name))
+            ksp.setOptionsPrefix(f"{V.ufl_element()._short_name}_prolongation_mass_")
             ksp.setType("preonly")
             ksp.pc.setType("cholesky")
             ksp.setFromOptions()
@@ -251,8 +249,8 @@ class TransferManager(object):
     def op(self, source, target, transfer_op):
         """Primal transfer (either prolongation or injection).
 
-        :arg source: The source :class:`.Function`.
-        :arg target: The target :class:`.Function`.
+        :arg source: The source :class:`firedrake.function.Function`.
+        :arg target: The target :class:`firedrake.function.Function`.
         :arg transfer_op: The transfer operation for the DG space.
         """
         Vs = source.function_space()
@@ -422,9 +420,9 @@ class TransferManager(object):
 
         Parameters
         ----------
-        uc : Function
+        uc : firedrake.function.Function
             The source (coarse grid) function.
-        uf : Function
+        uf : firedrake.function.Function
             The target (fine grid) function.
 
         """

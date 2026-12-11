@@ -5,7 +5,7 @@ import contextlib
 import math
 import numbers
 import typing
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from functools import cached_property
 from types import GeneratorType
 from typing import ClassVar, Literal
@@ -31,7 +31,7 @@ from pyop3.axis_tree.tree import (
 )
 from pyop3.buffer import AbstractBuffer, ArrayBuffer, NullBuffer
 from pyop3.cache import cached_method
-from pyop3.dtypes import DTypeT, IntType
+from pyop3.dtypes import IntType
 from pyop3.exceptions import Pyop3Exception
 from pyop3.expr.base import Terminal
 from pyop3.index_tree import ScalarIndex
@@ -47,7 +47,6 @@ from .base import (
 )
 
 if typing.TYPE_CHECKING:
-    import pyop3.insn
     from pyop3.types import *
 
 
@@ -71,7 +70,7 @@ class Dat(Tensor):
 
     # {{{ instance attrs
 
-    axes: AxisTreeT
+    axes: pyop3.axis_tree.LoopContextAwareAxisTreeLike
     buffer: AbstractBuffer
     name: str
     _transform: TensorTransform | None = None
@@ -89,12 +88,12 @@ class Dat(Tensor):
 
     def __init__(
         self,
-        axes: AxisTreeT,
+        axes: pyop3.axis_tree.LoopContextAwareAxisTreeLike,
         buffer: AbstractBuffer | None = None,
         *,
         data: np.ndarray | None = None,
-        name=None,
-        prefix=None,
+        name: str | None = None,
+        prefix: str | None = None,
         buffer_kwargs=None,
         constant: bool = False,
         transform=None,
@@ -116,10 +115,11 @@ class Dat(Tensor):
         elif isinstance(buffer, NullBuffer):
             pass
         else:
-            # the shape of the underlying buffer for a dat should be 1D
-            data = data.flatten()
+            assert buffer is None and data is not None
 
-            sf = axes.unindexed.sf
+            # The shape of the underlying buffer for a dat should be 1D. Do
+            # ravel not flatten here because we don't want to do a copy.
+            data = data.ravel()
 
             if buffer_kwargs is None:
                 buffer_kwargs = {}
@@ -127,8 +127,7 @@ class Dat(Tensor):
                 buffer_kwargs["name"] = f"{name}_buffer"
             if constant not in buffer_kwargs:
                 buffer_kwargs["constant"] = constant
-            assert buffer is None and data is not None
-            buffer = ArrayBuffer(data, sf, **buffer_kwargs)
+            buffer = ArrayBuffer(data, axes.unindexed.sf, **buffer_kwargs)
 
         object.__setattr__(self, "axes", axes)
         object.__setattr__(self, "buffer", buffer)
@@ -252,7 +251,7 @@ class Dat(Tensor):
         cls,
         array: np.ndarray,
         *,
-        sf: StarForest | None = None,
+        sf: pyop3.sf.StarForest | None = None,
         comm: MPI.Comm = MPI.COMM_SELF,
         buffer_kwargs=None,
         constant: bool = False,
@@ -291,7 +290,7 @@ class Dat(Tensor):
         return cls(axes, buffer=buffer, **kwargs)
 
     @classmethod
-    def from_sequence(cls, sequence: Sequence, dtype: DTypeT, **kwargs) -> Dat:
+    def from_sequence(cls, sequence: Sequence, dtype, **kwargs) -> Dat:
         array = np.asarray(sequence, dtype=dtype)
         return cls.from_array(array, **kwargs)
 
@@ -423,6 +422,39 @@ class Dat(Tensor):
         *,
         include_ghosts: bool = False,
     ) -> ArrayT:
+        """Return the entries of the dat as an array.
+
+        Parameters
+        ----------
+        mode : typing.Literal["ro", "wo", "rw"]
+            The access mode. ``"ro"`` gives read-only access, ``"wo"`` gives
+            write-only access and ``"rw"`` gives read-write access.
+        block_shape : tuple[numbers.Integral, ...] | None
+            The trailing shape of the returned array. Default is the block shape
+            of the axes.
+        include_ghosts : bool
+            Whether to include the ghost and constrained entries. Default is
+            :data:`False`.
+
+        Returns
+        -------
+        numpy.ndarray | pyop3.arrayref.ArrayReference
+            A view of the buffer, or a reference that writes back to the buffer
+            if the entries are not a slice of the buffer and the mode is not
+            read-only.
+
+        Raises
+        ------
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
+        """
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as an array. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
+
         if block_shape is None:
             block_shape = self.axes.block_shape
 
@@ -455,7 +487,9 @@ class Dat(Tensor):
             shape = (-1, *block_shape) if array.size > 0 else (0, *block_shape)
             return array.reshape(shape, copy=False)
         else:
-            return pyop3.arrayref.ArrayReference(array, indices, block_shape)
+            shape = (-1, *block_shape) if indices.size > 0 else (0, *block_shape)
+            indices = indices.reshape(shape)
+            return pyop3.arrayref.ArrayReference(array, indices)
 
     @property
     def dat_version(self):
@@ -486,6 +520,33 @@ class Dat(Tensor):
         mode: Literal["ro", "rw", "wo"],
         block_shape: collections.abc.Iterable[int, ...] | int | None = None,
     ) -> GeneratorType[PETSc.Vec]:
+        """Return a context manager that gives a PETSc Vec wrapping the data.
+
+        Parameters
+        ----------
+        mode : typing.Literal["ro", "rw", "wo"]
+            The access mode. ``"ro"`` gives read-only access, ``"rw"`` gives
+            read-write access and ``"wo"`` gives write-only access.
+        block_shape : collections.abc.Iterable[int] | int | None
+            The block shape that sets the block size of the Vec. Default is the
+            block size of the axes.
+
+        Returns
+        -------
+        contextlib.AbstractContextManager[PETSc.Vec]
+            A context manager that yields a PETSc Vec wrapping the data.
+
+        Raises
+        ------
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
+        """
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as a PETSc Vec. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
         if self.dtype != PETSc.ScalarType:
             raise RuntimeError(
                 f"Cannot create a PETSc Vec with data type '{self.dtype}', "
@@ -496,14 +557,15 @@ class Dat(Tensor):
                 "Cannot nest vec contexts"
             )
         if block_shape is None:
-            block_shape = self.axes.block_shape
+            block_size = self.axes.block_size
+        else:
+            block_size = np.prod(block_shape, dtype=int)
 
         # Make sure all root values are correct
         self.buffer.sync_roots()
 
         # The block size may change between invocations
         # TODO: Should reset it back at the end
-        block_size = np.prod(block_shape, dtype=int)
         if block_size != self._work_vec.block_size:
             self._work_vec.setBlockSize(block_size)
 
@@ -596,7 +658,7 @@ class Dat(Tensor):
     def maxpy(self, alphas: Iterable[numbers.Number], dats: Iterable[Dat]) -> None:
         """Compute a sequence of axpy operations.
 
-        This is equivalent to calling `axpy` for each pair of
+        This is equivalent to calling ``axpy`` for each pair of
         scalars and `Dat` in the input sequences.
 
         Parameters
@@ -604,7 +666,7 @@ class Dat(Tensor):
         alphas :
             A sequence of scalars.
         dats :
-            A sequence of `Dat`s.
+            A sequence of `Dat`.
 
         """
         for alpha, dat in zip(alphas, dats, strict=True):
@@ -630,7 +692,7 @@ class Dat(Tensor):
 
         Returns
         -------
-        np.number :
+        numpy.number :
             The l2 inner product.
 
         """

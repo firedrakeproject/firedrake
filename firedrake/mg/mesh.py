@@ -127,7 +127,7 @@ class HierarchyBase(object):
         ----------
         mesh :
             The mesh to add, usually obtained by calling
-            :meth:`~firedrake.mesh.MeshGeometry.refine_marked_elements` on the
+            :meth:`~firedrake.mesh.geometry.MeshGeometry.refine_marked_elements` on the
             current finest mesh.
         coarse_to_fine_cells :
             Map from the cells of the current finest mesh to the cells of
@@ -406,7 +406,7 @@ def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
         extruded hierarchy. Do not combine this option with ``base_layer`` and
         ``refinement_ratio``. The ratio of successive entries must be an
         integer for the multigrid transfer operators to work.
-    kernel : pyop2.op2.Kernel or None
+    kernel : pyop3.insn.base.Function or None
         An optional kernel that computes the coordinates of the extruded mesh.
     extrusion_type : str
         The algorithm that computes the extruded coordinates. Supported
@@ -428,7 +428,7 @@ def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
         The hierarchy of extruded meshes.
     """
     if not isinstance(base_hierarchy, HierarchyBase):
-        raise ValueError("Expecting a HierarchyBase, not a %r" % type(base_hierarchy))
+        raise ValueError(f"Expecting a HierarchyBase, not a {type(base_hierarchy)!r}")
     if any(m.extruded for m in base_hierarchy):
         raise ValueError("Meshes in base hierarchy must not be extruded")
 

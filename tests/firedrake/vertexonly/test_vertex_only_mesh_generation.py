@@ -1,4 +1,5 @@
 from firedrake import *
+from firedrake.mesh import VertexOnlyMeshSF
 from firedrake.petsc import DEFAULT_PARTITIONER
 from firedrake.utils import IntType
 import pytest
@@ -163,9 +164,9 @@ def verify_vertexonly_mesh(m, vm, inputvertexcoords, name):
     assert vm.topology._parent_mesh is m.topology
     # Correct generic cell properties
     if not skip_in_bounds_checks:
-        assert vm._fiat_cell_closures.shape == (vm.num_cells(), 1)
+        assert vm._flat_dm_closures_oriented(0).shape == (vm.num_cells(), 1)
     else:
-        vm._fiat_cell_closures.shape
+        vm._flat_dm_closures_oriented(0).shape
     with pytest.raises(AttributeError):
         vm.exterior_facets
     with pytest.raises(AttributeError):
@@ -173,7 +174,7 @@ def verify_vertexonly_mesh(m, vm, inputvertexcoords, name):
     with pytest.raises(AttributeError):
         vm.cell_to_facets
     if not skip_in_bounds_checks:
-        assert vm.num_cells() == vm._fiat_cell_closures.shape[0] == vm.cells.local_size
+        assert vm.num_cells() == vm._flat_dm_closures_oriented(0).shape[0] == vm.cells.local_size
         assert vm.cells.owned.local_size == len(inputvertexcoords[in_bounds])
     assert vm.num_facets() == 0
     assert vm.num_faces() == vm.num_entities(2) == 0
@@ -494,3 +495,20 @@ def test_vertex_only_mesh_particle_ids(redundant):
     all_ids = np.concatenate(gathered)
 
     assert np.array_equal(np.sort(all_ids), np.arange(len(all_ids), dtype=IntType))
+
+
+def test_vom_in_vom_raises():
+    m = UnitSquareMesh(2, 2)
+    vom = VertexOnlyMesh(m, [[0.1, 0.1]])
+    with pytest.raises(NotImplementedError, match="topological dimension 0"):
+        VertexOnlyMesh(vom, [[0.1, 0.1]])
+
+
+def test_candidate_sf_rejects_transposed_data():
+    m = UnitSquareMesh(2, 2)
+    coords = np.asarray([[0.1, 0.1], [0.2, 0.2]])
+    sf = VertexOnlyMeshSF.candidate_sf(m, coords)
+
+    root_data = np.asarray([[666, 666], [777, 777]]).T.copy().T
+    with pytest.raises(ValueError):
+        sf.broadcast(root_data)

@@ -10,8 +10,6 @@ from firedrake.bcs import DirichletBC
 from firedrake.matrix_free import ImplicitMatrixContext
 from firedrake.slate import slate
 
-__all__ = ("MatrixBase", "Matrix", "ImplicitMatrix", "AssembledMatrix")
-
 
 class DummyOP2Mat:
     """A hashable implementation of M.handle"""
@@ -103,9 +101,6 @@ class MatrixBase(ufl.Matrix):
             return self.a.arguments()
         else:
             return self._arguments
-
-    def ufl_domains(self):
-        return self._domains
 
     @property
     def has_bcs(self):

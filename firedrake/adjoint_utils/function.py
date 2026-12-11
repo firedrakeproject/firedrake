@@ -272,7 +272,7 @@ class FunctionMixin(FloatingType):
                             + firedrake.inner(firedrake.grad(self), firedrake.grad(other)))*firedrake.dx)
         else:
             raise NotImplementedError(
-                "Unknown Riesz representation %s" % riesz_representation)
+                f"Unknown Riesz representation {riesz_representation}")
 
     @staticmethod
     def _ad_assign_numpy(dst, src, offset):
@@ -313,12 +313,19 @@ class FunctionMixin(FloatingType):
         return r0
 
     def _applyUnary(self, f):
-        for i in range(len(self.dat.data_ro)):
-            self.dat.data_wo[i] = f(self.dat.data_ro[i])
+        dat = self.dat.data_ro
+        new = dat.copy()
+        for i in range(len(dat)):
+            new[i] = f(dat[i])
+        self.dat.data_wo[...] = new
 
     def _applyBinary(self, f, y):
-        for i in range(len(self.dat.data_ro)):
-            self.dat.data_wo[i] = f(self.dat.data_ro[i], y.dat.data_ro[i])
+        dat_s = self.dat.data_ro
+        dat_y = y.dat.data_ro
+        new = dat_s.copy()
+        for i in range(len(dat_s)):
+            new[i] = f(dat_s[i], dat_y[i])
+        self.dat.data_wo[...] = new
 
     def _ad_from_petsc(self, vec):
         with self.dat.vec_wo as self_v:

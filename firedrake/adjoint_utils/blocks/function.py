@@ -8,6 +8,12 @@ from firedrake.adjoint_utils.checkpointing import maybe_disk_checkpoint, \
 from .block_utils import isconstant
 
 
+def _sum_dofs(f: "firedrake.Function | firedrake.Cofunction") -> float | complex:
+    """Return the sum of the values of ``f`` over all ranks."""
+    with f.dat.vec_ro as v:
+        return v.sum()
+
+
 class FunctionAssignBlock(Block):
     def __init__(self, func, other, ad_block_tag=None):
         super().__init__(ad_block_tag=ad_block_tag)
@@ -52,7 +58,7 @@ class FunctionAssignBlock(Block):
             if isinstance(block_variable.output, AdjFloat):
                 try:
                     # Adjoint of a broadcast is just a sum
-                    return adj_inputs[0].dat.data_ro.sum()
+                    return _sum_dofs(adj_inputs[0])
                 except AttributeError:
                     # Catch the case where adj_inputs[0] is just a float
                     return adj_inputs[0]
@@ -96,14 +102,14 @@ class FunctionAssignBlock(Block):
         shape = r.ufl_shape
         if shape == () or shape[0] == 1:
             # Scalar Constant
-            r.dat.data[:] = adj_output.dat.data_ro.sum()
+            r.dat.data[:] = _sum_dofs(adj_output)
         else:
             # We assume the shape of the constant == shape of the output
             # function if not scalar. This assumption is due to FEniCS not
             # supporting products with non-scalar constants in assign.
             values = []
             for i in range(shape[0]):
-                values.append(adj_output.sub(i, deepcopy=True).dat.data_ro.sum())
+                values.append(_sum_dofs(adj_output.sub(i)))
             r.assign(firedrake.Constant(values))
         return r
 
@@ -116,7 +122,9 @@ class FunctionAssignBlock(Block):
     def evaluate_tlm_component(self, inputs, tlm_inputs, block_variable, idx,
                                prepared=None):
         if self.expr is None:
-            return tlm_inputs[0]
+            # Assignment is linear, so its tangent is the input tangent assigned into the output space.
+            dudm = firedrake.Function(block_variable.output.function_space())
+            return dudm.assign(tlm_inputs[0])
 
         expr = prepared
         dudm = firedrake.Function(block_variable.output.function_space())
@@ -153,7 +161,7 @@ class FunctionAssignBlock(Block):
 
         Parameters
         ----------
-        inputs : list of Function or Constant
+        inputs : list of firedrake.function.Function or Constant
             The variables in the RHS of the assignment.
         block_variable : pyadjoint.block_variable.BlockVariable
             The output block variable.
@@ -165,11 +173,11 @@ class FunctionAssignBlock(Block):
         Notes
         -----
         Recomputes the block_variable only if the checkpoint was not delegated
-        to another :class:`~firedrake.function.Function`.
+        to another :class:`firedrake.function.Function`.
 
         Returns
         -------
-        Function
+        firedrake.function.Function
             Return either the firedrake function or `BlockVariable` checkpoint
             to which was delegated the checkpointing.
         """
@@ -336,7 +344,7 @@ class CofunctionAssignBlock(Block):
 
         Parameters
         ----------
-        inputs : list of Function or Constant
+        inputs : list of firedrake.function.Function or Constant
             The variable in the RHS of the assignment.
         block_variable : pyadjoint.block_variable.BlockVariable
             The output block variable.

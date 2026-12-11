@@ -17,8 +17,6 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with DOLFIN. If not, see <http://www.gnu.org/licenses/>.
 
-__all__ = ["solve"]
-
 import warnings
 
 import ufl
@@ -48,13 +46,14 @@ def solve(*args, **kwargs):
 
         solve(A, x, b, bcs=bcs, solver_parameters={...})
 
-    where ``A`` is a :class:`.Matrix` and ``x`` and ``b`` are :class:`.Function`\s.
+    where ``A`` is a :class:`.Matrix` and ``x`` and ``b`` are
+    :class:`firedrake.function.Function`\s.
     If present, ``bcs`` should be a list of :class:`.DirichletBC`\s and
     :class:`.EquationBC`\s specifying, respectively, the strong boundary conditions
     to apply and PDEs to solve on the boundaries.
     For the format of ``solver_parameters`` see below.
 
-    Optionally, an argument ``P`` of type :class:`~.MatrixBase` can be passed to
+    Optionally, an argument ``P`` of type :class:`MatrixBase <firedrake.MatrixBase>` can be passed to
     construct any preconditioner from; if none is supplied ``A`` is used to
     construct the preconditioner.
 
@@ -73,7 +72,7 @@ def solve(*args, **kwargs):
 
     A linear variational problem a(u, v) = L(v) for all v may be
     solved by calling solve(a == L, u, ...), where a is a bilinear
-    form, L is a linear form, u is a :class:`.Function` (the
+    form, L is a linear form, u is a :class:`firedrake.function.Function` (the
     solution). Optional arguments may be supplied to specify boundary
     conditions or solver parameters. Some examples are given below:
 
@@ -100,7 +99,7 @@ def solve(*args, **kwargs):
     A nonlinear variational problem F(u; v) = 0 for all v may be
     solved by calling solve(F == 0, u, ...), where the residual F is a
     linear form (linear in the test function v but possibly nonlinear
-    in the unknown u) and u is a :class:`.Function` (the
+    in the unknown u) and u is a :class:`firedrake.function.Function` (the
     solution). Optional arguments may be supplied to specify boundary
     conditions, the Jacobian form or solver parameters. If the
     Jacobian is not supplied, it will be computed by automatic
@@ -109,7 +108,7 @@ def solve(*args, **kwargs):
 
     The nonlinear solver uses a PETSc SNES object under the hood. To
     pass options to it, use the same options names as you would for
-    pure PETSc code.  See :class:`~.NonlinearVariationalSolver` for more
+    pure PETSc code.  See :class:`.NonlinearVariationalSolver` for more
     details.
 
     .. code-block:: python
@@ -134,6 +133,14 @@ def solve(*args, **kwargs):
     hand side, you can do so by using the ``transpose_nullspace``
     keyword argument.
 
+    If the solve is annotated for the adjoint, the adjoint solve uses
+    ``transpose_nullspace`` as its nullspace and ``nullspace`` as its
+    transpose nullspace. If ``transpose_nullspace`` is not given, an
+    annotated solve takes it to be equal to ``nullspace`` for the adjoint
+    solve, which is correct for a symmetric operator. For a nonsymmetric
+    singular operator, pass ``transpose_nullspace``, or the adjoint
+    nullspace is wrong.
+
     In the same fashion you can add the near nullspace using the
     ``near_nullspace`` keyword argument.
 
@@ -148,7 +155,7 @@ def solve(*args, **kwargs):
     -------
     firedrake.function.Function or None
         For a variational problem (cases 2 and 3 above), the (possibly
-        adapted) solution :class:`~.Function`. This may differ from the
+        adapted) solution :class:`firedrake.function.Function`. This may differ from the
         ``u`` that was passed in if the solver performed mesh adaptation
         during the solve. `None` is returned when solving a pre-assembled
         linear system (case 1 above).
@@ -170,7 +177,7 @@ def _solve_varproblem(*args, **kwargs):
     eq, u, bcs, J, Jp, objective, form_compiler_parameters, \
         solver_parameters, nullspace, nullspace_T, \
         near_nullspace, \
-        options_prefix, restrict, pre_apply_bcs = _extract_args(*args, **kwargs)
+        options_prefix, restrict, pre_apply_bcs, marking_callback = _extract_args(*args, **kwargs)
 
     # Check whether solution is valid
     if not isinstance(u, Function):
@@ -209,7 +216,8 @@ def _solve_varproblem(*args, **kwargs):
                            near_nullspace=near_nullspace,
                            options_prefix=options_prefix,
                            appctx=appctx,
-                           pre_apply_bcs=pre_apply_bcs)
+                           pre_apply_bcs=pre_apply_bcs,
+                           marking_callback=marking_callback)
     return solver.solve()
 
 
@@ -233,6 +241,9 @@ def _la_solve(A, x, b, **kwargs):
         An optional basis spanning the null space of the operator.
     transpose_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to make the right hand side consistent.
+        If it is not given, an annotated solve takes it to be equal to the
+        nullspace for the adjoint solve. For a nonsymmetric singular operator,
+        pass it, or the adjoint nullspace is wrong.
     near_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to add the near nullspace.
     options_prefix : str
@@ -291,8 +302,8 @@ def _extract_linear_solver_args(*args, **kwargs):
 
     for kwarg in kwargs.keys():
         if kwarg not in valid_kwargs:
-            raise RuntimeError("Illegal keyword argument '%s'; valid keywords are %s" %
-                               (kwarg, ", ".join("'%s'" % kw for kw in valid_kwargs)))
+            valid_kwargs_string = ", ".join(repr(kw) for kw in valid_kwargs)
+            raise RuntimeError(f"Illegal keyword argument '{kwarg}'; valid keywords are {valid_kwargs_string}")
 
     P = kwargs.get("P", None)
     bcs = kwargs.get("bcs", None)
@@ -334,12 +345,13 @@ def _extract_args(*args, **kwargs):
     valid_kwargs = ["bcs", "J", "Jp", "objective",
                     "form_compiler_parameters", "solver_parameters",
                     "nullspace", "transpose_nullspace", "near_nullspace",
-                    "options_prefix", "appctx", "restrict", "pre_apply_bcs"]
+                    "options_prefix", "appctx", "restrict", "pre_apply_bcs",
+                    "marking_callback"]
     for kwarg in kwargs.keys():
         if kwarg not in valid_kwargs:
-            raise RuntimeError("Illegal keyword argument '%s'; valid keywords \
-                               are %s" % (kwarg, ", ".join("'%s'" % kwarg
-                                          for kwarg in valid_kwargs)))
+            valid_kwargs_string = ", ".join(repr(kw) for kw in valid_kwargs)
+            raise RuntimeError(f"Illegal keyword argument '{kwarg}'; valid keywords "
+                               f"are {valid_kwargs_string}")
 
     # Extract equation
     if not len(args) >= 2:
@@ -377,10 +389,11 @@ def _extract_args(*args, **kwargs):
     options_prefix = kwargs.get("options_prefix", None)
     restrict = kwargs.get("restrict", False)
     pre_apply_bcs = kwargs.get("pre_apply_bcs", True)
+    marking_callback = kwargs.get("marking_callback", None)
 
     return eq, u, bcs, J, Jp, objective, form_compiler_parameters, \
         solver_parameters, nullspace, nullspace_T, near_nullspace, \
-        options_prefix, restrict, pre_apply_bcs
+        options_prefix, restrict, pre_apply_bcs, marking_callback
 
 
 def _extract_bcs(bcs):
@@ -392,8 +405,8 @@ def _extract_bcs(bcs):
         return (bcs, )
     else:
         if not isinstance(bcs, (tuple, list)):
-            raise TypeError("bcs must be BCBase, EquationBC, tuple, or list, not '%s'." % type(bcs).__name__)
+            raise TypeError(f"bcs must be BCBase, EquationBC, tuple, or list, not '{type(bcs).__name__}'.")
     for bc in bcs:
         if not isinstance(bc, (BCBase, EquationBC)):
-            raise TypeError("Provided boundary condition is a '%s', not a BCBase" % type(bc).__name__)
+            raise TypeError(f"Provided boundary condition is a '{type(bc).__name__}', not a BCBase")
     return bcs

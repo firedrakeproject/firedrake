@@ -1,10 +1,12 @@
 import typing
 import weakref
+from contextlib import ExitStack, contextmanager
 from itertools import chain
 
 import numpy
 
-from firedrake import dmhooks, parameters
+from firedrake import dmhooks, parameters, utils
+from firedrake.bcs import DirichletBC
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
 from firedrake.matrix import MatrixBase
@@ -14,19 +16,20 @@ from functools import cached_property
 
 from firedrake.formmanipulation import ExtractSubBlock
 from firedrake.logging import warning
-from ufl import as_vector, replace, split, zero
+from ufl import BaseForm, as_vector, replace, split, zero
+from ufl.algorithms import extract_coefficients
+from ufl.classes import Expr
 
 if typing.TYPE_CHECKING:
     from firedrake.variational_solver import NonlinearVariationalProblem
 
 
 def _make_reasons(reasons):
-    return {getattr(reasons, r): r
-            for r in dir(reasons) if not r.startswith('_')}
+    return {entry.value: entry.name for entry in reasons}
 
 
-KSPReasons = _make_reasons(PETSc.KSP.ConvergedReason())
-SNESReasons = _make_reasons(PETSc.SNES.ConvergedReason())
+KSPReasons = _make_reasons(PETSc.KSP.ConvergedReason)
+SNESReasons = _make_reasons(PETSc.SNES.ConvergedReason)
 
 
 def set_defaults(solver_parameters, arguments, *, ksp_defaults=None, snes_defaults=None):
@@ -114,27 +117,34 @@ def set_defaults(solver_parameters, arguments, *, ksp_defaults=None, snes_defaul
         return parameters
 
 
-def check_snes_convergence(snes):
-    r = snes.getConvergedReason()
-    try:
-        reason = SNESReasons[r]
-        inner = False
-    except KeyError:
-        r = snes.getKSP().getConvergedReason()
-        try:
-            inner = True
-            reason = KSPReasons[r]
-        except KeyError:
-            reason = "unknown reason (petsc4py enum incomplete?), try with -snes_converged_reason and -ksp_converged_reason"
+def check_convergence(solver: PETSc.SNES | PETSc.KSP) -> None:
+    """Raise an error if a nonlinear or a linear solve does not converge.
+
+    Parameters
+    ----------
+    solver
+        The `PETSc.SNES` or `PETSc.KSP` that has just solved.
+
+    Raises
+    ------
+    ConvergenceError
+        If the solver reports a negative converged reason. If the KSP of a
+        failed SNES also failed, its error is the cause of the SNES error.
+    """
+    r = solver.getConvergedReason()
     if r < 0:
-        if inner:
-            msg = "Inner linear solve failed to converge after %d iterations with reason: %s" % \
-                  (snes.getKSP().getIterationNumber(), reason)
-        else:
-            msg = reason
-        raise ConvergenceError(r"""Nonlinear solve failed to converge after %d nonlinear iterations.
-Reason:
-   %s""" % (snes.getIterationNumber(), msg))
+        is_snes = isinstance(solver, PETSc.SNES)
+        kind, reasons = ("Nonlinear", SNESReasons) if is_snes else ("Linear", KSPReasons)
+        reason = reasons.get(r, "unknown reason (petsc4py enum incomplete?), "
+                                "try with -snes_converged_reason and -ksp_converged_reason")
+        error = ConvergenceError(f"{kind} solve failed to converge after "
+                                 f"{solver.getIterationNumber()} iterations.\nReason:\n   {reason}")
+        if is_snes:
+            try:
+                check_convergence(solver.getKSP())
+            except ConvergenceError as cause:
+                raise error from cause
+        raise error
 
 
 class _SNESContext:
@@ -262,9 +272,13 @@ class _SNESContext:
             # pmat_type == mat_type and Jp_eq_J
             self.Jp = None
 
-        self.bcs_F = tuple(bc.extract_form('F') for bc in problem.bcs)
-        self.bcs_J = tuple(bc.extract_form('J') for bc in problem.bcs)
-        self.bcs_Jp = tuple(bc.extract_form('Jp') for bc in problem.bcs)
+        # In assembly we exclude DirichletBCs with nonempty boundary sets
+        # A nonempty boundary set means we have a restricted space with these DOFs already excluded
+        assembly_bcs = tuple(bc for bc in problem.bcs if
+                             not (isinstance(bc, DirichletBC) and bc.function_space().boundary_set))
+        self.bcs_F = tuple(bc.extract_form('F') for bc in assembly_bcs)
+        self.bcs_J = tuple(bc.extract_form('J') for bc in assembly_bcs)
+        self.bcs_Jp = tuple(bc.extract_form('Jp') for bc in assembly_bcs)
 
         self._bc_residual = None
         if not pre_apply_bcs and next(problem.dirichlet_bcs(), None) is not None:
@@ -275,6 +289,22 @@ class _SNESContext:
                 self.F = replace(self.F, {self._x: zero(self._x.ufl_shape)})
 
             self.F -= problem.compute_bc_lifting(self.J, self._bc_residual)
+
+            # Lift the residual of each EquationBC with its own Jacobian, because
+            # the EquationBC rows eliminate the same DirichletBC columns as the
+            # domain rows.
+            def lift(bc_F, bc_J):
+                if isinstance(bc_F, DirichletBC):
+                    return bc_F
+                form = bc_F.f
+                if problem.is_linear:
+                    form = replace(form, {self._x: zero(self._x.ufl_shape)})
+                return bc_F.reconstruct(
+                    form=form - problem.compute_bc_lifting(bc_J.f, self._bc_residual),
+                    bcs=[lift(*pair) for pair in zip(bc_F.bcs, bc_J.bcs, strict=True)],
+                )
+
+            self.bcs_F = tuple(lift(*pair) for pair in zip(self.bcs_F, self.bcs_J, strict=True))
 
         self._assemble_objective = lambda *args, **kwargs: args
         if self.E:
@@ -362,6 +392,96 @@ class _SNESContext:
             if kwargs.get(k) is None:
                 kwargs[k] = v
         return _SNESContext(problem, mat_type, pmat_type, **kwargs)
+
+    @cached_property
+    def coefficient_dms(self) -> tuple[PETSc.DM, ...]:
+        """Return the unique DMs of the coefficients of F, J, Jp, E, bcs and the appctx."""
+        problem = self._problem
+        objs = (problem.F, problem.J, problem.Jp, problem.E, *problem.bcs)
+        problem_coefficients = chain.from_iterable(f.coefficients() for f in objs if f is not None)
+        appctx_objs = (v for v in self.appctx.values() if isinstance(v, (Expr, BaseForm)))
+        appctx_coefficients = chain.from_iterable(map(extract_coefficients, appctx_objs))
+        coefficients = utils.unique(chain(problem_coefficients, appctx_coefficients))
+        dms = []
+        for coefficient in coefficients:
+            dm = coefficient.function_space().dm
+            if dm not in dms:
+                dms.append(dm)
+        return tuple(dms)
+
+    @contextmanager
+    def problem_hooks(self, solution_dm: PETSc.DM, *, include_coefficient_dms: bool):
+        """Attach this context to the solution DM and, optionally, to the coefficient DMs.
+
+        Parameters
+        ----------
+        solution_dm : petsc4py.PETSc.DM
+            The DM of the solution space.
+        include_coefficient_dms : bool
+            Whether to also attach this context to the DMs of the coefficients.
+        """
+        with ExitStack() as stack:
+            if include_coefficient_dms:
+                # The coefficient DMs only need the appctx to find the transfer manager.
+                for dm in self.coefficient_dms:
+                    if dm != solution_dm:
+                        dmhooks.push_appctx(dm, self)
+                        stack.callback(dmhooks.pop_appctx, dm, self)
+            # Entered last, so that the fieldsplit contexts on a subspace DM are popped first.
+            stack.enter_context(dmhooks.add_hooks(solution_dm, self, appctx=self))
+            yield
+
+    def solve_jacobian(self, b: Cofunction, x: Function, *,
+                       adjoint: bool = False) -> None:
+        """Solve with the current Jacobian and preconditioner.
+
+        If a previous solve has already assembled the Jacobian, its operators
+        and KSP setup are reused. Otherwise, the Jacobian is assembled at the
+        current solution before the KSP is set up.
+
+        Parameters
+        ----------
+        b
+            The dual right-hand side.
+        x
+            The Function in which to store the solution.
+        adjoint
+            If `True`, solve with the Hermitian transpose of the Jacobian.
+            The preconditioner must then implement ``applyTranspose``.
+
+        Raises
+        ------
+        RuntimeError
+            If this context has no SNES.
+        ConvergenceError
+            If the linear solve fails to converge.
+        """
+        snes = self.snes
+        if snes is None:
+            raise RuntimeError("This context is not attached to a SNES")
+        ksp = snes.getKSP()
+        ksp_solve = ksp.solveTranspose if adjoint else ksp.solve
+        conjugate = adjoint and utils.complex_mode
+        if conjugate:
+            # KSP has no Hermitian transpose solve, so solve
+            # A^T conj(x) = conj(b), which is A^H x = b.
+            b = b.copy(deepcopy=True)
+            with b.dat.vec_rw as bvec:
+                bvec.conjugate()
+        needs_assembly = not self._jacobian_assembled
+        with self.problem_hooks(snes.getDM(), include_coefficient_dms=needs_assembly):
+            if needs_assembly:
+                snes.computeJacobian(self._x.dat._work_vec,
+                                     self._jac.petscmat,
+                                     self._pjac.petscmat)
+                snes.setUp()
+
+            with b.dat.vec_ro as bvec, x.dat.vec_wo as xvec:
+                ksp_solve(bvec, xvec)
+        if conjugate:
+            with x.dat.vec_rw as xvec:
+                xvec.conjugate()
+        check_convergence(ksp)
 
     @property
     def transfer_manager(self):

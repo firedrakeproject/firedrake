@@ -84,10 +84,10 @@ We then set the parameters for the scheme.
   dt = 0.1
   Dt = Constant(dt)
 
-These are set with type :class:`~.Constant` so that the values can be
+These are set with type :class:`.Constant` so that the values can be
 changed without needing to regenerate code.
 
-We use a :func:`periodic mesh <.PeriodicIntervalMesh>` of width 40
+We use a :func:`.PeriodicIntervalMesh` of width 40
 with 100 cells,
 
 .. code-block:: python
@@ -95,7 +95,7 @@ with 100 cells,
   n = 100
   mesh = PeriodicIntervalMesh(n, 40.0)
 
-and build a :class:`mixed function space <.MixedFunctionSpace>` for the
+and build a :class:`.MixedFunctionSpace` for the
 two variables.
 
 .. code-block:: python
@@ -103,8 +103,8 @@ two variables.
   V = FunctionSpace(mesh, "CG", 1)
   W = MixedFunctionSpace((V, V))
 
-We construct a :class:`~.Function` to store the two variables at time
-level ``n``, and :attr:`~.Function.subfunctions` it so that we can
+We construct a :class:`Function <firedrake.function.Function>` to store the two variables at time
+level ``n``, and :attr:`Firedrake.subfunctions <firedrake.function.Function.subfunctions>` it so that we can
 interpolate the initial condition into the two components.
 
 .. code-block:: python
@@ -146,7 +146,7 @@ solver since the problem is one dimensional).
 
 Next we build the weak form of the timestepping algorithm. This is expressed
 as a mixed nonlinear problem, which must be written as a bilinear form
-that is a function of the output :class:`~.Function` ``w1``.
+that is a function of the output :class:`Function <firedrake.function.Function>` ``w1``.
 
 .. code-block:: python
 
@@ -158,7 +158,7 @@ that is a function of the output :class:`~.Function` ``w1``.
   m0, u0 = split(w0)
 
 Note the use of :func:`split(w1) <ufl.split_functions.split>` here, which splits up a
-:class:`~.Function` so that it may be inserted into a UFL
+:class:`Function <firedrake.function.Function>` so that it may be inserted into a UFL
 expression.
 
 .. code-block:: python
@@ -183,7 +183,7 @@ rather than blocked system.
       'ksp_type': 'preonly',
       'pc_type': 'lu'})
 
-Next we use the other form of :attr:`~.Function.subfunctions`, ``w0.subfunctions``,
+Next we use the other form of :attr:`Function.subfunctions <firedrake.function.Function.subfunctions>`, ``w0.subfunctions``,
 which is the way to split up a Function in order to access its data
 e.g. for output.
 
@@ -251,7 +251,7 @@ This solution leads to emergent peakons (peaked solitons); the left
 peakon is travelling faster than the right peakon, so they collide and
 momentum is transferred to the right peakon.
 
-At last, we call the function :func:`plot <firedrake.pyplot.plot>` on the final
+At last, we call the function :func:`plot <firedrake.pyplot.mpl.plot>` on the final
 value to visualize it:
 
 .. code-block:: python

@@ -6,8 +6,6 @@ from firedrake.petsc import PETSc
 from ufl import replace
 from firedrake.dmhooks import get_function_space, get_appctx as get_dm_appctx
 
-__all__ = ("AuxiliaryOperatorSNES",)
-
 
 class AuxiliaryOperatorSNES(SNESBase):
     """
@@ -51,7 +49,7 @@ class AuxiliaryOperatorSNES(SNESBase):
 
     More details, including how to use this class as a nonlinear
     preconditioner with methods like Anderson acceleration, can
-    be found in the manual page on :doc:`preconditioning`.
+    be found in the manual page on :doc:`/preconditioning`.
 
     Notes
     -----

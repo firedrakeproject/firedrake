@@ -21,11 +21,11 @@ from petsctools.cpetsc cimport CHKERR as CHKERR_c
 @cython.boundscheck(False)
 @cython.wraparound(False)
 def filter_petsc_sf(
-    sf: cpetsc.PetscSF_py,
+    cpetsc.PetscSF_py sf,
     const cpetsc.PetscInt[::1] selected_points,
-    p_start: cpetsc.PetscInt,
-    p_end: cpetsc.PetscInt,
-) -> cpetsc.PetscSF_py:
+    cpetsc.PetscInt p_start,
+    cpetsc.PetscInt p_end,
+):
     """
     neednt be ordered
 
@@ -49,18 +49,22 @@ def filter_petsc_sf(
     return create_petsc_section_sf(sf, section)
 
 
-def create_petsc_section_sf(sf: cpetsc.PetscSF_py, section: cpetsc.PetscSection_py) -> PETSc.SF:
+def create_petsc_section_sf(cpetsc.PetscSF_py sf, cpetsc.PetscSection_py section) -> PETSc.SF:
     """Create the halo exchange sf.
 
     Parameters
     ----------
-    dm : PETSc.DM
-        The section dm.
+    sf : PETSc.SF
+        The point sf.
+
+    section : PETSc.Section
+        The local section.
 
     Returns
     -------
     PETSc.SF
-        The halo exchange sf.
+        The halo exchange sf. Its graph is set in this function but the actual SF is set up on its
+        first communication call.
 
     Notes
     -----
@@ -72,11 +76,12 @@ def create_petsc_section_sf(sf: cpetsc.PetscSF_py, section: cpetsc.PetscSection_
         cpetsc.PetscSection_py local_sec
         cpetsc.PetscInt *local_offsets = NULL
         cpetsc.PetscInt *remote_offsets = NULL
-
+        cpetsc.PetscInt *dof_ilocal = NULL
+        cpetsc.PetscSFNode *dof_iremote = NULL
         cpetsc.PetscInt nroots, nleaves
         const cpetsc.PetscInt *ilocal = NULL
         const cpetsc.PetscSFNode *iremote = NULL
-        cpetsc.PetscInt pStart, pEnd, p
+        cpetsc.PetscInt pStart, pEnd, p, dof, off, m, n, i, j
 
     point_sf = sf
     local_sec = section
@@ -86,18 +91,46 @@ def create_petsc_section_sf(sf: cpetsc.PetscSF_py, section: cpetsc.PetscSection_
     assert pStart == 0
     CHKERR_c(cpetsc.PetscMalloc1(pEnd-pStart, &local_offsets))
     CHKERR_c(cpetsc.PetscMalloc1(pEnd-pStart, &remote_offsets))
+    m = 0
     for p in range(pStart, pEnd):
-        CHKERR_c(cpetsc.PetscSectionGetOffset(local_sec.sec, p, &local_offsets[p]))
+        CHKERR_c(cpetsc.PetscSectionGetDof(local_sec.sec, p, &dof))
+        CHKERR_c(cpetsc.PetscSectionGetOffset(local_sec.sec, p, &off))
+        local_offsets[p] = off
+        remote_offsets[p] = -1
+        m += dof
     cdef MPI.Datatype unit = MPI._typedict[np.dtype(IntType).char]
     CHKERR_c(cpetsc.PetscSFBcastBegin(point_sf.sf, <cmpi.MPI_Datatype>unit.ob_mpi, local_offsets, remote_offsets, cmpi.MPI_REPLACE))
     CHKERR_c(cpetsc.PetscSFBcastEnd(point_sf.sf, <cmpi.MPI_Datatype>unit.ob_mpi, local_offsets, remote_offsets, cmpi.MPI_REPLACE))
 
+    n = 0
+    # ilocal == NULL if local leaf points are [0, 1, 2, ...).
+    for i in range(nleaves):
+        p = ilocal[i] if ilocal else i
+        CHKERR_c(cpetsc.PetscSectionGetDof(local_sec.sec, p, &dof))
+        n += dof
+    CHKERR_c(cpetsc.PetscMalloc1(n, &dof_ilocal))
+    CHKERR_c(cpetsc.PetscMalloc1(n, &dof_iremote))
+    n = 0
+    for i in range(nleaves):
+        # ilocal == NULL if local leaf points are [0, 1, 2, ...).
+        p = ilocal[i] if ilocal else i
+        assert remote_offsets[p] >= 0
+        CHKERR_c(cpetsc.PetscSectionGetDof(local_sec.sec, p, &dof))
+        CHKERR_c(cpetsc.PetscSectionGetOffset(local_sec.sec, p, &off))
+        for j in range(dof):
+            dof_ilocal[n] = off + j
+            dof_iremote[n].rank = iremote[i].rank
+            dof_iremote[n].index = remote_offsets[p] + j
+            n += 1
+    CHKERR_c(cpetsc.PetscFree(local_offsets))
+    CHKERR_c(cpetsc.PetscFree(remote_offsets))
+
     halo_exchange_sf = PETSc.SF().create(comm=point_sf.comm)
-    CHKERR_c(cpetsc.PetscSFCreateSectionSF(sf.sf, section.sec, remote_offsets, section.sec, &halo_exchange_sf.sf))
+    CHKERR_c(cpetsc.PetscSFSetGraph(halo_exchange_sf.sf, m, n, dof_ilocal, cpetsc.PETSC_OWN_POINTER, dof_iremote, cpetsc.PETSC_OWN_POINTER))
     return halo_exchange_sf
 
 
-def renumber_petsc_sf(sf: cpetsc.PetscSF_py, renumbering: cpetsc.PetscInt[::1]) -> cpetsc.PetscSF_py:
+def renumber_petsc_sf(cpetsc.PetscSF_py sf, cpetsc.PetscInt[::1] renumbering):
     """Renumber an SF.
 
     Parameters

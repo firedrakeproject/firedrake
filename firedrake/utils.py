@@ -2,7 +2,7 @@
 import collections.abc
 import functools
 import warnings
-from typing import Callable, Self, Hashable
+from typing import Callable
 
 from petsc4py import PETSc
 
@@ -54,7 +54,7 @@ def get_device_type() -> str | None:
     Returns
     -------
     str | None
-        The PETSc device type, or `None` if no device is found.
+        The PETSc device type name, or `None` if no device is found.
 
     """
     try:
@@ -65,7 +65,7 @@ def get_device_type() -> str | None:
         return None
     dev_type = dev.getDeviceType()
     dev.destroy()
-    return dev_type
+    return dev_type.name
 
 
 @cache
@@ -150,7 +150,7 @@ def unique_name(name, nameset):
 
     idx = 0
     while True:
-        newname = "%s_%d" % (name, idx)
+        newname = f"{name}_{idx}"
         if newname in nameset:
             idx += 1
         else:
@@ -201,18 +201,52 @@ def assert_empty(iterator):
 
 
 # NOTE: Python 3.13 has warnings.deprecated which does exactly this
-def deprecated(prefer=None, internal=False):
-    """Decorator that emits a warning saying that the function is deprecated."""
+def deprecated(message: str = "", internal: bool = False) -> Callable:
+    """Emit a warning when the decorated function is called.
+
+    Parameters
+    ----------
+    message : str
+        The migration advice to append to the deprecation message.
+    internal : bool
+        Emit a ``DeprecationWarning`` if true, or a ``FutureWarning`` otherwise.
+
+    Returns
+    -------
+    Callable
+        A decorator that prefixes the message with the function's qualified
+        name and states that it is deprecated and will be removed.
+    """
     def decorator(fn):
+        @functools.wraps(fn)
         def wrapper(*args, **kwargs):
-            msg = f"{fn.__qualname__} is deprecated and will be removed"
-            if prefer:
-                msg += f", please use {prefer} instead"
+            msg = f"{fn.__qualname__} is deprecated and will be removed."
+            if message:
+                msg += f" {message}"
             warning_type = DeprecationWarning if internal else FutureWarning
             warnings.warn(msg, warning_type)
             return fn(*args, **kwargs)
         return wrapper
     return decorator
+
+
+def deprecated_rename(prefer: str, internal: bool = False) -> Callable:
+    """Emit a warning that directs callers to a replacement API.
+
+    Parameters
+    ----------
+    prefer : str
+        The name of the replacement API.
+    internal : bool
+        Emit a ``DeprecationWarning`` if true, or a ``FutureWarning`` otherwise.
+
+    Returns
+    -------
+    Callable
+        A decorator that warns callers to use the replacement API.
+    """
+    message = f"Please use {prefer} instead."
+    return deprecated(message, internal=internal)
 
 
 def safe_is(is_: PETSc.IS, *, comm=MPI.COMM_SELF) -> PETSc.IS:
@@ -240,38 +274,3 @@ def check_netgen_installed() -> None:
             "are installed and available to Firedrake (see "
             "https://www.firedrakeproject.org/install.html#netgen)."
         )
-
-
-def cached_property_until(key: Callable[[Self], Hashable]):
-    """Decorator for a property that is cached until some value changes.
-
-    For example, the ``expensive_property`` below will be cached until
-    ``self.value`` changes, and will be recomputed with the new ``self.value``
-    and cached when accessed again.
-
-    .. code-block:: python
-
-        class MyClass:
-
-            def __init__(self, value):
-                self.value = value
-
-            @cached_property_until(lambda self: self.value)
-            def expensive_property(self):
-                # Some expensive computation that depends on self.value
-                ...
-    """
-    def decorator(func):
-        @property
-        @functools.wraps(func)
-        def wrapper(self):
-            cache_attribute = f"_{func.__name__}_cache"
-            current_value = key(self)
-            cached_value = getattr(self, cache_attribute, None)
-            if cached_value is None or cached_value[0] != current_value:
-                result = func(self)
-                setattr(self, cache_attribute, (current_value, result))
-                return result
-            return cached_value[1]
-        return wrapper
-    return decorator
