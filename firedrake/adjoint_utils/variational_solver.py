@@ -414,7 +414,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_hessian_cache(self):
         from firedrake import (
-            Function, TrialFunction, TestFunction, Cofunction,
+            Function, TrialFunction, TestFunction,
             SpatialCoordinate, MeshGeometry,
         )
 
