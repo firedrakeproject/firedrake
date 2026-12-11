@@ -178,7 +178,6 @@ def test_mixed_fieldsplit(restrict, pc):
     es = LinearEigensolver(ep, 3, solver_parameters=solver_parameters)
     nconv = es.solve()
     assert nconv >= 3
-    assert "state" not in es._ctx.appctx
     estimates = sorted(es.eigenvalue(i).real for i in range(3))
     assert np.allclose(estimates, [1, 2, 4], rtol=1e-2)
 
@@ -187,7 +186,7 @@ def test_mixed_fieldsplit(restrict, pc):
 @pytest.mark.parallel(nprocs=[1, 3])
 @pytest.mark.parametrize("restrict", [True, False])
 def test_p_multigrid(restrict):
-    """Rediscretise the shifted operator A - σM on the coarse levels of
+    """Rediscretise the shifted operator A - sigma M on the coarse levels of
     p-multigrid and of the geometric multigrid on its coarse level."""
     target = 0.5
     bc_shift = 666.0

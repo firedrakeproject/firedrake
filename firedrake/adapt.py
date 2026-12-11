@@ -304,7 +304,7 @@ class GoalEstimate:
     ``rho(u_h; v) = -conj(F(u_h; v))``, where ``F`` is the residual form
     evaluated at ``u_h`` with test function ``v``. The adjoint residual is
     ``rho*(u_h, z_h; v) = J'(u_h)[v] - conj(F'(u_h)[v, z_h])``.
-    `EigenvalueAdaptiveMarker` uses the eigenvalue ``λ_h`` as the goal.
+    `EigenvalueAdaptiveMarker` uses the eigenvalue ``lambda_h`` as the goal.
     """
 
     #: The number of degrees of freedom in the primal space.
@@ -615,16 +615,16 @@ class GoalOrientedMarker:
 class EigenvalueAdaptiveMarker:
     """Mark cells for adaptive refinement of an eigenvalue.
 
-    Estimate the error ``λ - λ_h`` in the first converged eigenvalue of a
-    symmetric eigenproblem ``A(u, v) = λ M(u, v)``. The residual of the
-    discrete eigenpair ``(λ_h, u_h)`` is
+    Estimate the error ``lambda - lambda_h`` in the first converged eigenvalue of a
+    symmetric eigenproblem ``A(u, v) = lambda M(u, v)``. The residual of the
+    discrete eigenpair ``(lambda_h, u_h)`` is
 
     .. math::
 
         F(u_h; v) = A(u_h, v) - \\lambda_h M(u_h, v).
 
-    Since ``A`` is symmetric, ``F(u_h; u) = (λ - λ_h) M(u, u_h)`` for an
-    exact eigenpair ``(λ, u)``. If ``u`` is scaled so that
+    Since ``A`` is symmetric, ``F(u_h; u) = (lambda - lambda_h) M(u, u_h)`` for an
+    exact eigenpair ``(lambda, u)``. If ``u`` is scaled so that
     ``M(u, u_h) = M(u_h, u_h)``, the error is
 
     .. math::
@@ -634,7 +634,7 @@ class EigenvalueAdaptiveMarker:
     ``u`` is replaced with the eigenfunction ``u_+`` computed in a space of
     higher degree (Heuveline and Rannacher, 2001). The first term is the
     discretisation error estimate, and it is distributed over the cells.
-    The second term is the solver error, which is zero when ``λ_h`` is the
+    The second term is the solver error, which is zero when ``lambda_h`` is the
     Rayleigh quotient of ``u_h``.
 
     Pass the marker as the ``marking_callback`` of a `~.LinearEigensolver`
@@ -654,7 +654,7 @@ class EigenvalueAdaptiveMarker:
 
     ``goal_atol`` (default 1e-50) and ``goal_rtol`` (default 0)
         Stop the refinement when
-        ``|error_estimate| < max(goal_atol, goal_rtol * |λ_h|)``.
+        ``|error_estimate| < max(goal_atol, goal_rtol * |lambda_h|)``.
         All the cycles of ``eps_grid_sequence`` are run with the default tolerances.
     ``goal_marking_fraction`` (default 0.5)
         Refine the cells whose error indicator is at least this fraction of
@@ -707,7 +707,7 @@ class EigenvalueAdaptiveMarker:
         ctx
             The `_SNESContext` of the eigensolver on the current mesh.
         eigenpairs
-            The converged eigenpairs ``(λ_h, (real_part, imaginary_part))``
+            The converged eigenpairs ``(lambda_h, (real_part, imaginary_part))``
             on the current mesh.
 
         Returns
@@ -744,7 +744,7 @@ class EigenvalueAdaptiveMarker:
         scale = mass / assemble(_replace_arguments(problem.M, primal_high, current_solution))
         primal_error = Function(high_space).interpolate(scale * primal_high - current_solution)
 
-        # F(u_h; v) = A(u_h, v) - λ_h M(u_h, v), divided by M(u_h, u_h).
+        # F(u_h; v) = A(u_h, v) - lambda_h M(u_h, v), divided by M(u_h, u_h).
         v, _ = problem.A.arguments()
         F = (1 / mass) * (_replace_arguments(problem.A, v, current_solution)
                           - eigenvalue * _replace_arguments(problem.M, v, current_solution))

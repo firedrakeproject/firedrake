@@ -5,6 +5,7 @@ from petsctools import OptionsManager, flatten_parameters
 from firedrake import dmhooks
 from firedrake.assemble import assemble, make_mat_spec
 from firedrake.bcs import extract_subdomain_ids, restricted_function_space
+from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.functionspaceimpl import WithGeometryBase
 from firedrake.ufl_expr import TrialFunction, TestFunction
@@ -12,7 +13,7 @@ from firedrake.exceptions import ConvergenceError
 from firedrake.petsc import PETSc
 from firedrake.solving import _extract_bcs
 from firedrake.solving_utils import _SNESContext
-from ufl import BaseForm, as_ufl, replace, inner, dx
+from ufl import BaseForm, action, as_ufl, replace, inner, dx
 from functools import cached_property
 try:
     from slepc4py import SLEPc
@@ -43,6 +44,11 @@ class LinearEigenproblem:
     restrict: bool
         If True, replace the function spaces of u and v with their restricted
         version. The output space remains unchanged.
+    Jp : ufl.Form | None
+        The bilinear form that is assembled into the preconditioner matrix of
+        the spectral transformation. If `None`, the preconditioner matrix is
+        the operator ``A - sigma M`` of the spectral transformation, where ``sigma`` is
+        the shift.
     form_compiler_parameters : dict | None
         The form compiler parameters of the operator and mass forms.
 
@@ -63,7 +69,7 @@ class LinearEigenproblem:
     eigenvalue of the system.
     """
     def __init__(self, A, M=None, bcs=None, bc_shift=0.0, restrict=True, *,
-                 form_compiler_parameters: dict | None = None):
+                 Jp=None, form_compiler_parameters: dict | None = None):
         if not SLEPc:
             raise ImportError(
                 "Unable to import SLEPc, eigenvalue computation not possible "
@@ -87,12 +93,25 @@ class LinearEigenproblem:
             v_res = TestFunction(V_res)
             self.M = replace(M, {u: u_res, v: v_res})
             self.A = replace(A, {u: u_res, v: v_res})
+            if Jp is not None:
+                Jp = replace(Jp, {u: u_res, v: v_res})
             self.bcs = [bc.reconstruct(V=V_res, indices=bc._indices) for bc in bcs]
             self.restricted_space = V_res
         else:
             self.A = A  # LHS
             self.M = M
             self.bcs = bcs
+
+        # The KSP of the spectral transformation solves with J = A - shift * M.
+        # The shift is set from the spectral transformation before J is assembled.
+        # F and u_restrict give the eigenproblem the forms that _SNESContext uses
+        # for a NonlinearVariationalProblem. The value of u_restrict is not used.
+        self.shift = Constant(0)
+        self.u_restrict = Function(self.A.arguments()[1].function_space())
+        self.J = self.A - self.shift * self.M
+        self.F = action(self.J, self.u_restrict)
+        self.Jp = Jp
+        self.E = None
 
     def dirichlet_bcs(self):
         """Return an iterator over the Dirichlet boundary conditions."""
@@ -145,13 +164,16 @@ class LinearEigenproblem:
 
         A = form_transform(self.A, coefficient_mapping)
         M = form_transform(self.M, coefficient_mapping)
+        Jp = None
+        if self.Jp is not None:
+            Jp = form_transform(self.Jp, coefficient_mapping)
         bcs = []
         for bc in self.dirichlet_bcs():
             g = 0 if homogenize_bcs else replace(as_ufl(bc._original_arg), coefficient_mapping)
             bcs.append(bc.reconstruct(V=function_space, indices=bc._indices, g=g))
 
         return LinearEigenproblem(
-            A, M, bcs=bcs, bc_shift=self.bc_shift, restrict=False,
+            A, M, bcs=bcs, bc_shift=self.bc_shift, restrict=False, Jp=Jp,
             form_compiler_parameters=form_compiler_parameters,
         )
 
@@ -318,6 +340,11 @@ class LinearEigensolver(OptionsManager):
 def _create_operators(eps: "SLEPc.EPS") -> tuple[PETSc.Mat, PETSc.Mat]:
     """Assemble the operator and mass matrices of the eigenproblem on the DM of an EPS.
 
+    If the eigenproblem has a preconditioning form ``Jp``, also assemble it and
+    set it as the preconditioner matrix of the spectral transformation. Do this
+    on each grid, because `EPSSolve` resets the spectral transformation when it
+    refines the DM.
+
     Parameters
     ----------
     eps
@@ -338,6 +365,12 @@ def _create_operators(eps: "SLEPc.EPS") -> tuple[PETSc.Mat, PETSc.Mat]:
         form_compiler_parameters=problem.form_compiler_parameters,
         weight=problem.bc_shift and 1./problem.bc_shift
     )
+    if problem.Jp is not None:
+        P = assemble(
+            problem.Jp, bcs=problem.bcs,
+            form_compiler_parameters=problem.form_compiler_parameters,
+        )
+        eps.getST().setPreconditionerMat(P.petscmat)
     return A.petscmat, M.petscmat
 
 
