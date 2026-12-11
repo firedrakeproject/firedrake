@@ -99,8 +99,8 @@ runs:
           exit 1
         fi
 
-        : # DROP BEFORE MERGE: build SLEPc from slepc/slepc!1064
-        EXTRA_CONFIGURE_OPTIONS="$EXTRA_CONFIGURE_OPTIONS --download-slepc-commit=refs/merge-requests/1064/head"
+        : # DROP BEFORE MERGE: build SLEPc from slepc/slepc!1067
+        EXTRA_CONFIGURE_OPTIONS="$EXTRA_CONFIGURE_OPTIONS --download-slepc-commit=refs/merge-requests/1067/head"
 
         if [ ${{ inputs.os }} = 'linux' ]; then
           NPROCS=8
