@@ -6,6 +6,7 @@ SPHINXOPTS    =
 SPHINXBUILD   = FIREDRAKE_BUILDING_DOCS=1 sphinx-build
 PAPER         =
 BUILDDIR      = build
+EXECUTE_NOTEBOOKS ?= 1
 
 # Internal variables.
 PAPEROPT_a4     = -D latex_paper_size=a4
@@ -21,6 +22,7 @@ publish publishpdf serve
 help:
 	@echo "Please use \`make <target>' where <target> is one of"
 	@echo "  html       to make standalone HTML files"
+	@echo "             Set EXECUTE_NOTEBOOKS=0 to skip running notebook code"
 	@echo "  serve      to launch a local web server to serve up documentation"
 	@echo "  dirhtml    to make HTML files named index.html in directories"
 	@echo "  singlehtml to make a single large HTML file"
@@ -69,13 +71,25 @@ copy_demos:
 	for file in source/demos/*.py.rst; do pylit --code-block-marker ".. code-block:: python" $$file; done
 
 NOTEBOOK_SRCS = $(wildcard notebooks/*.py)
-EXECUTED_NOTEBOOKS = $(patsubst notebooks/%.py,source/notebooks/%.ipynb,$(NOTEBOOK_SRCS))
+NOTEBOOKS = $(patsubst notebooks/%.py,source/notebooks/%.ipynb,$(NOTEBOOK_SRCS))
 NOTEBOOK_ASSETS = $(patsubst notebooks/%,source/notebooks/%,\
 	$(wildcard notebooks/*.geo notebooks/*.msh notebooks/image/*))
 NOTEBOOK_PROFILE = $(BUILDDIR)/ipython/profile_default/ipython_kernel_config.py
+NOTEBOOK_PREREQUISITES = $(NOTEBOOK_ASSETS)
 
 # Build all generated notebooks.
-source/notebooks: $(EXECUTED_NOTEBOOKS)
+source/notebooks: $(NOTEBOOKS)
+
+ifeq ($(EXECUTE_NOTEBOOKS),1)
+NOTEBOOK_PREREQUISITES += $(NOTEBOOK_PROFILE)
+
+# Rebuild notebooks that were converted without execution, or whose execution failed.
+UNEXECUTED_NOTEBOOKS := $(basename $(wildcard $(addsuffix .unexecuted,$(NOTEBOOKS))))
+ifneq ($(UNEXECUTED_NOTEBOOKS),)
+.PHONY: force_notebook_execution
+$(UNEXECUTED_NOTEBOOKS): force_notebook_execution
+endif
+endif
 
 # Copy each notebook asset (geometry, mesh, or image file) from notebooks/ to the
 # matching path under source/notebooks/. Keep each asset as a separate target so
@@ -91,23 +105,27 @@ $(NOTEBOOK_PROFILE): ipython_kernel_config.py
 	cp $< $@
 
 # Convert each Jupytext-formatted Python source to a Jupyter notebook, then
-# execute it. Sphinx uses the stored output instead of executing it again. Each
+# execute it by default. Sphinx renders the stored output when available. Each
 # generated notebook has its own target, so editing one Python source rebuilds
 # only its corresponding notebook, and `make -j` can build them in parallel.
 # nbconvert skips cells tagged `skip-execution` and allows cells tagged
 # `raises-exception` to raise an exception.
 # The `|` makes notebook assets and the IPython profile order-only prerequisites.
-# Make builds the notebook assets and IPython profile first, but changes to these
-# prerequisites do not cause the generated notebook to run again.
-source/notebooks/%.ipynb: notebooks/%.py | $(NOTEBOOK_ASSETS) $(NOTEBOOK_PROFILE)
+# Make builds the assets first, together with the profile if execution is enabled.
+# Changes to these prerequisites do not cause the generated notebook to run again.
+source/notebooks/%.ipynb: notebooks/%.py | $(NOTEBOOK_PREREQUISITES)
 	mkdir -p $(dir $@)
+	touch $@.unexecuted
 	jupytext --to ipynb --output $@ $<
+ifeq ($(EXECUTE_NOTEBOOKS),1)
 	env IPYTHONDIR=$(CURDIR)/$(BUILDDIR)/ipython OMP_NUM_THREADS=1 jupyter nbconvert \
 		--execute \
 		--to notebook \
 		--inplace \
 		--ExecutePreprocessor.timeout=600 \
 		$@
+	rm -f $@.unexecuted
+endif
 
 # Remove the generated notebooks and notebook assets, then rebuild them.
 copy_notebooks:
