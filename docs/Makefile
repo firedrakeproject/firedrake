@@ -71,15 +71,19 @@ copy_demos:
 	for file in source/demos/*.py.rst; do pylit --code-block-marker ".. code-block:: python" $$file; done
 
 NOTEBOOK_SRCS = $(wildcard notebooks/*.py)
-NOTEBOOKS = $(patsubst notebooks/%.py,source/notebooks/%.ipynb,$(NOTEBOOK_SRCS))
+NOTEBOOK_NAMES = $(notdir $(NOTEBOOK_SRCS:.py=.ipynb))
+NOTEBOOKS = $(addprefix source/notebooks/,$(NOTEBOOK_NAMES))
+BLANK_NOTEBOOKS = $(addprefix source/notebooks/blank/,$(NOTEBOOK_NAMES))
+EXECUTED_NOTEBOOKS = $(addprefix source/notebooks/executed/,$(NOTEBOOK_NAMES))
 NOTEBOOK_ASSETS = $(patsubst notebooks/%,source/notebooks/%,\
 	$(wildcard notebooks/*.geo notebooks/*.msh notebooks/image/*))
-NOTEBOOK_PROFILE = $(BUILDDIR)/ipython/profile_default/ipython_kernel_config.py
+NOTEBOOK_KERNEL_CONFIG = $(BUILDDIR)/ipython/profile_default/ipython_kernel_config.py
 
-# Build all generated notebooks.
+# Keep converted notebooks in blank/ and their executed versions in executed/.
+# Copy the selected version to source/notebooks so that each tutorial keeps its URL.
 source/notebooks: $(NOTEBOOKS)
 
-NOTEBOOK_DIR = source/notebooks/from_py
+NOTEBOOK_DIR = source/notebooks/blank
 ifeq ($(EXECUTE_NOTEBOOKS),1)
 NOTEBOOK_DIR = source/notebooks/executed
 endif
@@ -97,26 +101,24 @@ $(NOTEBOOK_ASSETS): source/notebooks/%: notebooks/%
 	mkdir -p $(dir $@)
 	cp $< $@
 
-# Copy the IPython kernel configuration into the profile that runs the
-# generated notebooks.
-$(NOTEBOOK_PROFILE): ipython_kernel_config.py
+# Copy the IPython config file that Jupyter reads when it runs the notebooks.
+$(NOTEBOOK_KERNEL_CONFIG): ipython_kernel_config.py
 	mkdir -p $(dir $@)
 	cp $< $@
 
 # Convert each Jupytext-formatted Python source to a Jupyter notebook.
-$(patsubst source/notebooks/%,source/notebooks/from_py/%,$(NOTEBOOKS)): \
-		source/notebooks/from_py/%.ipynb: notebooks/%.py
+$(BLANK_NOTEBOOKS): source/notebooks/blank/%.ipynb: notebooks/%.py
 	mkdir -p $(dir $@)
 	jupytext --to ipynb --output $@ $<
 
-# Run each notebook from source/notebooks so that it can read the assets there.
+# Read each notebook from standard input so that the kernel runs in
+# source/notebooks and can read the assets there.
 # nbconvert skips cells tagged `skip-execution` and allows cells tagged
 # `raises-exception` to raise an exception.
-# The `|` makes notebook assets and the IPython profile order-only prerequisites.
-# Make builds the notebook assets and IPython profile first, but changes to these
-# prerequisites do not cause the generated notebook to run again.
-$(patsubst source/notebooks/%,source/notebooks/executed/%,$(NOTEBOOKS)): \
-		source/notebooks/executed/%.ipynb: source/notebooks/from_py/%.ipynb | $(NOTEBOOK_ASSETS) $(NOTEBOOK_PROFILE)
+# Prepare the assets and kernel config before execution. Use the blank notebook
+# to determine whether execution is up to date.
+$(EXECUTED_NOTEBOOKS): source/notebooks/executed/%.ipynb: source/notebooks/blank/%.ipynb \
+		| $(NOTEBOOK_ASSETS) $(NOTEBOOK_KERNEL_CONFIG)
 	cd source/notebooks && \
 		env IPYTHONDIR=$(abspath $(BUILDDIR)/ipython) OMP_NUM_THREADS=1 jupyter nbconvert \
 		--stdin \
