@@ -516,3 +516,12 @@ def test_immerse_mesh():
     # end_immerse
 
     new_mesh  # Variable reference to silence linter.
+
+
+@pytest.mark.parametrize("make_mesh", [
+    pytest.param(lambda **kwargs: UnitSquareMesh(2, 2, **kwargs), id="UnitSquareMesh"),
+    pytest.param(lambda **kwargs: AnnulusMesh(2, 1, **kwargs), id="AnnulusMesh"),
+])
+def test_utility_mesh_rejects_unknown_keyword(make_mesh):
+    with pytest.raises(TypeError):
+        make_mesh(toleranse=0.01)

@@ -524,6 +524,29 @@ an iterable of literal constants:
 
    bc = DirichletBC(V, (1.0, 2.0), 1)
 
+A subdomain can also have a name. :func:`~.Mesh` loads subdomain names
+from Gmsh physical groups, Exodus side sets and Netgen regions. To give
+names to subdomain ids, pass ``cell_subdomain_names`` or
+``facet_subdomain_names`` to :func:`~.Mesh` or to a utility mesh. Each
+argument maps a name to one subdomain id or a sequence of them:
+
+.. literalinclude:: ../../tests/firedrake/regression/test_bcs.py
+   :language: python3
+   :dedent:
+   :start-after: [test_dirichletbc_facet_subdomain_names 1]
+   :end-before: [test_dirichletbc_facet_subdomain_names 2]
+
+You can then use a name instead of the subdomain ids:
+
+.. literalinclude:: ../../tests/firedrake/regression/test_bcs.py
+   :language: python3
+   :dedent:
+   :start-after: [test_dirichletbc_facet_subdomain_names 3]
+   :end-before: [test_dirichletbc_facet_subdomain_names 4]
+
+The names are also accepted by integration measures, for example
+``ds("vertical")``.
+
 Strong boundary conditions are applied in the solve by passing a list
 of boundary condition objects:
 
