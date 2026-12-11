@@ -883,7 +883,6 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
         else:
             raise TypeError(f"Do not know how to process {utils.pretty_type(slice_component)}")
 
-
         slice_expr = replace_terminals(slice_expr, seen_target_exprs)
         targets[idict({axis.label: axis_component.label})] = [[
             pyop3.axis_tree.AxisTarget(slice_.axis, slice_component.component, slice_expr),
