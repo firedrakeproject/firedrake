@@ -96,7 +96,7 @@ class LoopContextFreeAxisTreeLike(LoopContextAwareAxisTreeLike, pyop3.labeled_tr
     @property
     @abc.abstractmethod
     def owned(self) -> Self:
-        pass
+        """Return the owned portion of the axis tree."""
 
     @property
     @abc.abstractmethod
@@ -104,8 +104,50 @@ class LoopContextFreeAxisTreeLike(LoopContextAwareAxisTreeLike, pyop3.labeled_tr
         pass
 
     @abc.abstractmethod
-    def with_region_labels(self, *args, **kwargs) -> Self:
-        pass
+    def with_region_labels(
+        self,
+        region_labels: Sequence[AxisComponentRegionLabelT],
+        *,
+        allow_missing: bool = False,
+    ) -> LoopContextFreeAxisTreeLike:
+        """Return the axis tree filtered by regions.
+
+        Parameters
+        ----------
+        region_labels : Sequence[pyop3.types.AxisComponentRegionLabelT]
+            The region labels to restrict the axis tree to.
+        allow_missing : bool
+            Is it OK for the entries in ``region_labels`` to not be present in
+            the axis tree? This can happen for example when asking for
+            ``axis_tree.owned`` on a serial axis tree. In such a case ``self``
+            is returned.
+
+        Returns
+        -------
+        LoopContextFreeAxisTreeLike
+            The axis tree restricted to the provided region set. If the region
+            set is empty, or if ``allow_missing`` is true and no match is found,
+            then ``self`` is returned.
+
+        """
+
+    def with_region_label(self, region_label: str, *, allow_missing: bool = False) -> IndexedAxisTree:
+        """Return the axis tree filtered by a single region label.
+
+        Parameters
+        ----------
+        region_label : str
+            The region label to filter by.
+        allow_missing : bool
+            See :meth:`LoopContextFreeAxisTreeLike.with_region_labels`.
+
+        Returns
+        -------
+        LoopContextFreeAxisTreeLike
+            The filtered axis tree. May be ``self``.
+
+        """
+        return self.with_region_labels({region_label}, allow_missing=allow_missing)
 
     @property
     @abc.abstractmethod
@@ -357,6 +399,10 @@ class AxisComponent(LabeledNodeComponent):
             assert self.local_size == self.sf.size
 
     # }}}
+
+    @classmethod
+    def from_sf(cls, sf: StarForest, **kwargs) -> Self:
+        return cls(sf.size, sf=sf, **kwargs)
 
     def __str__(self) -> str:
         if self.has_non_trivial_regions:
@@ -701,6 +747,83 @@ class AbstractAxisTree(LoopContextFreeAxisTreeLike):
     def _nest_info(self):
         pass
 
+    @cached_property
+    def owned(self) -> Self:
+        return self.with_region_label(OWNED_REGION_LABEL, allow_missing=True)
+
+    @cached_property
+    def unconstrained(self):
+        """Return the unconstrained portion of the axis tree."""
+        return self.with_region_label("unconstrained", allow_missing=True)
+
+    def with_region_labels(
+        self,
+        region_labels: Sequence[AxisComponentRegionLabelT],
+        *,
+        allow_missing: bool = False,
+    ) -> AbstractAxisTree:
+        region_labels = frozenset(region_labels)
+
+        if (
+            not region_labels
+            or allow_missing and not region_labels.intersection(self._all_region_labels)
+        ):
+            return self
+        elif not allow_missing and region_labels.difference(self._all_region_labels):
+            raise pyop3.exceptions.MismatchingRegionsException(
+                f"Attempting to filter axis tree using regions {region_labels}, "
+                f"but only {self._all_region_labels} exist"
+            )
+
+        return self[self._region_slice(region_labels)]
+
+    def _region_slice(self, region_labels: set, *, path: PathT = idict()) -> IndexTree:
+        from pyop3.index_tree import (
+            AffineSliceComponent,
+            IndexTree,
+            RegionSliceComponent,
+            Slice,
+        )
+
+        region_labels = set(region_labels)
+
+        path = as_path(path)
+        axis = self.node_map[path]
+
+        matching_labels = None
+        slice_components = []
+        for component in axis.components:
+            if matching_labels_ := region_labels & set(component.flat_region_labels):
+                matching_labels = matching_labels_
+                slice_component = RegionSliceComponent(component.label, matching_labels, label=component.label)
+            else:
+                slice_component = AffineSliceComponent(component.label)
+            slice_components.append(slice_component)
+
+        new_label = f"{axis.label}_{'_'.join(map(str, sorted(region_labels)))}"
+        slice_ = Slice(axis.label, slice_components, label=new_label)
+        index_tree = IndexTree(slice_)
+        for component, slice_component in zip(axis.components, slice_.components, strict=True):
+            path_ = path | {axis.label: component.label}
+            if self.node_map[path_]:
+                subtree = self._region_slice(region_labels, path=path_)
+                index_tree = index_tree.add_subtree({slice_.label: slice_component.label}, subtree)
+        return index_tree
+
+    # TODO: rename to just _region_labels or similar
+    @cached_property
+    def _all_region_labels(self) -> tuple[AxisComponentRegionLabelT]:
+        region_labels = OrderedSet()
+        for axis in self.axes:
+            for component in axis.components:
+                for region in component.regions:
+                    if region.label is not None:
+                        if isinstance(region.label, collections.abc.Set):
+                            region_labels.update(region.label)
+                        else:
+                            region_labels.add(region.label)
+        return tuple(region_labels)
+
 
 class AbstractUnitAxisTree(AbstractAxisTree):
     """Base class for 'unit' (1-sized) axis trees."""
@@ -713,16 +836,10 @@ class AbstractUnitAxisTree(AbstractAxisTree):
         return self
 
     @property
-    def owned(self):
-        raise NotImplementedError("unsure what to do here, legal?")
-
-    @property
     def unconstrained(self):
         raise NotImplementedError("unsure what to do here, legal?")
 
-    def with_region_labels(self, *args, **kwargs):
-        raise NotImplementedError("unsure what to do here, legal?")
-
+    axes = ()
     region_sets = ()
 
     buffer_size = 1
@@ -1051,118 +1168,10 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
     def section(self, path: PathT, component: AxisComponentLike = pyop3.constants.NOTHING, indices=idict()) -> PETSc.Section:
         pass
 
-    @cached_property
-    def owned(self):
-        """Return the owned portion of the axis tree."""
-        # TODO: can i remove this check and apply universally?
-        if self.comm.size == 1:
-            return self
-        else:
-            return self.with_region_label(OWNED_REGION_LABEL, allow_missing=True)
-
-    @cached_property
-    def unconstrained(self):
-        """Return the unconstrained portion of the axis tree."""
-        return self.with_region_label("unconstrained", allow_missing=True)
-
-    def with_region_label(self, region_label: str, *, allow_missing: bool = False) -> IndexedAxisTree:
-        """TODO"""
-        return self.with_region_labels({region_label}, allow_missing=allow_missing)
-
-    def with_region_labels(self, region_labels: Sequence[AxisComponentRegionLabelT], *, allow_missing: bool = False) -> IndexedAxisTree:
-        """TODO"""
-        if not region_labels or not self._all_region_labels and allow_missing:
-            return self
-
-        # not sure about this
-        if not allow_missing and set(region_labels) - set(self._all_region_labels):
-            raise ValueError
-
-        return self[self._region_slice(region_labels)]
-
-    def _region_slice(self, region_labels: set, *, path: PathT = idict()) -> IndexTree:
-        from pyop3.index_tree import (
-            AffineSliceComponent,
-            IndexTree,
-            RegionSliceComponent,
-            Slice,
-        )
-
-        region_labels = set(region_labels)
-
-        path = as_path(path)
-        axis = self.node_map[path]
-
-        matching_labels = None
-        slice_components = []
-        for component in axis.components:
-            if matching_labels_ := region_labels & set(component.flat_region_labels):
-                matching_labels = matching_labels_
-                slice_component = RegionSliceComponent(component.label, matching_labels, label=component.label)
-            else:
-                slice_component = AffineSliceComponent(component.label)
-            slice_components.append(slice_component)
-
-        new_label = f"{axis.label}_{'_'.join(map(str, sorted(region_labels)))}"
-        slice_ = Slice(axis.label, slice_components, label=new_label)
-        index_tree = IndexTree(slice_)
-        for component, slice_component in zip(axis.components, slice_.components, strict=True):
-            path_ = path | {axis.label: component.label}
-            if self.node_map[path_]:
-                subtree = self._region_slice(region_labels, path=path_)
-                index_tree = index_tree.add_subtree({slice_.label: slice_component.label}, subtree)
-        return index_tree
-
-    # TODO: refactor/move
-    def _match_path_and_exprs(self, tree):
-        """
-        Find the set of paths and expressions that match the given tree. This is
-        needed because we have multiple such expressions for intermediate indexing.
-
-        If we retained an order then this might be easier to index with 0 and -1.
-        """
-        map_path = None
-        map_exprs = None
-        for paths_and_exprs in self.paths_and_exprs:
-            matching = True
-            for key, (mypath, myexprs) in paths_and_exprs.items():
-                # check if mypath is consistent with the labels of tree
-                # NOTE: should probably also check component labels
-                if not (mypath.keys() <= tree.node_labels):
-                    matching = False
-                    break
-
-            if not matching:
-                continue
-
-            assert map_path is None and map_exprs is None
-            # do an accumulation
-            map_path = {}
-            map_exprs = {}
-            for key, (mypath, myexprs) in paths_and_exprs.items():
-                map_path[key] = mypath
-                map_exprs[key] = myexprs
-        assert map_path is not None and map_exprs is not None
-        return map_path, map_exprs
-
     @property
     @abc.abstractmethod
     def targets(self) -> tuple[idict[ConcretePathT, tuple[AxisTarget, ...]], ...]:
         pass
-
-    # TODO: rename to just _region_labels or similar
-    @cached_property
-    def _all_region_labels(self) -> tuple[AxisComponentRegionLabelT]:
-        region_labels = OrderedSet()
-        for axis in self.axes:
-            for component in axis.components:
-                for region in component.regions:
-                    if region.label is not None:
-                        if isinstance(region.label, collections.abc.Set):
-                            region_labels.update(region.label)
-                        else:
-                            region_labels.add(region.label)
-        return tuple(region_labels)
 
     def _block_indices(self, block_shape: Sequence[int, ...]) -> tuple[ScalarIndex, ...]:
         from pyop3 import ScalarIndex
