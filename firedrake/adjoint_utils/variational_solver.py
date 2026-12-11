@@ -400,7 +400,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_hessian_cache(self):
         from firedrake import (
-            Function, TrialFunction, TestFunction,
+            Function, TestFunction,
             SpatialCoordinate, MeshGeometry,
         )
 
@@ -464,11 +464,9 @@ class NonlinearVariationalSolverMixin:
                 F_adj2 = action(-F, adj2_sol)
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
-                dm = TrialFunction(m.function_space())
-
-                dFdm_star = adjoint(derivative(-F, m, dm))
-                dFdm_adj = expand_derivatives(action(dFdm_star, adj_sol))
-                dFdm_adj2 = expand_derivatives(action(dFdm_star, adj2_sol))
+                dm = TestFunction(m.function_space())
+                dFdm_adj = expand_derivatives(derivative(action(-F, adj_sol), m, dm))
+                dFdm_adj2 = expand_derivatives(derivative(action(-F, adj2_sol), m, dm))
 
             args = (TestFunction(m._ad_function_space()),)
 
