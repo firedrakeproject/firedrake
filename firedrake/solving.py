@@ -17,8 +17,6 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with DOLFIN. If not, see <http://www.gnu.org/licenses/>.
 
-__all__ = ["solve"]
-
 import warnings
 
 import ufl
@@ -55,7 +53,7 @@ def solve(*args, **kwargs):
     to apply and PDEs to solve on the boundaries.
     For the format of ``solver_parameters`` see below.
 
-    Optionally, an argument ``P`` of type :class:`~.MatrixBase` can be passed to
+    Optionally, an argument ``P`` of type :class:`MatrixBase <firedrake.MatrixBase>` can be passed to
     construct any preconditioner from; if none is supplied ``A`` is used to
     construct the preconditioner.
 
@@ -110,7 +108,7 @@ def solve(*args, **kwargs):
 
     The nonlinear solver uses a PETSc SNES object under the hood. To
     pass options to it, use the same options names as you would for
-    pure PETSc code.  See :class:`~.NonlinearVariationalSolver` for more
+    pure PETSc code.  See :class:`.NonlinearVariationalSolver` for more
     details.
 
     .. code-block:: python
@@ -134,6 +132,14 @@ def solve(*args, **kwargs):
     If you need to project the transpose nullspace out of the right
     hand side, you can do so by using the ``transpose_nullspace``
     keyword argument.
+
+    If the solve is annotated for the adjoint, the adjoint solve uses
+    ``transpose_nullspace`` as its nullspace and ``nullspace`` as its
+    transpose nullspace. If ``transpose_nullspace`` is not given, an
+    annotated solve takes it to be equal to ``nullspace`` for the adjoint
+    solve, which is correct for a symmetric operator. For a nonsymmetric
+    singular operator, pass ``transpose_nullspace``, or the adjoint
+    nullspace is wrong.
 
     In the same fashion you can add the near nullspace using the
     ``near_nullspace`` keyword argument.
@@ -235,6 +241,9 @@ def _la_solve(A, x, b, **kwargs):
         An optional basis spanning the null space of the operator.
     transpose_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to make the right hand side consistent.
+        If it is not given, an annotated solve takes it to be equal to the
+        nullspace for the adjoint solve. For a nonsymmetric singular operator,
+        pass it, or the adjoint nullspace is wrong.
     near_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to add the near nullspace.
     options_prefix : str

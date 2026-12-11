@@ -20,11 +20,6 @@ from ufl import as_ufl, replace, Form, BaseForm
 from functools import cached_property
 from collections.abc import Callable
 
-__all__ = ["LinearVariationalProblem",
-           "LinearVariationalSolver",
-           "NonlinearVariationalProblem",
-           "NonlinearVariationalSolver"]
-
 
 def check_pde_args(F, J, Jp, E=None):
     if not isinstance(F, (ufl.BaseForm, slate.slate.TensorBase)):
@@ -243,7 +238,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
             An optional callable ``form_transform(form, coefficient_mapping)``
             used instead of `ufl.replace` to reconstruct each UFL form.
         homogenize_bcs
-            Whether to homogenize the :class:`~.DirichletBC` values.
+            Whether to homogenize the :class:`.DirichletBC` values.
 
         Returns
         -------
@@ -381,7 +376,10 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
                :class:`.MixedVectorSpaceBasis`) spanning the null
                space of the operator.
         :kwarg transpose_nullspace: as for the nullspace, but used to
-               make the right hand side consistent.
+               make the right hand side consistent. If it is not given, an
+               annotated solve takes it to be equal to the nullspace for the
+               adjoint solve. For a nonsymmetric singular operator, pass it,
+               or the adjoint nullspace is wrong.
         :kwarg near_nullspace: as for the nullspace, but used to
                specify the near nullspace (for multigrid solvers).
         :kwarg solver_parameters: Solver parameters to pass to PETSc.
@@ -676,7 +674,10 @@ class LinearVariationalSolver(NonlinearVariationalSolver):
         :class:`.MixedVectorSpaceBasis`) spanning the null
         space of the operator.
     :kwarg transpose_nullspace: as for the nullspace, but used to
-        make the right hand side consistent.
+        make the right hand side consistent. If it is not given, an
+        annotated solve takes it to be equal to the nullspace for the
+        adjoint solve. For a nonsymmetric singular operator, pass it,
+        or the adjoint nullspace is wrong.
     :kwarg options_prefix: an optional prefix used to distinguish
         PETSc options.  If not provided a unique prefix will be
         created.  Use this option if you want to pass options

@@ -50,14 +50,6 @@ from mpi4py import MPI
 
 from pyadjoint.tape import no_annotations
 
-__all__ = (
-    "interpolate",
-    "Interpolate",
-    "get_interpolator",
-    "InterpolateOptions",
-    "Interpolator"
-)
-
 
 @dataclass(kw_only=True)
 class InterpolateOptions:
@@ -71,7 +63,7 @@ class InterpolateOptions:
         The default is ``"everywhere"``, which selects all target cells.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
-    access : pyop3.Intent or None
+    access : pyop3.constants.Intent or None
         The pyop3 access descriptor for combining updates to shared
         DoFs. Possible values include ``WRITE``, ``MIN``, ``MAX``, and ``INC``.
         ``WRITE``, ``MIN``, and ``MAX`` are supported when interpolating across
@@ -362,7 +354,7 @@ class Interpolator(abc.ABC):
             Optional tensor to store the interpolated result. For rank 2
             expressions this is expected to be a subclass of
             :class:`~firedrake.matrix.MatrixBase`. For rank 1 expressions
-            this is a :class:`~firedrake.function.Function` or :class:`~firedrake.cofunction.Cofunction`,
+            this is a :class:`firedrake.function.Function` or :class:`firedrake.cofunction.Cofunction`,
             for forward and adjoint interpolation respectively.
         bcs
             An optional list of boundary conditions to zero-out in the
@@ -605,11 +597,6 @@ class CrossMeshInterpolator(Interpolator):
             raise NotImplementedError("bcs not implemented for cross-mesh interpolation.")
         mat_type = mat_type or "aij"
 
-        if self.into_quadrature_space:
-            f = Function(self.target_space.dual() if self.ufl_interpolate.is_adjoint else self.target_space)
-        else:
-            f = tensor or Function(self.ufl_interpolate.function_space() or self.target_space)
-
         point_eval, point_eval_input_ordering = self._symbolic_expressions
         P0DG_vom_input_ordering = point_eval_input_ordering.argument_slots()[0].function_space().dual()
 
@@ -641,10 +628,8 @@ class CrossMeshInterpolator(Interpolator):
             def callable() -> Cofunction:
                 if self.into_quadrature_space:
                     cofunc = assemble(self._interpolate_from_quadrature)
-                    f_target = Cofunction(point_eval.function_space())
                 else:
                     cofunc = self.dual_arg
-                    f_target = f
 
                 assert isinstance(cofunc, Cofunction)
 
@@ -659,10 +644,14 @@ class CrossMeshInterpolator(Interpolator):
                 # because we're going from the input ordering VOM to the original VOM
                 # and all points from the input ordering VOM are in the original.
                 f_src_at_src_node_coords = assemble(action(point_eval_input_ordering, f_input_ordering))
-                assemble(action(point_eval, f_src_at_src_node_coords), tensor=f_target)
-                return f_target
+                return assemble(action(point_eval, f_src_at_src_node_coords), tensor=tensor)
         else:
             assert self.rank in {0, 1}
+
+            if self.into_quadrature_space:
+                f = Function(self.target_space)
+            else:
+                f = tensor or Function(self.ufl_interpolate.function_space() or self.target_space)
 
             def callable() -> Function | Number:
                 # We create the input-ordering Function before interpolating so we can
@@ -784,7 +773,7 @@ class SameMeshInterpolator(Interpolator):
         for fk in f.subfunctions:
             op3.loop(
                 c := self._loop_index,
-                fk.dat[target_mesh.closure(c)].assign(value, mode),
+                fk.dat[target_mesh.closure(c)].assign(value, mode, _weakref=False),
                 eager=True,
             )
 
@@ -1053,7 +1042,7 @@ def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
 
     Returns
     -------
-    Function
+    firedrake.function.Function
         The coordinates of the points of ``mesh`` in the reference cell of
         its parent mesh.
 
@@ -1062,7 +1051,8 @@ def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
     ValueError
         If ``arg`` is not the runtime tabulation argument.
     TypeError
-        If ``mesh`` is not a :class:`VertexOnlyMesh`.
+        If ``mesh`` is not a :func:`firedrake.mesh.VertexOnlyMesh`.
+
     """
     # FIXME: name-matching is a stopgap; get this from a coefficient map handed
     # down by compile_expression_dual_evaluation, or a Cofunction/Coargument target.
@@ -1090,19 +1080,19 @@ def expr_as_coeff(
     target_space : WithGeometry
         The function space on the target mesh which the expression is being
         interpolated into.
-    operand : Expr
+    operand : ufl.core.expr.Expr
         The expression being interpolated.
     is_adjoint : bool
         Whether the interpolation is an adjoint interpolation.
     source_mesh : MeshGeometry
         The source vertex-only mesh on which the expression should be evaluated.
-    source_vec : PETSc.Vec | None, optional
+    source_vec : PETSc.Vec | None
         Optional vector used to replace arguments in the expression.
         By default None.
 
     Returns
     -------
-    Function
+    firedrake.function.Function
         A Function representing the expression as a coefficient on the
         source vertex-only mesh.
 
@@ -1149,7 +1139,7 @@ class VomOntoVomMatContext:
         The FunctionSpace being interpolated into.
     source_vom : MeshGeometry
         The VOM being interpolated from.
-    operand : Expr
+    operand : ufl.core.expr.Expr
         The expression being interpolated.
     is_adjoint : bool
         Whether the interpolation is an adjoint interpolation.
@@ -1312,9 +1302,9 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat | None, optional
+        mat : PETSc.Mat | None
             Unused, by default None
-        op : PETSc.Mat.DuplicateOption | None, optional
+        op : PETSc.Mat.DuplicateOption | None
             Unused, by default None
 
         Returns

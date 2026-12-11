@@ -138,7 +138,7 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
         other : :class:`EnsembleFunction`
             The value to assign from.
 
-        subsets : Collection[Optional[:class:`pyop3.Index`]]
+        subsets : Collection[Optional[:class:`pyop3.index_tree.tree.Index`]]
             One subset for each local :class:`firedrake.function.Function`.
             None elements will be ignored. The values of each local function
             will only be assigned on the nodes on the corresponding subset.
@@ -169,7 +169,7 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
         Parameters
         ----------
 
-        subsets : Collection[:class:`pyop3.Index` | None]
+        subsets : Collection[:class:`pyop3.index_tree.tree.Index` | None]
             One subset for each local :class:`firedrake.function.Function`.
             None elements will be ignored.  The values of each local function
             will only be zeroed on the nodes on the corresponding subset.
@@ -363,7 +363,7 @@ class EnsembleCofunction(EnsembleFunctionBase):
     Notes
     -----
     This class does not carry UFL symbolic information, unlike a
-    :class:`~firedrake.cofunction.Cofunction`. UFL expressions can only be defined
+    :class:`~.cofunction.Cofunction`. UFL expressions can only be defined
     locally on each ensemble member using a `~firedrake.cofunction.Cofunction`
     from :meth:`EnsembleCofunction.subfunctions`.
 

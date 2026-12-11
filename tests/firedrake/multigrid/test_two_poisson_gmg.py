@@ -70,9 +70,9 @@ def test_two_poisson_gmg(typ):
     P1 = FunctionSpace(mh[-1], 'CG', 1)
     W = P2*P1
 
-    u = function.Function(W)
+    u = Function(W)
     u_, p = split(u)
-    f = function.Function(W)
+    f = Function(W)
     f_, g = split(f)
 
     v, q = TestFunctions(W)

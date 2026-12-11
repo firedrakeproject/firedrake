@@ -1,4 +1,5 @@
 import gc
+import numpy as np
 import pytest
 from firedrake import *
 from firedrake import dmhooks
@@ -175,6 +176,44 @@ def test_goal_oriented_marker_effectivity_index(snes_type):
         assert estimate.effectivity_index == estimate.error_estimate / estimate.true_error
         # The marker sees the converged solution, so the solver error is small.
         assert abs(estimate.solver_error) < 1e-10 * abs(estimate.discretisation_error)
+
+
+def estimate_goal_error(problem, goal, estimate_type):
+    marker = GoalOrientedMarker(goal)
+    parameters = goal_parameters(1)
+    parameters["goal_estimate_type"] = estimate_type
+    solver = NonlinearVariationalSolver(
+        problem, solver_parameters=parameters, marking_callback=marker,
+    )
+    solver.solve()
+    estimate, = marker.estimates
+    return estimate.error_estimate
+
+
+@pytest.mark.parallel([1, 2])
+def test_goal_estimate_primal_equals_primal_adjoint_for_linear_problem():
+    # For a linear problem and a linear goal, the primal residual weighted by
+    # the dual error equals the adjoint residual weighted by the primal error.
+    estimates = []
+    for estimate_type in ["primal", "primal_adjoint"]:
+        problem = poisson_problem(4)
+        goal = conj(problem.u)*dx
+        estimates.append(estimate_goal_error(problem, goal, estimate_type))
+    assert np.isclose(estimates[0], estimates[1], rtol=1e-10, atol=0)
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.skipcomplex(reason="The energy is not complex-differentiable")
+def test_goal_estimate_objective_equals_primal_adjoint_for_energy():
+    # The residual of the Poisson problem is the derivative of the energy, so
+    # the dual solutions are zero when the goal is the energy.
+    estimates = []
+    for estimate_type in ["objective", "primal_adjoint"]:
+        problem = poisson_problem(4)
+        u = problem.u
+        energy = 0.5*inner(grad(u), grad(u))*dx - inner(1, u)*dx
+        estimates.append(estimate_goal_error(problem, energy, estimate_type))
+    assert np.isclose(estimates[0], estimates[1], rtol=1e-10, atol=0)
 
 
 @pytest.mark.parallel([1, 2])

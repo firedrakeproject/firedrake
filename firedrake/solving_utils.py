@@ -290,6 +290,22 @@ class _SNESContext:
 
             self.F -= problem.compute_bc_lifting(self.J, self._bc_residual)
 
+            # Lift the residual of each EquationBC with its own Jacobian, because
+            # the EquationBC rows eliminate the same DirichletBC columns as the
+            # domain rows.
+            def lift(bc_F, bc_J):
+                if isinstance(bc_F, DirichletBC):
+                    return bc_F
+                form = bc_F.f
+                if problem.is_linear:
+                    form = replace(form, {self._x: zero(self._x.ufl_shape)})
+                return bc_F.reconstruct(
+                    form=form - problem.compute_bc_lifting(bc_J.f, self._bc_residual),
+                    bcs=[lift(*pair) for pair in zip(bc_F.bcs, bc_J.bcs, strict=True)],
+                )
+
+            self.bcs_F = tuple(lift(*pair) for pair in zip(self.bcs_F, self.bcs_J, strict=True))
+
         self._assemble_objective = lambda *args, **kwargs: args
         if self.E:
             self._assemble_objective = get_assembler(self.E,
@@ -395,19 +411,28 @@ class _SNESContext:
 
     @contextmanager
     def problem_hooks(self, solution_dm: PETSc.DM, *, include_coefficient_dms: bool):
-        """Attach this context to the solution DM and, optionally, to the coefficient DMs."""
+        """Attach this context to the solution DM and, optionally, to the coefficient DMs.
+
+        Parameters
+        ----------
+        solution_dm : petsc4py.PETSc.DM
+            The DM of the solution space.
+        include_coefficient_dms : bool
+            Whether to also attach this context to the DMs of the coefficients.
+        """
         with ExitStack() as stack:
-            stack.enter_context(dmhooks.add_hooks(solution_dm, self, appctx=self))
             if include_coefficient_dms:
                 # The coefficient DMs only need the appctx to find the transfer manager.
                 for dm in self.coefficient_dms:
                     if dm != solution_dm:
                         dmhooks.push_appctx(dm, self)
                         stack.callback(dmhooks.pop_appctx, dm, self)
+            # Entered last, so that the fieldsplit contexts on a subspace DM are popped first.
+            stack.enter_context(dmhooks.add_hooks(solution_dm, self, appctx=self))
             yield
 
     def solve_jacobian(self, b: Cofunction, x: Function, *,
-                       transpose: bool = False) -> None:
+                       adjoint: bool = False) -> None:
         """Solve with the current Jacobian and preconditioner.
 
         If a previous solve has already assembled the Jacobian, its operators
@@ -420,9 +445,9 @@ class _SNESContext:
             The dual right-hand side.
         x
             The Function in which to store the solution.
-        transpose
-            If `True`, solve with the transposed Jacobian. The preconditioner
-            must then implement ``applyTranspose``.
+        adjoint
+            If `True`, solve with the Hermitian transpose of the Jacobian.
+            The preconditioner must then implement ``applyTranspose``.
 
         Raises
         ------
@@ -435,7 +460,14 @@ class _SNESContext:
         if snes is None:
             raise RuntimeError("This context is not attached to a SNES")
         ksp = snes.getKSP()
-        ksp_solve = ksp.solveTranspose if transpose else ksp.solve
+        ksp_solve = ksp.solveTranspose if adjoint else ksp.solve
+        conjugate = adjoint and utils.complex_mode
+        if conjugate:
+            # KSP has no Hermitian transpose solve, so solve
+            # A^T conj(x) = conj(b), which is A^H x = b.
+            b = b.copy(deepcopy=True)
+            with b.dat.vec_rw as bvec:
+                bvec.conjugate()
         needs_assembly = not self._jacobian_assembled
         with self.problem_hooks(snes.getDM(), include_coefficient_dms=needs_assembly):
             if needs_assembly:
@@ -446,6 +478,9 @@ class _SNESContext:
 
             with b.dat.vec_ro as bvec, x.dat.vec_wo as xvec:
                 ksp_solve(bvec, xvec)
+        if conjugate:
+            with x.dat.vec_rw as xvec:
+                xvec.conjugate()
         check_convergence(ksp)
 
     @property

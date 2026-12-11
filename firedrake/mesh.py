@@ -29,7 +29,7 @@ from textwrap import dedent
 from pathlib import Path
 import typing
 import warnings
-from typing import Any, Iterable
+from typing import Iterable
 from typing import Literal
 
 from pyop3.mpi import (
@@ -66,6 +66,9 @@ import mpi4py  # noqa: F401
 
 if typing.TYPE_CHECKING:
     from firedrake import CoordinatelessFunction, Function, Cofunction
+
+    DimT = int | tuple[int, ...]
+    """Type alias for mesh 'dims'."""
 
 
 __all__ = [
@@ -332,7 +335,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
 
     Parameters
     ----------
-    iterset : pyop3.IndexedAxisTree
+    iterset : pyop3.axis_tree.tree.IndexedAxisTree
         The pyop3 iteration set.
     mesh : firedrake.mesh.MeshGeometry
         The mesh being iterated over.
@@ -680,7 +683,7 @@ class AbstractMeshTopology(abc.ABC):
                         "'exterior_facets_top' or 'exterior_facets_bottom' instead"
                     )
                 else:
-                    numbering_sec = self._plex_to_entity_numbering_sec(stratum=self.dimension-1)
+                    numbering_sec = self._dm_to_entity_numbering_sec(stratum=self.dimension-1)
                     label = self.facet_label
 
             case "interior_facet":
@@ -691,15 +694,15 @@ class AbstractMeshTopology(abc.ABC):
                         "'interior_facets_horiz'"
                     )
                 else:
-                    numbering_sec = self._plex_to_entity_numbering_sec(stratum=self.dimension-1)
+                    numbering_sec = self._dm_to_entity_numbering_sec(stratum=self.dimension-1)
                     label = self.facet_label
 
             case "exterior_facet_top" | "exterior_facet_bottom" | "interior_facet_horiz":
-                numbering_sec = self._plex_to_entity_numbering_sec("facet_horiz")
+                numbering_sec = self._dm_to_entity_numbering_sec("facet_horiz")
                 label = self.facet_horiz_label
 
             case "exterior_facet_vert" | "interior_facet_vert":
-                numbering_sec = self._plex_to_entity_numbering_sec("facet_vert")
+                numbering_sec = self._dm_to_entity_numbering_sec("facet_vert")
                 label = self.facet_vert_label
 
             case _:
@@ -759,7 +762,7 @@ class AbstractMeshTopology(abc.ABC):
     def _global_old_to_new_vertex_numbering(self) -> PETSc.Section:
         # NOTE: This will return negative entries for ghosts
 
-        return self._plex_to_entity_numbering_sec(stratum=0).createGlobalSection(self.point_sf.sf)
+        return self._dm_to_entity_numbering_sec(stratum=0).createGlobalSection(self.point_sf.sf)
 
     @cached_method_until_topology_changes()
     def _entity_dm_indices(
@@ -1007,7 +1010,7 @@ class AbstractMeshTopology(abc.ABC):
         return dm_idxs[np.logical_and(p_start <= dm_idxs, dm_idxs < p_end)]
 
     @cached_method_until_topology_changes()
-    def _plex_to_entity_numbering_sec(
+    def _dm_to_entity_numbering_sec(
         self,
         _selector: str | int | tuple[int, ...] | None = None,
         *,
@@ -1024,7 +1027,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @property
     def _cell_numbering(self) -> PETSc.Section:
-        return self._plex_to_entity_numbering_sec("cell")
+        return self._dm_to_entity_numbering_sec("cell")
 
     # below need cleaning up
 
@@ -1035,21 +1038,21 @@ class AbstractMeshTopology(abc.ABC):
     @cached_property_until_topology_changes
     def _old_to_new_cell_numbering(self) -> np.ndarray:
         return dmcommon.section_offsets(
-            self._plex_to_entity_numbering_sec("cell"),
+            self._dm_to_entity_numbering_sec("cell"),
             slice(0, self.num_cells()),
         )
 
     @cached_property_until_topology_changes
     def _new_to_old_cell_numbering(self) -> np.ndarray:
         renumbering = dmcommon.section_offsets(
-            self._plex_to_entity_numbering_sec("cell"), slice(0, self.num_cells())
+            self._dm_to_entity_numbering_sec("cell"), slice(0, self.num_cells())
         )
         return utils.invert(renumbering)
 
     @property
     def _new_to_old_interior_facet_numbering(self) -> np.ndarray[IntType]:
         old_to_new_numbering = dmcommon.section_offsets(
-            self._plex_to_entity_numbering_sec("interior_facet"),
+            self._dm_to_entity_numbering_sec("interior_facet"),
             self._entity_dm_indices("interior_facet"),
         )
         return utils.invert(old_to_new_numbering)
@@ -1057,7 +1060,7 @@ class AbstractMeshTopology(abc.ABC):
     @property
     def _new_to_old_exterior_facet_numbering(self) -> np.ndarray[IntType]:
         old_to_new_numbering = dmcommon.section_offsets(
-            self._plex_to_entity_numbering_sec("exterior_facet"),
+            self._dm_to_entity_numbering_sec("exterior_facet"),
             self._entity_dm_indices("exterior_facet"),
         )
         return utils.invert(old_to_new_numbering)
@@ -1203,10 +1206,10 @@ class AbstractMeshTopology(abc.ABC):
     def _point_to_facet(self, facet_type: Literal["exterior", "interior"]) -> np.ndarray:
         if facet_type == "exterior":
             facets = self._entity_dm_indices("exterior_facet")
-            facet_numbering_sec = self._plex_to_entity_numbering_sec("exterior_facet")
+            facet_numbering_sec = self._dm_to_entity_numbering_sec("exterior_facet")
         else:
             facets = self._entity_dm_indices("interior_facet")
-            facet_numbering_sec = self._plex_to_entity_numbering_sec("interior_facet")
+            facet_numbering_sec = self._dm_to_entity_numbering_sec("interior_facet")
         _, p_end = self.topology_dm.getChart()
         point_to_facet = np.full(p_end, -1, dtype=IntType)
         point_to_facet[facets] = dmcommon.section_offsets(facet_numbering_sec, facets)
@@ -1214,7 +1217,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.Dat` that maps from a cell index to the local
+        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -1270,9 +1273,9 @@ class AbstractMeshTopology(abc.ABC):
 
         Returns
         -------
-        pyop3.LoopIndex
+        pyop3.index_tree.tree.LoopIndex
             A loop index object representing the iteration that can be used
-            inside a `pyop3.Loop`.
+            inside a `pyop3.insn.base.Loop`.
 
         """
         if all_integer_subdomain_ids is None:
@@ -1285,42 +1288,42 @@ class AbstractMeshTopology(abc.ABC):
                 iterset = self.cells
                 dmlabel_name = dmcommon.CELL_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("cell", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("cell")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("cell")
             case "exterior_facet":
                 iterset = self.exterior_facets
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("exterior_facet", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("exterior_facet")
             case "interior_facet":
                 iterset = self.interior_facets
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("interior_facet", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("interior_facet")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("interior_facet")
             case "exterior_facet_top":
                 iterset = self.exterior_facets_top
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("exterior_facet_top", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet_top")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("exterior_facet_top")
             case "exterior_facet_bottom":
                 iterset = self.exterior_facets_bottom
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("exterior_facet_bottom", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet_bottom")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("exterior_facet_bottom")
             case "exterior_facet_vert":
                 iterset = self.exterior_facets_vert
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices(name="exterior_facet_vert", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("exterior_facet_vert")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("exterior_facet_vert")
             case "interior_facet_horiz":
                 iterset = self.interior_facets_horiz
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("interior_facet_horiz", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("interior_facet_horiz")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("interior_facet_horiz")
             case "interior_facet_vert":
                 iterset = self.interior_facets_vert
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("interior_facet_vert", force_return_array=True)
-                old_to_new_entity_numbering = self._plex_to_entity_numbering_sec("interior_facet_vert")
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("interior_facet_vert")
             case _:
                 raise AssertionError(f"Integral type {integral_type} not recognised")
 
@@ -1440,7 +1443,25 @@ class AbstractMeshTopology(abc.ABC):
             include_ghosts=include_ghosts,
         )
 
-    def closure(self, index, **kwargs):
+    def closure(self, index, **kwargs) -> op3.CalledMap:
+        """Return the closure of mesh entities.
+
+        Parameters
+        ----------
+        index : pyop3.index_tree.tree.Index
+            Index representing an iteration over some mesh entity. This can be a
+            :class:`~pyop3.index_tree.tree.LoopIndex` or, when composing maps,
+            another :class:`~pyop3.index_tree.tree.CalledMap`.
+        **kwargs
+            Extra keyword arguments are passed to the
+            :class:`~pyop3.index_tree.tree.CalledMap` constructor.
+
+        Returns
+        -------
+        pyop3.index_tree.tree.CalledMap
+            An object representing the closure of the provided index.
+
+        """
         # Adding the 'closure' label here is a bit of a hack to make sure we
         # can detect which axis is generated in the packed axis trees.
         return self._closure_map(index, label="closure", **kwargs)
@@ -1480,99 +1501,309 @@ class AbstractMeshTopology(abc.ABC):
     @cached_property_until_topology_changes
     @with_self_heavy_cache
     def _closure_map(self) -> op3.Map:
-        closure_arrayss = {self.cell_label: self._fiat_cell_closures_localized}
-
+        """The pyop3 map storing the closure of mesh entities."""
         # NOTE: This is very similar to what we do for supports
+        # TODO: For the moment we only support cell closures. This is because we
+        # specially reorder them to ensure a consistent ordering. To have non-cell
+        # closures we would have to have a different strategy.
+        from_dim = self.cell_label
+
+        map_components = defaultdict(list)
+        for to_dim in self._closure_sizes[from_dim]:
+            closure_dat = self._closure_dats(from_dim)[to_dim]
+            cpt = op3.TabulatedMapComponent(self._uid, to_dim, closure_dat, label=to_dim)
+            map_components["owned+ghost"].append(cpt)
+
+            # In serial there is no need to differentiate between owned and owned+ghost
+            if self.comm.size > 1:
+                owned_closure_dat = op3.Dat(
+                    closure_dat.axes.owned.materialize(), data=closure_dat.data_ro.copy()
+                )
+                cpt = op3.TabulatedMapComponent(self._uid, to_dim, owned_closure_dat, label=to_dim)
+                map_components["owned"].append(cpt)
+
         closures = {}
-        for from_dim, closure_arrays in closure_arrayss.items():
-            iterset = self.points[op3.atom(from_dim)]
-
-            full_map_components = []
-            owned_map_components = []
-            for to_dim, closure_array in closure_arrays.items():
-                # Ideally this should be fine to not have, makes the logic more complicated
-                # _, size = clos.shape
-                # if size == 0:
-                #     continue
-
-                # target_axis = self.name
-                # target_dim = map_dim
-
-                # NOTE: currently we must label the innermost axis of the map to be the same as the resulting
-                # indexed axis tree. I don't yet know whether to raise an error if this is not upheld or to
-                # fix automatically internally via additional replace() arguments.
-                closure_axes = op3.AxisTree.from_iterable([
-                    iterset.as_axis(), op3.Axis({to_dim: self._closure_sizes[from_dim][to_dim]}, "closure")
-                ])
-                closure_dat = op3.Dat(closure_axes, data=closure_array.flatten())
-                owned_closure_dat = op3.Dat(closure_axes.owned.materialize(), data=closure_dat.data_ro)
-
-                full_map_component = op3.TabulatedMapComponent(
-                    self.points.as_axis().label, to_dim, closure_dat, label=to_dim
-                )
-                owned_map_component = op3.TabulatedMapComponent(
-                    self.points.as_axis().label, to_dim, owned_closure_dat, label=to_dim
-                )
-
-                full_map_components.append(full_map_component)
-                owned_map_components.append(owned_map_component)
-
-            full_from_path = idict({iterset.as_axis().label: iterset.as_axis().component.label})
-            owned_from_path = idict({iterset.owned.as_axis().label: iterset.owned.as_axis().component.label})
-
-            closures[full_from_path] = [full_map_components]
-            closures[owned_from_path] = [owned_map_components]
+        from_path = idict({self._uid: self.cell_label})
+        closures[from_path] = [map_components["owned+ghost"]]
+        if "owned" in map_components:
+            owned_from_path = idict({f"{self._uid}_owned": self.cell_label})
+            closures[owned_from_path] = [map_components["owned"]]
         return op3.Map(closures)
 
-    def _reorder_closure_fiat_simplex(self, closure_data):
-        return dmcommon.closure_ordering(self, closure_data)
+    @cached_method_until_topology_changes()
+    def _closure_dats(self, from_dim: DimT) -> idict:
+        """Return the dats encoding per-entity closures.
 
-    def _reorder_closure_fiat_quad(self, closure_data):
-        petsctools.cite("Homolya2016")
-        petsctools.cite("McRae2016")
+        Parameters
+        ----------
+        from_dim : int | tuple[int, ...]
+            The mesh entities whose closures are sought. Currently only cell
+            closures are supported.
 
-        cell_ranks = dmcommon.get_cell_remote_ranks(self.topology_dm)
-        facet_orientations = dmcommon.quadrilateral_facet_orientations(self.topology_dm, self._global_old_to_new_vertex_numbering, cell_ranks)
-        cell_orientations = dmcommon.orientations_facet2cell(
-            self, cell_ranks, facet_orientations,
+        Returns
+        -------
+        immutabledict.immutabledict
+            Mapping from target "dim" (e.g. edge or vertex labels) to
+            :class:`pyop3.Dat` containing the per-entity mapping.
+
+        Notes
+        -----
+        The closures returned by this method have been fully renumbered and
+        oriented.
+
+        """
+        if from_dim != self.cell_label:
+            raise NotImplementedError("Only cell closures currently supported")
+
+        from_dm_idxs = self._entity_dm_indices(dim=from_dim)
+        from_numbering_sec = self._dm_to_entity_numbering_sec(dim=from_dim)
+        iterset = self.points[op3.atom(from_dim)]
+
+        if self._is_globally_orientable:
+            dm_closures = self._dm_closures_oriented(from_dim)
+        else:
+            dm_closures = self._dm_closures(from_dim)
+
+        dats = {}
+        for to_dim, size in self._closure_sizes[from_dim].items():
+            # Renumber the source and destination points. Source points
+            # are renumbered by permuting map rows, and destination points
+            # are renumbered by turning DM points into values for the final
+            # axis component. For example it might transform DM point 17 into
+            # cell 3.
+            to_dim_closures = dmcommon.renumber_map_fixed(
+                dm_closures[to_dim],
+                from_dm_idxs,
+                from_numbering_sec,
+                self._dm_to_entity_numbering_sec(dim=to_dim),
+            )
+            closure_axes = op3.AxisTree.from_iterable([iterset.as_axis(), size])
+            dats[to_dim] = op3.Dat(closure_axes, data=to_dim_closures.ravel())
+        return idict(dats)
+
+    @cached_method_until_topology_changes()
+    def _flat_dm_closures(self, dim: DimT) -> np.ndarray:
+        """Return the DM points in the closure of each cell.
+
+        The returned arrays have been permuted to agree with the FIAT closure
+        ordering, but entities have not yet been permuted to ensure a consistent
+        orientation (see :meth:`_flat_dm_closures_oriented`), nor have they
+        been renumbered.
+
+        Parameters
+        ----------
+        dim : int | tuple[int, ...]
+            The mesh entities whose closures are sought. Currently only cell
+            closures are supported.
+
+        Returns
+        -------
+        numpy.ndarray
+            2D array of closures. Each row contains the closure of a single point.
+
+        """
+        if dim != self.cell_label:
+            raise NotImplementedError("Only cell closures currently supported")
+        if self.extruded:
+            return dmcommon.flat_cell_closures_extruded(self)
+        elif self.ufl_cell() == ufl.hexahedron:
+            return dmcommon.flat_cell_closures_hex(self.topology_dm)
+        else:
+            return self._flat_cell_closures_and_perms[0]
+
+    @property
+    def _is_submesh_inheriting_parent_orientation(self) -> bool:
+        # Codim-1 submesh of a hex mesh (i.e. a quad submesh) cannot
+        # inherit cell closure from the hex mesh as the cell_closure
+        # must follow the special orientation restriction.
+        return (
+            self.submesh_parent is not None
+            and not (
+                self.submesh_parent.ufl_cell() == ufl.hexahedron
+                and self.ufl_cell() == ufl.quadrilateral
+            )
+            and len(self.submesh_parent.dm_cell_types) == 1
         )
-        dmcommon.exchange_cell_orientations(self, self._plex_to_entity_numbering_sec("cell"), cell_orientations)
 
-        return dmcommon.quadrilateral_closure_ordering(self, cell_orientations)
+    @property
+    def _is_globally_orientable(self) -> bool:
+        """Whether the mesh can be given a globally consistent orientation."""
+        return self.ufl_cell() != ufl.hexahedron
 
-    def _reorder_closure_fiat_hex(self, plex_closures):
-        return dmcommon.reorder_closure_fiat_hex(plex_closures)
+    @cached_method_until_topology_changes()
+    def _flat_dm_closures_oriented(self, dim: DimT) -> np.ndarray:
+        """Return the oriented DM points in the closure of each cell.
+
+        In comparison with :method:`_flat_dm_closures`, the closure array
+        has been permuted to ensure that the orientations of shared faces are
+        globally consistent. This enables one to perform packing without any
+        runtime orientation transformations.
+
+        Parameters
+        ----------
+        dim : int | tuple[int, ...]
+            The mesh entities whose closures are sought. Currently only cell
+            closures are supported.
+
+        Returns
+        -------
+        numpy.ndarray
+            2D array of closures. Each row contains the closure of a single point.
+
+        """
+        assert self._is_globally_orientable, \
+            "_flat_dm_closures_oriented should not be called on any unorientable mesh"
+
+        if self._is_submesh_inheriting_parent_orientation:
+            assert dim == self.cell_label, \
+                "Only cell closures of submeshes are supported"
+            topology = FIAT.ufc_cell(self.ufl_cell()).get_topology()
+            entity_per_cell = np.zeros(len(topology), dtype=IntType)
+            for d, ents in topology.items():
+                entity_per_cell[d] = len(ents)
+            return dmcommon.cell_closures_oriented_submesh(
+                self.topology_dm,
+                self.submesh_parent.topology_dm,
+                self.submesh_parent._flat_dm_closures_oriented(self.submesh_parent.cell_label),
+                entity_per_cell,
+            )
+        else:
+            orig_closures = self._flat_dm_closures(dim)
+            oriented_closures = np.empty_like(orig_closures)
+            off = 0
+            for to_dim, size in self._closure_sizes[dim].items():
+                ii = slice(off, off+size)
+                oriented_closures[:, ii] = np.take_along_axis(
+                    orig_closures[:, ii], self._cell_closure_perms[to_dim], axis=1
+                )
+                off += size
+            return oriented_closures
+
+    @cached_method_until_topology_changes()
+    def _dm_closures(self, dim: DimT) -> idict:
+        """Return the (unoriented) DM points in the closure of each cell, split by dim."""
+        return self._split_closure_array_by_dim(dim, self._flat_dm_closures(dim))
+
+    @cached_method_until_topology_changes()
+    def _dm_closures_oriented(self, dim: DimT) -> idict:
+        """Return the oriented DM points in the closure of each cell, split by dim."""
+        return self._split_closure_array_by_dim(dim, self._flat_dm_closures_oriented(dim))
+
+    @cached_property_until_topology_changes
+    def _cell_closure_perms(self) -> idict:
+        """Return the permutation that consistently orients the cell closures.
+
+        Returns
+        -------
+        immutabledict.immutabledict
+            Mapping storing an integer array per entity type representing the
+            permutation that would orient a cell closure.
+
+        """
+        assert self._is_globally_orientable, \
+            "Closure permutations are not valid for unorientable meshes"
+        # Orientable submeshes inherit an already oriented closure from the
+        # parent mesh. It is not possible (at least for me) to extract a
+        # working sub-permutation from the parent closure permutation, and so
+        # we only work with already oriented closures when dealing with
+        # orientable submeshes. The practical implications of this are merely
+        # that one cannot have an oriented mesh that was first submeshed and
+        # then extruded.
+        assert not self._is_submesh_inheriting_parent_orientation, \
+            "Orientable submeshes do not have standalone closure permutations"
+
+        if self.extruded:
+            return self._cell_closure_perms_extruded
+        else:
+            flat_perms = self._flat_cell_closures_and_perms[1]
+            return self._split_closure_array_by_dim(self.cell_label, flat_perms)
+
+    def _split_closure_array_by_dim(self, dim: DimT, flat_array: np.ndarray) -> idict:
+        """Split a closure array into its different entity types."""
+        split = {}
+        off = 0
+        for to_dim, size in self._closure_sizes[dim].items():
+            split[to_dim] = flat_array[:, off:off+size]
+            off += size
+        return idict(split)
+
+    @cached_property_until_topology_changes
+    def _flat_cell_closures_and_perms(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return cell closures and the permutation that orients them.
+
+        This method is only suitable for simplex and quadrilateral meshes.
+
+        """
+        if self.ufl_cell().is_simplex:
+            return dmcommon.cell_closures_and_perms_simplex(self)
+
+        else:
+            assert self.ufl_cell() == ufl.quadrilateral, (
+                "Closures and permutations can only be computed together for "
+                "simplices and quads"
+            )
+            petsctools.cite("Homolya2016")
+            petsctools.cite("McRae2016")
+
+            cell_ranks = dmcommon.get_cell_remote_ranks(self.topology_dm)
+            facet_orientations = dmcommon.quadrilateral_facet_orientations(
+                self.topology_dm, self._global_old_to_new_vertex_numbering, cell_ranks
+            )
+            cell_orientations = dmcommon.orientations_facet2cell(
+                self, cell_ranks, facet_orientations,
+            )
+            dmcommon.exchange_cell_orientations(
+                self, self._dm_to_entity_numbering_sec("cell"), cell_orientations
+            )
+            return dmcommon.cell_closures_and_perms_quad(self, cell_orientations)
+
+    @cached_property_until_topology_changes
+    def _cell_closure_perms_extruded(self) -> idict:
+        """The permutations that orient the cell closures of an extruded mesh."""
+        # To orient an extruded mesh we have to permute the unoriented cell closures
+        # using the permutations of the base mesh. Here we tabulate how the base
+        # permutations permute the entities of the extruded cell. For instance, if
+        # we permute two of the base vertices we swap 2 pairs of vertices in the
+        # extruded mesh.
+        if self._base_mesh.ufl_cell() == ufl.interval:
+            cell_perms = {
+                (0, 0): [[0, 1], [2, 3]],
+                (0, 1): [[0], [1]],
+                (1, 0): [[0, 1]],
+                (1, 1): [[0]],
+            }
+        elif self._base_mesh.ufl_cell() == ufl.triangle:
+            cell_perms = {
+                (0, 0): [[0, 1], [2, 3], [4, 5]],
+                (0, 1): [[0], [1], [2]],
+                (1, 0): [[0, 3], [1, 4], [2, 5]],
+                (1, 1): [[0], [1], [2]],
+                (2, 0): [[0, 1]],
+                (2, 1): [[0]],
+            }
+        else:
+            assert self._base_mesh.ufl_cell() == ufl.quadrilateral
+            cell_perms = {
+                (0, 0): [[0, 1], [2, 3], [4, 5], [6, 7]],
+                (0, 1): [[0], [1], [2], [3]],
+                (1, 0): [[0, 4], [1, 5], [2, 6], [3, 7]],
+                (1, 1): [[0], [1], [2], [3]],
+                (2, 0): [[0, 1]],
+                (2, 1): [[0]],
+            }
+        cell_perms = {d: np.asarray(p, dtype=IntType) for d, p in cell_perms.items()}
+        base_perms = self._base_mesh._cell_closure_perms
+        perms = {}
+        for base_dim, nb in self._base_mesh._closure_sizes[self._base_mesh.cell_label].items():
+            for extr_dim in range(2):
+                dim = (base_dim, extr_dim)
+                size = self._closure_sizes[self.cell_label][dim]
+                base_perms_repeated = np.tile(base_perms[base_dim], self.layers-1).reshape((-1, nb))
+                perms[dim] = cell_perms[dim][base_perms_repeated].reshape((-1, size))
+        return idict(perms)
 
     def star(self, index, *, k=None):
         return self._star(k=k)(index)
-
-    def _renumber_map_fixed(
-        self,
-        map_data: np.ndarray,
-        from_dm_indices: np.ndarray | slice,
-        from_numbering_sec: PETSc.Section,
-        to_numbering_sec: PETSc.Section,
-    ):
-        """
-        Parameters
-        ----------
-        map_data
-            Array of points (plex numbering)
-        """
-        if isinstance(from_dm_indices, slice):
-            from_dm_indices = range(from_dm_indices.start, from_dm_indices.stop)
-
-        map_data_renum = np.empty_like(map_data)
-        for i, (from_pt, to_pts) in enumerate(zip(from_dm_indices, map_data, strict=True)):
-            from_pt = from_dm_indices[i]
-            from_pt_renum = from_numbering_sec.getOffset(from_pt)
-            for j, to_pt in enumerate(to_pts):
-                if to_pt == -1:
-                    to_pt_renum = -1
-                else:
-                    to_pt_renum = to_numbering_sec.getOffset(to_pt)
-                map_data_renum[from_pt_renum, j] = to_pt_renum
-        return readonly(map_data_renum)
 
     def _renumber_map_ragged(self, *args, **kwargs):
         raise NotImplementedError
@@ -1687,13 +1918,13 @@ class AbstractMeshTopology(abc.ABC):
             from_plex_indices = self._entity_dm_indices(
                 _from_selector, name=from_name, dim=from_dim, stratum=from_stratum
             )
-            from_numbering_sec = self._plex_to_entity_numbering_sec(
+            from_numbering_sec = self._dm_to_entity_numbering_sec(
                 _from_selector, name=from_name, dim=from_dim, stratum=from_stratum
             )
-            to_numbering_sec = self._plex_to_entity_numbering_sec(
+            to_numbering_sec = self._dm_to_entity_numbering_sec(
                 _to_selector, name=to_name, dim=to_dim, stratum=to_stratum
             )
-            return self._renumber_map_fixed(
+            return dmcommon.renumber_map_fixed(
                 map_, from_plex_indices, from_numbering_sec, to_numbering_sec
             )
         else:
@@ -1916,155 +2147,6 @@ class AbstractMeshTopology(abc.ABC):
     @cached_property
     def extruded_periodic(self) -> bool:
         return isinstance(self, ExtrudedMeshTopology) and self.periodic
-
-    @cached_property_until_topology_changes
-    def _plex_closures(self) -> dict[Any, np.ndarray]:
-        # TODO: Provide more detail about the return type
-        """Memoized DMPlex point closures with default numbering.
-
-        Returns
-        -------
-        tuple :
-            Closure data per dimension.
-
-        """
-        # TODO: make memoize_closures nicer to reuse code
-        # NOTE: At the moment this only works for cells because I don't know how to
-        # compute closure sizes elsewise
-        return {self.dimension: self._memoize_closures(self.dimension)}
-
-    @cached_property_until_topology_changes
-    def _fiat_cell_closures(self) -> np.ndarray:
-        """
-
-        Reorders verts -> cell from cell -> verts
-
-        """
-        plex_closures = self._plex_closures[self.dimension]
-
-        if (
-            self.submesh_parent is not None
-            and not (
-                self.submesh_parent.ufl_cell().cellname == "hexahedron"
-                and self.ufl_cell().cellname == "quadrilateral"
-            )
-            and len(self.submesh_parent.dm_cell_types) == 1
-        ):
-            # Codim-1 submesh of a hex mesh (i.e. a quad submesh) can not
-            # inherit cell_closure from the hex mesh as the cell_closure
-            # must follow the special orientation restriction. This means
-            # that, when the quad submesh works with the parent hex mesh,
-            # quadrature points must be permuted (i.e. use the canonical
-            # quadrature point ordering based on the cone ordering).
-            topology = FIAT.ufc_cell(self.ufl_cell()).get_topology()
-            entity_per_cell = np.zeros(len(topology), dtype=IntType)
-            for d, ents in topology.items():
-                entity_per_cell[d] = len(ents)
-            # TODO: Can revert this to latest change, this wasn't the fix
-            return dmcommon.submesh_create_cell_closure(
-                self.topology_dm,
-                self.submesh_parent.topology_dm,
-                self._plex_to_entity_numbering_sec("cell"),
-                self.submesh_parent._plex_to_entity_numbering_sec("cell"),
-                self.submesh_parent.cell_closure,
-                entity_per_cell,
-            )[self._old_to_new_cell_numbering]
-
-        elif self.ufl_cell().is_simplex:
-            return self._reorder_closure_fiat_simplex(plex_closures)
-
-        elif self.ufl_cell() == ufl.quadrilateral:
-            return self._reorder_closure_fiat_quad(plex_closures)
-
-        else:
-            assert self.ufl_cell() == ufl.hexahedron
-            return self._reorder_closure_fiat_hex(plex_closures)
-
-    @cached_property_until_topology_changes
-    def _fiat_cell_closures_renumbered(self) -> np.ndarray:
-        renumbered_closures = np.empty_like(self._fiat_cell_closures)
-        from_dim = self.dimension
-        from_plex_indices = self._entity_dm_indices(dim=from_dim)
-        from_numbering_sec = self._plex_to_entity_numbering_sec(dim=from_dim)
-        offset = 0
-        for to_dim, size in self._closure_sizes[from_dim].items():
-            to_numbering_sec = self._plex_to_entity_numbering_sec(dim=to_dim)
-            start = offset
-            stop = offset + size
-            renumbered_closures[:, start:stop] = self._renumber_map_fixed(
-                self._fiat_cell_closures[:, start:stop],
-                from_plex_indices,
-                from_numbering_sec,
-                to_numbering_sec,
-            )
-            offset += size
-        return renumbered_closures
-
-    @property
-    def _fiat_cell_closures_localized(self):
-        # NOTE: Now a bad name, this doesn't localize but it does put into a dict
-        localized_closures = {}
-        from_dim = self.dimension
-        offset = 0
-        for to_dim, size in self._closure_sizes[from_dim].items():
-            localized_closures[to_dim] = self._fiat_cell_closures_renumbered[:, offset:offset+size]
-            offset += size
-        return idict(localized_closures)
-
-    def _memoize_closures(self, dim) -> np.ndarray:
-        p_start, p_end = self.topology_dm.getDepthStratum(dim)
-        npoints = p_end - p_start
-        closure_size = sum(self._closure_sizes[dim].values())
-        closure_data = np.empty((npoints, closure_size), dtype=IntType)
-
-        def closure_func(_pt):
-            return self.topology_dm.getTransitiveClosure(_pt)[0]
-
-        is_periodic = bool(self.topology_dm.getCellCoordinatesLocal())
-        if self.ufl_cell() == ufl.quadrilateral and is_periodic:
-            # We support 1 element thick quad meshes, where the closure is
-            # smaller and needs to be expanded to include repeated points.
-            # For a detailed explanation refer to
-            # dmcommon.quadrilateral_closure_ordering
-            (_, horiz_unit_periodic), (_, vert_unit_periodic) = dmcommon._get_periodicity(self.topology_dm)
-
-            if horiz_unit_periodic and vert_unit_periodic:
-                raise NotImplementedError
-            if vert_unit_periodic:
-                closure_tmp = np.empty(closure_size, dtype=IntType)
-
-                def closure_func(_pt):  # noqa: F811
-                    closure = self.topology_dm.getTransitiveClosure(_pt)[0]
-                    closure_tmp[0] = closure[0]
-                    closure_tmp[1] = closure[1]
-                    closure_tmp[2] = closure[2]
-                    closure_tmp[3] = closure[1]
-                    closure_tmp[4] = closure[3]
-                    closure_tmp[5] = closure[4]
-                    closure_tmp[6] = closure[5]
-                    closure_tmp[7] = closure[5]
-                    closure_tmp[8] = closure[4]
-                    return closure_tmp
-            elif horiz_unit_periodic:
-                closure_tmp = np.empty(closure_size, dtype=IntType)
-
-                def closure_func(_pt):  # noqa: F811
-                    closure = self.topology_dm.getTransitiveClosure(_pt)[0]
-                    closure_tmp[0] = closure[0]
-                    closure_tmp[1] = closure[1]
-                    closure_tmp[2] = closure[2]
-                    closure_tmp[3] = closure[3]
-                    closure_tmp[4] = closure[2]
-                    closure_tmp[5] = closure[4]
-                    closure_tmp[6] = closure[4]
-                    closure_tmp[7] = closure[5]
-                    closure_tmp[8] = closure[5]
-                    return closure_tmp
-
-        for i, pt in enumerate(range(p_start, p_end)):
-            closure_data[i] = closure_func(pt)
-
-        return utils.readonly(closure_data)
 
     def __iter__(self):
         yield self
@@ -2366,8 +2448,13 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def entity_orientations(self):
-        # return np.zeros_like(self._fiat_cell_closures)
-        return dmcommon.entity_orientations(self, self._fiat_cell_closures)[self._new_to_old_cell_numbering]
+        # TODO: If the thing is orientable we shouldn't need to compute this
+        if self._is_globally_orientable:
+            closures = self._flat_dm_closures_oriented(self.cell_label)
+        else:
+            closures = self._flat_dm_closures(self.cell_label)
+        # TODO: rewrite entity_orientations to stop us needing this permutation
+        return dmcommon.entity_orientations(self, closures)[self._new_to_old_cell_numbering]
 
     @cached_property
     def entity_orientations_dat(self):
@@ -2400,7 +2487,7 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.Dat` that maps from a cell index to the local
+        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -2410,7 +2497,7 @@ class MeshTopology(AbstractMeshTopology):
         facet.
         """
         cell_facets = dmcommon.cell_facet_labeling(self.topology_dm,
-                                                   self._plex_to_entity_numbering_sec("cell"),
+                                                   self._dm_to_entity_numbering_sec("cell"),
                                                    self.cell_closure)
         axes = op3.AxisTree.from_iterable([self.cells.root, *cell_facets.shape[1:]])
         return op3.Dat(axes, data=cell_facets, name="cell-to-local-facet-dat")
@@ -2418,7 +2505,7 @@ class MeshTopology(AbstractMeshTopology):
     @cached_property
     def cell_closure(self):
         # old attribute, keeping around for now
-        return self._fiat_cell_closures[self._new_to_old_cell_numbering]
+        return self._flat_dm_closures_oriented(self.cell_label)[self._new_to_old_cell_numbering]
 
     @property
     def dimension(self):
@@ -2627,12 +2714,12 @@ class MeshTopology(AbstractMeshTopology):
 
         from_set = from_mesh._entity_axes(from_selector).as_axis()
         from_dm_idxs = from_mesh._entity_dm_indices(from_selector)
-        from_numbering_sec = from_mesh._plex_to_entity_numbering_sec(from_selector)
+        from_numbering_sec = from_mesh._dm_to_entity_numbering_sec(from_selector)
         to_set = to_mesh._entity_axes(to_selector).as_axis()
-        to_numbering_sec = to_mesh._plex_to_entity_numbering_sec(to_selector)
+        to_numbering_sec = to_mesh._dm_to_entity_numbering_sec(to_selector)
 
         subpoints = plex_index_map[from_dm_idxs][:, np.newaxis]  # arity 1 map between plex points
-        values = self._renumber_map_fixed(subpoints, from_dm_idxs, from_numbering_sec, to_numbering_sec)
+        values = dmcommon.renumber_map_fixed(subpoints, from_dm_idxs, from_numbering_sec, to_numbering_sec)
         to_label = to_set.component.label
         map_dat = op3.Dat(from_set, data=values.ravel())
         return op3.ScalarMap(
@@ -3119,64 +3206,6 @@ class ExtrudedMeshTopology(MeshTopology):
     # }}}
 
     @cached_property
-    def _plex_closures(self) -> tuple[np.ndarray, ...]:
-        raise NotImplementedError
-
-    @cached_property
-    def _plex_closures_renumbered(self) -> tuple[np.ndarray, ...]:
-        raise NotImplementedError
-
-    @cached_property
-    def _plex_closures_localized(self) -> tuple[tuple[np.ndarray, ...], ...]:
-        raise NotImplementedError
-
-    @cached_property
-    def _fiat_cell_closures(self) -> np.ndarray:
-        assert False, "not needed for extruded meshes"
-
-    @cached_property
-    def _fiat_cell_closures_renumbered(self) -> np.ndarray:
-        assert False, "not needed for extruded meshes"
-
-    # TODO: I think I should be able to avoid a lot of this if the base closure ordering can be expressed as a permutation
-    @cached_property
-    def _fiat_cell_closures_localized(self) -> tuple[np.ndarray, ...]:
-        nlayers = int(self.layers) - 1
-
-        closures = {}
-        for base_dest_dim in range(self._base_mesh.dimension+1):
-            base_closures = self._base_mesh._fiat_cell_closures_localized[base_dest_dim]
-            for extr_dest_dim in range(2):
-                dest_dim = (base_dest_dim, extr_dest_dim)
-                closure_size = self._closure_sizes[self.cell_label][dest_dim]
-
-                n_base_cells = base_closures.shape[0]  # always the same
-                idxs = np.empty((n_base_cells, nlayers, closure_size), dtype=base_closures.dtype)
-
-                num_extr_pts = nlayers+1 if extr_dest_dim == 0 else nlayers
-                if self.periodic and extr_dest_dim == 0:
-                    real_column_height = num_extr_pts - 1
-                else:
-                    real_column_height = num_extr_pts
-
-                if extr_dest_dim == 0:
-                    # 'vertex' extrusion, twice as many points in the closure
-                    for ci in range(n_base_cells):
-                        for j in range(nlayers):
-                            for k in range(base_closures.shape[1]):
-                                idxs[ci, j, 2*k] = base_closures[ci, k] * real_column_height + j
-                                idxs[ci, j, 2*k+1] = base_closures[ci, k] * real_column_height + ((j + 1) % real_column_height)
-                else:
-                    # 'edge' extrusion, only one point in the closure
-                    for ci in range(n_base_cells):
-                        for j in range(nlayers):
-                            # for k in range(closure_size):
-                            for k in range(base_closures.shape[1]):
-                                idxs[ci, j, k] = base_closures[ci, k] * num_extr_pts + j
-                closures[dest_dim] = idxs.reshape((-1, closure_size))
-        return closures
-
-    @cached_property
     def extr_cell_to_base_cell_map(self) -> op3.Map:
         """Return the map from extruded cells to cells of the base mesh."""
         base_cell_nums = np.arange(
@@ -3514,7 +3543,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
     @cached_property_until_topology_changes
     def cell_parent_cell_map(self):
-        """Return the :class:`pyop3.ScalarMap` from vertex only mesh cells to
+        """Return the :class:`pyop3.index_tree.tree.ScalarMap` from vertex only mesh cells to
         parent mesh cells.
         """
         dest_axis = self._parent_mesh._uid
@@ -4689,7 +4718,7 @@ values from f.)"""
 
         # Get broken indices
         cstart, cend = self.topology_dm.getHeightStratum(0)
-        cellNum = np.array(list(map(self._plex_to_entity_numbering_sec("cell").getOffset, range(cstart, cend))))
+        cellNum = np.array(list(map(self._dm_to_entity_numbering_sec("cell").getOffset, range(cstart, cend))))
         broken_indices = cell_node_map[cellNum[own_curved]]
 
         # Find the correct coordinate permutation for each cell
@@ -4761,7 +4790,7 @@ def make_mesh_from_coordinates(coordinates, name, tolerance=0.5):
         The name of the mesh.
     tolerance : numbers.Number
         The tolerance; see `Mesh`.
-    comm: mpi4py.Intracomm
+    comm: mpi4py.MPI.Intracomm
         Communicator.
 
     Returns
@@ -4989,7 +5018,7 @@ def Mesh(
           ``"ptscotch"``, ``"parmetis"``, or ``"shell"``.
         - ``"overlap_type"``, a 2-tuple indicating how to grow
           the mesh overlap.  The first entry should be a
-          :class:`DistributedMeshOverlapType` instance, and the
+          :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` instance, and the
           second the number of levels of overlap.
     distribution_name : str | None
         The name of parallel distribution used when checkpointing.
@@ -5204,8 +5233,8 @@ def ExtrudedMesh(
     periodic : bool
         The flag for periodic extrusion. Can be used with any ``extrusion_type``
         to make annulus, torus, etc.
-    kernel : pyop3.Function | None
-        A :class:`pyop3.Function` to produce coordinates for the extruded mesh.
+    kernel : pyop3.insn.base.Function | None
+        A :class:`pyop3.insn.base.Function` to produce coordinates for the extruded mesh.
         See :func:`firedrake.extrusion_utils.make_extruded_coords` for more details.
     gdim : int | None
         The number of spatial dimensions of the resulting mesh (this is only used
@@ -5336,11 +5365,6 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
     .. note::
 
         The vertex only mesh uses the same communicator as the input ``mesh``.
-
-    .. note::
-
-        Extruded meshes with variable extrusion layers are not yet supported.
-        See note below about ``VertexOnlyMesh`` as input.
 
     .. note::
         When running in parallel with ``redundant = False``, ``vertexcoords``
@@ -5481,7 +5505,7 @@ class VertexOnlyMeshSF:
         ----------
         parent_mesh : MeshGeometry
             The parent mesh of the VertexOnlyMesh.
-        root_coordinates : np.ndarray
+        root_coordinates : numpy.ndarray
             The coordinates of the input points.
         """
         root_coordinates = np.asarray(
@@ -5755,10 +5779,6 @@ def _pic_swarm_in_mesh(
     else:
         parent_mesh.tolerance = tolerance
 
-    if parent_mesh.extruded and parent_mesh.variable_layers:
-        raise NotImplementedError(
-            "Cannot create a DMSwarm in an ExtrudedMesh with variable layers."
-        )
     coords = np.asarray(coords, dtype=RealType)
     gdim = parent_mesh.geometric_dimension
     # in the redundant=True case we discard all the points not on rank zero
@@ -6125,7 +6145,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     Currently, one can only make submeshes of co-dimension 0 or 1.
 
     To make a submesh of co-dimension 1, the parent mesh must have
-    been overlapped with :class:`DistributedMeshOverlapType` of
+    been overlapped with :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` of
     {``None``, `VERTEX``, ``RIDGE``}; see ``distribution_parameters``
     kwarg of :func:`~.Mesh`.
 
