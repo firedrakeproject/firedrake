@@ -75,20 +75,14 @@ NOTEBOOKS = $(patsubst notebooks/%.py,source/notebooks/%.ipynb,$(NOTEBOOK_SRCS))
 NOTEBOOK_ASSETS = $(patsubst notebooks/%,source/notebooks/%,\
 	$(wildcard notebooks/*.geo notebooks/*.msh notebooks/image/*))
 NOTEBOOK_PROFILE = $(BUILDDIR)/ipython/profile_default/ipython_kernel_config.py
-NOTEBOOK_PREREQUISITES = $(NOTEBOOK_ASSETS)
 
 # Build all generated notebooks.
 source/notebooks: $(NOTEBOOKS)
 
 ifeq ($(EXECUTE_NOTEBOOKS),1)
-NOTEBOOK_PREREQUISITES += $(NOTEBOOK_PROFILE)
-
-# Rebuild notebooks that were converted without execution, or whose execution failed.
-UNEXECUTED_NOTEBOOKS := $(basename $(wildcard $(addsuffix .unexecuted,$(NOTEBOOKS))))
-ifneq ($(UNEXECUTED_NOTEBOOKS),)
+# Rebuild notebooks after a preview build or a failed run.
 .PHONY: force_notebook_execution
-$(UNEXECUTED_NOTEBOOKS): force_notebook_execution
-endif
+$(basename $(wildcard source/notebooks/*.ipynb.unexecuted)): force_notebook_execution
 endif
 
 # Copy each notebook asset (geometry, mesh, or image file) from notebooks/ to the
@@ -111,9 +105,9 @@ $(NOTEBOOK_PROFILE): ipython_kernel_config.py
 # nbconvert skips cells tagged `skip-execution` and allows cells tagged
 # `raises-exception` to raise an exception.
 # The `|` makes notebook assets and the IPython profile order-only prerequisites.
-# Make builds the assets first, together with the profile if execution is enabled.
-# Changes to these prerequisites do not cause the generated notebook to run again.
-source/notebooks/%.ipynb: notebooks/%.py | $(NOTEBOOK_PREREQUISITES)
+# Make builds the notebook assets and IPython profile first, but changes to these
+# prerequisites do not cause the generated notebook to run again.
+source/notebooks/%.ipynb: notebooks/%.py | $(NOTEBOOK_ASSETS) $(NOTEBOOK_PROFILE)
 	mkdir -p $(dir $@)
 	touch $@.unexecuted
 	jupytext --to ipynb --output $@ $<
