@@ -6,9 +6,10 @@ from firedrake.adjoint_utils.blocks import (
     NonlinearVariationalSolveBlock, CachedSolverBlock)
 from firedrake.adjoint_utils.blocks.solving import solve_init_params
 from firedrake.ufl_expr import derivative, adjoint, action
-from ufl import replace, Action
+from ufl import replace, Action, Form
 from ufl.algorithms import expand_derivatives
 from ufl.domain import extract_domains
+from tsfc.ufl_utils import extract_firedrake_constants
 from types import SimpleNamespace
 from collections import namedtuple
 
@@ -140,9 +141,11 @@ class NonlinearVariationalSolverMixin:
     def _ad_forward_cache(self):
         from firedrake import (
             DirichletBC,
+            Function,
             MatrixBase,
             NonlinearVariationalProblem,
             NonlinearVariationalSolver,
+            LinearVariationalProblem,
             LinearVariationalSolver)
 
         problem = self._ad_problem
@@ -165,7 +168,7 @@ class NonlinearVariationalSolverMixin:
         # We need a handle to the new Function being
         # solved for so that we can create an NLVS.
         Fnew = replace(F, replace_map)
-        unew = replace_map[problem.u]
+        unew = replace_map[problem.u_restrict]
 
         Jnew = replace(problem.J, replace_map)
         Jpnew = None
@@ -174,6 +177,19 @@ class NonlinearVariationalSolverMixin:
         Enew = None
         if problem.E is not None:
             Enew = replace(problem.E, replace_map)
+
+        # In solve(a == L(u), u) the form a or L contains the value of u before
+        # the solve. Solve for a new Function, so that this value is a
+        # dependency and not only the initial guess.
+        func = problem.u_restrict
+        if isinstance(problem, LinearVariationalProblem) and not problem.restrict:
+            L = problem.L
+            if func in chain(problem.J.coefficients(), L.coefficients() if L != 0 else ()):
+                unew = Function(func.function_space())
+                Fnew = action(Jnew, unew)
+                if L != 0:
+                    Fnew -= replace(L, replace_map)
+                func = None
 
         # We also need to "replace" all the bcs in
         # the new NLVS so we can modify those values
@@ -239,7 +255,7 @@ class NonlinearVariationalSolverMixin:
         self._ad_dependencies_to_add = (*replace_map.keys(), *meshes, *bcs)
 
         return ForwardSolveRecomputeCache(
-            func=self._ad_problem.u,
+            func=func,
             bcs=bcs_new,
             meshes=meshes,
             solver=nlvs,
@@ -281,6 +297,7 @@ class NonlinearVariationalSolverMixin:
         # TODO: solver_parameters
         lvp = LinearVariationalProblem(
             dFdu, dFdm, dudm,
+            aP=nlvp.Jp,
             bcs=self._ad_forward_cache.bcs,
             form_compiler_parameters=nlvp.form_compiler_parameters,
             constant_jacobian=nlvp._constant_jacobian,
@@ -549,6 +566,21 @@ class NonlinearVariationalSolverMixin:
                 if kwargs.pop("bounds", None) is not None:
                     raise ValueError(
                         "MissingMathsError: we do not know how to differentiate through a variational inequality")
+
+                from firedrake import MatrixBase
+                A = self._ad_problem.J
+                # The tape keeps an assembled matrix as a constant. A mesh whose
+                # coordinates moved on the tape is the output of a block.
+                if isinstance(A, MatrixBase) and (
+                    A.has_bcs or not isinstance(A.a, Form) or A.a.coefficients()
+                    or extract_firedrake_constants(A.a)
+                    or any(mesh.block_variable.creation_timestep >= 0 for mesh in extract_domains(A.a))
+                ):
+                    raise NotImplementedError(
+                        "Annotation of solve(A, x, b) is implemented only if A comes from a form "
+                        "without coefficients and Constants, has no boundary conditions, and its "
+                        "mesh does not move on the tape. Use solve(a == L, x, bcs=bcs) instead."
+                    )
 
                 block = self._ad_block_type()(
                     self._ad_forward_cache,
