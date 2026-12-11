@@ -80,7 +80,8 @@ NOTEBOOK_PROFILE = $(BUILDDIR)/ipython/profile_default/ipython_kernel_config.py
 source/notebooks: $(NOTEBOOKS)
 
 ifeq ($(EXECUTE_NOTEBOOKS),1)
-# Rebuild notebooks whose execution was skipped or failed.
+# Rebuild each notebook with an .unexecuted file. The recipe removes this
+# file after the notebook runs successfully.
 .PHONY: force_notebook_execution
 $(basename $(wildcard source/notebooks/*.ipynb.unexecuted)): force_notebook_execution
 endif
