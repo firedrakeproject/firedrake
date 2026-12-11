@@ -12,8 +12,8 @@ from firedrake.exceptions import ConvergenceError
 from firedrake.petsc import PETSc
 from firedrake.solving import _extract_bcs
 from firedrake.solving_utils import _SNESContext
-from firedrake.variational_solver import NonlinearVariationalProblem
-from ufl import action, replace, inner, dx
+from firedrake.variational_solver import LinearVariationalProblem
+from ufl import replace, inner, dx
 try:
     from slepc4py import SLEPc
 except ImportError:
@@ -22,7 +22,7 @@ __all__ = ["LinearEigenproblem",
            "LinearEigensolver"]
 
 
-class LinearEigenproblem(NonlinearVariationalProblem):
+class LinearEigenproblem(LinearVariationalProblem):
     """Generalised linear eigenvalue problem.
 
     The problem has the form, find ``u``, ``λ`` such that::
@@ -60,11 +60,10 @@ class LinearEigenproblem(NonlinearVariationalProblem):
     and allows only the non-boundary eigenvalues to be returned. The
     eigenvectors will be in the original, non-restricted space.
 
-    The eigenproblem is also the linear problem ``J u = F`` that the KSP of
-    the spectral transformation solves, with ``J = A - shift M``. The
-    :class:`~.NonlinearVariationalProblem` methods, such as
-    :meth:`~.NonlinearVariationalProblem.rediscretise`, act on this linear
-    problem.
+    The KSP of the spectral transformation solves linear systems with the
+    operator ``J = A - shift M``. Inherited methods such as
+    :meth:`~.NonlinearVariationalProblem.rediscretise` act on the linear
+    variational problem with this operator.
 
     If restrict==False and Dirichlet boundary conditions are supplied, then
     these conditions will result in the eigenproblem having a nullspace spanned
@@ -100,16 +99,16 @@ class LinearEigenproblem(NonlinearVariationalProblem):
             bcs = [bc.reconstruct(V=V_res, indices=bc._indices) for bc in bcs]
             self.restricted_space = V_res
 
-        # The KSP of the spectral transformation solves the linear problem
-        # J u = F with J = A - shift M. LinearEigensolver sets the shift before
-        # the KSP is set up. _SNESContext and the preconditioners derive the
-        # linear problems on coarser meshes, lower degrees, and fields from J,
-        # so these problems share the shift. The value of u is not used.
+        # The KSP of the spectral transformation uses J = A - shift M.
+        # LinearEigensolver sets the shift before the KSP is set up.
+        # _SNESContext and the preconditioners derive linear problems on
+        # coarser meshes, lower degrees, and fields from J, so these problems
+        # share the shift.
         self.shift = Constant(0)
         J = A - self.shift * M
         u_restrict = Function(A.arguments()[1].function_space())
-        super().__init__(action(J, u_restrict), u_restrict, bcs=bcs, J=J, Jp=Jp,
-                         is_linear=True, form_compiler_parameters=form_compiler_parameters)
+        super().__init__(J, 0, u_restrict, bcs=bcs, aP=Jp,
+                         form_compiler_parameters=form_compiler_parameters)
         self.A = A
         self.M = M
         self.bc_shift = bc_shift
