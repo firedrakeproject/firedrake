@@ -187,7 +187,9 @@ def test_mixed_fieldsplit(restrict, pc):
 @pytest.mark.parametrize("restrict", [True, False])
 def test_p_multigrid(restrict):
     """Rediscretise the shifted operator A - sigma M on the coarse levels of
-    p-multigrid and of the geometric multigrid on its coarse level."""
+    p-multigrid and of the geometric multigrid on its coarse level.
+
+    The coarse levels have the diagonal value 1 on the boundary rows."""
     target = 0.5
     bc_shift = 666.0
     base_mesh = IntervalMesh(4, 0, pi)
@@ -230,13 +232,58 @@ def test_p_multigrid(restrict):
         coarse_problem = LinearEigenproblem(
             inner(grad(uc), grad(vc)) * dx, bcs=bc_c, bc_shift=bc_shift, restrict=restrict,
         )
-        A = assemble(coarse_problem.A, bcs=coarse_problem.bcs)
-        M = assemble(coarse_problem.M, bcs=coarse_problem.bcs, weight=1/bc_shift)
-        expected = A.petscmat.copy()
-        expected.axpy(-target, M.petscmat)
+        coarse_problem.shift.assign(target)
+        expected = assemble(coarse_problem.J, bcs=coarse_problem.bcs).petscmat
         coarse_operator, _ = coarse_ksp.getOperators()
         expected.axpy(-1, coarse_operator)
         assert expected.norm() < 1e-10
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+@pytest.mark.parametrize("restrict", [True, False])
+def test_geometric_multigrid(restrict):
+    """Rediscretise the shifted operator A - sigma M on the coarse level of
+    geometric multigrid.
+
+    The coarse level has the diagonal value 1 on the boundary rows."""
+    target = 0.5
+    bc_shift = 666.0
+    base_mesh = IntervalMesh(4, 0, pi)
+    hierarchy = MeshHierarchy(base_mesh, 1)
+    mesh = hierarchy[-1]
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, 0, "on_boundary")
+    problem = LinearEigenproblem(
+        inner(grad(u), grad(v)) * dx, bcs=bc, bc_shift=bc_shift, restrict=restrict,
+    )
+    es = LinearEigensolver(problem, 1, solver_parameters={
+        "eps_gen_hermitian": None,
+        "eps_target": target,
+        "st_type": "sinvert",
+        "st_ksp_type": "cg",
+        "st_pc_type": "mg",
+        "st_mg_coarse_ksp_type": "preonly",
+        "st_mg_coarse_pc_type": "lu",
+        "st_mg_coarse_pc_factor_mat_solver_type": "mumps",
+    })
+    es.solve()
+
+    Vc = FunctionSpace(base_mesh, "CG", 1)
+    uc = TrialFunction(Vc)
+    vc = TestFunction(Vc)
+    bc_c = DirichletBC(Vc, 0, "on_boundary")
+    coarse_problem = LinearEigenproblem(
+        inner(grad(uc), grad(vc)) * dx, bcs=bc_c, bc_shift=bc_shift, restrict=restrict,
+    )
+    coarse_problem.shift.assign(target)
+    expected = assemble(coarse_problem.J, bcs=coarse_problem.bcs).petscmat
+    coarse_ksp = es.es.getST().getKSP().getPC().getMGCoarseSolve()
+    coarse_operator, _ = coarse_ksp.getOperators()
+    expected.axpy(-1, coarse_operator)
+    assert expected.norm() < 1e-10
 
 
 def laplace_eigenvalue(mesh, restrict, solver_parameters, marking_callback=None):
