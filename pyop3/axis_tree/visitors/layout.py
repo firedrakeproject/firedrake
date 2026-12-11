@@ -71,7 +71,7 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
 
     Returns
     -------
-    tuple[immutabledict.immutabledict, pyop3.StarForest]
+    tuple[immutabledict.immutabledict, pyop3.sf.StarForest]
         Mapping from path through the axis tree to the layout function, plus
         the star forest.
 
