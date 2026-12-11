@@ -2378,7 +2378,7 @@ class MeshTopology(AbstractMeshTopology):
         """
         axes = op3.AxisTree.from_iterable([self.cells.as_axis(), self.ufl_cell().num_facets])
 
-        cell_facet_neighbours = op3.Dat(
+        return op3.Dat(
             axes,
             data=self._cell_facet_adjacency[0],
             name="cell-facet-neighbours-dat"
