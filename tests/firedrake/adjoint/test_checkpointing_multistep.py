@@ -241,3 +241,62 @@ def test_validity_single_memory_new_control(V):
         dJ = J_hat.derivative()
         assert np.allclose(val, val0)
         assert np.allclose(dJ.dat.data_ro[:], grad0)
+
+
+def _sum_with_changing_dirichletbc_value(c, steps):
+    """Solve a Laplace problem with u = (k + 1) * c on the boundary in step k, and sum int u**2."""
+    V = c.function_space()
+    g = Function(V)
+    u = Function(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, g, "on_boundary")
+    J = 0.0
+    for k in steps:
+        g.assign((k + 1) * c)
+        solve(inner(grad(u), grad(v)) * dx == 0, u, bcs=bc)
+        J = J + assemble(u**2 * dx)
+    return J
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("make_schedule", [
+    pytest.param(lambda n: SingleMemoryStorageSchedule(), id="single_memory"),
+    pytest.param(lambda n: MixedCheckpointSchedule(n, 1, storage=StorageType.RAM), id="mixed"),
+])
+def test_replay_applies_dirichletbc_value_of_each_step(make_schedule):
+    steps = 3
+    tape = get_working_tape()
+    tape.enable_checkpointing(make_schedule(steps))
+    mesh = UnitIntervalMesh(4)
+    V = FunctionSpace(mesh, "CG", 1)
+    x, = SpatialCoordinate(mesh)
+    c = Function(V).interpolate(1 + x)
+    J = _sum_with_changing_dirichletbc_value(c, tape.timestepper(iter(range(steps))))
+    rf = ReducedFunctional(J, Control(c))
+    # The schedule clears the checkpoints of the step outputs in the reverse sweep.
+    rf.derivative()
+    c_new = Function(V).interpolate(2 - x)
+    with stop_annotating():
+        J_new = _sum_with_changing_dirichletbc_value(c_new, range(steps))
+    assert np.isclose(rf(c_new), J_new)
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("make_schedule", [
+    pytest.param(lambda n: SingleMemoryStorageSchedule(), id="single_memory"),
+    pytest.param(lambda n: MixedCheckpointSchedule(n, 1, storage=StorageType.RAM), id="mixed"),
+])
+def test_taylor_with_changing_dirichletbc_value(make_schedule):
+    steps = 3
+    tape = get_working_tape()
+    tape.enable_checkpointing(make_schedule(steps))
+    mesh = UnitIntervalMesh(4)
+    V = FunctionSpace(mesh, "CG", 1)
+    x, = SpatialCoordinate(mesh)
+    c = Function(V).interpolate(1 + x)
+    J = _sum_with_changing_dirichletbc_value(c, tape.timestepper(iter(range(steps))))
+    rf = ReducedFunctional(J, Control(c))
+    h = Function(V).interpolate(x)
+    assert taylor_test(rf, c, h) > 1.9
