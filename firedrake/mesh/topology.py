@@ -303,19 +303,10 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property_until_topology_changes
     def flat_points(self):
-        # NOTE: In serial the point SF isn't set up in a valid state so we do this. It
-        # would be nice to avoid this branch.
-        if self.comm.size > 1:
-            point_sf = self.topology_dm.getPointSF()
-        else:
-            point_sf = op3.local_sf(self.num_points, self.comm).sf
-
-        point_sf_renum = op3.sf.renumber_petsc_sf(point_sf, self._new_to_old_point_numbering)
-        point_sf_renum = op3.StarForest(point_sf_renum, self.comm)
-
+        renumbered_point_sf = self.point_sf.renumber(self._new_to_old_point_numbering)
         # TODO: Allow the label here to be None
         return op3.Axis(
-            [op3.AxisComponent(self.num_points, sf=point_sf_renum)],
+            [op3.AxisComponent(self.num_points, sf=renumbered_point_sf)],
             label="mesh",
         )
 
