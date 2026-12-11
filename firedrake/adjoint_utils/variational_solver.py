@@ -6,9 +6,10 @@ from firedrake.adjoint_utils.blocks import (
     NonlinearVariationalSolveBlock, CachedSolverBlock)
 from firedrake.adjoint_utils.blocks.solving import solve_init_params
 from firedrake.ufl_expr import derivative, adjoint, action
-from ufl import replace, Action
+from ufl import replace, Action, Form
 from ufl.algorithms import expand_derivatives
 from ufl.domain import extract_domains
+from tsfc.ufl_utils import extract_firedrake_constants
 from types import SimpleNamespace
 from collections import namedtuple
 
@@ -564,6 +565,21 @@ class NonlinearVariationalSolverMixin:
                 if kwargs.pop("bounds", None) is not None:
                     raise ValueError(
                         "MissingMathsError: we do not know how to differentiate through a variational inequality")
+
+                from firedrake import MatrixBase
+                A = self._ad_problem.J
+                # The tape keeps an assembled matrix as a constant. A mesh whose
+                # coordinates moved on the tape is the output of a block.
+                if isinstance(A, MatrixBase) and (
+                    A.has_bcs or not isinstance(A.a, Form) or A.a.coefficients()
+                    or extract_firedrake_constants(A.a)
+                    or any(mesh.block_variable.creation_timestep >= 0 for mesh in extract_domains(A.a))
+                ):
+                    raise NotImplementedError(
+                        "Annotation of solve(A, x, b) is implemented only if A comes from a form "
+                        "without coefficients and Constants, has no boundary conditions, and its "
+                        "mesh does not move on the tape. Use solve(a == L, x, bcs=bcs) instead."
+                    )
 
                 block = self._ad_block_type()(
                     self._ad_forward_cache,

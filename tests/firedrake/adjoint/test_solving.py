@@ -48,30 +48,62 @@ def test_assembled_problem(rg):
     assert len(get_working_tape()._blocks) == 0
     mesh = IntervalMesh(10, 0, 1)
     V = FunctionSpace(mesh, "Lagrange", 1)
-    R = FunctionSpace(mesh, "R", 0)
     f = Function(V).assign(1.)
 
     u = TrialFunction(V)
     u_ = Function(V)
     v = TestFunction(V)
-    bc = DirichletBC(V, Function(R, val=1), "on_boundary")
 
     def J(f):
-        a = inner(grad(u), grad(v))*dx
+        a = (inner(grad(u), grad(v)) + u*v)*dx
         L = f*v*dx
 
-        A = assemble(a, bcs=bc)
+        A = assemble(a)
         b = assemble(L)
 
         solve(A, u_, b)
         return assemble(u_**2*dx)
 
-    # this tests a bug in recompute() if bcs= keyword argument is provided in solve
     J0 = J(f)
     rf = ReducedFunctional(J0, Control(f))
     assert_approx_equal(rf(f), J0)
     assert rf.tape.recompute_count == 1
     _test_adjoint(J, f, rg)
+
+
+@pytest.mark.skipcomplex
+@pytest.mark.parametrize("dependency", ["coefficient", "constant", "bcs", "moving_mesh"])
+def test_assembled_matrix_that_can_change_raises(dependency):
+    """Check that the annotation of solve(A, x, b) raises if A can change on the tape.
+
+    The tape keeps the assembled matrix as a constant. A matrix whose form
+    contains a coefficient or a Constant, a matrix with boundary conditions
+    and a matrix on a mesh that moves on the tape can change, and the replay
+    and the derivatives would then be wrong.
+    """
+    mesh = UnitIntervalMesh(4)
+    if dependency == "moving_mesh":
+        S = mesh.coordinates.function_space()
+        s = Function(S)
+        mesh.coordinates.assign(mesh.coordinates + s)
+    V = FunctionSpace(mesh, "CG", 1)
+    k = Function(V).assign(1.0)
+    c = Constant(1.0)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    a = (inner(grad(w), grad(v)) + w*v)*dx
+    if dependency == "coefficient":
+        A = assemble((k*inner(grad(w), grad(v)) + w*v)*dx)
+    elif dependency == "constant":
+        A = assemble((c*inner(grad(w), grad(v)) + w*v)*dx)
+    elif dependency == "bcs":
+        A = assemble(a, bcs=DirichletBC(V, 0, "on_boundary"))
+    else:
+        A = assemble(a)
+    b = assemble(v*dx)
+    u = Function(V)
+    with pytest.raises(NotImplementedError):
+        solve(A, u, b)
 
 
 @pytest.mark.skipcomplex
