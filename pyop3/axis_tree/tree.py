@@ -96,7 +96,7 @@ class LoopContextFreeAxisTreeLike(LoopContextAwareAxisTreeLike, pyop3.labeled_tr
     @property
     @abc.abstractmethod
     def owned(self) -> Self:
-        pass
+        """Return the owned portion of the axis tree."""
 
     @property
     @abc.abstractmethod
@@ -104,11 +104,49 @@ class LoopContextFreeAxisTreeLike(LoopContextAwareAxisTreeLike, pyop3.labeled_tr
         pass
 
     @abc.abstractmethod
-    def with_region_labels(self, *args, **kwargs) -> Self:
-        pass
+    def with_region_labels(
+        self,
+        region_labels: Sequence[AxisComponentRegionLabelT],
+        *,
+        allow_missing: bool = False,
+    ) -> LoopContextFreeAxisTreeLike:
+        """Return the axis tree filtered by regions.
+
+        Parameters
+        ----------
+        region_labels : Sequence[pyop3.types.AxisComponentRegionLabelT]
+            The region labels to restrict the axis tree to.
+        allow_missing : bool
+            Is it OK for the entries in ``region_labels`` to not be present in
+            the axis tree? This can happen for example when asking for
+            ``axis_tree.owned`` on a serial axis tree. In such a case ``self``
+            is returned.
+
+        Returns
+        -------
+        LoopContextFreeAxisTreeLike
+            The axis tree restricted to the provided region set. If the region
+            set is empty, or if ``allow_missing`` is true and no match is found,
+            then ``self`` is returned.
+
+        """
 
     def with_region_label(self, region_label: str, *, allow_missing: bool = False) -> IndexedAxisTree:
-        """TODO"""
+        """Return the axis tree filtered by a single region label.
+
+        Parameters
+        ----------
+        region_label : str
+            The region label to filter by.
+        allow_missing : bool
+            See :meth:`LoopContextFreeAxisTreeLike.with_region_labels`.
+
+        Returns
+        -------
+        LoopContextFreeAxisTreeLike
+            The filtered axis tree. May be ``self``.
+
+        """
         return self.with_region_labels({region_label}, allow_missing=allow_missing)
 
     @property
@@ -711,7 +749,6 @@ class AbstractAxisTree(LoopContextFreeAxisTreeLike):
 
     @cached_property
     def owned(self) -> Self:
-        """Return the owned portion of the axis tree."""
         return self.with_region_label(OWNED_REGION_LABEL, allow_missing=True)
 
     @cached_property
@@ -724,27 +761,7 @@ class AbstractAxisTree(LoopContextFreeAxisTreeLike):
         region_labels: Sequence[AxisComponentRegionLabelT],
         *,
         allow_missing: bool = False,
-    ) -> IndexedAxisTree:
-        """Return the axis tree filtered by regions.
-
-        Parameters
-        ----------
-        region_labels : Sequence[pyop3.types.AxisComponentRegionLabelT]
-            The region labels to restrict the axis tree to.
-        allow_missing : bool
-            Is it OK for the entries in ``region_labels`` to not be present in
-            the axis tree? This can happen for example when asking for
-            ``axis_tree.owned`` on a serial axis tree. In such a case ``self``
-            is returned.
-
-        Returns
-        -------
-        AbstractAxisTree
-            The axis tree restricted to the provided region set. If the region
-            set is empty, or if ``allow_missing`` is true and no match is found,
-            then ``self`` is returned.
-
-        """
+    ) -> AbstractAxisTree:
         region_labels = frozenset(region_labels)
 
         if (
