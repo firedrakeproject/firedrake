@@ -6,7 +6,7 @@ from firedrake.adjoint_utils.blocks import (
     NonlinearVariationalSolveBlock, CachedSolverBlock)
 from firedrake.adjoint_utils.blocks.solving import solve_init_params
 from firedrake.ufl_expr import derivative, adjoint, action
-from ufl import replace, Action, ZeroBaseForm, Form
+from ufl import replace, ZeroBaseForm, Form
 from ufl.algorithms import expand_derivatives
 from ufl.domain import extract_domains
 from ufl.constantvalue import Zero
@@ -315,7 +315,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_adjoint_cache(self):
         from firedrake import (
-            Function, Cofunction, TrialFunction, Argument,
+            Function, Cofunction, TrialFunction,
             LinearVariationalProblem, LinearVariationalSolver,
             SpatialCoordinate, TestFunction,
         )
@@ -367,24 +367,10 @@ class NonlinearVariationalSolverMixin:
         dFdm_adj_forms = []
         for m in self._ad_forward_cache.replaced_deps:
             # Action of adjoint solution on dFdm
-            # TODO: Which of the two implementations should we use?
             dFdm = derivative(-F, m, TrialFunction(m.function_space()))
 
-            # 1. from previous cached implementation
             dFdm = adjoint(dFdm)
-            if isinstance(dFdm, Argument):
-                #  Corner case. Should be fixed more permanently upstream in UFL.
-                #  See: https://github.com/FEniCS/ufl/issues/395
-                dFdm = Action(dFdm, adj_sol)
-            else:
-                dFdm = dFdm * adj_sol
-
-            # 2. from GenericSolveBlock
-            # if isinstance(dFdm, ufl.Form):
-            #     dFdm = adjoint(dFdm)
-            #     dFdm = action(dFdm, adj_sol)
-            # else:
-            #     dFdm = dFdm(adj_sol)
+            dFdm = action(dFdm, adj_sol)
 
             dFdm_adj_forms.append(dFdm)
 
@@ -414,7 +400,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_hessian_cache(self):
         from firedrake import (
-            Function, TrialFunction, TestFunction, Cofunction,
+            Function, TrialFunction, TestFunction,
             SpatialCoordinate, MeshGeometry,
         )
 
@@ -479,11 +465,10 @@ class NonlinearVariationalSolverMixin:
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
                 dm = TrialFunction(m.function_space())
-                dFdm = expand_derivatives(derivative(-F, m, dm))
 
-                dFdm_star = adjoint(dFdm)
-                dFdm_adj = action(dFdm_star, adj_sol)
-                dFdm_adj2 = action(dFdm_star, adj2_sol)
+                dFdm_star = adjoint(derivative(-F, m, dm))
+                dFdm_adj = expand_derivatives(action(dFdm_star, adj_sol))
+                dFdm_adj2 = expand_derivatives(action(dFdm_star, adj2_sol))
 
             args = (TestFunction(m._ad_function_space()),)
 
