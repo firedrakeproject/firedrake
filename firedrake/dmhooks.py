@@ -499,7 +499,7 @@ def _refine_adaptive(dm):
     ctx = get_appctx(dm)
     if ctx is None:
         raise RuntimeError("No _SNESContext found on DM")
-    solution_mesh = get_function_space(dm).mesh()
+    solution_mesh = ctx._x.function_space().mesh()
     mesh = solution_mesh.unique()
     hierarchy, level = get_level(mesh)
     if hierarchy is not None and level+1 != len(hierarchy):

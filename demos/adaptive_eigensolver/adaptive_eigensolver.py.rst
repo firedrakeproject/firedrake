@@ -44,9 +44,9 @@ coarse mesh:
 
   lambda_exact = 9.6397238440219410527
 
-We discretise the eigenproblem with quadratic Lagrange elements. We set the
-spurious eigenvalue of the boundary rows to ``bc_shift``, far from the
-eigenvalues of interest:
+We discretise the eigenproblem with quadratic Lagrange elements. We restrict
+the function space to the nodes that are not on the boundary, so that the
+boundary condition adds no spurious eigenvalues:
 
 .. code-block:: python
 
@@ -56,7 +56,7 @@ eigenvalues of interest:
   a = inner(grad(u), grad(v))*dx
   m = inner(u, v)*dx
   bc = DirichletBC(V, 0, "on_boundary")
-  eigenproblem = LinearEigenproblem(a, m, bcs=bc, bc_shift=1.0e4, restrict=False)
+  eigenproblem = LinearEigenproblem(a, m, bcs=bc, restrict=True)
 
 Error estimate
 --------------

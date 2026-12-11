@@ -335,8 +335,8 @@ class PMGBase(PCSNESBase):
 
     def create_transfer(self, mat_type, cctx, fctx, cbcs, fbcs):
         """Create a transfer operator"""
-        cV = cctx.J.arguments()[-1].function_space()
-        fV = fctx.J.arguments()[-1].function_space()
+        cV = cctx._problem.u_restrict.function_space()
+        fV = fctx._problem.u_restrict.function_space()
         cbcs = tuple(cctx._problem.bcs) if cbcs else tuple()
         fbcs = tuple(fctx._problem.bcs) if fbcs else tuple()
         bcs = cbcs + fbcs

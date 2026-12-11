@@ -7,7 +7,6 @@ import numpy
 
 from firedrake import dmhooks, parameters, utils
 from firedrake.bcs import DirichletBC
-from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.functionspace import FunctionSpace
 from firedrake.cofunction import Cofunction
@@ -218,7 +217,6 @@ class _SNESContext:
                  transfer_manager=None,
                  pre_apply_bcs: bool = True):
         from firedrake.assemble import get_assembler
-        from firedrake.eigensolver import LinearEigenproblem
 
         if pmat_type is None:
             pmat_type = mat_type
@@ -244,44 +242,37 @@ class _SNESContext:
         self.snes = None
         self.eps = None
 
-        is_eigenproblem = isinstance(problem, LinearEigenproblem)
         self.fcp = problem.form_compiler_parameters
+        # Function to hold current guess
+        self._x = problem.u_restrict
+
         if appctx is None:
             appctx = {}
-        if is_eigenproblem:
-            self._x = None
-            self.F = None
-            self.E = None
-            self._shift = Constant(0)
-            self.J = problem.A - self._shift * problem.M
-            Jp = None
-        else:
-            self._shift = None
-            # Function to hold current guess
-            self._x = problem.u_restrict
-            self.F = problem.F
-            self.E = problem.E
-            self.J = problem.J
-            Jp = problem.Jp
-            # A split context will already get the full state.
-            # TODO, a better way of doing this.
-            # Now we don't have a temporary state inside the snes
-            # context we could just require the user to pass in the
-            # full state on the outside.
-            appctx.setdefault("state", self._x)
+        # A split context will already get the full state.
+        # TODO, a better way of doing this.
+        # Now we don't have a temporary state inside the snes
+        # context we could just require the user to pass in the
+        # full state on the outside.
+        appctx.setdefault("state", self._x)
         appctx.setdefault("form_compiler_parameters", self.fcp)
 
         self.appctx = appctx
         self.matfree = matfree
         self.pmatfree = pmatfree
+        self.F = problem.F
+        self.J = problem.J
+        self.E = problem.E
 
         # For Jp to equal J, bc.Jp must equal bc.J for all EquationBC objects.
-        Jp_eq_J = Jp is None and all(bc.Jp_eq_J for bc in problem.bcs)
-        self._separate_pmat = mat_type != pmat_type or Jp is not None
+        Jp_eq_J = problem.Jp is None and all(bc.Jp_eq_J for bc in problem.bcs)
+
         if mat_type != pmat_type or not Jp_eq_J:
             # Need separate pmat if either Jp is different or we want
             # a different pmat type to the mat type.
-            self.Jp = self.J if Jp is None else Jp
+            if problem.Jp is None:
+                self.Jp = self.J
+            else:
+                self.Jp = problem.Jp
         else:
             # pmat_type == mat_type and Jp_eq_J
             self.Jp = None
@@ -295,7 +286,7 @@ class _SNESContext:
         self.bcs_Jp = tuple(bc.extract_form('Jp') for bc in assembly_bcs)
 
         self._bc_residual = None
-        if not is_eigenproblem and not pre_apply_bcs and next(problem.dirichlet_bcs(), None) is not None:
+        if not pre_apply_bcs and next(problem.dirichlet_bcs(), None) is not None:
             # Delayed lifting of DirichletBCs
             self._bc_residual = Function(self._x.function_space())
             if problem.is_linear:
@@ -326,12 +317,10 @@ class _SNESContext:
                                                      form_compiler_parameters=self.fcp,
                                                      ).assemble
 
-        self._assemble_residual = None
-        if not is_eigenproblem:
-            self._assemble_residual = get_assembler(self.F, bcs=self.bcs_F,
-                                                    form_compiler_parameters=self.fcp,
-                                                    zero_bc_nodes=pre_apply_bcs,
-                                                    ).assemble
+        self._assemble_residual = get_assembler(self.F, bcs=self.bcs_F,
+                                                form_compiler_parameters=self.fcp,
+                                                zero_bc_nodes=pre_apply_bcs,
+                                                ).assemble
 
         self._jacobian_assembled = False
         self._splits = {}
@@ -406,7 +395,7 @@ class _SNESContext:
                     snes_solution.copy(x)
             solution = self._x
         if self._marking_callback is None:
-            mesh = dmhooks.get_function_space(self._problem.dm).mesh().unique()
+            mesh = self._x.function_space().mesh().unique()
             M = FunctionSpace(mesh, "DG", 0)
             return Function(M).assign(1)
         return self._marking_callback(self, solution)
@@ -463,18 +452,9 @@ class _SNESContext:
 
     @cached_property
     def coefficient_dms(self) -> tuple[PETSc.DM, ...]:
-        """Return the unique DMs of the coefficients of the forms, bcs and the appctx.
-
-        The forms are F, J, Jp and E for a nonlinear problem, and A and M for an eigenproblem.
-        """
-        from firedrake.eigensolver import LinearEigenproblem
-
+        """Return the unique DMs of the coefficients of F, J, Jp, E, bcs and the appctx."""
         problem = self._problem
-        if isinstance(problem, LinearEigenproblem):
-            forms = (problem.A, problem.M)
-        else:
-            forms = (problem.F, problem.J, problem.Jp, problem.E)
-        objs = (*forms, *problem.bcs)
+        objs = (problem.F, problem.J, problem.Jp, problem.E, *problem.bcs)
         problem_coefficients = chain.from_iterable(f.coefficients() for f in objs if f is not None)
         appctx_objs = (v for v in self.appctx.values() if isinstance(v, (Expr, BaseForm)))
         appctx_coefficients = chain.from_iterable(map(extract_coefficients, appctx_objs))
@@ -622,7 +602,7 @@ class _SNESContext:
         self._transfer_manager = manager
 
     def set_objective(self, snes):
-        if self.E:
+        if self._problem.E:
             snes.setObjective(self.form_objective)
         else:
             snes.setObjective(None)
@@ -661,18 +641,21 @@ class _SNESContext:
         problem = self._problem
         splitter = ExtractSubBlock()
         for field_num, field in enumerate(fields):
-            J = splitter.split(self.J, argument_indices=(field, field))
+            J = splitter.split(problem.J, argument_indices=(field, field))
             V = J.arguments()[-1].function_space()
             if isinstance(problem, LinearEigenproblem):
                 A = splitter.split(problem.A, argument_indices=(field, field))
                 M = splitter.split(problem.M, argument_indices=(field, field))
+                Jp = None
+                if problem.Jp is not None:
+                    Jp = splitter.split(problem.Jp, argument_indices=(field, field))
                 bcs = []
                 for bc in problem.dirichlet_bcs():
                     sub_bc = bc.reconstruct(field=field, V=V)
                     if sub_bc is not None:
                         bcs.append(sub_bc)
                 new_problem = LinearEigenproblem(
-                    A, M, bcs=bcs, bc_shift=problem.bc_shift, restrict=False,
+                    A, M, bcs=bcs, bc_shift=problem.bc_shift, restrict=False, Jp=Jp,
                     form_compiler_parameters=problem.form_compiler_parameters,
                 )
             else:
@@ -897,28 +880,20 @@ class _SNESContext:
         """
         from firedrake.assemble import get_assembler
         from firedrake.eigensolver import SLEPc
-        from firedrake.variational_solver import NonlinearVariationalProblem
 
         dm = ksp.getDM()
         ctx = dmhooks.get_appctx(dm)
         problem = ctx._problem
 
-        if (isinstance(problem, NonlinearVariationalProblem)
-                and problem._constant_jacobian and ctx._jacobian_assembled):
-            # Don't need to do any work with a constant jacobian
-            # that's already assembled
-            return
-        ctx._jacobian_assembled = True
-
         if ctx.eps is not None:
             # The KSP of the shift-and-invert, Cayley and preconditioner
-            # transformations solves with A - σM. Read the shift σ here, because
+            # transformations solves with A - sigma M. Read the shift sigma here, because
             # SLEPc can set it from the target when it sets up the transformation.
             st = ctx.eps.getST()
             shift = 0
             if st.getType() in {SLEPc.ST.Type.SINVERT, SLEPc.ST.Type.CAYLEY, SLEPc.ST.Type.PRECOND}:
                 shift = st.getShift()
-            ctx._shift.assign(shift)
+            problem.shift.assign(shift)
 
             # The boundary rows of A and M have the diagonal entries 1 and w,
             # see _create_operators.
@@ -934,6 +909,12 @@ class _SNESContext:
                                           weight=weight)
                 assembler.assemble(tensor=tensor)
             return
+
+        if problem._constant_jacobian and ctx._jacobian_assembled:
+            # Don't need to do any work with a constant jacobian
+            # that's already assembled
+            return
+        ctx._jacobian_assembled = True
 
         if ctx.Jp is not None and (J.handle == ctx._pjac.petscmat.handle):
             # Assemble the preconditioner only
@@ -969,7 +950,7 @@ class _SNESContext:
     @cached_property
     def _assembler_pjac(self):
         from firedrake.assemble import get_assembler
-        if self._separate_pmat:
+        if self.mat_type != self.pmat_type or self._problem.Jp is not None:
             return get_assembler(self.Jp, bcs=self.bcs_Jp, form_compiler_parameters=self.fcp,
                                  mat_type=self.pmat_type, sub_mat_type=self.sub_pmat_type,
                                  options_prefix=self.options_prefix, appctx=self.appctx)
@@ -978,7 +959,7 @@ class _SNESContext:
 
     @cached_property
     def _pjac(self):
-        if self._separate_pmat:
+        if self.mat_type != self.pmat_type or self._problem.Jp is not None:
             return self._assembler_pjac.allocate()
         else:
             return self._jac
