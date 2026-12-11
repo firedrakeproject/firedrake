@@ -209,7 +209,7 @@ class NonlinearVariationalSolverMixin:
         meshes = list(meshes)
 
         # This NLVS will be used to recompute the solve.
-        # TODO: solver_parameters & constant_jacobian
+        # TODO: replay count for constant_jacobian
         nlvp = NonlinearVariationalProblem(Fnew, unew, J=Jnew, Jp=Jpnew, bcs=bcs_fwd)
         nlvp.is_linear = problem.is_linear
         nlvp._constant_jacobian = problem._constant_jacobian
@@ -264,16 +264,18 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: solver_parameters & constant_jacobian
+        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu, dFdm, dudm,
             aP=nlvp.Jp,
             bcs=self._ad_forward_cache.bcs,
-            constant_jacobian=nlvp._constant_jacobian)
+            constant_jacobian=nlvp._constant_jacobian
+        )
         lvs = LinearVariationalSolver(
             lvp,
             *self._ad_args_kwargs.tlm_args,
-            **self._ad_args_kwargs.tlm_kwargs)
+            **self._ad_args_kwargs.tlm_kwargs
+        )
 
         tlm_rhs = dFdm
 
@@ -347,7 +349,7 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: solver_parameters & constant_jacobian
+        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu_adj, dJdu, adj_sol,
             aP=adjoint(nlvp.Jp) if nlvp.Jp else None,
@@ -477,17 +479,11 @@ class NonlinearVariationalSolverMixin:
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
                 dm = TrialFunction(m.function_space())
-                # XXX should we try inverting this back to the way it was before?
                 dFdm = expand_derivatives(derivative(-F, m, dm))
 
                 dFdm_star = adjoint(dFdm)
-                # 0. fully special case Cofunctions
-                if isinstance(m, Cofunction):
-                    dFdm_adj = Action(dFdm_star, adj_sol)
-                    dFdm_adj2 = Action(dFdm_star, adj2_sol)
-                else:
-                    dFdm_adj = action(dFdm_star, adj_sol)
-                    dFdm_adj2 = action(dFdm_star, adj2_sol)
+                dFdm_adj = action(dFdm_star, adj_sol)
+                dFdm_adj2 = action(dFdm_star, adj2_sol)
 
             args = (TestFunction(m._ad_function_space()),)
 
