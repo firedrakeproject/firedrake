@@ -6,7 +6,7 @@ from gem.gem import Delta, FlexiblyIndexed, Indexed, Sum, index_sum, one
 from gem.node import Memoizer, MemoizerArg
 from gem.cost import estimate_cost
 from gem.optimise import (cancel_indirect_deltas, filtered_replace_indices,
-                          has_linear_maps)
+                          has_linear_maps, tabulate_indirect_contractions)
 from gem.optimise import delta_elimination as _delta_elimination
 from gem.optimise import replace_division, unroll_indexsum
 from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomials
@@ -121,7 +121,7 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
                                 key=lambda index: index.count))
         # Apply sum factorisation combined with COFFEE technology
         expression = sum_factorise(variable, sum_indices, monomial_sum)
-        plan.append((variable, expression))
+        plan.append((variable, tabulate_indirect_contractions(expression)))
     return tuple(plan)
 
 
