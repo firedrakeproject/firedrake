@@ -130,12 +130,10 @@ class ExtrudedMeshTopology(MeshTopology):
         base_mesh_axis = self._base_mesh.flat_points
         npoints = base_mesh_axis.component.local_size * column_height
 
-        point_sf = self.point_sf.sf
-        point_sf_renum = op3.sf.renumber_petsc_sf(point_sf, self._new_to_old_point_numbering)
-        point_sf_renum = op3.StarForest(point_sf_renum, self.comm)
+        renumbered_point_sf = self.point_sf.renumber(self._new_to_old_point_numbering)
 
         return op3.Axis(
-            [op3.AxisComponent(npoints, sf=point_sf_renum)],
+            [op3.AxisComponent(npoints, sf=renumbered_point_sf)],
             label="mesh",
         )
 
