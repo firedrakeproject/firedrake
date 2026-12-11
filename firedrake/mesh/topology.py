@@ -2401,7 +2401,7 @@ class MeshTopology(AbstractMeshTopology):
         Returns
         -------
         tuple[pyop3.Dat, pyop3.Dat]
-            (A_dat, b_dat) indexed are by Firedrake cell number (owend and halo) and local facet number and
+            (A_dat, b_dat) indexed are by Firedrake cell number (owned and ghost) and local facet number and
             store respectively the matrix and translation vector of each cell-to-cell reference coordinate transforms.
         """
         ref_cell = self.ufl_cell()
