@@ -19,6 +19,10 @@ on:
         description: Whether to deploy the website
         type: boolean
         default: false
+      only_docs:
+        description: Are the changes only to the documentation?
+        type: boolean
+        default: false
       test_complex:
         description: Whether to test a complex build
         type: boolean
@@ -96,6 +100,7 @@ jobs:
 
   test_default:
     name: Test default
+    if: inputs.only_docs == false
     runs-on: [self-hosted, Linux]
     container:
       image: ubuntu:latest
@@ -272,6 +277,7 @@ jobs:
   # we have to build the matrix as a separate step
   gen_linux_extra_matrix:
     name: Prepare matrix for Linux extra tests
+    if: inputs.only_docs == false
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.generate.outputs.matrix }}
@@ -474,7 +480,7 @@ jobs:
   test_macos:
     name: Test macOS
     runs-on: [self-hosted, macOS]
-    if: inputs.test_macos
+    if: inputs.only_docs == false && inputs.test_macos
     steps:
       - name: Pre-run cleanup
         # Make sure the current directory is empty
