@@ -218,6 +218,7 @@ class NonlinearVariationalSolverMixin:
             bcs=bcs_fwd,
             form_compiler_parameters=problem.form_compiler_parameters,
         )
+        nlvp._constant_jacobian = problem._constant_jacobian
         # is_linear decides how _SNESContext lifts the DirichletBCs
         # when pre_apply_bcs is False.
         nlvp.is_linear = problem.is_linear
@@ -282,6 +283,7 @@ class NonlinearVariationalSolverMixin:
             dFdu, dFdm, dudm,
             bcs=self._ad_forward_cache.bcs,
             form_compiler_parameters=nlvp.form_compiler_parameters,
+            constant_jacobian=nlvp._constant_jacobian,
         )
         lvs = LinearVariationalSolver(
             lvp,
@@ -365,6 +367,7 @@ class NonlinearVariationalSolverMixin:
             dFdu_adj, dJdu, adj_sol,
             bcs=self._ad_forward_cache.bcs,
             form_compiler_parameters=nlvp.form_compiler_parameters,
+            constant_jacobian=nlvp._constant_jacobian,
         )
         lvs = LinearVariationalSolver(
             lvp,
