@@ -385,6 +385,9 @@ def _(region_component: RegionSliceComponent, regions, *, parent_exprs) -> tuple
     selected_regions = []
     for region in regions:
         if region_component.region <= region.label:
+            # The label of the new region is its current label (a frozenset)
+            # minus the labels getting filtered by the slice.
+            label = (region.label - region_component.region) or None
             # Substitute any parent expressions into the region size. This is necessary
             # for region slices of trees that are both multi-region and ragged. For
             # instance, consider the axis tree:
@@ -394,7 +397,6 @@ def _(region_component: RegionSliceComponent, regions, *, parent_exprs) -> tuple
             #
             # If we wish to take only the ghost points, then the ragged arrays for
             # the dof axis need to be truncated.
-            label = (region.label - region_component.region) or None
             size = expr_replace(region.size, parent_exprs)
             selected_region = region.record_new(label=label, size=size)
             selected_regions.append(selected_region)
@@ -522,6 +524,7 @@ def _(subset: SubsetSliceComponent, regions, **kwargs) -> tuple:
 
 
 def _region_slice_is_contiguous(slice_component, regions) -> bool:
+    """Return if the regions chosen by a slice component are contiguous."""
     match_found = False
     skip = False
     for region in regions:
