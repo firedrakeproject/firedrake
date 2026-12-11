@@ -71,7 +71,7 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
 
     Returns
     -------
-    tuple[immutabledict.immutabledict, pyop3.StarForest]
+    tuple[immutabledict.immutabledict, pyop3.sf.StarForest]
         Mapping from path through the axis tree to the layout function, plus
         the star forest.
 
@@ -188,6 +188,23 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
     if axis_tree.is_empty:
         return idict({idict(): None}), pyop3.sf.NullStarForest(0)
 
+    # If the axis tree has SFs but no rank has leaves for any of these SFs, then every ghost region of every component is empty.
+    sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
+    if sfs and not any(sf.has_leaves for sf in sfs):
+        localized_tree = axis_tree.localize()
+        # Localizing the tree removes the "owned" and "ghost" region labels.
+        # We can only process the localized tree if no other region labels remain,
+        # otherwise this would change the ordering of the DoFs.
+        # Example: say we have a mixed function space VxQ where V is restricted
+        # and therefore has the constrained/unconstrained region labels.
+        # If we strip out the owned/ghost labels from both axis trees of both V and Q,
+        # then the DoFs of Q don't match any set of V and get numbered after all the DoFs
+        # of V, giving the wrong order.
+        if not localized_tree._all_region_labels:
+            # NOTE: localized tree has no SFs so recursion runs only once.
+            layouts, _ = _compute_layouts_cached(localized_tree)
+            return layouts, pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
+
     # First traverse the axis tree and compute everything we can.
     to_tabulate = []
     tabulated = {}
@@ -285,6 +302,8 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
 
     # Construct the star forest for the axis tree.
     if any(offset_pt_sf.has_leaves for *_, offset_pt_sf in to_tabulate):
+        # At least one rank has ghost points: compose the sf of each component with its offsets
+        # so we can relate offsets across ranks
         # sf stuff
         offset_sfs = []
         for _, offset_dat, sizes, offset_pt_sf in to_tabulate:
@@ -299,7 +318,6 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
     elif to_tabulate:
-        # there are offsets to tabulate, but no process has leaves -> return an SF without leaves
         sf = pyop3.local_sf(axis_tree.local_size, axis_tree.comm)
     else:
         sf = pyop3.sf.NullStarForest(axis_tree.local_size)

@@ -47,7 +47,7 @@ The basic syntax for interpolation is:
    :end-before: [test_interpolate_operator 2]
 
 Here, the :py:func:`~.interpolate` function returned a **symbolic** UFL_ :py:class:`~ufl.Interpolate`
-expression. To calculate a concrete numerical result, we need to call :py:func:`~.assemble` on this expression.
+expression. To calculate a concrete numerical result, we need to call :func:`assemble <firedrake.assemble.assemble>` on this expression.
 
 It is also possible to interpolate an expression directly into an existing
 :py:class:`Function <firedrake.function.Function>`:
@@ -89,7 +89,7 @@ including:
   :py:class:`~ufl.SpatialCoordinate`, and in reference space as
   :py:class:`ufl.geometry.CellCoordinate`.
 * Firedrake :py:class:`Function <firedrake.function.Function>`\s, derivatives of
-  :py:class:`Function <firedrake.function.Function>`\s, and :py:class:`~.Constant`\s.
+  :py:class:`Function <firedrake.function.Function>`\s, and :py:class:`.Constant`\s.
 * Literal numbers, basic arithmetic operations, and also mathematical
   functions such as ``sin``, ``cos``, ``sqrt``, ``abs``, etc.
 * Conditional expressions using UFL :py:mod:`~ufl.conditional`.
@@ -164,7 +164,7 @@ assemble this matrix by doing
    :start-after: [test_interpolate_operator 11]
    :end-before: [test_interpolate_operator 12]
 
-Passing a :py:class:`~.FunctionSpace` into the dual slot of :py:func:`~.interpolate` is
+Passing a :py:class:`.FunctionSpace` into the dual slot of :py:func:`~.interpolate` is
 syntactic sugar for ``TestFunction(V.dual())``.
 
 If :math:`g\in U` is a :py:class:`Function <firedrake.function.Function>`, then we can write it as :math:`g = g_j \psi_j` for
@@ -204,7 +204,7 @@ The adjoint of the interpolation operator is defined as
 
    \mathcal{I}_{V}^{*} : V^{*} \to U^{*}.
 
-This operator interpolates :py:class:`~.Cofunction`\s in the dual space :math:`V^{*}` into
+This operator interpolates :py:class:`.Cofunction`\s in the dual space :math:`V^{*}` into
 the dual space :math:`U^{*}`. The associated form is
 
 .. math::
@@ -228,7 +228,7 @@ The second way is to use UFL_'s :py:func:`~ufl.adjoint` operator, which takes a 
    :start-after: [test_interpolate_operator 15]
    :end-before: [test_interpolate_operator 16]
 
-If :math:`g^*` is a :py:class:`~.Cofunction` in :math:`V^{*}` then we can interpolate it into :math:`U^{*}` by doing
+If :math:`g^*` is a :py:class:`.Cofunction` in :math:`V^{*}` then we can interpolate it into :math:`U^{*}` by doing
 
 .. math::
 
@@ -245,7 +245,7 @@ In Firedrake, we can do this by
 
 Again, Firedrake does not explicitly assemble the adjoint interpolation matrix, but performs the
 interpolation matrix-free. To perform the interpolation with the assembled adjoint interpolation operator,
-we can take the :py:func:`~ufl.action` of the operator on the :py:class:`~.Cofunction`:
+we can take the :py:func:`~ufl.action` of the operator on the :py:class:`.Cofunction`:
 
 .. literalinclude:: ../../tests/firedrake/regression/test_interpolation_manual.py
    :language: python3
@@ -253,7 +253,7 @@ we can take the :py:func:`~ufl.action` of the operator on the :py:class:`~.Cofun
    :start-after: [test_interpolate_operator 17]
    :end-before: [test_interpolate_operator 18]
 
-The final case is when we interpolate a :py:class:`Function <firedrake.function.Function>` into :py:class:`~.Cofunction`:
+The final case is when we interpolate a :py:class:`Function <firedrake.function.Function>` into :py:class:`.Cofunction`:
 
 .. literalinclude:: ../../tests/firedrake/regression/test_interpolation_manual.py
    :language: python3
@@ -300,7 +300,7 @@ of the source mesh. Volume, surface and line integrals can therefore be
 calculated by interpolating onto the mesh or
 :ref:`immersed manifold <immersed_manifolds>` which defines the volume,
 surface or line of interest in the domain. The integral itself is calculated
-by calling :py:func:`~.assemble` on an appropriate form over the target mesh
+by calling :func:`assemble <firedrake.assemble.assemble>` on an appropriate form over the target mesh
 function space:
 
 .. literalinclude:: ../../tests/firedrake/regression/test_interpolation_manual.py
@@ -414,7 +414,7 @@ input an :math:`n \times d` array, where :math:`n` is the number of
 points at which the data values are needed, and :math:`d` is the
 geometric dimension of the mesh.  ``mydata(X)`` shall return a
 :math:`n` long vector of the scalar values evaluated at the points
-provided.  (Assuming that the target :py:class:`~.FunctionSpace` is
+provided.  (Assuming that the target :py:class:`.FunctionSpace` is
 scalar valued, although this recipe can be extended to vector or
 tensor valued fields.)  Presumably ``mydata`` works by interpolating
 the external data source, but the precise details are not relevant

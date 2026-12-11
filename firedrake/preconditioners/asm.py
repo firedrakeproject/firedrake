@@ -13,9 +13,6 @@ import numpy
 from firedrake import utils
 
 
-__all__ = ("ASMPatchPC", "ASMStarPC", "ASMVankaPC", "ASMLinesmoothPC", "ASMExtrudedStarPC")
-
-
 class ASMPatchPC(PCBase):
     ''' PC for PETSc PCASM
 
@@ -112,7 +109,7 @@ class ASMPatchPC(PCBase):
     def get_patches(self, V, *, columns: bool):
         ''' Get the patches used for PETSc PCASM
 
-        :param  V: the :class:`~.FunctionSpace`.
+        :param  V: the :class:`.FunctionSpace`.
 
         :returns: a list of index sets defining the ASM patches in local
             numbering (before lgmap.apply has been called).
@@ -176,15 +173,15 @@ class ASMStarPC(ASMPatchPC):
 
     ASMStarPC is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     _prefix = "pc_star_"
@@ -222,7 +219,7 @@ class ASMStarPC(ASMPatchPC):
 
 
 class ASMVankaPC(ASMPatchPC):
-    '''Patch-based PC using closure of star of mesh entities implmented as an
+    '''Patch-based PC using closure of star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
     ASMVankaPC is an additive Schwarz preconditioner where each patch
@@ -320,13 +317,11 @@ class ASMLinesmoothPC(ASMPatchPC):
         assert mesh.extruded
 
         base_dm = mesh._base_mesh.topology_dm
-        section = V._base_mesh_section
         # Obtain the codimensions to loop over from options, if present
         opts = PETSc.Options(self.prefix)
         codim_list = list(map(int, opts.getString("codims", "0, 1").split(",")))
 
-        if len(V) > 1:
-            raise NotImplementedError("Not implemeneted for mixed spaces")
+        sections = [Vi._base_mesh_section for Vi in V]
         V_local_ises_indices = get_local_ises_indices(V)
 
         # Build index sets for the patches
@@ -337,13 +332,15 @@ class ASMLinesmoothPC(ASMPatchPC):
                 if base_dm.getLabelValue("firedrake_is_ghost", base_p) != -1:
                     continue
 
-                dof = section.getDof(base_p)
-                if dof <= 0:
-                    continue
-                off = section.getOffset(base_p)
-
-                indices = V_local_ises_indices[0][off:off+dof]
+                subspace_indices = []
+                for section, local_indices in zip(sections, V_local_ises_indices):
+                    dof = section.getDof(base_p)
+                    off = section.getOffset(base_p)
+                    subspace_indices.append(local_indices[off:off+dof])
+                indices = numpy.concatenate(subspace_indices)
                 indices = indices[indices >= 0]
+                if len(indices) == 0:
+                    continue
                 iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)
                 ises.append(iset)
 
@@ -420,23 +417,25 @@ def get_basemesh_nodes(W):
 
 
 class ASMExtrudedStarPC(ASMStarPC):
-    '''Patch-based PC using Star of mesh entities implmented as an
+    '''Patch-based PC using Star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
-    This class is deprecated. You should use ASMStarPC passing the option
-    column=0 instead.
+    .. important ::
 
-    ASMExtrudedStarPC is an additive Schwarz preconditioner where each patch
+       This class is deprecated. You should use :class:`ASMStarPC` passing the
+       option ``column=0`` instead.
+
+    ``ASMExtrudedStarPC`` is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     def __init__(self, *args, **kwargs):
@@ -506,7 +505,7 @@ def get_colors(mesh_dm, use_coloring, depth, distance):
 
     Returns
     -------
-    colors
+    Iterable
         An iterable of PETSc.IS or int defining each color.
     """
     if use_coloring:
