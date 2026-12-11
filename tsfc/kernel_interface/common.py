@@ -1,4 +1,5 @@
 import collections
+from collections.abc import Sequence
 import operator
 import string
 from functools import cached_property, reduce
@@ -343,15 +344,12 @@ class KernelBuilderMixin:
         active_variables = gem.extract_type(expressions, gem.Variable)
         # Construct ImperoC
         assignments = list(zip(return_variables, expressions))
-        candidates = []
-        for index_ordering in index_orderings(
-                ctx['quadrature_indices'], return_variables, assignments):
-            try:
-                candidates.append(impero_utils.compile_gem(
-                    assignments, index_ordering, remove_zeros=True))
-            except impero_utils.NoopError:
-                candidates.append(None)
-        if any(candidate is None for candidate in candidates):
+        orderings = index_orderings(ctx['quadrature_indices'], return_variables, assignments)
+        # Whether every assignment is zero does not depend on the index ordering.
+        try:
+            candidates = [impero_utils.compile_gem(assignments, index_ordering, remove_zeros=True)
+                          for index_ordering in orderings]
+        except impero_utils.NoopError:
             impero_c = None
         else:
             impero_c = min(candidates, key=_storage_cost)
@@ -492,70 +490,59 @@ def set_quad_rule(params, cell, integral_type, functions):
         raise ValueError(f"Expected to find a QuadratureRule object, not a {type(quad_rule)}")
 
 
-def _spans_output(node, output_indices):
-    """Check whether a node reduces a summand that spans the whole output."""
-    return (isinstance(node, gem.IndexSum)
-            and set(node.free_indices) == output_indices)
+def index_orderings(quadrature_indices: Sequence[gem.Index], return_variables: Sequence[gem.Node],
+                    assignments: Sequence[tuple[gem.Node, gem.Node]]) -> tuple[tuple[gem.Index, ...], ...]:
+    """Return the index orderings that can give the kernel with the least temporary storage.
 
+    The caller compiles the assignments with each index ordering and keeps
+    the result that stores the fewest values. The default index ordering
+    puts the quadrature indices before the argument indices. A sum over
+    quadrature indices whose free indices are all argument indices must
+    then store one value for each value of its free indices. The other
+    index ordering puts the quadrature indices of such sums after the
+    argument indices, so that each sum stores one value.
+    For example, ``A[i] = 2 * sum_q B[i, q]`` stores ``sum_q B[i, q]`` for
+    each ``i`` with the default index ordering, and one value with the other
+    index ordering.
 
-def _terminal_reductions(assignments):
-    """Quadrature indices whose reduction cannot shrink what it accumulates.
+    Parameters
+    ----------
+    quadrature_indices
+        The quadrature indices.
+    return_variables
+        The output variables.
+    assignments
+        Pairs of an output variable and its expression.
 
-    A reduction whose free indices all index the output is never
-    contracted again, so no tensor smaller than its free indices can hold
-    it.  Running its loop outside the argument loops then costs a temporary
-    over those indices: the whole output, or the whole argument lattice
-    when the output scatters the lattice through a sparse map.  Placing it
-    innermost instead makes the accumulator a scalar, at the cost of giving
-    every stage that feeds it a quadrature axis, so neither placement
-    dominates and both are costed.
-    """
-    terminal = set()
-    for variable, expression in assignments:
-        output_indices = set(variable.free_indices)
-        if _spans_output(expression, output_indices):
-            # A root reduction accumulates straight into the output, so
-            # the outer placement costs nothing extra.
-            continue
-        for node in traversal((expression,)):
-            if (isinstance(node, gem.IndexSum)
-                    and set(node.free_indices) <= output_indices):
-                terminal.update(node.multiindex)
-    return terminal
-
-
-def get_index_ordering(quadrature_indices, return_variables, assignments=()):
-    """Return the single best-guess outermost loop ordering.
-
-    For callers that compile one ordering rather than costing several.
-    """
-    return index_orderings(quadrature_indices, return_variables,
-                           assignments)[0]
-
-
-def index_orderings(quadrature_indices, return_variables, assignments=()):
-    """Return the candidate outermost loop orderings, best guess first.
-
-    Quadrature loops run outside the argument loops, which keeps every
-    intermediate contraction stage free of a quadrature axis.  When an
-    output-shaped reduction cannot accumulate into the output itself,
-    that placement also forces an output-shaped temporary, so the
-    ordering that runs it innermost is offered as an alternative.
+    Returns
+    -------
+    tuple[tuple[gem.Index, ...], ...]
+        The default index ordering, and possibly one other.
     """
     split_argument_indices = tuple(chain(*(var.index_ordering()
                                            for var in return_variables)))
     quadrature_indices = tuple(quadrature_indices)
     default = quadrature_indices + split_argument_indices
-    terminal = _terminal_reductions(assignments)
-    if not terminal:
+    summed = set()
+    for variable, expression in assignments:
+        argument_indices = set(variable.free_indices)
+        if (isinstance(expression, gem.IndexSum)
+                and set(expression.free_indices) == argument_indices):
+            # This sum adds into the output variable, so it stores nothing.
+            continue
+        for node in traversal((expression,)):
+            if (isinstance(node, gem.IndexSum)
+                    and set(node.free_indices) <= argument_indices):
+                summed.update(node.multiindex)
+    if not summed:
         return (default,)
-    head = tuple(i for i in quadrature_indices if i not in terminal)
-    tail = tuple(i for i in quadrature_indices if i in terminal)
-    return (default, head + split_argument_indices + tail)
+    first = tuple(i for i in quadrature_indices if i not in summed)
+    last = tuple(i for i in quadrature_indices if i in summed)
+    return (default, first + split_argument_indices + last)
 
 
 def _storage_cost(impero_c):
-    """Total declared size of an Impero program's temporaries."""
+    """Return the total declared size of the temporaries of an Impero program."""
     total = 0
     for temporary in impero_c.temporaries:
         if isinstance(temporary, Constant):

@@ -9,8 +9,8 @@ import collections
 from functools import singledispatch
 from itertools import chain, groupby
 
-from gem.node import traversal, collect_refcount
 from gem import gem, optimise
+from gem.node import traversal, collect_refcount
 
 from tsfc import impero as imp, scheduling
 
@@ -75,29 +75,24 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     output_indices = set(chain.from_iterable(e.free_indices for e in expressions))
 
     def get_loop_indices(expr: gem.Node) -> tuple[gem.Index, ...]:
-        """Return every explicit loop axis used to evaluate an expression.
+        """Return the indices of the loops that evaluate an expression.
+
+        For a ``ComponentTensor``, also return the indices that it binds,
+        unless an output uses them. The loop tree then holds the loops over
+        those indices, and several tensors can share these loops and the
+        scalar work in them. If an output used the same indices, the loops
+        of the output would fuse with the loops of the tensor, and the output
+        would read the tensor before all of its entries are set.
 
         Parameters
         ----------
         expr
-            GEM expression being scheduled.
+            The expression to evaluate.
 
         Returns
         -------
-        tuple of gem.Index
-            Free indices followed by bound value indices in global loop
-            order.
-
-        Notes
-        -----
-        A ``ComponentTensor`` binds its multi-index in GEM, but evaluating
-        the tensor still executes that index as a value loop.  Exposing the
-        loop to Impero lets several tensor outputs share scalar work within
-        one fused loop instead of materializing that work as arrays.  An
-        output running over the same indices would fuse with that loop and
-        read the tensor before it is complete, so the tensor then evaluates
-        its entries in loops of its own.
-
+        tuple[gem.Index, ...]
+            The loop indices, outermost first.
         """
         indices = expr.free_indices
         if (isinstance(expr, gem.ComponentTensor)
@@ -163,15 +158,14 @@ def make_index_orderer(index_ordering):
 
 
 def _misread_views(expressions, ops):
-    """Find the tensors that a statement cannot read through a view.
+    """Return the ``ComponentTensor`` nodes that need their own storage.
 
-    A reduction view names no storage of its own, so a consumer of an
-    inlined view reads the reduction at the running values of the view's
-    bound indices.  A statement looping over one of those indices while
-    indexing the view by other indices would read the wrong entries.
-    Inverse, Solve and FlexiblyIndexed read a tensor whole.  Any other
-    consumer may read the reduction directly, however many there are, as
-    the reduction keeps its own temporary.
+    An inlined ``T = ComponentTensor(IndexSum(...), (i,))`` has no storage,
+    so a statement that reads ``T[j]`` reads the sum at the current value
+    of ``i``. This value is wrong if the statement loops over ``i`` and
+    reads ``T`` at an index other than ``i``. ``Inverse``, ``Solve`` and
+    ``FlexiblyIndexed`` read the whole tensor, so a tensor that they read
+    also needs storage.
 
     :arg expressions: a multi-root GEM expression DAG
     :arg ops: ordered list of Impero terminals
@@ -242,9 +236,9 @@ def inline_temporaries(expressions, ops):
     # Prevent inlining that pulls expressions into inner loops
     for node in traversal(expressions):
         for child in node.children:
-            if child in candidates and set(child.free_indices) < set(node.free_indices):
-                if not isinstance(child, gem.ComponentTensor):
-                    candidates.remove(child)
+            if (child in candidates and not isinstance(child, gem.ComponentTensor)
+                    and set(child.free_indices) < set(node.free_indices)):
+                candidates.remove(child)
 
     # Filter out candidates
     return [op for op in ops if not (isinstance(op, imp.Evaluate) and op.expression in candidates)]

@@ -23,6 +23,19 @@ def test_flop_count_implicit_jagged_tabulation():
     assert count_flops(impero) == n**2 + n * (n + 1) // 2
 
 
+def test_flop_count_componenttensor():
+    n = 3
+    i = gem.Index(extent=n)
+    j = gem.Index(extent=n)
+    x = gem.Variable("x", (n,))
+    result = gem.Variable("result", (n,))
+    tensor = gem.ComponentTensor(2 * x[i], (i,))
+    impero = compile_gem([(result[j], tensor[j])], (j,))
+
+    # Count one multiply and one add into the output per entry.
+    assert count_flops(impero) == 2 * n
+
+
 @pytest.fixture(params=("expr1", "expr2", "expr3", "expr4", "expr5"))
 def expression(request):
     if request.param == "expr1":

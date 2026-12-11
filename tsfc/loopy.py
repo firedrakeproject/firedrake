@@ -213,21 +213,19 @@ class LoopyContext(object):
         # Equal degree and dimension describe a simplex lattice fully,
         # so every lattice of one shape shares a single table.
         shape = (component[0].extent, len(component))
-        try:
-            table, _ = self.lattice_ranks[shape]
-        except KeyError:
-            table = p.Variable(self.name_gen("lattice_rank"))
-            self.lattice_ranks[shape] = (
-                table, simplex_lattice_ranks(component))
+        if shape not in self.lattice_ranks:
+            self.lattice_ranks[shape] = (p.Variable(self.name_gen("lattice_rank")),
+                                         simplex_lattice_ranks(component))
+        table, _ = self.lattice_ranks[shape]
         return p.Subscript(table, tuple(self.active_indices[index]
                                         for index in component))
 
-    def lattice_rank_tables(self, address_space):
+    def lattice_rank_tables(self):
         """Declare a read-only table for each tabulated simplex lattice."""
         return [
             lp.TemporaryVariable(
                 table.name, shape=ranks.shape, dtype=ranks.dtype,
-                initializer=ranks, address_space=address_space,
+                initializer=ranks, address_space=lp.AddressSpace.LOCAL,
                 read_only=True)
             for table, ranks in self.lattice_ranks.values()
         ]
@@ -278,30 +276,19 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
 
     # Create arguments
     data = list(args)
-    descriptors = []
-    for temp, dtype in assign_dtypes(impero_c.temporaries, scalar_type):
-        if isinstance(temp, gem.Constant):
-            shape, layout = temp.shape, None
-        else:
-            shape, layout = compact_index_layout(
-                tuple(ctx.indices[temp]))
-            shape += temp.shape
-        descriptors.append((temp, dtype, shape, layout))
-    for i, (temp, dtype, shape, layout) in enumerate(descriptors):
+    for i, (temp, dtype) in enumerate(assign_dtypes(impero_c.temporaries, scalar_type)):
         name = f"t{i}"
         if isinstance(temp, gem.Constant):
             data.append(lp.TemporaryVariable(name, shape=temp.shape, dtype=dtype, initializer=temp.array, address_space=lp.AddressSpace.LOCAL, read_only=True))
         else:
-            data.append(lp.TemporaryVariable(
-                name, shape=shape, dtype=dtype, initializer=None,
-                address_space=lp.AddressSpace.LOCAL, read_only=False))
-            ctx.compact_indices[temp] = layout
+            shape, ctx.compact_indices[temp] = compact_index_layout(tuple(ctx.indices[temp]))
+            data.append(lp.TemporaryVariable(name, shape=shape + temp.shape, dtype=dtype, initializer=None, address_space=lp.AddressSpace.LOCAL, read_only=False))
         ctx.gem_to_pymbolic[temp] = p.Variable(name)
 
     # Create instructions
     instructions = statement(impero_c.tree, ctx)
 
-    data.extend(ctx.lattice_rank_tables(lp.AddressSpace.LOCAL))
+    data.extend(ctx.lattice_rank_tables())
 
     # add a no-op touching all kernel arguments to make sure they
     # are not silently dropped
@@ -338,10 +325,11 @@ def create_domains(indices, index_parents=None):
 
     Parameters
     ----------
-    indices : iterable of tuple
-        Index names and their static extents.
-    index_parents : mapping, optional
-        Parent inames for simplex-lattice bounds.
+    indices : collections.abc.Iterable
+        Pairs of an index name and its static extent.
+    index_parents : dict | None
+        Map from the name of a jagged index to the names of its parents,
+        whose sum reduces its bound.
 
     Returns
     -------
@@ -404,8 +392,7 @@ def statement_for(tree, ctx):
     assert extent
     idx = ctx.name_gen(ctx.index_names[tree.index])
     ctx.index_extent[idx] = extent
-    if isinstance(tree.index, gem.JaggedIndex) and \
-            all(parent in ctx.active_indices for parent in tree.index.parents):
+    if all(parent in ctx.active_indices for parent in tree.index.parents):
         # Tighten the loop bound of a jagged index nested inside its parents.
         # If a parent loop is not in scope, the rectangular bound `extent`
         # remains correct: jagged expressions are zero-padded.
@@ -476,13 +463,8 @@ def statement_evaluate(leaf, ctx):
             implicit_values = ctx.gem_to_pym_multiindex(implicit_axes)
             ctx.tabulated = (implicit_axes, implicit_values)
         implicit_indices = dict(zip(implicit_axes, implicit_values))
-        value_indices = []
-        for index in expr.multiindex:
-            if index in ctx.active_indices:
-                value_indices.append(ctx.active_indices[index])
-            else:
-                value_indices.append(implicit_indices[index])
-        value_indices = tuple(value_indices)
+        lookup = {**ctx.active_indices, **implicit_indices}
+        value_indices = tuple(lookup[index] for index in expr.multiindex)
         var, sub_idx = ctx.pymbolic_variable_and_destruct(expr)
         lhs = p.Subscript(var, sub_idx + value_indices)
         with active_indices(implicit_indices, ctx) as ctx_active:

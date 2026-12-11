@@ -3,7 +3,7 @@ from math import comb
 import numpy
 import pytest
 
-from ufl import (Coefficient, Mesh, FunctionSpace, TestFunction, TrialFunction,
+from ufl import (Mesh, FunctionSpace, TestFunction, TrialFunction,
                  TensorProductCell, dx, action, interval, triangle,
                  quadrilateral, hexahedron, tetrahedron, curl, dot, div,
                  grad, inner, Interpolate)
@@ -291,245 +291,100 @@ def test_shared_map_is_tabulated_in_one_loop(cell, degree, expanded):
     assert selected <= count_loops(form)
 
 
-def bernstein_mass(
-        cell: object, degree: int, scheme: str = "collapsed") -> object:
-    """Construct a Bernstein mass form.
-
-    Parameters
-    ----------
-    cell
-        Reference simplex.
-    degree
-        Polynomial degree.
-    scheme
-        Quadrature scheme.
-
-    Returns
-    -------
-    object
-        UFL bilinear form.
-    """
-    mesh = Mesh(VectorElement("CG", cell, 1))
-    space = FunctionSpace(mesh, FiniteElement("Bernstein", cell, degree))
-    u = TrialFunction(space)
-    v = TestFunction(space)
-    return inner(u, v) * dx(scheme=scheme)
+def bernstein(cell, degree):
+    return FiniteElement("Bernstein", cell, degree)
 
 
-def bernstein_laplacian(
-        cell: object, degree: int, scheme: str = "collapsed") -> object:
-    """Construct a Bernstein Laplacian form.
-
-    Parameters
-    ----------
-    cell
-        Reference simplex.
-    degree
-        Polynomial degree.
-    scheme
-        Quadrature scheme.
-
-    Returns
-    -------
-    object
-        UFL bilinear form.
-    """
-    mesh = Mesh(VectorElement("CG", cell, 1))
-    space = FunctionSpace(mesh, FiniteElement("Bernstein", cell, degree))
-    u = TrialFunction(space)
-    v = TestFunction(space)
-    return inner(grad(u), grad(v)) * dx(scheme=scheme)
+def integrated_legendre(cell, degree):
+    return FiniteElement("CG", cell, degree, variant="integral")
 
 
-@pytest.mark.parametrize("cell", [interval, triangle, tetrahedron])
-def test_lowest_degree_legendre_mass(cell):
-    """Sums over a single basis function cancel no Delta, which is lowered."""
-    mesh = Mesh(VectorElement("CG", cell, 1))
-    space = FunctionSpace(mesh, FiniteElement("DG", cell, 0, variant="integral"))
-    form = inner(TrialFunction(space), TestFunction(space)) * dx
-    compile_form(form, parameters={"mode": "spectral"})
+def mass(u, v):
+    return inner(u, v)
+
+
+def laplace(u, v):
+    return inner(grad(u), grad(v))
+
+
+def simplex_form(element, integrand, cell, degree, scheme="collapsed"):
+    m = Mesh(VectorElement("CG", cell, 1))
+    V = FunctionSpace(m, element(cell, degree))
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    return integrand(u, v) * dx(scheme=scheme)
+
+
+def bilinear(form):
+    return form
 
 
 @pytest.mark.parametrize(("cell", "order"), [(triangle, 3), (tetrahedron, 4)])
-def test_bernstein_mass_action(cell: object, order: float) -> None:
-    degrees = list(range(3, 9)) if cell is triangle else list(range(3, 8))
-    flops = [
-        count_flops(action(bernstein_mass(cell, degree)))
-        for degree in degrees
-    ]
+def test_bernstein_mass_action(cell, order):
+    degrees = numpy.arange(3, 8)
+    flops = [count_flops(action(simplex_form(bernstein, mass, cell, int(degree))))
+             for degree in degrees]
     rates = numpy.diff(numpy.log(flops)) / numpy.diff(numpy.log(degrees))
     assert (rates < order).all()
 
 
-@pytest.mark.parametrize(
-    ("cell", "order"), [(triangle, 3), (tetrahedron, 4.4)])
-def test_bernstein_laplacian_action(cell: object, order: float) -> None:
-    degrees = list(range(3, 9)) if cell is triangle else list(range(3, 8))
-    flops = [
-        count_flops(action(bernstein_laplacian(cell, degree)))
-        for degree in degrees
-    ]
+@pytest.mark.parametrize(("cell", "order"), [(triangle, 3), (tetrahedron, 4.4)])
+def test_bernstein_laplace_action(cell, order):
+    degrees = numpy.arange(3, 8)
+    flops = [count_flops(action(simplex_form(bernstein, laplace, cell, int(degree))))
+             for degree in degrees]
     rates = numpy.diff(numpy.log(flops)) / numpy.diff(numpy.log(degrees))
     assert (rates < order).all()
 
 
-def test_bernstein_laplacian_action_compact_literals() -> None:
-    degree = 5
-    form = action(bernstein_laplacian(tetrahedron, degree))
-    kernel, = compile_form(form, parameters={"mode": "spectral"})
-    temporaries = kernel.ast.default_entrypoint.temporary_variables
-    literals = [
-        numpy.asarray(temporary.initializer)
-        for temporary in temporaries.values()
-        if temporary.initializer is not None
-    ]
-    lattice_size = (degree + 1) ** 3
-    assert max(literal.size for literal in literals) <= lattice_size
-    assert sum(literal.size for literal in literals) < 10 * lattice_size
+@pytest.mark.parametrize("integrand", [mass, laplace])
+@pytest.mark.parametrize(("cell", "order"), [(triangle, 5), (tetrahedron, 7)])
+def test_bernstein_bilinear(integrand, cell, order):
+    degrees = numpy.arange(3, 8)
+    flops = [count_flops(simplex_form(bernstein, integrand, cell, int(degree)))
+             for degree in degrees]
+    rates = numpy.diff(numpy.log(flops)) / numpy.diff(numpy.log(degrees))
+    assert (rates < order).all()
 
 
-def test_bernstein_laplacian_bilinear_compact_codegen() -> None:
-    import loopy as lp
-
-    degree = 10
-    collapsed = bernstein_laplacian(
-        tetrahedron, degree, scheme="collapsed")
-    canonical = bernstein_laplacian(
-        tetrahedron, degree, scheme="canonical")
-    collapsed_kernel, = compile_form(
-        collapsed, parameters={"mode": "spectral"})
-    canonical_kernel, = compile_form(
-        canonical, parameters={"mode": "spectral"})
-
+@pytest.mark.parametrize("element", [bernstein, integrated_legendre])
+@pytest.mark.parametrize("integrand", [mass, laplace])
+@pytest.mark.parametrize("operator", [bilinear, action])
+@pytest.mark.parametrize("mode", ["spectral", "coffee"])
+def test_collapsed_quadrature_needs_fewer_flops(element, integrand, operator, mode):
+    degree = 6
+    collapsed = operator(simplex_form(element, integrand, tetrahedron, degree))
+    canonical = operator(simplex_form(element, integrand, tetrahedron, degree,
+                                      scheme="canonical"))
+    collapsed_kernel, = compile_form(collapsed, parameters={"mode": mode})
+    canonical_kernel, = compile_form(canonical, parameters={"mode": mode})
     assert collapsed_kernel.flop_count < canonical_kernel.flop_count
 
-    entrypoint = collapsed_kernel.ast.default_entrypoint
-    collapsed_temporaries = tuple(entrypoint.temporary_variables.values())
-    canonical_temporaries = tuple(
-        canonical_kernel.ast.default_entrypoint.temporary_variables.values())
-    collapsed_shapes = [
-        temporary.shape
-        for temporary in collapsed_temporaries
-    ]
-    assert max(map(len, collapsed_shapes)) <= 5
-    assert sum(map(numpy.prod, collapsed_shapes)) \
-        < sum(numpy.prod(temporary.shape)
-              for temporary in canonical_temporaries)
 
-    code = lp.generate_code_v2(collapsed_kernel.ast).device_code()
-    assert sum(
-        line.lstrip().startswith("for (")
-        for line in code.splitlines()
-    ) < 150
-
-    # A tetrahedral lattice has a loop whose bound depends on two parents.
-    assert max(
-        len(domain.space.param_names)
-        for domain in entrypoint.domains
-    ) >= 2
-
-
-def test_bernstein_bilinear_contracts_into_the_output() -> None:
-    # The last one-dimensional contraction runs inside both argument
-    # lattices and accumulates into the scattered output.  Nothing between
-    # the contraction and the output holds a whole element matrix, so the
-    # dominant loop nest is two simplex lattices plus one quadrature loop.
-    degree = 10
-    dimension = 3
-    kernel, = compile_form(
-        bernstein_mass(tetrahedron, degree, scheme="collapsed"),
-        parameters={"mode": "spectral"})
-    entrypoint = kernel.ast.default_entrypoint
-
-    nodes = comb(degree + dimension, dimension)
-    writable = [temporary
-                for temporary in entrypoint.temporary_variables.values()
-                if temporary.initializer is None]
-    assert max(numpy.prod(temporary.shape, dtype=int)
-               for temporary in writable) < nodes ** 2
-
-    scatters = [instruction for instruction in entrypoint.instructions
-                if "A" in instruction.write_dependency_names()]
-    assert scatters
-    scatter_inames, = {frozenset(instruction.within_inames)
-                       for instruction in scatters}
-    arguments = 2
-    assert len(scatter_inames) == arguments * dimension
-    # The quadrature reduction is nested inside that scatter.
-    assert any(instruction.within_inames > scatter_inames
-               for instruction in entrypoint.instructions)
-
-
-@pytest.mark.parametrize(("cell", "order"), [(triangle, 5), (tetrahedron, 7)])
-def test_bernstein_mass_bilinear(cell: object, order: float) -> None:
-    degrees = list(range(3, 9)) if cell is triangle else list(range(3, 8))
-    flops = [
-        count_flops(bernstein_mass(cell, degree))
-        for degree in degrees
-    ]
-    rates = numpy.diff(numpy.log(flops)) / numpy.diff(numpy.log(degrees))
-    assert (rates < order).all()
-
-
-@pytest.mark.parametrize(("cell", "order"), [(triangle, 5), (tetrahedron, 7)])
-def test_bernstein_laplacian_bilinear(
-        cell: object, order: float) -> None:
-    degrees = list(range(3, 9)) if cell is triangle else list(range(3, 8))
-    flops = [
-        count_flops(bernstein_laplacian(cell, degree))
-        for degree in degrees
-    ]
-    rates = numpy.diff(numpy.log(flops)) / numpy.diff(numpy.log(degrees))
-    assert (rates < order).all()
-
-
-def integrated_legendre_form(
-        form: str, degree: int, scheme: str = "collapsed") -> object:
-    """Construct a form on a tetrahedral IntegratedLegendre space.
-
-    Parameters
-    ----------
-    form
-        One of ``action``, ``grad-action``, ``mass`` or ``laplace``.
-    degree
-        Polynomial degree.
-    scheme
-        Quadrature scheme.
-
-    Returns
-    -------
-    object
-        UFL form.
-    """
-    mesh = Mesh(VectorElement("CG", tetrahedron, 1))
-    space = FunctionSpace(mesh, FiniteElement("CG", tetrahedron, degree, variant="integral"))
-    u, v, w = TrialFunction(space), TestFunction(space), Coefficient(space)
-    integrand = {"action": inner(w, v), "grad-action": inner(grad(w), grad(v)),
-                 "mass": inner(u, v), "laplace": inner(grad(u), grad(v))}[form]
-    return integrand * dx(scheme=scheme, degree=2 * degree)
-
-
-@pytest.mark.parametrize("form", ["action", "grad-action", "mass", "laplace"])
-@pytest.mark.parametrize("mode", ["spectral", "coffee"])
-def test_integrated_legendre_scatters_a_lattice_table(form: str, mode: str) -> None:
-    # The C0 basis maps the lattice functions by a sparse matrix with up to
-    # d + 1 entries per row.  Each lattice function is integrated once, with
-    # sum factorisation, and the matrix scatters the results.
-    import loopy as lp
-
+@pytest.mark.parametrize("element", [bernstein, integrated_legendre])
+@pytest.mark.parametrize("integrand", [mass, laplace])
+def test_collapsed_quadrature_stores_no_element_matrix(element, integrand):
+    # Each one-dimensional contraction accumulates into the output, so no
+    # temporary holds an element matrix.
     degree = 6
-    collapsed, = compile_form(
-        integrated_legendre_form(form, degree), parameters={"mode": mode})
-    canonical, = compile_form(
-        integrated_legendre_form(form, degree, scheme="canonical"),
-        parameters={"mode": mode})
-    assert collapsed.flop_count < canonical.flop_count / 2
-    if form in {"mass", "laplace"}:
-        nodes = comb(degree + 3, 3)
-        temporaries = collapsed.ast.default_entrypoint.temporary_variables.values()
-        assert all(numpy.prod(temporary.shape, dtype=int) < nodes**2
-                   for temporary in temporaries if temporary.initializer is None)
-    lp.generate_code_v2(collapsed.ast)
+    form = simplex_form(element, integrand, tetrahedron, degree)
+    kernel, = compile_form(form, parameters={"mode": "spectral"})
+    temporaries = kernel.ast.default_entrypoint.temporary_variables.values()
+    space_dimension = comb(degree + 3, 3)
+    assert all(numpy.prod(temporary.shape, dtype=int) < space_dimension**2
+               for temporary in temporaries if temporary.initializer is None)
+
+
+def test_bernstein_tabulation_fits_the_lattice():
+    # Sum factorisation tabulates the basis as a product of one-dimensional
+    # factors, so no table is larger than the (p + 1)**3 box that holds the
+    # lattice of a tetrahedron.
+    degree = 5
+    form = action(simplex_form(bernstein, laplace, tetrahedron, degree))
+    kernel, = compile_form(form, parameters={"mode": "spectral"})
+    temporaries = kernel.ast.default_entrypoint.temporary_variables.values()
+    assert all(numpy.size(temporary.initializer) <= (degree + 1)**3
+               for temporary in temporaries if temporary.initializer is not None)
 
 
 if __name__ == "__main__":

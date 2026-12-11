@@ -201,11 +201,6 @@ def factorise_atomics(monomials, optimal_atomics, linear_indices):
     return new_monomials
 
 
-def _additive_map_key(expression):
-    """Represent an additive linear map independently of term order."""
-    return frozenset(Counter(traverse_sum(expression)).items())
-
-
 def _extract_repeated_linear_maps(monomial_sum, linear_indices):
     """Move uniform multiplicities from linear maps into scalar factors.
 
@@ -227,14 +222,12 @@ def _extract_repeated_linear_maps(monomial_sum, linear_indices):
         for atomic in monomial.atomics:
             involved = linear_set.intersection(atomic.free_indices)
             if len(involved) == 1:
-                summands = traverse_sum(atomic)
-                counts = Counter(summands)
-                multiplicities = set(counts.values())
-                if len(multiplicities) == 1:
-                    multiplicity, = multiplicities
-                    if multiplicity > 1:
-                        atomic = make_sum(list(counts))
-                        factors.append(Literal(float(multiplicity)))
+                counts = Counter(traverse_sum(atomic))
+                multiplicity = min(counts.values())
+                if multiplicity > 1 and set(counts.values()) == {multiplicity}:
+                    # Every summand repeats the same number of times.
+                    atomic = make_sum(list(counts))
+                    factors.append(Literal(float(multiplicity)))
             atomics.append(atomic)
         result.add(
             monomial.sum_indices,
@@ -271,7 +264,8 @@ def _share_linear_maps(monomial_sum, linear_indices):
                 continue
             index, = involved
             normal = replacer(atomic, ((index, canonical[index.extent]),))
-            key = _additive_map_key(normal)
+            # Identify an additive map independently of the order of its terms.
+            key = frozenset(Counter(traverse_sum(normal)).items())
             groups[key].append((atomic, index))
             representatives.setdefault(key, normal)
 

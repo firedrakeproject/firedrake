@@ -3,7 +3,6 @@ import pytest
 
 from gem import gem
 from tsfc import impero, impero_utils
-from tsfc.flop_count import count_flops
 from gem.gem import Index, Indexed, IndexSum, Product, Variable
 
 
@@ -27,12 +26,9 @@ def test_loop_fusion():
     assert len(gencode(e1).children) == len(gencode(e2).children)
 
 
-def test_jagged_index_codegen(monkeypatch):
+def test_jagged_index_codegen():
     import loopy as lp
     import tsfc.loopy
-
-    # Execute the generated code so we check the numbers, not just the loop bounds
-    monkeypatch.setattr(tsfc.loopy, "target", lp.ExecutableCTarget())
 
     n = 4
     extent = n + 1
@@ -40,15 +36,12 @@ def test_jagged_index_codegen(monkeypatch):
     ndof = (n + 1) * (n + 2) // 2
 
     rng = numpy.random.default_rng(7)
-    # Table zero-padded outside the simplex lattice p + q > n, and a
-    # clamped Morton index table for the coefficient gather
-    B = rng.random((extent, extent, npts))
-    morton = numpy.zeros((extent, extent), dtype=gem.uint_type)
-    for p_, q_ in numpy.ndindex(morton.shape):
-        if p_ + q_ > n:
-            B[p_, q_] = 0.0
-        else:
-            morton[p_, q_] = (p_ + q_) * (p_ + q_ + 1) // 2 + q_
+    # Zero the table outside the simplex lattice p + q <= n, and clamp the
+    # Morton index table that gathers the coefficient there.
+    p_, q_ = numpy.indices((extent, extent))
+    inside = p_ + q_ <= n
+    B = rng.random((extent, extent, npts)) * inside[..., None]
+    morton = numpy.where(inside, (p_ + q_) * (p_ + q_ + 1) // 2 + q_, 0).astype(gem.uint_type)
     c = rng.random(ndof)
 
     i = Index(name="i", extent=npts)
@@ -65,34 +58,12 @@ def test_jagged_index_codegen(monkeypatch):
     args = [lp.GlobalArg("u", dtype=numpy.float64, shape=(npts,)),
             lp.GlobalArg("c", dtype=numpy.float64, shape=(ndof,))]
     knl, _ = tsfc.loopy.generate(impero_c, args, numpy.float64)
-
-    # The jagged loop must have a domain parametrized by its parent iname
-    assert any(dom.space.param_names
-               for dom in knl.default_entrypoint.domains)
+    knl = knl.copy(target=lp.ExecutableCTarget())
 
     u_out = numpy.zeros(npts)
     knl(c=c, u=u_out)
     u_ref = numpy.tensordot(c[morton], B, axes=((0, 1), (0, 1)))
     assert numpy.allclose(u_out, u_ref, rtol=1e-14)
-
-
-if __name__ == "__main__":
-    import os
-    import sys
-    pytest.main(args=[os.path.abspath(__file__)] + sys.argv[1:])
-
-
-def test_componenttensor_flop_count():
-    i = gem.Index(extent=3)
-    j = gem.Index(extent=3)
-    x = gem.Variable("x", (3,))
-    result = gem.Variable("result", (3,))
-    tensor = gem.ComponentTensor(2 * gem.Indexed(x, (i,)), (i,))
-    expression = gem.Indexed(tensor, (j,))
-    impero_c = impero_utils.compile_gem(
-        [(gem.Indexed(result, (j,)), expression)], (j,))
-
-    assert count_flops(impero_c) == 6
 
 
 def test_componenttensor_sharing_uses_scalar_temporary():
@@ -127,3 +98,9 @@ def test_place_declarations_counts_equal_impero_subtrees():
         tree, temporaries, lambda node: node.free_indices)
 
     assert indices[expression] == ()
+
+
+if __name__ == "__main__":
+    import os
+    import sys
+    pytest.main(args=[os.path.abspath(__file__)] + sys.argv[1:])

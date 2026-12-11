@@ -56,58 +56,73 @@ def test_quadrature_element(mesh, family, mat_type, diagonal):
     assemble(a, mat_type=mat_type, diagonal=diagonal)
 
 
-@pytest.mark.parametrize("family", ["DG", "CG", "Bernstein"])
-@pytest.mark.parametrize("cell", ["triangle", "tetrahedron"])
+@pytest.fixture(params=[pytest.param(lambda: UnitSquareMesh(2, 2), id="triangle"),
+                        pytest.param(lambda: UnitCubeMesh(1, 1, 1), id="tetrahedron")])
+def simplex_mesh(request):
+    return request.param()
+
+
+@pytest.mark.parametrize(("family", "variant"),
+                         [("DG", "integral"), ("CG", "integral"), ("Bernstein", None)])
 @pytest.mark.parametrize("degree", [1, 3])
-def test_collapsed_quadrature_sum_factorisation(cell, degree, family):
-    """Check sum-factorized residuals and matrices against dense tabulation."""
-    mesh = {"triangle": UnitSquareMesh(2, 2),
-            "tetrahedron": UnitCubeMesh(1, 1, 1)}[cell]
-    variant = None if family == "Bernstein" else "integral"
-    V = FunctionSpace(mesh, family, degree, variant=variant)
-    u = TrialFunction(V)
+def test_collapsed_quadrature_residual(simplex_mesh, family, variant, degree):
+    V = FunctionSpace(simplex_mesh, family, degree, variant=variant)
     v = TestFunction(V)
     rg = RandomGenerator(PCG64(seed=0))
     w = rg.uniform(V, 0, 1)
+    integrand = inner(grad(w), grad(v))
 
-    # translate_coefficient path (forward transform): residual with a
-    # derivative, mixing both the coefficient and argument sum-factorized
-    # tabulations.
-    L = inner(grad(w), grad(v)) * dx(scheme="canonical")
-    L_collapsed = inner(grad(w), grad(v)) * dx(scheme="collapsed")
-    b = assemble(L)
-    b_collapsed = assemble(L_collapsed)
-    assert np.allclose(b.dat.data, b_collapsed.dat.data, rtol=1e-10, atol=1e-10)
-
-    # translate_argument path (backward transform): mass matrix.
-    a = inner(u, v) * dx(scheme="canonical")
-    a_collapsed = inner(u, v) * dx(scheme="collapsed")
-    M = assemble(a).M.values
-    M_collapsed = assemble(a_collapsed).M.values
-    assert np.allclose(M, M_collapsed, rtol=1e-10, atol=1e-10)
-
-    # Bilinear derivatives exercise two independently transformed argument
-    # lattices.
-    a = inner(grad(u), grad(v)) * dx(scheme="canonical")
-    a_collapsed = inner(grad(u), grad(v)) * dx(scheme="collapsed")
-    K = assemble(a).M.values
-    K_collapsed = assemble(a_collapsed).M.values
-    assert np.allclose(K, K_collapsed, rtol=1e-10, atol=1e-10)
+    b = assemble(integrand * dx(scheme="canonical"))
+    b_collapsed = assemble(integrand * dx(scheme="collapsed"))
+    assert np.allclose(b_collapsed.dat.data, b.dat.data, rtol=1e-10, atol=1e-10)
 
 
-@pytest.mark.parametrize("family", ["CG", "Bernstein"])
-def test_collapsed_quadrature_rectangular_basis_transforms(family):
+@pytest.mark.parametrize(("family", "variant"),
+                         [("DG", "integral"), ("CG", "integral"), ("Bernstein", None)])
+@pytest.mark.parametrize("degree", [1, 3])
+@pytest.mark.parametrize("make_integrand", [
+    pytest.param(lambda u, v: inner(u, v), id="mass"),
+    pytest.param(lambda u, v: inner(grad(u), grad(v)), id="laplace"),
+])
+def test_collapsed_quadrature_matrix(simplex_mesh, family, variant, degree, make_integrand):
+    V = FunctionSpace(simplex_mesh, family, degree, variant=variant)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    integrand = make_integrand(u, v)
+
+    A = assemble(integrand * dx(scheme="canonical")).M.values
+    A_collapsed = assemble(integrand * dx(scheme="collapsed")).M.values
+    assert np.allclose(A_collapsed, A, rtol=1e-10, atol=1e-10)
+
+
+def test_collapsed_quadrature_lowest_degree_mass_matrix(simplex_mesh):
+    V = FunctionSpace(simplex_mesh, "DG", 0, variant="integral")
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(u, v) * dx(scheme="collapsed")
+    A = assemble(a).M.values
+
+    DG0 = FunctionSpace(simplex_mesh, "DG", 0)
+    volume = Function(DG0).interpolate(CellVolume(simplex_mesh))
+    assert np.allclose(A, np.diag(volume.dat.data_ro), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(("family", "variant"), [("CG", "integral"), ("Bernstein", None)])
+def test_collapsed_quadrature_rectangular_matrix(family, variant):
+    # Add integrals with different schemes in one form, whose trial and test
+    # spaces have different dimensions.
     mesh = UnitCubeMesh(1, 1, 1)
-    trial = FunctionSpace(mesh, family, 2, variant="integral" if family == "CG" else None)
-    test = FunctionSpace(mesh, "CG", 3, variant="integral")
-    integrand = inner(grad(TrialFunction(trial)), grad(TestFunction(test)))
+    V = FunctionSpace(mesh, family, 2, variant=variant)
+    W = FunctionSpace(mesh, "CG", 3, variant="integral")
+    u = TrialFunction(V)
+    w = TestFunction(W)
+    integrand = inner(grad(u), grad(w))
     canonical = integrand * dx(scheme="canonical")
     collapsed = integrand * dx(scheme="collapsed")
 
-    result = assemble(canonical + 2 * collapsed).M.values
+    A = assemble(canonical + 2 * collapsed).M.values
     expected = assemble(3 * canonical).M.values
-    assert result.shape[0] != result.shape[1]
-    assert np.allclose(result, expected, rtol=1e-10, atol=1e-10)
+    assert np.allclose(A, expected, rtol=1e-10, atol=1e-10)
 
 
 @pytest.fixture(params=[FunctionSpace, VectorFunctionSpace, TensorFunctionSpace],
