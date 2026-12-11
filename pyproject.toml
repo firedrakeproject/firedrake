@@ -194,8 +194,8 @@ script-files = [
 firedrake = [
   "cython/*.pxi",
   "cython/*.pyx",
-  "evaluate.h",
-  "locate.c",
+  "mesh/evaluate.h",
+  "mesh/locate.c",
   "icons/*.png",
   "_check/**",
 ]
