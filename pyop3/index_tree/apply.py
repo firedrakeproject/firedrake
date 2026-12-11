@@ -382,32 +382,24 @@ def _index_regions(*args, **kwargs) -> tuple[AxisComponentRegion, ...]:
 def _(region_component: RegionSliceComponent, regions, *, parent_exprs) -> tuple[AxisComponentRegion, ...]:
     from pyop3.expr.visitors import replace_terminals as expr_replace
 
-    selected_regions = []
-    skip = False
-    for region in regions:
-        if region_component.region <= region.label:
-            if skip:
-                # We have selected multiple regions but skipped some intermediate ones
-                raise NotImplementedError(
-                    "Cannot index multiple non-contiguous regions"
-                )
+    selected_region = utils.just_one(
+        region
+        for region in regions
+        if region.label == region_component.region
+    )
 
-            # Substitute any parent expressions into the region size. This is necessary
-            # for region slices of trees that are both multi-region and ragged. For
-            # instance, consider the axis tree:
-            #
-            #   { mesh: (owned: 3, ghost: 2) }
-            #     { dofs: (unconstrained: [1, 1, 0, 1, 0], unconstrained: [0, 0, 1, 0, 1]) }
-            #
-            # If we wish to take only the ghost points, then the ragged arrays for
-            # the dof axis need to be truncated.
-            label = region.label - region_component.region or None
-            size = expr_replace(region.size, parent_exprs)
-            selected_regions.append(region.record_new(label=label, size=size))
-        elif selected_regions:
-            # we have matched to a region already, but not to this one
-            skip = True
-    return tuple(selected_regions)
+    # Substitute any parent expressions into the region size. This is necessary
+    # for region slices of trees that are both multi-region and ragged. For
+    # instance, consider the axis tree:
+    #
+    #   { mesh: (owned: 3, ghost: 2) }
+    #     { dofs: (unconstrained: [1, 1, 0, 1, 0], unconstrained: [0, 0, 1, 0, 1]) }
+    #
+    # If we wish to take only the ghost points, then the ragged arrays for
+    # the dof axis need to be truncated.
+    size = expr_replace(selected_region.size, parent_exprs)
+    selected_region = selected_region.record_new(label=None, size=size)
+    return (selected_region,)
 
 
 @_index_regions.register
@@ -756,18 +748,16 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
         regions = _prepare_regions_for_slice_component(slice_component, target_component.regions)
         indexed_regions = _index_regions(slice_component, regions, parent_exprs=seen_target_exprs)
 
-        # TODO: do we ever actually need the SF of the indexed thing? And if so would
-        # likely make more sense to do lazily.
         if isinstance(target_component.sf, pyop3.sf.StarForest):
             # It is not possible to have a star forest attached to a
             # component with variable extent
             assert isinstance(target_component.local_size, numbers.Integral)
 
             if isinstance(slice_component, RegionSliceComponent):
-                # region_index = target_component.region_labels.index(slice_component.region)
-                # steps = utils.steps([r.local_size for r in target_component.regions], drop_last=False)
-                # start, stop = steps[region_index:region_index+2]
-                # indices = np.arange(start, stop, dtype=pyop3.dtypes.IntType)
+                region_index = target_component.region_labels.index(slice_component.region)
+                steps = utils.steps([r.local_size for r in target_component.regions], drop_last=False)
+                start, stop = steps[region_index:region_index+2]
+                indices = np.arange(start, stop, dtype=pyop3.dtypes.IntType)
                 sf = None
             else:
                 if isinstance(slice_component, AffineSliceComponent):
@@ -796,10 +786,8 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
                 component_size = (stop-start) // step
 
             elif isinstance(slice_component, RegionSliceComponent):
-                component_size = 0
-                for target_region in target_component.regions:
-                    if slice_component.region <= target_region.label:
-                        component_size += target_region.size
+                region_index = target_component.region_labels.index(slice_component.region)
+                component_size = target_component.regions[region_index].size
 
             if component_size is not None:
                 component_size = replace_terminals(component_size, seen_target_exprs)
@@ -822,16 +810,12 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
         linear_axis = axis.linearize(axis_component.label).regionless()
 
         if isinstance(slice_component, RegionSliceComponent):
-            steps = utils.steps([r.size for r in target_component.regions], drop_last=False)
-            # NOTE: This will not work for non-contiguously selected regions, which
-            # raises a NotImplementedError in _index_regions (called above). Here we
-            # take the index of the first matching component and use that as the
-            # offset for the index expr `i + start`. Obviously that won't work for
-            # non-contiguous layouts where a tabulation is needed.
-            for i, lbl in enumerate(target_component.region_labels):
-                if slice_component.region <= lbl:
-                    region_index = i
-                    break
+            if slice_component.region in {pyop3.axis_tree.OWNED_REGION_LABEL, pyop3.axis_tree.GHOST_REGION_LABEL}:
+                region_index = target_component.region_labels.index(slice_component.region)
+                steps = utils.steps([r.size for r in target_component.regions], drop_last=False)
+            else:
+                region_index = target_component.region_labels.index(slice_component.region)
+                steps = utils.steps([r.size for r in target_component.regions], drop_last=False)
             slice_expr = AxisVar(linear_axis) + steps[region_index]
         elif isinstance(slice_component, AffineSliceComponent):
             slice_expr = AxisVar(linear_axis) * slice_component.step + slice_component.start
