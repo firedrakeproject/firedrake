@@ -91,8 +91,6 @@ def as_ufl_domain(obj):
         obj = obj._problem
     if isinstance(obj, firedrake.NonlinearVariationalProblem):
         obj = obj.u.function_space()
-    elif isinstance(obj, firedrake.LinearEigenproblem):
-        obj = obj.output_space
 
     if isinstance(obj, (firedrake.functionspaceimpl.WithGeometryBase,
                         firedrake.functionspaceimpl.MixedFunctionSpace)):
@@ -323,8 +321,14 @@ def reconstruct_nlvp(problem, self, coefficient_mapping=None):
     return new_problem
 
 
-@_reconstruct.register(firedrake.LinearEigenproblem)
-def reconstruct_eigenproblem(problem, self, coefficient_mapping=None):
+@refine.register(firedrake.LinearEigenproblem)
+def refine_eigenproblem(problem, self, coefficient_mapping=None):
+    """Return the eigenproblem on the refined mesh, for grid sequencing.
+
+    Coarsening uses `reconstruct_nlvp` instead, because a multigrid
+    preconditioner only assembles J = A - shift M on the coarse meshes.
+    The coarse problems then use the same shift `Constant` as ``problem``.
+    """
     new_problem = get_relative(self, problem)
     if new_problem is not None:
         return new_problem

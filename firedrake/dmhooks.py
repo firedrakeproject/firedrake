@@ -468,6 +468,8 @@ def _attach_refined_context(dm, ctx, refined_ctx):
     """Attach the refined context to the DMs of the refined problem and return its solution DM."""
     if ctx.snes is not None:
         refined_ctx.set_snes(ctx.snes)
+    if ctx.eps is not None:
+        refined_ctx.set_eps(ctx.eps)
     parent = get_parent(dm)
     coarsener = get_ctx_coarsener(dm)
     solution_dm = refined_ctx._problem.dm
@@ -492,6 +494,7 @@ def _refine_adaptive(dm):
     Return a null DM if the callback returns None, so that SNESSolve() or
     EPSSolve() keeps the current DM and stops grid sequencing.
     """
+    from firedrake.adapt import _compute_markers
     from firedrake.mg.mesh import MeshHierarchy
     from firedrake.mg.ufl_utils import refine
     from firedrake.mg.utils import get_level
@@ -504,7 +507,7 @@ def _refine_adaptive(dm):
     hierarchy, level = get_level(mesh)
     if hierarchy is not None and level+1 != len(hierarchy):
         raise RuntimeError("Adaptive refinement can only add a mesh on top of the finest level")
-    markers = ctx.compute_markers()
+    markers = _compute_markers(ctx)
     if markers is None:
         return PETSc.DM()
 

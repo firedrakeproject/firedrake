@@ -8,7 +8,6 @@ import numpy
 from firedrake import dmhooks, parameters, utils
 from firedrake.bcs import DirichletBC
 from firedrake.function import Function
-from firedrake.functionspace import FunctionSpace
 from firedrake.cofunction import Cofunction
 from firedrake.matrix import MatrixBase
 from firedrake.exceptions import ConvergenceError
@@ -22,9 +21,7 @@ from ufl.algorithms import extract_coefficients
 from ufl.classes import Expr
 
 if typing.TYPE_CHECKING:
-    from firedrake.eigensolver import LinearEigenproblem
     from firedrake.variational_solver import NonlinearVariationalProblem
-    from slepc4py import SLEPc
 
 
 def _make_reasons(reasons):
@@ -156,7 +153,7 @@ class _SNESContext:
     Parameters
     ----------
     problem
-        The variational problem or linear eigenproblem.
+        The NonlinearVariationalProblem.
     mat_type
         Indicates whether the Jacobian is assembled
         monolithically ('aij'), as a block sparse matrix ('nest') or
@@ -183,11 +180,10 @@ class _SNESContext:
     post_function_callback
         User-defined function called immediately after residual assembly.
     marking_callback
-        User-defined function ``callback(ctx, u)`` for a nonlinear problem,
-        or ``callback(ctx, eigenpairs)`` for an eigenproblem, see
-        :class:`~.LinearEigensolver`. ``ctx`` is this :class:`_SNESContext`
-        and ``u`` is the current solution. The callback returns a DG0 Function
-        with the cells marked for adaptive refinement.
+        User-defined function of the form ``callback(ctx, u)``, called after
+        the solve with this :class:`_SNESContext` and the current
+        solution, returning a DG0 Function with cells marked for adaptive
+        refinement.
     options_prefix
         The options prefix of the SNES.
     transfer_manager
@@ -352,13 +348,13 @@ class _SNESContext:
             snes = weakref.proxy(snes)
         self.snes = snes
 
-    def set_eps(self, eps: "SLEPc.EPS | weakref.ProxyType") -> None:
+    def set_eps(self, eps: "PETSc.Object | weakref.ProxyType") -> None:
         """Stash a weakref to the EPS that solves the eigenproblem of this _SNESContext.
 
         Parameters
         ----------
         eps
-            The EPS associated with this context, or a ``weakref.proxy`` to it.
+            The SLEPc EPS associated with this context, or a ``weakref.proxy`` to it.
 
         Raises
         ------
@@ -371,37 +367,8 @@ class _SNESContext:
             eps = weakref.proxy(eps)
         self.eps = eps
 
-    def compute_markers(self) -> "Function | Cofunction | None":
-        """Mark the cells to refine on the mesh of the current solution.
-
-        Pass the converged eigenpairs of the EPS, or the SNES solution, to the
-        marking callback. Mark all cells if there is no marking callback.
-
-        Returns
-        -------
-        firedrake.function.Function | firedrake.cofunction.Cofunction | None
-            The DG0 markers of the cells to refine, or `None` to stop the refinement.
-        """
-        if self.eps is not None:
-            from firedrake.eigensolver import _get_eigenfunction
-            solution = [(self.eps.getEigenvalue(i), _get_eigenfunction(self.eps, self._problem, i))
-                        for i in range(self.eps.getConverged())]
-        else:
-            # During a solve, the SNES holds the final iterate. The residual may have
-            # been evaluated at an earlier iterate, so mark the cells of the SNES solution.
-            snes_solution = self.snes.getSolution()
-            if snes_solution:
-                with self._x.dat.vec_wo as x:
-                    snes_solution.copy(x)
-            solution = self._x
-        if self._marking_callback is None:
-            mesh = self._x.function_space().mesh().unique()
-            M = FunctionSpace(mesh, "DG", 0)
-            return Function(M).assign(1)
-        return self._marking_callback(self, solution)
-
     def reconstruct(self,
-                    problem: "NonlinearVariationalProblem | LinearEigenproblem | None" = None,
+                    problem: "NonlinearVariationalProblem | None" = None,
                     mat_type: str | None = None,
                     pmat_type: str | None = None,
                     **kwargs) -> "_SNESContext":
@@ -410,7 +377,7 @@ class _SNESContext:
         Parameters
         ----------
         problem
-            The new problem. Defaults to the original problem.
+            The new NonlinearVariationalProblem, defaults to the original problem.
         mat_type
             The new Jacobian matrix type, defaults to `self.mat_type`.
         pmat_type
@@ -444,11 +411,7 @@ class _SNESContext:
         for k, v in default_options.items():
             if kwargs.get(k) is None:
                 kwargs[k] = v
-        ctx = _SNESContext(problem, mat_type, pmat_type, **kwargs)
-        # The new context needs the EPS to read the shift and to mark cells.
-        if self.eps is not None:
-            ctx.set_eps(self.eps)
-        return ctx
+        return _SNESContext(problem, mat_type, pmat_type, **kwargs)
 
     @cached_property
     def coefficient_dms(self) -> tuple[PETSc.DM, ...]:
@@ -631,7 +594,6 @@ class _SNESContext:
     def split(self, fields):
         from firedrake import NonlinearVariationalProblem as NLVP
         from firedrake.bcs import DirichletBC, EquationBC
-        from firedrake.eigensolver import LinearEigenproblem
         fields = tuple(tuple(f) for f in fields)
         splits = self._splits.get(fields)
         if splits is not None:
@@ -641,93 +603,77 @@ class _SNESContext:
         problem = self._problem
         splitter = ExtractSubBlock()
         for field_num, field in enumerate(fields):
+            F = splitter.split(problem.F, argument_indices=(field,))
             J = splitter.split(problem.J, argument_indices=(field, field))
             V = J.arguments()[-1].function_space()
-            if isinstance(problem, LinearEigenproblem):
-                A = splitter.split(problem.A, argument_indices=(field, field))
-                M = splitter.split(problem.M, argument_indices=(field, field))
-                Jp = None
-                if problem.Jp is not None:
-                    Jp = splitter.split(problem.Jp, argument_indices=(field, field))
-                bcs = []
-                for bc in problem.dirichlet_bcs():
-                    sub_bc = bc.reconstruct(field=field, V=V)
-                    if sub_bc is not None:
-                        bcs.append(sub_bc)
-                new_problem = LinearEigenproblem(
-                    A, M, bcs=bcs, bc_shift=problem.bc_shift, restrict=False, Jp=Jp,
-                    form_compiler_parameters=problem.form_compiler_parameters,
-                )
+            # Exposition:
+            # We are going to make a new solution Function on the sub
+            # mixed space defined by the relevant fields.
+            # But the form may refer to the rest of the solution
+            # anyway.
+            # So we pull it apart and will make a new function on the
+            # subspace that shares data.
+            if len(field) == 1:
+                # result unmixed
+                i, = field
+                slice_ = problem.u_restrict.function_space()._labels[i]
             else:
-                F = splitter.split(problem.F, argument_indices=(field,))
-                # Exposition:
-                # We are going to make a new solution Function on the sub
-                # mixed space defined by the relevant fields.
-                # But the form may refer to the rest of the solution
-                # anyway.
-                # So we pull it apart and will make a new function on the
-                # subspace that shares data.
-                if len(field) == 1:
-                    # result unmixed
-                    i, = field
-                    slice_ = problem.u_restrict.function_space()._labels[i]
-                else:
-                    # result remains mixed
-                    slice_ = [problem.u_restrict.function_space()._labels[i] for i in field]
-                val = problem.u_restrict.dat[slice_]
-                subu = Function(V, val=val)
-                if len(field) == 1:
-                    subsplit = (subu,)
-                else:
-                    # Split it apart to shove in the form.
-                    subsplit = split(subu)
-                vec = []
-                for i, ui in enumerate(problem.u.subfunctions):
-                    if i in field:
-                        # If this is a field we're keeping, get it from
-                        # the new function. Otherwise just point to the
-                        # old data.
-                        ui = subsplit[field.index(i)]
-                    vec.extend(ui[idx] for idx in numpy.ndindex(ui.ufl_shape))
+                # result remains mixed
+                slice_ = [problem.u_restrict.function_space()._labels[i] for i in field]
+            val = problem.u_restrict.dat[slice_]
+            subu = Function(V, val=val)
+            if len(field) == 1:
+                subsplit = (subu,)
+            else:
+                # Split it apart to shove in the form.
+                subsplit = split(subu)
+            vec = []
+            for i, ui in enumerate(problem.u.subfunctions):
+                if i in field:
+                    # If this is a field we're keeping, get it from
+                    # the new function. Otherwise just point to the
+                    # old data.
+                    ui = subsplit[field.index(i)]
+                vec.extend(ui[idx] for idx in numpy.ndindex(ui.ufl_shape))
 
-                # So now we have a new representation for the solution
-                # vector in the old problem. For the fields we're going
-                # to solve for, it points to a new Function (which wraps
-                # the original pieces). For the rest, it points to the
-                # pieces from the original Function.
-                # IOW, we've reinterpreted our original mixed solution
-                # function as being made up of some spaces we're still
-                # solving for, and some spaces that have just become
-                # coefficients in the new form.
-                u = as_vector(vec)
-                J = replace(J, {problem.u_restrict: u})
-                if problem.is_linear and isinstance(J, MatrixBase):
-                    # The BC lifting term is action(MatrixBase, u).
-                    # We cannot replace u with the split solution, as action expects a Function.
-                    # We drop the existing lifting term from the residual
-                    # and compute a fully decoupled lifting term with the split J.
-                    F = replace(F, {problem.u_restrict: zero(problem.u_restrict.ufl_shape)})
-                    F += problem.compute_bc_lifting(J, subu)
-                else:
-                    F = replace(F, {problem.u_restrict: u})
-                if problem.Jp is not None:
-                    Jp = splitter.split(problem.Jp, argument_indices=(field, field))
-                    Jp = replace(Jp, {problem.u_restrict: u})
-                else:
-                    Jp = None
-                # A preassembled Jacobian already encodes the boundary conditions
-                orig_bcs = [] if isinstance(J, MatrixBase) else problem.bcs
-                bcs = []
-                for bc in orig_bcs:
-                    if isinstance(bc, DirichletBC):
-                        bc_temp = bc.reconstruct(field=field, V=V, g=bc.function_arg, sub_domain=bc.sub_domain)
-                    elif isinstance(bc, EquationBC):
-                        bc_temp = bc.reconstruct(V, subu, u, field, problem.is_linear)
-                    if bc_temp is not None:
-                        bcs.append(bc_temp)
-                new_problem = NLVP(F, subu, bcs=bcs, J=J, Jp=Jp, is_linear=problem.is_linear,
-                                   form_compiler_parameters=problem.form_compiler_parameters)
-                new_problem._constant_jacobian = problem._constant_jacobian
+            # So now we have a new representation for the solution
+            # vector in the old problem. For the fields we're going
+            # to solve for, it points to a new Function (which wraps
+            # the original pieces). For the rest, it points to the
+            # pieces from the original Function.
+            # IOW, we've reinterpreted our original mixed solution
+            # function as being made up of some spaces we're still
+            # solving for, and some spaces that have just become
+            # coefficients in the new form.
+            u = as_vector(vec)
+            J = replace(J, {problem.u_restrict: u})
+            if problem.is_linear and isinstance(J, MatrixBase):
+                # The BC lifting term is action(MatrixBase, u).
+                # We cannot replace u with the split solution, as action expects a Function.
+                # We drop the existing lifting term from the residual
+                # and compute a fully decoupled lifting term with the split J.
+                F = replace(F, {problem.u_restrict: zero(problem.u_restrict.ufl_shape)})
+                F += problem.compute_bc_lifting(J, subu)
+            else:
+                F = replace(F, {problem.u_restrict: u})
+            if problem.Jp is not None:
+                Jp = splitter.split(problem.Jp, argument_indices=(field, field))
+                Jp = replace(Jp, {problem.u_restrict: u})
+            else:
+                Jp = None
+            # A preassembled Jacobian already encodes the boundary conditions
+            orig_bcs = [] if isinstance(J, MatrixBase) else problem.bcs
+            bcs = []
+            for bc in orig_bcs:
+                if isinstance(bc, DirichletBC):
+                    bc_temp = bc.reconstruct(field=field, V=V, g=bc.function_arg, sub_domain=bc.sub_domain)
+                elif isinstance(bc, EquationBC):
+                    bc_temp = bc.reconstruct(V, subu, u, field, problem.is_linear)
+                if bc_temp is not None:
+                    bcs.append(bc_temp)
+            new_problem = NLVP(F, subu, bcs=bcs, J=J, Jp=Jp, is_linear=problem.is_linear,
+                               form_compiler_parameters=problem.form_compiler_parameters)
+            new_problem._constant_jacobian = problem._constant_jacobian
             name = V.name if len(V) == 1 else None
             field_prefix = f"fieldsplit_{name or field_num}_"
             options_prefix = f"{self.options_prefix}{field_prefix}"
@@ -878,37 +824,9 @@ class _SNESContext:
         :arg J: the Jacobian (a Mat)
         :arg P: the preconditioner matrix (a Mat)
         """
-        from firedrake.assemble import get_assembler
-        from firedrake.eigensolver import SLEPc
-
         dm = ksp.getDM()
         ctx = dmhooks.get_appctx(dm)
         problem = ctx._problem
-
-        if ctx.eps is not None:
-            # The KSP of the shift-and-invert, Cayley and preconditioner
-            # transformations solves with A - sigma M. Read the shift sigma here, because
-            # SLEPc can set it from the target when it sets up the transformation.
-            st = ctx.eps.getST()
-            shift = 0
-            if st.getType() in {SLEPc.ST.Type.SINVERT, SLEPc.ST.Type.CAYLEY, SLEPc.ST.Type.PRECOND}:
-                shift = st.getShift()
-            problem.shift.assign(shift)
-
-            # The boundary rows of A and M have the diagonal entries 1 and w,
-            # see _create_operators.
-            w = problem.bc_shift and 1./problem.bc_shift
-            weight = 1 - shift * w
-            operators = [(ctx._jac, ctx.J, ctx.bcs_J, ctx.mat_type, ctx.sub_mat_type)]
-            if ctx.Jp is not None:
-                operators.append((ctx._pjac, ctx.Jp, ctx.bcs_Jp, ctx.pmat_type, ctx.sub_pmat_type))
-            for tensor, form, bcs, mat_type, sub_mat_type in operators:
-                assembler = get_assembler(form, bcs=bcs, form_compiler_parameters=ctx.fcp,
-                                          mat_type=mat_type, sub_mat_type=sub_mat_type,
-                                          options_prefix=ctx.options_prefix, appctx=ctx.appctx,
-                                          weight=weight)
-                assembler.assemble(tensor=tensor)
-            return
 
         if problem._constant_jacobian and ctx._jacobian_assembled:
             # Don't need to do any work with a constant jacobian

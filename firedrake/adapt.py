@@ -11,9 +11,10 @@ from petsctools.options import DefaultOptionSet, get_default_options
 from ufl import avg, dS, ds, dx, inner, replace
 
 from firedrake.assemble import assemble
+from firedrake.cofunction import Cofunction
 from firedrake.cython import dmcommon
 from firedrake.cython import mgimpl as impl
-from firedrake.eigensolver import LinearEigensolver
+from firedrake.eigensolver import LinearEigenproblem, LinearEigensolver, _get_eigenfunction
 from firedrake.utils import IntType
 from firedrake.function import Function
 from firedrake.functionspace import FunctionSpace, TensorFunctionSpace
@@ -268,6 +269,41 @@ def _residual_indicators(F, weight, residual_degree, options_prefix):
         + inner(avg(inner(facet_residual, weight)), _both(indicator_test)) * dS
         + inner(inner(facet_residual, weight), indicator_test) * ds
     )
+
+
+def _compute_markers(ctx: _SNESContext) -> Function | Cofunction | None:
+    """Mark the cells to refine on the mesh of the current solution.
+
+    Call the marking callback of ``ctx`` with the converged eigenpairs of its
+    EPS, or with its current solution. Mark all cells if there is no marking
+    callback.
+
+    Parameters
+    ----------
+    ctx
+        The `_SNESContext` on the current mesh.
+
+    Returns
+    -------
+    firedrake.function.Function | firedrake.cofunction.Cofunction | None
+        The DG0 markers of the cells to refine, or `None` to stop the refinement.
+    """
+    if ctx.eps is not None:
+        solution = [(ctx.eps.getEigenvalue(i), _get_eigenfunction(ctx.eps, ctx._problem, i))
+                    for i in range(ctx.eps.getConverged())]
+    else:
+        # During a solve, the SNES holds the final iterate. The residual may have
+        # been evaluated at an earlier iterate, so mark the cells of the SNES solution.
+        snes_solution = ctx.snes.getSolution()
+        if snes_solution:
+            with ctx._x.dat.vec_wo as x:
+                snes_solution.copy(x)
+        solution = ctx._x
+    if ctx._marking_callback is None:
+        mesh = ctx._x.function_space().mesh().unique()
+        M = FunctionSpace(mesh, "DG", 0)
+        return Function(M).assign(1)
+    return ctx._marking_callback(ctx, solution)
 
 
 def _dorfler_mark(indicators: Function, fraction: float) -> Function:
@@ -727,7 +763,14 @@ class EigenvalueAdaptiveMarker:
         V = current_solution.function_space()
         high_degree = V.ufl_element().degree() + enrichment_degree
         high_space = V.reconstruct(degree=high_degree)
-        high_problem = problem.rediscretise(high_space)
+        arguments = {arg: arg.reconstruct(function_space=high_space) for arg in problem.A.arguments()}
+        bcs = [bc.reconstruct(V=high_space, indices=bc._indices) for bc in problem.dirichlet_bcs()]
+        Jp = None if problem.Jp is None else replace(problem.Jp, arguments)
+        high_problem = LinearEigenproblem(
+            replace(problem.A, arguments), replace(problem.M, arguments), bcs=bcs,
+            bc_shift=problem.bc_shift, restrict=False, Jp=Jp,
+            form_compiler_parameters=problem.form_compiler_parameters,
+        )
 
         # Use the options of the outer solver as defaults, except the eps_grid_ options.
         parameters = get_default_options(DefaultOptionSet(prefix, ("eps_grid_",)))
