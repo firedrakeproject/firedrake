@@ -6,7 +6,7 @@ from firedrake.adjoint_utils.blocks import (
     NonlinearVariationalSolveBlock, CachedSolverBlock)
 from firedrake.adjoint_utils.blocks.solving import solve_init_params
 from firedrake.ufl_expr import derivative, adjoint, action
-from ufl import replace, Action, ZeroBaseForm, Form
+from ufl import replace, ZeroBaseForm, Form
 from ufl.algorithms import expand_derivatives
 from ufl.domain import extract_domains
 from ufl.constantvalue import Zero
@@ -315,7 +315,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_adjoint_cache(self):
         from firedrake import (
-            Function, Cofunction, TrialFunction, Argument,
+            Function, Cofunction, TrialFunction,
             LinearVariationalProblem, LinearVariationalSolver,
             SpatialCoordinate, TestFunction,
         )
