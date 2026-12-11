@@ -361,6 +361,21 @@ def test_collapsed_quadrature_needs_fewer_flops(element, integrand, operator, mo
     assert collapsed_kernel.flop_count < canonical_kernel.flop_count
 
 
+@pytest.mark.parametrize("mode", ["spectral", "coffee"])
+def test_laplacian_shares_last_axis_reductions(mode):
+    # Along the last collapsed axis, each argument of the Laplacian needs its
+    # 1D basis or its derivative.  Each entry of the element matrix thus
+    # needs four 1D reductions over that axis, where the mass matrix needs
+    # one.  The terms that share a reduction must sum their other factors
+    # first, so that the Laplacian costs less than four mass matrices.
+    degree = 6
+    mass_form = simplex_form(integrated_legendre, mass, tetrahedron, degree)
+    laplace_form = simplex_form(integrated_legendre, laplace, tetrahedron, degree)
+    mass_kernel, = compile_form(mass_form, parameters={"mode": mode})
+    laplace_kernel, = compile_form(laplace_form, parameters={"mode": mode})
+    assert laplace_kernel.flop_count < 4 * mass_kernel.flop_count
+
+
 @pytest.mark.parametrize("element", [bernstein, integrated_legendre])
 @pytest.mark.parametrize("integrand", [mass, laplace])
 def test_collapsed_quadrature_stores_no_element_matrix(element, integrand):

@@ -82,6 +82,6 @@ def optimise_expressions(expressions, argument_indices):
                          delta_inside=Memoizer(spectral._delta_inside))
     monomial_sums = collect_monomials(expressions, classifier)
     if any(isinstance(index, JaggedIndex) for index in argument_indices):
-        return [spectral.factorise_lattice_monomials(ms) for ms in monomial_sums]
+        return [spectral.factorise_lattice_monomials(ms, argument_indices) for ms in monomial_sums]
     return [tabulate_indirect_contractions(
         optimise_monomial_sum(ms, argument_indices)) for ms in monomial_sums]
