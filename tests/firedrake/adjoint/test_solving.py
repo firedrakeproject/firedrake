@@ -75,6 +75,45 @@ def test_assembled_problem(rg):
 
 
 @pytest.mark.skipcomplex
+@pytest.mark.parametrize("solver_type", ("solve", "lvs"))
+def test_linear_solve_with_solution_in_rhs_gradient(solver_type):
+    """Check the gradient of a linear solve whose right-hand side contains the solution.
+
+    Two steps u <- P(alpha u + c x) on CG1, where P is the L2 projection
+    onto CG1 and c x is in CG1, give u = alpha^2 m + (alpha + 1) c x
+    exactly for the initial value m of u. For J = int u^2 dx, the derivative
+    in the direction h is 2 alpha^2 int u h dx.
+    """
+    mesh = UnitIntervalMesh(8)
+    x, = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    R = FunctionSpace(mesh, "R", 0)
+    m = Function(V).interpolate(sin(pi*x))
+    c = Function(R, val=0.7)
+    h = Function(V).interpolate(cos(2*x))
+    alpha = 0.5
+
+    u = Function(V).assign(m)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    a = w*v*dx
+    L = (alpha*u + c*x)*v*dx
+    if solver_type == "solve":
+        for _ in range(2):
+            solve(a == L, u)
+    else:
+        solver = LinearVariationalSolver(LinearVariationalProblem(a, L, u))
+        for _ in range(2):
+            solver.solve()
+    rf = ReducedFunctional(assemble(u**2*dx), Control(m))
+
+    with stop_annotating():
+        u_exact = alpha**2*m + (alpha + 1)*c*x
+        expected = assemble(2*alpha**2*u_exact*h*dx)
+    assert assemble(action(rf.derivative(), h)) == pytest.approx(expected, rel=1e-10)
+
+
+@pytest.mark.skipcomplex
 def test_singular_linear_problem(rg):
     """This tests whether nullspace and solver_parameters are passed on in adjoint solves"""
     mesh = UnitSquareMesh(10, 10)
