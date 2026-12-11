@@ -2384,8 +2384,6 @@ class MeshTopology(AbstractMeshTopology):
             name="cell-facet-neighbours-dat"
         )
 
-        return cell_facet_neighbours
-
     @cached_property
     def cell_facet_coord_transforms_dat(self):
         """Compute affine reference coordinate transforms between neighbouring cells across a given facet.
