@@ -1,13 +1,18 @@
-from abc import ABC, abstractmethod
+import abc
+import contextlib
+import functools
+from abc import abstractmethod
 from typing import Any
 
 import pymbolic as pym
+from immutabledict import immutabledict as idict
+from mpi4py import MPI
 
+import pyop3.axis_tree
+import pyop3.buffer
+import pyop3.constants
+import pyop3.insn
 from pyop3 import utils
-from pyop3.buffer import IndexedBuffer
-from pyop3.insn.base import (
-    Intent,
-)
 
 
 class LoopVisitor(pyop3.visitors.ObjectVisitor):
@@ -40,20 +45,20 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
     # {{{ pyop3.insn
 
     @process.register
-    def _(self, null: pyop3.insn.NullInstruction, /, *args, **kwargs): 
+    def _(self, null: pyop3.insn.NullInstruction, /, *args, **kwargs):
         pass
 
     @process.register
     def _(self, insn_list: pyop3.insn.InstructionList) -> None:
-        for insn in insn_list: 
+        for insn in insn_list:
             self(insn)
 
-    @process.register(Loop)
-    def _(self, loop) -> None:
+    @process.register
+    def _(self, loop: pyop3.insn.Loop) -> None:
         self._compile_loop(loop, loop.index.iterset)
 
-    @process.register(NonEmptyArrayAssignment)
-    def parse_assignment(self, assignment: NonEmptyArrayAssignment):
+    @process.register
+    def parse_assignment(self, assignment: pyop3.insn.NonEmptyArrayAssignment):
         if any(isinstance(arg, pyop3.expr.MatPetscMatBufferExpression) for arg in assignment.arguments):
             self._compile_petsc_mat(assignment)
         else:
@@ -64,17 +69,17 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
 
     def _compile_array_assignment(
             self,
-            assignment, 
-            axis_trees, 
+            assignment,
+            axis_trees,
             *,
-            iname_replace_maps=None, 
+            iname_replace_maps=None,
             # TODO document these under "Other Parameters"
-            axis_tree=None, 
+            axis_tree=None,
             paths=None
     ):
         if paths is None:
             paths = []
-        if iname_replace_maps is None: 
+        if iname_replace_maps is None:
             iname_replace_maps = []
 
         if axis_tree is None:
@@ -85,12 +90,12 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
 
         assert not axis_tree.is_empty
         if isinstance(axis_tree, pyop3.axis_tree.AbstractUnitAxisTree):
-            if axis_trees: 
+            if axis_trees:
                 self._compile_array_assignment(
-                    assignment, 
-                    axis_trees, 
-                    iname_replace_maps=iname_replace_maps, 
-                    axis_tree=None, 
+                    assignment,
+                    axis_trees,
+                    iname_replace_maps=iname_replace_maps,
+                    axis_tree=None,
                     paths=paths,
                 )
             else:
@@ -98,8 +103,8 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
                     assignment.assignee,
                     assignment.expression,
                     assignment.assignment_type,
-                    paths, 
-                    iname_replace_maps, 
+                    paths,
+                    iname_replace_maps,
                 )
             return
 
@@ -117,18 +122,18 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
 
                 if axis_tree.node_map[new_paths[-1]]:
                     self._compile_array_assignment(
-                        assignment, 
-                        axis_trees, 
-                        iname_replace_maps=new_maps, 
-                        axis_tree=axis_tree, 
+                        assignment,
+                        axis_trees,
+                        iname_replace_maps=new_maps,
+                        axis_tree=axis_tree,
                         paths=new_paths
                     )
                 elif axis_trees:
                     self._compile_array_assignment(
-                        assignment, 
-                        axis_trees, 
-                        iname_replace_maps=new_maps, 
-                        axis_tree=None, 
+                        assignment,
+                        axis_trees,
+                        iname_replace_maps=new_maps,
+                        axis_tree=None,
                         paths=new_paths
                     )
                 else:
@@ -136,8 +141,8 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
                         assignment.assignee,
                         assignment.expression,
                         assignment.assignment_type,
-                        new_paths, 
-                        new_maps, 
+                        new_paths,
+                        new_maps,
                     )
 
     def _compile_loop(
@@ -149,7 +154,7 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
         path=None,
         iname_map=None,
     ) -> None:
-        if axis_tree is UNIT_AXIS_TREE:
+        if axis_tree is pyop3.axis_tree.UNIT_AXIS_TREE:
             for statement in loop.statements:
                 self(statement)
             return
@@ -266,7 +271,7 @@ class Pyop3Compiler(LoopVisitor):
         pass
 
     @abstractmethod
-    def add_buffer(self, buffer_view: IndexedBuffer, intent: Intent | None = None) -> str:
+    def add_buffer(self, buffer_view: pyop3.buffer.IndexedBuffer, intent: pyop3.constants.Intent | None = None) -> str:
         pass
 
     @abstractmethod
@@ -275,7 +280,7 @@ class Pyop3Compiler(LoopVisitor):
 
     @abstractmethod
     def lower_expr(self, expr, iname_maps,
-                   intent: Intent | None = None, paths=None):
+                   intent: pyop3.constants.Intent | None = None, paths=None):
         """
         Lower a PyOP3 expression to the target's IR representation.
 
@@ -287,7 +292,7 @@ class Pyop3Compiler(LoopVisitor):
     @abstractmethod
     def lower_buffer_access(
         self,
-        buffer: IndexedBuffer,
+        buffer: pyop3.buffer.IndexedBuffer,
         layouts,
         iname_maps,
         *,

@@ -11,7 +11,6 @@ import loopy as lp
 import numpy as np
 import pymbolic as pym
 from immutabledict import immutabledict as idict
-from petsc4py import PETSc
 
 import pyop3.axis_tree
 import pyop3.buffer
@@ -23,10 +22,9 @@ import pyop3.dtypes
 import pyop3.expr
 from pyop3 import mpi, utils
 from pyop3.buffer import (
-    NullBuffer,
     PetscMatBuffer,
 )
-from pyop3.compile.context import Executable, Pyop3Compiler
+from pyop3.compile.context import Pyop3Compiler
 
 # TODO: import other way around?
 from pyop3.compile.transform import (
@@ -85,9 +83,11 @@ def _(mod: pyop3.expr.Mod, /, *args, **kwargs) -> pym.Expression:
 def _(or_: pyop3.expr.Or, /, *args, **kwargs) -> pym.Expression:
     return pym.primitives.LogicalOr((_lower_expr(or_.a, *args, **kwargs), _lower_expr(or_.b, *args, **kwargs)))
 
+
 @_lower_expr.register(pyop3.expr.Neg)
 def _(neg: pyop3.expr.Neg, /, *args, **kwargs) -> pym.Expression:
     return -_lower_expr(neg.a, *args, **kwargs)
+
 
 @_lower_expr.register(pyop3.expr.FloorDiv)
 def _(fdiv: pyop3.expr.FloorDiv, /, *args, **kwargs) -> pym.Expression:
@@ -101,6 +101,7 @@ def _(cond, /, *args, **kwargs) -> pym.Expression:
         cond._symbol,
         _lower_expr(cond.b, *args, **kwargs),
     )
+
 
 @_lower_expr.register(pyop3.expr.Conditional)
 def _(cond: pyop3.expr.Conditional, /, *args, **kwargs) -> pym.Expression:
@@ -149,6 +150,7 @@ def _(expr: pyop3.expr.NonlinearDatBufferExpression, /, iname_maps, loop_indices
         intent=intent,
     )
 
+
 @_lower_expr.register(pyop3.expr.MatPetscMatBufferExpression)
 def _(mat_expr: pyop3.expr.MatPetscMatBufferExpression, /, iname_maps, loop_indices, *, intent, paths, context) -> pym.Expression:
     row_path, column_path = paths
@@ -162,6 +164,7 @@ def _(mat_expr: pyop3.expr.MatPetscMatBufferExpression, /, iname_maps, loop_indi
         iname_maps,
         intent=intent,
     )
+
 
 @_lower_expr.register
 def _(expr: pyop3.expr.MatArrayBufferExpression, /, iname_maps, loop_indices, *, intent, paths, context) -> pym.Expression:
