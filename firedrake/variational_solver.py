@@ -20,11 +20,6 @@ from ufl import as_ufl, replace, Form, BaseForm
 from functools import cached_property
 from collections.abc import Callable
 
-__all__ = ["LinearVariationalProblem",
-           "LinearVariationalSolver",
-           "NonlinearVariationalProblem",
-           "NonlinearVariationalSolver"]
-
 
 def check_pde_args(F, J, Jp, E=None):
     if not isinstance(F, (ufl.BaseForm, slate.slate.TensorBase)):
@@ -243,7 +238,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
             An optional callable ``form_transform(form, coefficient_mapping)``
             used instead of `ufl.replace` to reconstruct each UFL form.
         homogenize_bcs
-            Whether to homogenize the :class:`~.DirichletBC` values.
+            Whether to homogenize the :class:`.DirichletBC` values.
 
         Returns
         -------
