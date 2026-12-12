@@ -26,7 +26,7 @@ from pyop3.buffer import (
     NullBuffer,
     PetscMatBuffer,
 )
-from pyop3.compile.context import CodegenContext
+from pyop3.compile.context import Executable, Pyop3Compiler
 
 # TODO: import other way around?
 from pyop3.compile.transform import (
@@ -48,432 +48,6 @@ if TYPE_CHECKING:
 # shared base package? or both set by Firedrake - better solution
 LOOPY_TARGET = lp.CWithGNULibcTarget()
 LOOPY_LANG_VERSION = (2018, 2)
-
-
-class LoopyCodegenContext(CodegenContext):
-    def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
-        self._within_inames = frozenset()
-
-        # initializer hash -> temporary name
-        self._reusable_temporaries: dict[int, str] = {}
-
-        # Local kernels can call C standard library functions (e.g. 'creal') without including their headers.
-        self._preambles: dict[str, str] = {
-            "20_complex": "#include <complex.h>",
-            "20_math": "#include <math.h>",
-        }
-
-    @property
-    def domains(self) -> tuple:
-        return tuple(self._domains)
-
-    @property
-    def instructions(self) -> tuple:
-        return tuple(self._instructions)
-
-    @property
-    def arguments(self) -> tuple:
-        return tuple(sorted(self._arguments, key=lambda arg: arg.name))
-
-    @property
-    def subkernels(self) -> tuple:
-        return tuple(self._subkernels)
-
-    def add_subkernel(self, subkernel):
-        self._subkernels.append(subkernel)
-
-    def var(self, iname: str, *args) -> pym.primitives.Variable:
-        return pym.var(iname)
-
-    def add_domain(self, iname, *args):
-        nargs = len(args)
-        if nargs == 1:
-            start, stop = 0, args[0]
-        else:
-            assert nargs == 2
-            start, stop = args[0], args[1]
-        domain_str = f"{{ [{iname}]: {start} <= {iname} < {stop} }}"
-        self._domains.append(domain_str)
-
-    def add_assignment(self, assignee, expression, prefix="insn"):
-        insn = lp.Assignment(
-            assignee,
-            expression,
-            id=self._name_generator(prefix),
-            within_inames=frozenset(self._within_inames),
-            depends_on=self._depends_on,
-            depends_on_is_final=True,
-        )
-        self._add_instruction(insn)
-
-    def add_cinstruction(self, insn_str, read_variables=frozenset()):
-        cinsn = lp.CInstruction(
-            (),
-            insn_str,
-            read_variables=frozenset(read_variables),
-            id=self.unique_name("insn"),
-            within_inames=self._within_inames,
-            within_inames_is_final=True,
-            depends_on=self._depends_on,
-        )
-        self._add_instruction(cinsn)
-
-    def add_function_call(self, code, args, prefix="insn"):
-        input_refs = []
-        output_refs = []
-        loopy_args = code.default_entrypoint.args
-        for loopy_arg, (arg, spec) in zip(loopy_args, args, strict=True):
-            name_in_kernel = self.add_buffer(arg.buffer_view, spec.intent)
-            if isinstance(loopy_arg, lp.ArrayArg):
-                # array arguments to an inner kernel require all strides to be defined
-                indices = []
-                for s in loopy_arg.shape:
-                    iname = self.unique_name("i")
-                    self.add_domain(iname, s)
-                    indices.append(pym.var(iname))
-                indices = tuple(indices)
-                ref = lp.symbolic.SubArrayRef(
-                    indices, pym.var(name_in_kernel)[indices]
-                )
-            else:
-                assert isinstance(loopy_arg, lp.ValueArg)
-                ref = pym.var(name_in_kernel)
-
-            if isinstance(loopy_arg.dtype, lp.types.OpaqueType):
-                # no packing, passthrough arg, don't treat as written
-                input_refs.append(ref)
-            else:
-                if spec.intent in {READ, RW, INC, MIN_RW, MAX_RW}:
-                    input_refs.append(ref)
-                if spec.intent in {WRITE, RW, INC, MIN_RW, MIN_WRITE, MAX_RW, MAX_WRITE}:
-                    output_refs.append(ref)
-
-        assignees = tuple(output_refs)
-        expression = pym.primitives.Call(
-            pym.var(code.default_entrypoint.name), tuple(input_refs)
-        )
-
-        insn = lp.CallInstruction(
-            assignees,
-            expression,
-            id=self._name_generator(prefix),
-            within_inames=self._within_inames,
-            within_inames_is_final=True,
-            depends_on=self._depends_on,
-            depends_on_is_final=True,
-        )
-
-        self._add_instruction(insn)
-
-    def add_buffer(
-        self,
-        buffer_view: pyop3.buffer.IndexedBuffer,
-        intent: pyop3.constants.Intent | None = None,
-    ) -> str:
-        # TODO: This should check to make sure that we do not encounter any
-        # loop-carried dependencies. For that to work we need to track the intent and
-        # the indirection expression. Something like:
-        #
-        #   for i
-        #     dat1[i] = ???
-        #     dat2[i] = dat1[map1[i]]
-        #
-        # is illegal, but
-        #
-        #   for i
-        #     dat1[2*i] = ???
-        #     dat2[i] = dat1[2*i]
-        #
-        # is not.
-
-        buffer = buffer_view.buffer
-        if isinstance(buffer, NullBuffer):
-            assert not buffer_view.nest_indices
-            # Note that intent is not important for temporaries
-            try:
-                return self.kernel_names[buffer_view]
-            except KeyError:
-                shape = self._temporary_shapes.get(buffer, (buffer.size,))
-                assert isinstance(shape, tuple) and all(isinstance(s, numbers.Integral) for s in shape)
-                name_in_kernel = self.add_temporary("t", buffer.dtype, shape=shape)
-                return self.kernel_names.setdefault(buffer_view, name_in_kernel)
-
-        else:
-            if intent is None:
-                raise ValueError("Global data must declare intent")
-
-            if buffer in self.named_terminal_buffer_intents:
-                self.buffer_intents[buffer] = self.named_terminal_buffer_intents[buffer]
-            else:
-                assert intent == READ
-                self.buffer_intents[buffer] = intent
-
-            # Inject constant buffer data into the generated code if sufficiently small
-            # TODO: Enable this in an earlier pass (insert literals) (but have to make absolutely sure
-            # that it is correctly included in the cache key).
-            # if isinstance(handle, pyop3.buffer.ArrayBuffer):
-            #     that it is correctly included in the cache key).
-            #     Inject constant buffer data into the generated code if sufficiently small
-            #     if (
-            #         buffer.rank_equal
-            #         and isinstance(buffer.size, numbers.Integral)
-            #         and buffer.size < CONFIG.max_static_array_size
-            #     ):
-            #         return self.add_temporary(
-            #             "t",
-            #             buffer.dtype,
-            #             initializer=buffer.data_ro,
-            #             shape=buffer.data_ro.shape,
-            #             read_only=True,
-            #         )
-
-            if buffer_view in self.kernel_names:
-                return self.kernel_names[buffer_view]
-
-            # Extract the underlying data as that is what we need to generate code
-            handle = buffer_view.handle
-            if isinstance(handle, np.ndarray):
-                if isinstance(handle.dtype, np.dtypes.IntDType):
-                    name_in_kernel = self.unique_name("idat")
-                else:
-                    name_in_kernel = self.unique_name("dat")
-
-                # If the buffer is being passed straight through to a function then we
-                # have to make sure that the shapes match
-                shape = self._temporary_shapes.get(buffer, None)  # TODO: should be handle not buffer here?
-                loopy_arg = lp.GlobalArg(name_in_kernel, dtype=handle.dtype, shape=shape)
-            else:
-                assert isinstance(handle, PETSc.Mat)
-                assert handle.type not in {"nest", "python"}
-                name_in_kernel = self.unique_name("mat")
-                loopy_arg = lp.ValueArg(name_in_kernel, dtype=pyop3.dtypes.OpaqueType("Mat"))
-
-            self._arguments.append(loopy_arg)
-            return self.kernel_names.setdefault(buffer_view, name_in_kernel)
-
-    def add_temporary(self, prefix="t", dtype=IntType, *, shape=(), initializer: np.ndarray = None, read_only: bool = False) -> str:
-        # If multiple temporaries with the same initializer are used then they
-        # can be shared.
-        can_reuse = initializer is not None and read_only
-        if can_reuse:
-            key = initializer.data.tobytes()
-            if key in self._reusable_temporaries:
-                return self._reusable_temporaries[key]
-
-        name_in_kernel = self.unique_name(prefix)
-        arg = lp.TemporaryVariable(
-            name_in_kernel,
-            dtype=dtype,
-            shape=shape,
-            initializer=initializer,
-            read_only=read_only,
-            address_space=lp.AddressSpace.LOCAL,
-        )
-        self._arguments.append(arg)
-
-        if can_reuse:
-            self._reusable_temporaries[key] = name_in_kernel
-
-        return name_in_kernel
-
-    def add_opaque(self, opaque: pyop3.expr.OpaqueTerminal, intent) -> str:
-        if opaque in self.kernel_names:
-            return self.kernel_names[opaque]
-
-        name_in_kernel = self.unique_name("opaque")
-        loopy_arg = lp.ValueArg(name_in_kernel, dtype=opaque.dtype)
-
-        self.buffer_intents[opaque] = intent
-        self._arguments.append(loopy_arg)
-        self.kernel_names[opaque] = name_in_kernel
-        return name_in_kernel
-
-    @contextlib.contextmanager
-    def within_inames(self, inames) -> None:
-        orig_within_inames = self._within_inames
-        self._within_inames |= inames
-        yield
-        self._within_inames = orig_within_inames
-
-    # FIXME, bad API but it is context-dependent
-    def set_temporary_shapes(self, shapes):
-        self._temporary_shapes = shapes
-
-    def lower_buffer_access(
-        self,
-        buffer_view: pyop3.buffer.IndexedBuffer,
-        layouts,
-        iname_maps,
-        loop_indices,
-        *,
-        intent,
-    ):
-        name_in_kernel = self.add_buffer(buffer_view, intent)
-
-        buffer = buffer_view.buffer
-        if isinstance(buffer, PetscMatBuffer):
-            buffer = buffer_view.denested.getPythonContext().buffer
-
-        # At this point we know how to address each axis of the underlying buffer.
-        # This is sufficient to address a flat buffer, but for a buffer with more
-        # dimensions (i.e. a matrix) we have to do more work. As an example
-        # consider accessing a 2D buffer with shape (5, 5) using layout functions
-        # '2*i+1' and 'j+2' for the rows and columns respectively, where
-        # '0<=i<2' and '0<=j<3'. The offset expression that we want from this is:
-        #
-        #     5*(2*i+1) + (j+2)
-        #
-        # Which we can only determine from knowing the underlying buffer shape.
-        offset_expr = sum(
-            stride * self.lower_expr(layout, [iname_map], loop_indices)
-            for stride, layout, iname_map in zip(
-                utils.strides(buffer.shape),
-                layouts,
-                iname_maps,
-                strict=True
-            )
-        )
-
-        # Add some leading zeros to make loopy happy
-        indices = self.maybe_multiindex(buffer_view.buffer, offset_expr)
-
-        subscript = pym.subscript(pym.var(name_in_kernel), indices)
-        if self.propagate_negatives and intent == READ:
-            idx = indices[-1]  # only the final index has meaning
-            is_negative = pym.primitives.Comparison(idx, "<", 0)
-            return pym.primitives.If(is_negative, -1, subscript)
-        else:
-            return subscript
-
-    def maybe_multiindex(self, buffer, offset_expr):
-        # hack to handle the facbuffer.t that temporaries can have shape but we want to
-        # linearly index it here
-        if buffer in self._temporary_shapes:
-            shape = self._temporary_shapes[buffer]
-            rank = len(shape)
-            extra_indices = (0,) * (rank - 1)
-
-            # also has to be a scalar, not an expression
-            temp_offset_name = self.add_temporary("j")
-            temp_offset_var = pym.var(temp_offset_name)
-            self.add_assignment(temp_offset_var, offset_expr)
-            indices = extra_indices + (temp_offset_var,)
-        else:
-            indices = (offset_expr,)
-
-        return indices
-
-    # NOTE: This could probably be refactored
-    def add_leaf_assignment(
-        self,
-        assignee,
-        expression,
-        assignment_type,
-        paths,
-        iname_replace_maps,
-        loop_indices,
-    ):
-        intent = assignment_type_as_intent(assignment_type)
-        lexpr = self.lower_expr(
-            assignee,
-            iname_replace_maps,
-            loop_indices,
-            intent=intent,
-            paths=paths,
-        )
-        rexpr = self.lower_expr(
-            expression,
-            iname_replace_maps,
-            loop_indices,
-            paths=paths,
-        )
-
-        match assignment_type:
-            case AssignmentType.WRITE:
-                pass
-            case AssignmentType.INC:
-                rexpr = lexpr + rexpr
-            case AssignmentType.MAX:
-                rexpr = pym.Variable("max")(lexpr, rexpr)
-            case AssignmentType.MIN:
-                rexpr = pym.Variable("min")(lexpr, rexpr)
-            case _:
-                raise NotImplementedError
-
-        if self.mask_array_accesses:
-            # a[off_a] = off_b < 0 ? a[off_a] : b[off_b]
-            offset_expr = _min_subscript_offset(rexpr)
-            # if there are no subcripts then the mask is pointless
-            if offset_expr is not None:
-                cond = pym.primitives.Comparison(offset_expr, "<", 0)
-                rexpr = pym.primitives.If(cond, lexpr, rexpr)
-
-        self.add_assignment(lexpr, rexpr)
-
-    def lower_expr(self, expr, iname_maps, loop_indices, *, intent=READ, paths=None):
-        return _lower_expr(expr, iname_maps, loop_indices, intent=intent, paths=paths, context=self)
-
-    def finalize_kernel(
-        self,
-        function_name: str,
-        compiler_parameters: ParsedCompilerParameters,
-        compiler_options: pyop3.cc.CompilerOptions,
-    ) -> lp.TranslationUnit:
-        # Include the headers of every library that the code is linked against.
-        preambles = {
-            **self._preambles,
-            **{f"30_{header}": f"#include <{header}>" for header in compiler_options.headers},
-        }
-
-        # add a no-op instruction touching all of the kernel arguments so they are
-        # not silently dropped
-        noop = lp.CInstruction(
-            (),
-            "",
-            read_variables=frozenset({a.name for a in self.arguments}),
-            within_inames=frozenset(),
-            within_inames_is_final=True,
-            depends_on=self._depends_on,
-        )
-        self._instructions.append(noop)
-
-        translation_unit = lp.make_kernel(
-            self.domains,
-            self.instructions,
-            self.arguments,
-            name=function_name,
-            target=LOOPY_TARGET,
-            lang_version=LOOPY_LANG_VERSION,
-            preambles=tuple(preambles.items()),
-        )
-        translation_unit = lp.merge((translation_unit, *self.subkernels))
-
-        entrypoint = translation_unit.default_entrypoint
-        if compiler_parameters.add_likwid_markers:
-            entrypoint = with_likwid_markers(entrypoint)
-        if compiler_parameters.add_petsc_event:
-            entrypoint = with_petsc_event(entrypoint)
-        if compiler_parameters.attach_debugger:
-            entrypoint = with_attach_debugger(entrypoint)
-        translation_unit = translation_unit.with_kernel(entrypoint)
-
-        return translation_unit.with_kernel(entrypoint)
-
-    @functools.singledispatchmethod
-    def register_extent(self, obj: Any, *args, **kwargs):
-        raise TypeError(f"No handler defined for {type(obj).__name__}")
-
-    @register_extent.register(numbers.Integral)
-    def _(self, num: numbers.Integral, *args, **kwargs):
-        return num
-
-    @register_extent.register(pyop3.expr.Expression)
-    def _(self, expr: pyop3.expr.Expression, inames, loop_indices):
-        pym_expr = self.lower_expr(expr, [inames], loop_indices)
-        extent_name = self.add_temporary("p")
-        self.add_assignment(pym.var(extent_name), pym_expr)
-        return extent_name
 
 
 # TODO: use overloadedexpressionevaluator
@@ -511,11 +85,9 @@ def _(mod: pyop3.expr.Mod, /, *args, **kwargs) -> pym.Expression:
 def _(or_: pyop3.expr.Or, /, *args, **kwargs) -> pym.Expression:
     return pym.primitives.LogicalOr((_lower_expr(or_.a, *args, **kwargs), _lower_expr(or_.b, *args, **kwargs)))
 
-
 @_lower_expr.register(pyop3.expr.Neg)
 def _(neg: pyop3.expr.Neg, /, *args, **kwargs) -> pym.Expression:
     return -_lower_expr(neg.a, *args, **kwargs)
-
 
 @_lower_expr.register(pyop3.expr.FloorDiv)
 def _(fdiv: pyop3.expr.FloorDiv, /, *args, **kwargs) -> pym.Expression:
@@ -530,7 +102,6 @@ def _(cond, /, *args, **kwargs) -> pym.Expression:
         _lower_expr(cond.b, *args, **kwargs),
     )
 
-
 @_lower_expr.register(pyop3.expr.Conditional)
 def _(cond: pyop3.expr.Conditional, /, *args, **kwargs) -> pym.Expression:
     return pym.primitives.If(_lower_expr(cond.a, *args, **kwargs), _lower_expr(cond.b, *args, **kwargs), _lower_expr(cond.c, *args, **kwargs))
@@ -538,12 +109,15 @@ def _(cond: pyop3.expr.Conditional, /, *args, **kwargs) -> pym.Expression:
 
 @_lower_expr.register(pyop3.expr.AxisVar)
 def _(axis_var: pyop3.expr.AxisVar, /, iname_maps, *args, **kwargs) -> pym.Expression:
-    return utils.just_one(iname_maps)[axis_var.axis.label]
+    active_indices = utils.just_one(iname_maps)
+    iname = active_indices[axis_var.axis.label]
+    return pym.var(iname) if iname is not None else 0
 
 
 @_lower_expr.register(pyop3.expr.LoopIndexVar)
 def _(loop_var: pyop3.expr.LoopIndexVar, /, iname_maps, loop_indices, *args, **kwargs) -> pym.Expression:
-    return loop_indices[(loop_var.loop_index.id, loop_var.axis.label)]
+    iname = loop_indices[(loop_var.loop_index.id, loop_var.axis.label)]
+    return pym.var(iname) if iname is not None else 0
 
 
 @_lower_expr.register(pyop3.expr.ScalarBufferExpression)
@@ -557,12 +131,12 @@ def _(
     context,
     **kwargs,
 ) -> pym.ExpressionNode:
-    return context.lower_buffer_access(expr.buffer_view, [0], iname_maps, loop_indices, intent=intent)
+    return context.lower_buffer_access(expr.buffer_view, [0], iname_maps, intent=intent)
 
 
 @_lower_expr.register(pyop3.expr.LinearDatBufferExpression)
 def _(expr: pyop3.expr.LinearDatBufferExpression, /, iname_maps, loop_indices, *, intent, context, **kwargs) -> pym.Expression:
-    return context.lower_buffer_access(expr.buffer_view, [expr.layout], iname_maps, loop_indices, intent=intent)
+    return context.lower_buffer_access(expr.buffer_view, [expr.layout], iname_maps, intent=intent)
 
 
 @_lower_expr.register(pyop3.expr.NonlinearDatBufferExpression)
@@ -572,10 +146,8 @@ def _(expr: pyop3.expr.NonlinearDatBufferExpression, /, iname_maps, loop_indices
         expr.buffer_view,
         [expr.layouts[path]],
         iname_maps,
-        loop_indices,
         intent=intent,
     )
-
 
 @_lower_expr.register(pyop3.expr.MatPetscMatBufferExpression)
 def _(mat_expr: pyop3.expr.MatPetscMatBufferExpression, /, iname_maps, loop_indices, *, intent, paths, context) -> pym.Expression:
@@ -588,12 +160,10 @@ def _(mat_expr: pyop3.expr.MatPetscMatBufferExpression, /, iname_maps, loop_indi
         mat_expr.buffer_view,
         layouts,
         iname_maps,
-        loop_indices,
         intent=intent,
     )
 
-
-@_lower_expr.register(pyop3.expr.MatArrayBufferExpression)
+@_lower_expr.register
 def _(expr: pyop3.expr.MatArrayBufferExpression, /, iname_maps, loop_indices, *, intent, paths, context) -> pym.Expression:
     row_path, column_path = paths
     layouts = (expr.row_layouts[row_path], expr.column_layouts[column_path])
@@ -601,13 +171,11 @@ def _(expr: pyop3.expr.MatArrayBufferExpression, /, iname_maps, loop_indices, *,
         expr.buffer_view,
         layouts,
         iname_maps,
-        loop_indices,
         intent=intent,
     )
 
 
 class _MinSubscriptOffsetMapper(pym.mapper.IdentityMapper):
-
     def __init__(self):
         self.subscript_found = False
         super().__init__()
@@ -638,7 +206,6 @@ def _min_subscript_offset(expr: pym.ExpressionNode) -> pym.ExpressionNode | None
         return mapped_expr
     else:
         return None
-
 
 class LACallable(lp.ScalarCallable, metaclass=abc.ABCMeta):
     """
@@ -748,3 +315,466 @@ class SolveCallable(LACallable):
     def generate_preambles(self, target):
         assert isinstance(target, type(target))
         yield ("solve", solve_preamble)
+
+
+class LoopyCompiler(Pyop3Compiler):
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._within_inames = frozenset()
+        self._last_insn_id = None # determine dependence
+
+        # initializer hash -> temporary name
+        self._reusable_temporaries: dict[int, str] = {}
+
+    @property
+    def domains(self) -> tuple:
+        return tuple(self._domains)
+
+    @property
+    def instructions(self) -> tuple:
+        return tuple(self._instructions)
+
+    @property
+    def arguments(self) -> tuple:
+        return tuple(sorted(self._arguments, key=lambda arg: arg.name))
+
+    @property
+    def subkernels(self) -> tuple:
+        return tuple(self._subkernels)
+
+    def add_subkernel(self, subkernel): 
+        self._subkernels.append(subkernel)
+
+    def var(self, iname: str, *args) -> pym.primitives.Variable:
+        return pym.var(iname)
+
+    def arg(self, name, dtype, shape) -> lp.Argument:
+        return lp.GlobalArg(name, dtype=dtype, shape=shape)
+
+    def add_domain(self, iname, *args):
+        nargs = len(args)
+        if nargs == 1:
+            start, stop = 0, args[0]
+        else:
+            assert nargs == 2
+            start, stop = args[0], args[1]
+        domain_str = f"{{ [{iname}]: {start} <= {iname} < {stop} }}"
+        self._domains.append(domain_str)
+
+    def add_assignment(self, assignee, expression, prefix="insn"):
+        insn = lp.Assignment(
+            assignee,
+            expression,
+            id=self._name_generator(prefix),
+            within_inames=frozenset(self._within_inames),
+            depends_on=self._depends_on,
+            depends_on_is_final=True,
+        )
+        self._add_instruction(insn)
+        self._last_insn_id = insn.id
+
+    def add_cinstruction(self, insn_str, read_variables=frozenset()):
+        cinsn = lp.CInstruction(
+            (),
+            insn_str,
+            read_variables=frozenset(read_variables),
+            id=self.unique_name("insn"),
+            within_inames=self._within_inames,
+            within_inames_is_final=True,
+            depends_on=self._depends_on,
+        )
+        self._add_instruction(cinsn)
+        self._last_insn_id = insn.id
+
+
+    def add_temporary(self, prefix="t", dtype=IntType, *, shape=(), initializer: np.ndarray = None, read_only: bool = False) -> str:
+        # If multiple temporaries with the same initializer are used then they
+        # can be shared.
+        can_reuse = initializer is not None and read_only
+        if can_reuse:
+            key = initializer.data.tobytes()
+            if key in self._reusable_temporaries:
+                return self._reusable_temporaries[key]
+
+        name_in_kernel = self.unique_name(prefix)
+        arg = lp.TemporaryVariable(
+            name_in_kernel,
+            dtype=dtype,
+            shape=shape,
+            initializer=initializer,
+            read_only=read_only,
+            address_space=lp.AddressSpace.LOCAL,
+        )
+        self._arguments.append(arg)
+
+        if can_reuse:
+            self._reusable_temporaries[key] = name_in_kernel
+
+        return name_in_kernel
+
+    def add_opaque(self, opaque: OpaqueTerminal, intent) -> str:
+        if opaque in self.kernel_names:
+            return self.kernel_names[opaque]
+
+        name_in_kernel = self.unique_name("opaque")
+        loopy_arg = lp.ValueArg(name_in_kernel, dtype=opaque.dtype)
+
+        self.buffer_intents[opaque] = intent
+        self._arguments.append(loopy_arg)
+        self.kernel_names[opaque] = name_in_kernel
+        return name_in_kernel
+
+    @contextlib.contextmanager
+    def enter_loop(self, size, iname_replace_map) -> None:
+        if size == 1:
+            yield None
+            return
+
+        iname = self.unique_name("i")
+        ext = self.register_extent(size, iname_replace_map)
+        self.add_domain(iname, ext)
+
+        orig_within_inames = self._within_inames
+        self._within_inames |= {iname}
+        yield iname
+        self._within_inames = orig_within_inames
+
+    def lower_buffer_access(
+        self,
+        buffer_view: pyop3.buffer.IndexedBuffer,
+        layouts,
+        iname_maps,
+        *,
+        intent,
+    ) -> pym.Expression: 
+        name_in_kernel = self.add_buffer(buffer_view, intent)
+
+        buffer = buffer_view.buffer
+        if isinstance(buffer, PetscMatBuffer):
+            buffer = buffer_view.denested.getPythonContext().buffer
+
+        # At this point we know how to address each axis of the underlying buffer.
+        # This is sufficient to address a flat buffer, but for a buffer with more
+        # dimensions (i.e. a matrix) we have to do more work. As an example
+        # consider accessing a 2D buffer with shape (5, 5) using layout functions
+        # '2*i+1' and 'j+2' for the rows and columns respectively, where
+        # '0<=i<2' and '0<=j<3'. The offset expression that we want from this is:
+        #
+        #     5*(2*i+1) + (j+2)
+        #
+        # Which we can only determine from knowing the underlying buffer shape.
+        offset_expr = sum(
+            stride * self.lower_expr(layout, [iname_map])
+            for stride, layout, iname_map in zip(
+                 utils.strides(buffer.shape),
+                 layouts,
+                 iname_maps,
+                layouts,
+                iname_maps,
+                strict=True
+            )
+        )
+
+        # Add some leading zeros to make loopy happy
+        indices = self.maybe_multiindex(buffer_view.buffer, offset_expr)
+
+        subscript = pym.subscript(pym.var(name_in_kernel), indices)
+        if self.propagate_negatives and intent == READ:
+            idx = indices[-1]  # only the final index has meaning
+            is_negative = pym.primitives.Comparison(idx, "<", 0)
+            return pym.primitives.If(is_negative, -1, subscript)
+        else:
+            return subscript
+
+    def maybe_multiindex(self, buffer, offset_expr):
+        # hack to handle the facbuffer.t that temporaries can have shape but we want to
+        # linearly index it here
+        if buffer in self._temporary_shapes:
+            shape = self._temporary_shapes[buffer]
+            rank = len(shape)
+            extra_indices = (0,) * (rank - 1)
+
+            # also has to be a scalar, not an expression
+            temp_offset_name = self.add_temporary("j")
+            temp_offset_var = pym.var(temp_offset_name)
+            self.add_assignment(temp_offset_var, offset_expr)
+            indices = extra_indices + (temp_offset_var,)
+        else:
+            indices = (offset_expr,)
+
+        return indices
+
+    # NOTE: This could probably be refactored
+    def add_leaf_assignment(
+        self,
+        assignee,
+        expression,
+        assignment_type,
+        paths,
+        iname_replace_maps,
+    ):
+        intent = assignment_type_as_intent(assignment_type)
+        lexpr = self.lower_expr(
+            assignee,
+            iname_replace_maps,
+            intent=intent,
+            paths=paths,
+        )
+        rexpr = self.lower_expr(
+            expression,
+            iname_replace_maps,
+            paths=paths,
+        )
+
+        match assignment_type:
+            case AssignmentType.WRITE:
+                pass
+            case AssignmentType.INC:
+                rexpr = lexpr + rexpr
+            case AssignmentType.MAX:
+                rexpr = pym.Variable("max")(lexpr, rexpr)
+            case AssignmentType.MIN:
+                rexpr = pym.Variable("min")(lexpr, rexpr)
+            case _:
+                raise NotImplementedError
+
+        if self.mask_array_accesses:
+            # a[off_a] = off_b < 0 ? a[off_a] : b[off_b]
+            offset_expr = _min_subscript_offset(rexpr)
+            # if there are no subcripts then the mask is pointless
+            if offset_expr is not None:
+                cond = pym.primitives.Comparison(offset_expr, "<", 0)
+                rexpr = pym.primitives.If(cond, lexpr, rexpr)
+
+        self.add_assignment(lexpr, rexpr)
+
+    def lower_expr(self, expr, iname_maps, *, intent=READ, paths=None):
+        # TODO: move into this class
+        return _lower_expr(expr, iname_maps, intent=intent, paths=paths, context=self)
+
+    def finalize_kernel(
+        self,
+        function_name: str,
+        compiler_parameters: ParsedCompilerParameters,
+        compiler_options: pyop3.cc.CompilerOptions,
+    ) -> lp.TranslationUnit:
+        # Include the headers of every library that the code is linked against.
+        preambles = {
+            **self._preambles,
+            **{f"30_{header}": f"#include <{header}>" for header in compiler_options.headers},
+        }
+
+        # add a no-op instruction touching all of the kernel arguments so they are
+        # not silently dropped
+        noop = lp.CInstruction(
+            (),
+            "",
+            read_variables=frozenset({a.name for a in self.arguments}),
+            within_inames=frozenset(),
+            within_inames_is_final=True,
+            depends_on=self._depends_on,
+        )
+        self._instructions.append(noop)
+
+        translation_unit = lp.make_kernel(
+            self.domains,
+            self.instructions,
+            self.arguments,
+            name=function_name,
+            target=LOOPY_TARGET,
+            lang_version=LOOPY_LANG_VERSION,
+            preambles=tuple(preambles.items()),
+        )
+        translation_unit = lp.merge((translation_unit, *self.subkernels))
+
+        entrypoint = translation_unit.default_entrypoint
+        if compiler_parameters.add_likwid_markers:
+            entrypoint = with_likwid_markers(entrypoint)
+        if compiler_parameters.add_petsc_event:
+            entrypoint = with_petsc_event(entrypoint)
+        if compiler_parameters.attach_debugger:
+            entrypoint = with_attach_debugger(entrypoint)
+        translation_unit = translation_unit.with_kernel(entrypoint)
+
+        translation_unit = translation_unit.with_kernel(entrypoint)
+
+        if compiler_parameters.add_petsc_event:
+            petsc_events = (loopy_code.default_entrypoint.name,)
+        else:
+            petsc_events = ()
+
+        kernel_name_to_buffer_map = utils.invert_mapping(self.kernel_names)
+        sorted_kernel_names = {}
+        for key in sorted(kernel_name_to_buffer_map.keys()):
+            sorted_kernel_names[key] = kernel_name_to_buffer_map[key]
+
+        return (
+            LoopyExecutable(
+                translation_unit.with_kernel(entrypoint),
+                petsc_events=petsc_events,
+                **cc_options,
+            ),
+            sorted_kernel_names,
+            self.buffer_intents,
+        )
+
+    @functools.singledispatchmethod
+    def register_extent(self, obj: Any, *args, **kwargs):
+        raise TypeError(f"No handler defined for {type(obj).__name__}")
+
+    @register_extent.register(numbers.Integral)
+    def _(self, num: numbers.Integral, *args, **kwargs):
+        return num
+
+    @register_extent.register(pyop3.expr.Expression)
+    def _(self, expr: pyop3.expr.Expression, inames, loop_indices):
+        pym_expr = self.lower_expr(expr, [inames], loop_indices)
+        extent_name = self.add_temporary("p")
+        self.add_assignment(pym.var(extent_name), pym_expr)
+        return extent_name
+
+
+    @functools.singledispatchmethod
+    def process(self, obj, /, *args, **kwargs):
+        return super().process(obj, *args, **kwargs)
+    @process.register(StandaloneCalledFunction)
+    def _(self, call):
+        args = [(arg, spec) for arg, spec in zip(call.arguments, call.argspec, strict=True)]
+        code = call.function.code
+        input_refs = []
+        output_refs = []
+        loopy_args = code.default_entrypoint.args
+        for loopy_arg, (arg, spec) in zip(loopy_args, args, strict=True):
+            name_in_kernel = self.add_buffer(arg, spec.intent)
+            if isinstance(loopy_arg, lp.ArrayArg):
+                # array arguments to an inner kernel require all strides to be defined
+                indices = []
+                for s in loopy_arg.shape:
+                    iname = self.unique_name("i")
+                    self.add_domain(iname, s)
+                    indices.append(pym.var(iname))
+                indices = tuple(indices)
+                ref = lp.symbolic.SubArrayRef(
+                    indices, pym.var(name_in_kernel)[indices]
+                )
+            else:
+                assert isinstance(loopy_arg, lp.ValueArg)
+                ref = pym.var(name_in_kernel)
+            if isinstance(loopy_arg.dtype, lp.types.OpaqueType):
+                # no packing, passthrough arg, don't treat as written
+                input_refs.append(ref)
+            else:
+                if spec.intent in {READ, RW, INC, MIN_RW, MAX_RW}:
+                    input_refs.append(ref)
+                if spec.intent in {WRITE, RW, INC, MIN_RW, MIN_WRITE, MAX_RW, MAX_WRITE}:
+                    output_refs.append(ref)
+        assignees = tuple(output_refs)
+        expression = pym.primitives.Call(
+            pym.var(code.default_entrypoint.name), tuple(input_refs)
+        )
+        insn = lp.CallInstruction(
+            assignees,
+            expression,
+            id=self._name_generator("call"),
+            within_inames=self._within_inames,
+            within_inames_is_final=True,
+            depends_on=self._depends_on,
+            depends_on_is_final=True,
+        )
+        self._add_instruction(insn)
+        self._last_insn_id = insn.id
+        subkernel = code.with_entrypoints(frozenset())
+        self.add_subkernel(subkernel)
+    @process.register(Exscan)
+    def _(self, exscan):
+        if exscan.scan_type != "+": 
+            raise NotImplementedError 
+        domain_var = self.register_extent(
+            exscan.extent,
+            {},
+        )
+        iname = self.unique_name("i")
+        self.add_domain(iname, domain_var)
+
+        iname_var = self.var(iname)
+        iname_map = {exscan.scan_axis.label: iname}
+
+        lexpr = self.lower_expr(exscan.assignee, [iname_map], intent=RW)
+        rexpr = lexpr + self.lower_expr(exscan.expression, [iname_map])
+
+        lexpr = pym.substitute(lexpr, {iname: iname_var+1})
+        self.add_assignment(lexpr, rexpr)
+    def _compile_petsc_mat(
+            self,
+        assignment,
+    ):
+        # We need to know whether the matrix is the assignee or not because we need
+        # to know whether to put MatGetValues or MatSetValues
+        if isinstance(assignment.assignee.buffer_view.buffer, PetscMatBuffer):
+            mat = assignment.assignee
+            expr = assignment.expression
+            setting_mat_values = True
+        else:
+            mat = assignment.expression
+            expr = assignment.assignee
+            setting_mat_values = False
+
+        row_axis_tree, column_axis_tree = assignment.axis_trees
+
+        assert isinstance(expr, pyop3.expr.BufferExpression)
+        # now emit the right line of code, this should properly be a lp.ScalarCallable
+        # https://petsc.org/release/manualpages/Mat/MatGetValuesLocal/
+        mat_name = self.add_buffer(mat.buffer_view, assignment_type_as_intent(assignment.assignment_type))
+        array_name = self.add_buffer(expr.buffer_view, READ)
+
+        rsize = row_axis_tree.size
+        csize = column_axis_tree.size
+        # these sizes can be expressions that need evaluating
+        rsize_var = self.register_extent(
+            rsize,
+            {},
+        )
+        csize_var = self.register_extent(
+            csize,
+            {},
+        )
+
+        # convert the generic expressions to 
+        # for example:
+        #
+        #   map0[3*i0 + i1]
+        #   map0[3*i0 + i2 + 3]
+        #
+        # to the shared top-level layout:
+        #
+        #   map0[3*i0]
+        #
+        # which is what Mat{Get,Set}Values() needs.
+        layout_exprs = []
+        for layout in [mat.row_layout, mat.column_layout]:
+            subst_sublayout = layout.layouts[idict()]
+            subst_layout = pyop3.expr.LinearDatBufferExpression(layout.buffer, subst_sublayout)
+            layout_expr = self.lower_expr(subst_layout, ((),))
+            layout_exprs.append(layout_expr)
+        irow, icol = layout_exprs
+
+        # FIXME:
+        blocked = False
+
+        # hacky
+        myargs = [
+            assignment, mat_name, array_name, rsize_var, csize_var, irow, icol, blocked
+        ]
+        if setting_mat_values:
+            match assignment.assignment_type:
+                case AssignmentType.WRITE:
+                    call_str = _petsc_mat_store(*myargs)
+                case AssignmentType.INC:
+                    call_str = _petsc_mat_add(*myargs)
+                case _:
+                    raise AssertionError
+        else:
+            call_str = _petsc_mat_load(*myargs)
+
+        self.add_cinstruction(call_str)
