@@ -366,7 +366,7 @@ def extract_domains(f):
 
     Returns
     -------
-    list of firedrake.mesh.MeshGeometry
+    list of firedrake.mesh.geometry.MeshGeometry
         Extracted domains.
     """
     from firedrake import Cofunction
@@ -402,7 +402,7 @@ def extract_unique_domain(func):
 
     Returns
     -------
-    list of firedrake.mesh.MeshGeometry
+    list of firedrake.mesh.geometry.MeshGeometry
         Extracted domains.
     """
     from firedrake import Function, Cofunction

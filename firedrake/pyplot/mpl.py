@@ -352,7 +352,7 @@ def triplot(mesh, axes=None, interior_kw={}, boundary_kw={}):
         else:
             subset_dm_idxs = mesh.iter(facet_type, int(marker)).dm_indices
             subset_idxs = dmcommon.section_offsets(
-                mesh._plex_to_entity_numbering_sec(facet_type), subset_dm_idxs
+                mesh._dm_to_entity_numbering_sec(facet_type), subset_dm_idxs
             )
 
         return exterior_facet_nodes_per_exterior_facet[subset_idxs]

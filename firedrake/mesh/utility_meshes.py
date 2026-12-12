@@ -21,52 +21,21 @@ from firedrake import (
     real
 )
 from firedrake.cython import dmcommon
-from firedrake.mesh import (
-    Mesh, DistributedMeshOverlapType, DEFAULT_MESH_NAME, MeshGeometry,
-    plex_from_cell_list, _generate_default_mesh_topology_name,
-    _generate_default_mesh_coordinates_name, MeshTopology,
-    make_mesh_from_mesh_topology, ExtrudedMesh
-)
+from firedrake.cython.dmcommon import DistributedMeshOverlapType
 from firedrake.parameters import parameters
 from firedrake.petsc import PETSc
 
 from pyadjoint.tape import no_annotations
 
-
-__all__ = [
-    "IntervalMesh",
-    "UnitIntervalMesh",
-    "PeriodicIntervalMesh",
-    "PeriodicUnitIntervalMesh",
-    "UnitTriangleMesh",
-    "RectangleMesh",
-    "TensorRectangleMesh",
-    "SquareMesh",
-    "UnitSquareMesh",
-    "PeriodicRectangleMesh",
-    "PeriodicSquareMesh",
-    "PeriodicUnitSquareMesh",
-    "CircleManifoldMesh",
-    "UnitDiskMesh",
-    "UnitBallMesh",
-    "UnitTetrahedronMesh",
-    "TensorBoxMesh",
-    "BoxMesh",
-    "CubeMesh",
-    "UnitCubeMesh",
-    "PeriodicBoxMesh",
-    "PeriodicUnitCubeMesh",
-    "IcosahedralSphereMesh",
-    "UnitIcosahedralSphereMesh",
-    "OctahedralSphereMesh",
-    "UnitOctahedralSphereMesh",
-    "CubedSphereMesh",
-    "UnitCubedSphereMesh",
-    "TorusMesh",
-    "AnnulusMesh",
-    "SolidTorusMesh",
-    "CylinderMesh",
-]
+from firedrake.mesh.extruded import ExtrudedMesh
+from firedrake.mesh.geometry import (
+    DEFAULT_MESH_NAME, Mesh, MeshGeometry, _generate_default_mesh_coordinates_name,
+    make_mesh_from_mesh_topology,
+)
+from firedrake.mesh.topology import (
+    MeshTopology, _generate_default_mesh_topology_name,
+    plex_from_cell_list,
+)
 
 
 distribution_parameters_no_overlap = {"partition": True,

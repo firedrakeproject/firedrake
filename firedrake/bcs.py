@@ -608,7 +608,7 @@ class EquationBCSplit(BCBase):
     r'''Class for a BC tree that stores/manipulates either `F`, `J`, or `Jp`.
 
     :param form: the linear/nonlinear form: `F`, `J`, or `Jp`.
-    :param u: the :class:`.Function` to solve for
+    :param u: the :class:`firedrake.function.Function` to solve for
     :arg sub_domain: see :class:`.DirichletBC` .
     :arg bcs: a list of :class:`.DirichletBC` s and/or :class:`.EquationBC` s
         to be applied to this boundary condition equation (optional)
@@ -779,7 +779,8 @@ def extract_subdomain_ids(bcs):
 
     Returns
     -------
-    A tuple of subdomain ids for each component of a MixedFunctionSpace.
+    tuple
+        A tuple of subdomain ids for each component of a MixedFunctionSpace.
 
     """
     if isinstance(bcs, DirichletBC):
@@ -812,7 +813,8 @@ def restricted_function_space(V, ids):
 
     Returns
     -------
-    The RestrictedFunctionSpace.
+    firedrake.functionspaceimpl.RestrictedFunctionSpace
+        The restricted function space.
 
     """
     if not ids:
