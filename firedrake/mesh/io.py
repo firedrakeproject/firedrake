@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import os
-from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
 import petsctools
@@ -12,9 +12,6 @@ from pyop3.mpi import MPI, temp_internal_comm
 from firedrake.cython import dmcommon
 from firedrake.petsc import PETSc
 from firedrake.mesh.topology import plex_from_cell_list
-
-if TYPE_CHECKING:
-    import netgen.meshing
 
 
 def _named_subdomain_labels(plex: PETSc.DMPlex) -> list[str]:
@@ -60,8 +57,8 @@ def _pop_subdomain_names(plex: PETSc.DMPlex) -> list[tuple[int, int, str]]:
 
 @PETSc.Log.EventDecorator()
 def _from_netgen(
-    ngmesh: netgen.meshing.Mesh, netgen_flags: dict, comm: MPI.Comm,
-) -> tuple[PETSc.DMPlex, netgen.meshing.Mesh, list[tuple[int, int, str]]]:
+    ngmesh: Any, netgen_flags: dict, comm: MPI.Comm,
+) -> tuple[PETSc.DMPlex, Any, list[tuple[int, int, str]]]:
     """Make the mesh and read the region names from a Netgen mesh.
 
     Return the DMPlex, the Netgen mesh after the transformations that
