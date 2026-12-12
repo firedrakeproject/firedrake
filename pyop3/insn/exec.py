@@ -1,11 +1,8 @@
 """Coordinate the execution of instructions."""
 from __future__ import annotations
 
-import collections
-import ctypes
 import dataclasses
 import functools
-import os
 import re
 import weakref
 from collections.abc import Callable, Hashable, Mapping
@@ -13,8 +10,6 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 import cachetools
-import loopy as lp
-import loopy.tools
 import numpy as np
 from immutabledict import immutabledict as idict
 from mpi4py import MPI
@@ -279,20 +274,11 @@ class InstructionExecutionContext:
         assert num_buffers == len(self.preprocessed_buffers)
 
         compiler_parameters = parse_compiler_parameters(self.compiler_parameters)
-        loopy_code, kernel_name_to_buffer_info, buffer_intents, extra_compiler_options = \
+        executable, kernel_name_to_buffer_info, buffer_intents = \
             _compile_static(self, compiler_parameters)
 
-        if compiler_parameters.add_petsc_event:
-            petsc_events = (loopy_code.default_entrypoint.name,)
-        else:
-            petsc_events = ()
-
-        executable = Executable(
-            loopy_code,
-            self.comm,
-            extra_compiler_options=extra_compiler_options,
-            petsc_events=petsc_events,
-        )
+        # attach comm to the executable
+        executable = executable.with_comm(self.comm)
 
         # replace buffer indices with the real things
         kernel_name_to_buffer_views = {}
@@ -305,7 +291,7 @@ class InstructionExecutionContext:
             self.preprocessed_buffers[buffer_index]: intent
             for buffer_index, intent in buffer_intents.items()
         })
-        executor = CompiledCodeExecutor(executable, kernel_name_to_buffer_views, buffer_intents, self.comm)
+        executor = CompiledCodeExecutor(executable, kernel_name_to_buffer_views, buffer_intents)
 
         arg_index_to_buffer_map = {
             i: self._extract_buffers(arg)
@@ -448,86 +434,6 @@ class InstructionExecutionContext:
     @_extract_buffers.register
     def _(self, agg_mat: pyop3.expr.AggregateMat, /) -> tuple[pyop3.buffer.AbstractBuffer, ...]:
         return tuple(buf for submat in agg_mat.submats.flatten() for buf in self._extract_buffers(submat))
-
-
-@dataclasses.dataclass(frozen=True)
-class Executable:
-    """A callable function.
-
-    Parameters
-    ----------
-    code:
-        The computation to be performed.
-    comm
-        The communicator.
-    extra_compiler_options
-        The libraries that are needed to compile and link the code.
-    petsc_events
-        The names of the PETSc log events that the code records.
-
-    Notes
-    -----
-    This class is intentionally distinct from `CompiledCodeExecutor` because
-    the executable may be reused by multiple executors (for instance if the
-    buffers are changed) and we want to reuse the work needed to generate
-    the function pointer.
-
-    """
-    code: lp.TranslationUnit
-    comm: MPI.Comm
-    extra_compiler_options: pyop3.cc.CompilerOptions = dataclasses.field(
-        default=pyop3.cc.CompilerOptions(), kw_only=True
-    )
-    petsc_events: tuple[str, ...] = dataclasses.field(default=(), kw_only=True)
-
-    def __call__(self, *args: int) -> None:
-        self._callable(*args)
-
-    @cached_property
-    def _callable(self) -> collections.abc.Callable[[int, ...], None]:
-        """Compile the code and return a function pointer."""
-        # ideally move this logic somewhere else
-        cppargs = tuple(f"-I{incdir}" for incdir in self.extra_compiler_options.include_dirs)
-        ldargs = (
-            *(f"-L{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
-            *(f"-Wl,-rpath,{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
-            *(f"-l{lib}" for lib in self.extra_compiler_options.libs),
-            "-lm",
-        )
-
-        # NOTE: no - instead of this inspect the compiler parameters!!!
-        # TODO: Make some sort of function in config.py
-        if "LIKWID_MODE" in os.environ:
-            cppargs += ("-DLIKWID_PERFMON",)
-            ldargs += ("-llikwid",)
-
-        dll = pyop3.cc.load(self._device_code, "c", cppargs, ldargs, comm=self.comm)
-
-        for event in self.petsc_events:
-            # Create the event in python and then set in the shared library to avoid
-            # allocating memory over and over again in the C kernel.
-            ctypes.c_int.in_dll(dll, f"id_{event}").value = PETSc.Log.Event(event).id
-
-        func = getattr(dll, self.code.default_entrypoint.name)
-        func.argtypes = [
-            cast_loopy_arg_to_ctypes_type(arg) for arg in self.code.default_entrypoint.args
-        ]
-        func.restype = None
-        return func
-
-    @cached_property
-    def _device_code(self):
-        # TODO: It would be good to cache this, but loopy translation units
-        # have unsafe hashes. Specifically I've found that
-        # translation.default_entrypoint.assumptions can be:
-        #
-        #   BasicSet("[p_0, p_1] -> {  :  }")
-        #
-        #   or
-        #
-        #   BasicSet("[p_1, p_0] -> {  :  }")
-        #
-        return lp.generate_code_v2(self.code).device_code()
 
 
 class CompiledCodeExecutor:
@@ -890,21 +796,3 @@ class CompiledCodeExecutor:
         # TODO: We need all communication to happen before we begin computing, but if
         # we have multiple matrices we can at least overlap their communication.
         return begin_insns+end_insns, (), (), finalizers
-
-
-@functools.singledispatch
-def cast_loopy_arg_to_ctypes_type(obj: Any) -> type:
-    utils.raise_missing_dispatch_handler(obj)
-
-
-@cast_loopy_arg_to_ctypes_type.register(lp.ArrayArg)
-def _(arg: lp.ArrayArg) -> type:
-    return ctypes.c_voidp
-
-
-@cast_loopy_arg_to_ctypes_type.register(lp.ValueArg)
-def _(arg: lp.ValueArg):
-    if isinstance(arg.dtype, pyop3.dtypes.OpaqueType):
-        return ctypes.c_voidp
-    else:
-        return np.ctypeslib.as_ctypes_type(arg.dtype)

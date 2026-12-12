@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Hashable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import loopy as lp
-import pymbolic as pym
 from immutabledict import immutabledict as idict
 
 import pyop3.axis_tree
@@ -17,27 +16,15 @@ import pyop3.constants
 import pyop3.dtypes
 import pyop3.expr
 from pyop3 import utils
-from pyop3.axis_tree.tree import (
-    UNIT_AXIS_TREE,
-)
-from pyop3.buffer import (
-    PetscMatBuffer,
-)
-from pyop3.constants import READ, RW
 from pyop3.insn.base import (
     AbstractAssignment,
-    AssignmentType,
     Exscan,
     InstructionList,
     Loop,
-    NonEmptyArrayAssignment,
     NullInstruction,
     StandaloneCalledFunction,
-    assignment_type_as_intent,
 )
 from pyop3.insn.visitors import collect_compiler_options
-
-from .context import CodegenContext
 
 if TYPE_CHECKING:
     from pyop3.insn.exec import ParsedCompilerParameters  # TODO: define in this file
@@ -91,7 +78,7 @@ def _compile_static(op, compiler_parameters: ParsedCompilerParameters) -> tuple:
         # explicitly dealing with contexts at this point. Can always sniff them out again.
         # for context, ex in cs_expr:
         for ex in cs_expr:
-            for e in pyop3.collections.as_tuple(ex): # TODO: get rid of this loop
+            for e in pyop3.collections.as_tuple(ex):  # TODO: get rid of this loop
                 # context manager?
                 compiler.set_temporary_shapes(_collect_temporary_shapes(e))
                 compiler(e)
@@ -99,24 +86,25 @@ def _compile_static(op, compiler_parameters: ParsedCompilerParameters) -> tuple:
     else:
         raise NotImplementedError
 
-    executable, arguments, buffer_intents = compiler.finalize_kernel(function_name, compiler_parameters, cc_options)
+    executable, arguments, buffer_intents = compiler.finalize_kernel(function_name, compiler_parameters, compiler_options)
     del compiler  # the compiler is done, don't touch it again
-
-    # Extra information needed by the code executor
-    kernel_name_to_buffer_view = utils.invert_mapping(context.kernel_names)
 
     # Replace buffers with their indices, dropping any temporaries. Also
     # match the calling order for the kernel.
+    # NOTE: The kernel_name_to_buffer_info attr can be figured out by the context at finalisation
     kernel_name_to_buffer_info = {}
     buffer_intents_by_index = {}
-    for kernel_arg in translation_unit.default_entrypoint.args:
-        buf_view = kernel_name_to_buffer_view[kernel_arg.name]
+    for kernel_arg_name in arguments.keys():
+        # hack
+        if kernel_arg_name.startswith("t_"):
+            continue
+        buf_view = arguments[kernel_arg_name]
         buf_index = op.preprocessed_buffers.index(buf_view.buffer)
 
-        kernel_name_to_buffer_info[kernel_arg.name] = (buf_index, buf_view.nest_indices)
-        buffer_intents_by_index[buf_index] = context.buffer_intents[buf_view.buffer]
+        kernel_name_to_buffer_info[kernel_arg_name] = (buf_index, buf_view.nest_indices)
+        buffer_intents_by_index[buf_index] = buffer_intents[buf_view.buffer]
 
-    return translation_unit, kernel_name_to_buffer_info, buffer_intents_by_index, compiler_options
+    return executable, kernel_name_to_buffer_info, buffer_intents_by_index
 
 
 # NOTE: Make this overloaded function into class?
@@ -162,24 +150,3 @@ def _(call: StandaloneCalledFunction):
             if isinstance(lp_arg, lp.ArrayArg)
         }
     )
-
-
-def _petsc_mat_load(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatGetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
-    else:
-        return f"MatGetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
-
-
-def _petsc_mat_store(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
-    else:
-        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
-
-
-def _petsc_mat_add(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"
-    else:
-        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"
