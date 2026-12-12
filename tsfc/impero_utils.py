@@ -294,10 +294,19 @@ class TemporaryMaterialiser:
     @__call__.register
     def _(self, evaluate: imp.Evaluate) -> imp.For | imp.Assignment:
         expr = evaluate.expression
-        # Evaluates nest, so do any necessary internal replacements first
-        replaced_expr = self._replace(expr)
-        temp = self._make_temp_for_expr(expr, "eval")
-        return imp.Assignment(temp, replaced_expr)
+        if isinstance(expr, gem.ListTensor):
+            # Evaluates nest, so do any necessary internal replacements first
+            replaced_exprs = [self._replace(e) for e in expr.array]
+            temp = self._make_temp_for_expr(expr, "eval")
+            assigns = []
+            for i, subexpr in enumerate(replaced_exprs):
+                assign = imp.Assignment(temp[i], subexpr)
+                assigns.append(assign)
+            return imp.Block(assigns)
+        else:
+            replaced_expr = self._replace(expr)
+            temp = self._make_temp_for_expr(expr, "eval")
+            return imp.Assignment(temp, replaced_expr)
 
     @__call__.register
     def _(self, init: imp.Initialise) -> imp.Initialise:
@@ -338,7 +347,8 @@ class TemporaryMaterialiser:
         temp = gem.Temporary(self.name_gen(prefix),
                              shape=shape,
                              dtype=dtype)
-        indexed_temp = temp[*loop_idxs]
+        # indexed_temp = temp[*loop_idxs]
+        indexed_temp = gem.partial_indexed(temp, loop_idxs)
         self.temporaries[expr] = indexed_temp
         return indexed_temp
 
@@ -415,21 +425,18 @@ class Replacer:
     def process(self, insn):
         raise TypeError("huh, ", type(insn).__name__)
 
-    # @__call__.register
-    # def _(self, block: imp.Block):
-    #     return imp.Block([self(c) for c in block.children])
-    #
-    # @__call__.register
-    # def _(self, for_: imp.For):
-    #     return imp.For(for_.index, [self(c) for c in for_.children])
-    #
-    # @__call__.register
-    # def _(self, for_: imp.For):
-    #     return imp.For(for_.index, [self(c) for c in for_.children])
-
     @process.register
     def _(self, var: gem.Terminal):
         return var
+
+    @process.register
+    def _(self, lt: gem.ListTensor):
+        # return lt.reconstruct([self(c) for c in lt.children])
+        ops = []
+        var, index = ctx.pymbolic_variable_and_destruct(expr)
+        for multiindex, value in numpy.ndenumerate(expr.array):
+            ops.append(lp.Assignment(p.Subscript(var, index + multiindex), expression(value, ctx), within_inames=ctx.active_inames()))
+        return ops
 
     @process.register
     def _(self, indexed: gem.Indexed):

@@ -212,6 +212,7 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         preambles=preamble,
         loop_priority=frozenset(ctx.loop_priorities),
     )
+    # breakpoint()
 
     return knl, event_name
 
