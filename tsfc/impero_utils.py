@@ -429,6 +429,11 @@ class Replacer:
     def _(self, var: gem.Terminal):
         return var
 
+    @process.register(gem.Conditional)
+    @process.register(gem.Comparison)
+    def _(self, cond):
+        return cond.reconstruct(*(self(c) for c in cond.children))
+
     @process.register
     def _(self, lt: gem.ListTensor):
         # return lt.reconstruct([self(c) for c in lt.children])
