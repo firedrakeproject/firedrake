@@ -83,11 +83,28 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
     return result
 
 
-def flatten(var_reps, index_cache):
+def flatten(var_reps, index_cache, return_increments=True):
+    """Flatten the integral representations into assignments.
+
+    Parameters
+    ----------
+    var_reps : collections.abc.Iterable
+        Pairs of a return variable and the list of its integral
+        representations.
+    index_cache : dict
+        The cache for :func:`gem.unconcatenate.unconcatenate`.
+    return_increments : bool
+        Whether the kernel will increment the return variables, rather than
+        assign to them.
+
+    Returns
+    -------
+    collections.abc.Iterable
+        Pairs of a return variable and the GEM expression that the kernel
+        stores in it.
+    """
     for variable, reps in var_reps:
-        expressions = reps
-        for expression in expressions:
-            yield (variable, expression)
+        yield (variable, reduce(gem.Sum, reps))
 
 
 finalise_options = {}
