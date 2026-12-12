@@ -65,6 +65,7 @@ from pyop3.cache import (
     memory_cache,
     parallel_cache,
 )
+from pyop3.dtypes import ScalarType
 from pyop3.exceptions import CompilationException
 from pyop3.log import INFO, debug, progress, warning
 
@@ -437,17 +438,17 @@ class LinuxGnuCompiler(Compiler):
 
     @property
     def bugfix_cflags(self) -> tuple[str, ...]:
-        """Flags to work around bugs in compilers."""
-        cflags = []
+        """Return flags that prevent GCC from miscompiling complex products."""
         if (
             not self._debug
-            and Version("15") <= self._version < Version("16")
+            and ScalarType.kind == "c"
+            and Version("15") <= self._version < Version("15.3")
         ):
-            # Use less aggressive optimisations for GCC 15 because -O2 causes
-            # floating point issues with complex interpolation kernels. Earlier
-            # GCC versions are known to work.
-            cflags.append("-O1")
-        return tuple(cflags)
+            # Limit contraction to one expression so that GCC does not mistake
+            # permuted products for the operands of a fused multiply-add.
+            # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=124802
+            return ("-ffp-contract=on",)
+        return ()
 
 
 class LinuxClangCompiler(Compiler):
