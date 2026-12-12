@@ -429,7 +429,7 @@ class Replacer:
     def _(self, var: gem.Terminal):
         return var
 
-    @process.register(gem.Conditional)
+    @process.register(gem.Node)
     @process.register(gem.Comparison)
     def _(self, cond):
         return cond.reconstruct(*(self(c) for c in cond.children))
