@@ -438,7 +438,8 @@ class LinuxGnuCompiler(Compiler):
 
     @property
     def bugfix_cflags(self) -> tuple[str, ...]:
-        """Return flags that prevent GCC from miscompiling complex products."""
+        """Flags to work around bugs in compilers."""
+        cflags = []
         if (
             not self._debug
             and ScalarType.kind == "c"
@@ -447,8 +448,8 @@ class LinuxGnuCompiler(Compiler):
             # Limit contraction to one expression so that GCC does not mistake
             # permuted products for the operands of a fused multiply-add.
             # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=124802
-            return ("-ffp-contract=on",)
-        return ()
+            cflags.append("-ffp-contract=on")
+        return tuple(cflags)
 
 
 class LinuxClangCompiler(Compiler):
