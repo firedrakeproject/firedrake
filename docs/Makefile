@@ -73,31 +73,44 @@ copy_demos:
 NOTEBOOK_SRCS = $(wildcard notebooks/*.py)
 NOTEBOOK_NAMES = $(notdir $(NOTEBOOK_SRCS:.py=.ipynb))
 NOTEBOOKS = $(addprefix source/notebooks/,$(NOTEBOOK_NAMES))
-BLANK_NOTEBOOKS = $(addprefix source/notebooks/blank/,$(NOTEBOOK_NAMES))
-EXECUTED_NOTEBOOKS = $(addprefix source/notebooks/executed/,$(NOTEBOOK_NAMES))
-NOTEBOOK_ASSETS = $(patsubst notebooks/%,source/notebooks/%,\
+BLANK_NOTEBOOKS = $(addprefix $(BUILDDIR)/notebooks/blank/,$(NOTEBOOK_NAMES))
+EXECUTED_NOTEBOOKS = $(addprefix $(BUILDDIR)/notebooks/executed/,$(NOTEBOOK_NAMES))
+NOTEBOOK_ASSET_NAMES = $(patsubst notebooks/%,%,\
 	$(wildcard notebooks/*.geo notebooks/*.msh notebooks/image/*))
+NOTEBOOK_ASSETS = $(addprefix source/notebooks/,$(NOTEBOOK_ASSET_NAMES))
+BLANK_NOTEBOOK_ASSETS = $(addprefix $(BUILDDIR)/notebooks/blank/,$(NOTEBOOK_ASSET_NAMES))
 NOTEBOOK_KERNEL_CONFIG = $(BUILDDIR)/ipython/profile_default/ipython_kernel_config.py
 
-# Keep converted notebooks in blank/ and their executed versions in executed/.
-# Copy the selected version to source/notebooks so that each tutorial keeps its URL.
-source/notebooks: $(NOTEBOOKS)
-
-NOTEBOOK_DIR = source/notebooks/blank
 ifeq ($(EXECUTE_NOTEBOOKS),1)
-NOTEBOOK_DIR = source/notebooks/executed
+NOTEBOOK_MODE = executed
+else
+NOTEBOOK_MODE = blank
 endif
 
-# Compare the contents so that switching execution modes updates the Sphinx
-# source even when the selected notebook is older.
-.PHONY: force_notebook_copy
-$(NOTEBOOKS): source/notebooks/%.ipynb: $(NOTEBOOK_DIR)/%.ipynb force_notebook_copy | $(NOTEBOOK_ASSETS)
-	cmp -s $< $@ || cp $< $@
+NOTEBOOK_DIR = $(BUILDDIR)/notebooks/$(NOTEBOOK_MODE)
+NOTEBOOK_MODE_FILE = source/notebooks/.$(NOTEBOOK_MODE)
+
+source/notebooks: $(NOTEBOOKS) $(NOTEBOOK_ASSETS)
+
+# Keep the tutorial URLs stable. When the mode changes, replace the marker so
+# Make copies the selected notebooks even if they are older than the Sphinx sources.
+$(NOTEBOOK_MODE_FILE):
+	mkdir -p $(dir $@)
+	rm -f source/notebooks/.blank source/notebooks/.executed
+	touch $@
+
+$(NOTEBOOKS): source/notebooks/%.ipynb: $(NOTEBOOK_DIR)/%.ipynb $(NOTEBOOK_MODE_FILE)
+	cp $< $@
 
 # Copy each notebook asset (geometry, mesh, or image file) from notebooks/ to the
 # matching path under source/notebooks/. Keep each asset as a separate target so
 # Make can update it independently.
 $(NOTEBOOK_ASSETS): source/notebooks/%: notebooks/%
+	mkdir -p $(dir $@)
+	cp $< $@
+
+# Place the assets beside the input notebooks so the kernel can read them.
+$(BLANK_NOTEBOOK_ASSETS): $(BUILDDIR)/notebooks/blank/%: notebooks/%
 	mkdir -p $(dir $@)
 	cp $< $@
 
@@ -107,31 +120,26 @@ $(NOTEBOOK_KERNEL_CONFIG): ipython_kernel_config.py
 	cp $< $@
 
 # Convert each Jupytext-formatted Python source to a Jupyter notebook.
-$(BLANK_NOTEBOOKS): source/notebooks/blank/%.ipynb: notebooks/%.py
+$(BLANK_NOTEBOOKS): $(BUILDDIR)/notebooks/blank/%.ipynb: notebooks/%.py
 	mkdir -p $(dir $@)
 	jupytext --to ipynb --output $@ $<
 
-# Read each notebook from standard input so that the kernel runs in
-# source/notebooks and can read the assets there.
 # nbconvert skips cells tagged `skip-execution` and allows cells tagged
 # `raises-exception` to raise an exception.
 # Prepare the assets and kernel config before execution. Use the blank notebook
 # to determine whether execution is up to date.
-$(EXECUTED_NOTEBOOKS): source/notebooks/executed/%.ipynb: source/notebooks/blank/%.ipynb \
-		| $(NOTEBOOK_ASSETS) $(NOTEBOOK_KERNEL_CONFIG)
-	cd source/notebooks && \
-		env IPYTHONDIR=$(abspath $(BUILDDIR)/ipython) OMP_NUM_THREADS=1 jupyter nbconvert \
-		--stdin \
+$(EXECUTED_NOTEBOOKS): $(BUILDDIR)/notebooks/executed/%.ipynb: $(BUILDDIR)/notebooks/blank/%.ipynb \
+		| $(BLANK_NOTEBOOK_ASSETS) $(NOTEBOOK_KERNEL_CONFIG)
+	env IPYTHONDIR=$(abspath $(BUILDDIR)/ipython) OMP_NUM_THREADS=1 jupyter nbconvert \
 		--execute \
 		--to notebook \
-		--output $(notdir $@) \
-		--output-dir executed \
+		--output-dir $(dir $@) \
 		--ExecutePreprocessor.timeout=600 \
-		< $(abspath $<)
+		$<
 
 # Remove the generated notebooks and notebook assets, then rebuild them.
 copy_notebooks:
-	rm -rf source/notebooks
+	rm -rf source/notebooks $(BUILDDIR)/notebooks
 	$(MAKE) source/notebooks
 
 source/element_list.csv: source/element_list.py
