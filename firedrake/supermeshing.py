@@ -10,7 +10,7 @@ from firedrake.cython.supermeshimpl import assemble_mixed_mass_matrix as ammm, i
 from firedrake.mg.utils import get_level
 from firedrake.petsc import PETSc
 from firedrake.mg.kernels import to_reference_coordinates, dual_evaluation_kernel, _make_kernel_args
-from firedrake.utility_meshes import UnitTriangleMesh, UnitTetrahedronMesh
+from firedrake.mesh.utility_meshes import UnitTriangleMesh, UnitTetrahedronMesh
 from firedrake.functionspace import FunctionSpace
 from firedrake.assemble import assemble
 from firedrake.ufl_expr import TestFunction, TrialFunction

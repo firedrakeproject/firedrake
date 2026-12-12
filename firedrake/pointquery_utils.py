@@ -46,7 +46,7 @@ def src_locate_cell(mesh, tolerance=None):
     )
     src.append(wrapper_src)
 
-    with open(path.join(path.dirname(__file__), "locate.c")) as f:
+    with open(path.join(path.dirname(__file__), "mesh", "locate.c")) as f:
         src.append(f.read())
 
     return "\n".join(src)

@@ -411,15 +411,24 @@ class _SNESContext:
 
     @contextmanager
     def problem_hooks(self, solution_dm: PETSc.DM, *, include_coefficient_dms: bool):
-        """Attach this context to the solution DM and, optionally, to the coefficient DMs."""
+        """Attach this context to the solution DM and, optionally, to the coefficient DMs.
+
+        Parameters
+        ----------
+        solution_dm : petsc4py.PETSc.DM
+            The DM of the solution space.
+        include_coefficient_dms : bool
+            Whether to also attach this context to the DMs of the coefficients.
+        """
         with ExitStack() as stack:
-            stack.enter_context(dmhooks.add_hooks(solution_dm, self, appctx=self))
             if include_coefficient_dms:
                 # The coefficient DMs only need the appctx to find the transfer manager.
                 for dm in self.coefficient_dms:
                     if dm != solution_dm:
                         dmhooks.push_appctx(dm, self)
                         stack.callback(dmhooks.pop_appctx, dm, self)
+            # Entered last, so that the fieldsplit contexts on a subspace DM are popped first.
+            stack.enter_context(dmhooks.add_hooks(solution_dm, self, appctx=self))
             yield
 
     def solve_jacobian(self, b: Cofunction, x: Function, *,
