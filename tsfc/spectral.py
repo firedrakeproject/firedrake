@@ -2,13 +2,15 @@ from collections import OrderedDict, defaultdict, namedtuple
 from functools import partial
 from itertools import chain, zip_longest
 
-from gem.gem import Delta, FlexiblyIndexed, Indexed, Sum, index_sum, one
+from gem.gem import (Constant, Delta, FlexiblyIndexed, Index, Indexed, IndexSum,
+                     JaggedIndex, Node, Sum, index_sum, one)
 from gem.node import Memoizer, MemoizerArg
 from gem.cost import estimate_cost
-from gem.optimise import (cancel_indirect_deltas, filtered_replace_indices,
-                          has_linear_maps)
+from gem.optimise import (cancel_indirect_deltas, contraction, filtered_replace_indices,
+                          has_linear_maps, tabulate_indirect_contractions)
 from gem.optimise import delta_elimination as _delta_elimination
-from gem.optimise import replace_division, unroll_indexsum
+from gem.optimise import (make_product, make_sum, replace_division, traverse_product,
+                          unroll_indexsum)
 from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomials
 from gem.unconcatenate import unconcatenate
 from gem.utils import groupby
@@ -120,9 +122,80 @@ def _factorise(pairs, quadrature_indices, preserve_maps):
                        + sorted(sum_indices.difference(quadrature_indices),
                                 key=lambda index: index.count))
         # Apply sum factorisation combined with COFFEE technology
-        expression = sum_factorise(variable, sum_indices, monomial_sum)
+        if any(isinstance(index, JaggedIndex) for index in variable.free_indices):
+            expression = factorise_lattice_monomials(monomial_sum, variable.index_ordering())
+        else:
+            expression = sum_factorise(variable, sum_indices, monomial_sum)
+            expression = tabulate_indirect_contractions(expression)
         plan.append((variable, expression))
     return tuple(plan)
+
+
+def scatter(pairs):
+    """Cancel the Deltas of each assignment against its variable indices.
+
+    A Delta between an argument index and an indirect index of summed
+    indices selects one entry of the variable for each value of those
+    indices.  Cancelling it writes each term into that entry.
+
+    :arg pairs: output variables and their integrands
+    :returns: the narrowed output variables and their integrands
+    """
+    index_replacer = MemoizerArg(filtered_replace_indices)
+    delta_inside = Memoizer(_delta_inside)
+    scattered = OrderedDict()
+    for free_indices, pair_group in groupby(pairs, _group_key):
+        variables, expressions = zip(*pair_group)
+        classifier = partial(classify, set(free_indices), delta_inside=delta_inside)
+        monomial_sums = collect_monomials(expressions, classifier)
+        for variable, monomial_sum in zip(variables, monomial_sums):
+            for monomial in monomial_sum:
+                var, s, a, r = delta_elimination(variable, *monomial, index_replacer)
+                scattered.setdefault(var, []).append(make_product([*a, r], tuple(s)))
+    argument_indices = set().union(*(variable.free_indices for variable, _ in pairs))
+    if all(argument_indices.issuperset(variable.free_indices) for variable in scattered):
+        return pairs
+    return [(variable, make_sum(terms)) for variable, terms in scattered.items()]
+
+
+def factorise_lattice_monomials(monomial_sum: MonomialSum, argument_indices: tuple[Index, ...]) -> Node:
+    """Sum-factorise each term, then factorise the sum over shared factors.
+
+    Each term is contracted with its tensor-product quadrature weights
+    exposed, which gives a product of 1D reductions.  Terms can share a
+    reduction.  For example, along the last axis each argument of a
+    Laplacian needs its 1D basis or its derivative, so 25 terms of an
+    IntegratedLegendre Laplacian share four reductions over that axis.  The
+    COFFEE algorithm factorises the sum over the reductions that the terms
+    share.  In this example, the factors that multiply each of the four
+    reductions are summed before the last mode indices vary.  Argument
+    factors that do not depend on the summation indices multiply the sum of
+    the contractions that they share.
+
+    Parameters
+    ----------
+    monomial_sum
+        The terms of the integrand, factorised over the argument indices.
+    argument_indices
+        The argument indices, which are the free indices of the result.
+
+    Returns
+    -------
+    gem.gem.Node
+        The factorised expression.
+    """
+    groups = OrderedDict()
+    for term in monomial_sum:
+        outer = tuple(a for a in term.atomics if not set(a.free_indices).intersection(term.sum_indices))
+        inner = [a for a in term.atomics if a not in outer]
+        expression = contraction(make_product([*inner, term.rest], term.sum_indices))
+        # Keep each reduction as one factor, so that equal reductions match.
+        _, factors = traverse_product(expression, stop_at=lambda node: isinstance(node, IndexSum))
+        atomics = [f for f in factors if f.free_indices]
+        rest = make_product([f for f in factors if not f.free_indices])
+        groups.setdefault(outer, MonomialSum()).add((), atomics, rest)
+    return make_sum([make_product([*outer, optimise_monomial_sum(terms, argument_indices)])
+                     for outer, terms in groups.items()])
 
 
 def flatten(var_reps, index_cache):
@@ -149,6 +222,10 @@ def flatten(var_reps, index_cache):
     # Split Concatenate nodes
     pairs = unconcatenate(pairs, cache=index_cache)
 
+    # Scatter into the entries selected by indirect argument Deltas, so that
+    # the factorisation sees the indices those entries depend on.
+    pairs = scatter(pairs)
+
     # Expanding a linear map exposes scalar factorisation across its
     # entries, preserving one exposes a tabulation that several argument
     # axes share, and neither dominates.  Cost both and keep the cheaper,
@@ -160,21 +237,24 @@ def flatten(var_reps, index_cache):
         expression for _, expression in plan))
 
 
-finalise_options = dict(replace_delta=False, remove_componenttensors=False)
+# Delta cancellation removes the Deltas of summed indices, but a sum over a
+# single entry is simplified to an indexing before it can cancel anything.
+# Lower whichever Deltas remain.
+finalise_options = dict(remove_componenttensors=False)
 
 
 def classify(argument_indices, expression, delta_inside):
     """Classifier for argument factorisation"""
-    n = len(argument_indices.intersection(expression.free_indices))
-    if n == 0:
+    indices = argument_indices.intersection(expression.free_indices)
+    if not indices:
         return OTHER
-    elif n == 1:
-        if isinstance(expression, (Delta, FlexiblyIndexed, Indexed)) and not delta_inside(expression):
-            return ATOMIC
-        else:
-            return COMPOUND
-    else:
-        return COMPOUND
+    if len(indices) == 1 and isinstance(expression, (Delta, FlexiblyIndexed, Indexed)) and not delta_inside(expression):
+        return ATOMIC
+    if (isinstance(expression, Indexed) and isinstance(expression.children[0], Constant)
+            and any(index.parents for index in indices)):
+        # A one-dimensional table also reads the mode indices preceding its axis.
+        return ATOMIC
+    return COMPOUND
 
 
 def delta_elimination(variable, sum_indices, args, rest, index_replacer):
@@ -202,7 +282,11 @@ def delta_elimination(variable, sum_indices, args, rest, index_replacer):
     variable = factors.pop()
     args = [f for f in factors if f != one]
 
-    assert set(var_indices) == set(variable.free_indices)
+    # A Delta between a variable index and an indirect index of summed
+    # indices scatters each term into the variable entry it selects, so
+    # those summed indices become free indices of the variable.
+    sum_indices = [i for i in sum_indices if i not in variable.free_indices]
+    assert set(var_indices) <= set(variable.free_indices)
     return variable, sum_indices, args, rest
 
 

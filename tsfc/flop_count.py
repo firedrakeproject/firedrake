@@ -1,13 +1,11 @@
 import functools
 from contextvars import ContextVar
 
+from gem.cost import domain_size
 from gem.flop_count import expression_flops as gem_expression_flops
 from gem.gem import Node
 
 import tsfc.impero as imp
-
-
-_active_indices = ContextVar("flop_count_active_indices", default=frozenset())
 
 
 def count_flops(impero_c):
@@ -20,6 +18,11 @@ def count_flops(impero_c):
         return statement(impero_c.tree, set(impero_c.temporaries))
     except (ValueError, NotImplementedError):
         return 0
+
+
+# The indices of the enclosing loops, outermost first, so that the parents of
+# a jagged index come before it.
+_active_indices = ContextVar("flop_count_active_indices", default=())
 
 
 def expression_flops(expression: Node, temporaries: set[Node], *, top: bool = False) -> int | float:
@@ -40,7 +43,7 @@ def expression_flops(expression: Node, temporaries: set[Node], *, top: bool = Fa
         The estimated operation count.
     """
     return gem_expression_flops(expression, temporaries, top=top,
-                                active_indices=_active_indices.get())
+                                active_indices=frozenset(_active_indices.get()))
 
 
 @functools.singledispatch
@@ -56,14 +59,21 @@ def statement_block(tree, temporaries):
 
 @statement.register(imp.For)
 def statement_for(tree, temporaries):
-    extent = tree.index.extent
-    assert extent is not None
     child, = tree.children
-    token = _active_indices.set(_active_indices.get() | {tree.index})
+    token = _active_indices.set(_active_indices.get() + (tree.index,))
     try:
-        return statement(child, temporaries) * extent
+        return statement(child, temporaries)
     finally:
         _active_indices.reset(token)
+
+
+def executions():
+    """Return the number of times that the current loop body runs.
+
+    A jagged loop runs over the points of a simplex lattice, not over its
+    rectangular box, so the count is the size of the lattice.
+    """
+    return domain_size(_active_indices.get())
 
 
 @statement.register(imp.Initialise)
@@ -74,19 +84,19 @@ def statement_initialise(tree, temporaries):
 @statement.register(imp.Accumulate)
 def statement_accumulate(tree, temporaries):
     flops = expression_flops(tree.indexsum.children[0], temporaries)
-    return flops + 1
+    return (flops + 1) * executions()
 
 
 @statement.register(imp.Return)
 def statement_return(tree, temporaries):
     flops = expression_flops(tree.expression, temporaries)
-    return flops + 1
+    return (flops + 1) * executions()
 
 
 @statement.register(imp.ReturnAccumulate)
 def statement_returnaccumulate(tree, temporaries):
     flops = expression_flops(tree.indexsum.children[0], temporaries)
-    return flops + 1
+    return (flops + 1) * executions()
 
 
 @statement.register(imp.Evaluate)
@@ -105,4 +115,4 @@ def statement_evaluate(tree: imp.Evaluate, temporaries: set[Node]) -> int | floa
     int | float
         The estimated operation count.
     """
-    return expression_flops(tree.expression, temporaries, top=True)
+    return expression_flops(tree.expression, temporaries, top=True) * executions()

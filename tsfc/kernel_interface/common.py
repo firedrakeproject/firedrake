@@ -1,4 +1,5 @@
 import collections
+from collections.abc import Sequence
 import operator
 import string
 from functools import cached_property, reduce
@@ -17,7 +18,9 @@ import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
 from finat.cell_tools import max_complex
+from finat.duffy import DuffyElement
 from finat.quadrature import AbstractQuadratureRule
+from gem.gem import Constant
 from gem.node import traversal
 from gem.optimise import constant_fold_zero
 from gem.optimise import remove_componenttensors as prune
@@ -341,11 +344,15 @@ class KernelBuilderMixin:
         active_variables = gem.extract_type(expressions, gem.Variable)
         # Construct ImperoC
         assignments = list(zip(return_variables, expressions))
-        index_ordering = get_index_ordering(ctx['quadrature_indices'], return_variables)
+        orderings = index_orderings(ctx['quadrature_indices'], return_variables, assignments)
+        # Whether every assignment is zero does not depend on the index ordering.
         try:
-            impero_c = impero_utils.compile_gem(assignments, index_ordering, remove_zeros=True)
+            candidates = [impero_utils.compile_gem(assignments, index_ordering, remove_zeros=True)
+                          for index_ordering in orderings]
         except impero_utils.NoopError:
             impero_c = None
+        else:
+            impero_c = min(candidates, key=_storage_cost)
         return impero_c, oriented, needs_cell_sizes, tabulations, active_variables
 
     def fem_config(self):
@@ -468,6 +475,13 @@ def set_quad_rule(params, cell, integral_type, functions):
                 fiat_cells = [c if c.get_dimension() == dimension else
                               c.construct_subcomplex(dimension) for c in fiat_cells]
             fiat_cell = max_complex(fiat_cells)
+        if (scheme == "default" and integral_type == "cell"
+                and not fiat_cell.is_macrocell()
+                and any(isinstance(finat_el, DuffyElement)
+                        for finat_el in finat_elements)):
+            # Duffy tabulation requires a collapsed-coordinate point set,
+            # which only exists on an unsplit simplex.
+            scheme = "collapsed"
         integration_dim, _ = lower_integral_type(fiat_cell, integral_type)
         quad_rule = fem.get_quadrature_rule(fiat_cell, integration_dim, quadrature_degree, scheme)
         params["quadrature_rule"] = quad_rule
@@ -476,10 +490,66 @@ def set_quad_rule(params, cell, integral_type, functions):
         raise ValueError(f"Expected to find a QuadratureRule object, not a {type(quad_rule)}")
 
 
-def get_index_ordering(quadrature_indices, return_variables):
+def index_orderings(quadrature_indices: Sequence[gem.Index], return_variables: Sequence[gem.Node],
+                    assignments: Sequence[tuple[gem.Node, gem.Node]]) -> tuple[tuple[gem.Index, ...], ...]:
+    """Return the index orderings that can give the kernel with the least temporary storage.
+
+    The caller compiles the assignments with each index ordering and keeps
+    the result that stores the fewest values. The default index ordering
+    puts the quadrature indices before the argument indices. A sum over
+    quadrature indices whose free indices are all argument indices must
+    then store one value for each value of its free indices. The other
+    index ordering puts the quadrature indices of such sums after the
+    argument indices, so that each sum stores one value.
+    For example, ``A[i] = 2 * sum_q B[i, q]`` stores ``sum_q B[i, q]`` for
+    each ``i`` with the default index ordering, and one value with the other
+    index ordering.
+
+    Parameters
+    ----------
+    quadrature_indices
+        The quadrature indices.
+    return_variables
+        The output variables.
+    assignments
+        Pairs of an output variable and its expression.
+
+    Returns
+    -------
+    tuple[tuple[gem.Index, ...], ...]
+        The default index ordering, and possibly one other.
+    """
     split_argument_indices = tuple(chain(*(var.index_ordering()
                                            for var in return_variables)))
-    return tuple(quadrature_indices) + split_argument_indices
+    quadrature_indices = tuple(quadrature_indices)
+    default = quadrature_indices + split_argument_indices
+    summed = set()
+    for variable, expression in assignments:
+        argument_indices = set(variable.free_indices)
+        if (isinstance(expression, gem.IndexSum)
+                and set(expression.free_indices) == argument_indices):
+            # This sum adds into the output variable, so it stores nothing.
+            continue
+        for node in traversal((expression,)):
+            if (isinstance(node, gem.IndexSum)
+                    and set(node.free_indices) <= argument_indices):
+                summed.update(node.multiindex)
+    if not summed:
+        return (default,)
+    first = tuple(i for i in quadrature_indices if i not in summed)
+    last = tuple(i for i in quadrature_indices if i in summed)
+    return (default, first + split_argument_indices + last)
+
+
+def _storage_cost(impero_c):
+    """Return the total declared size of the temporaries of an Impero program."""
+    total = 0
+    for temporary in impero_c.temporaries:
+        if isinstance(temporary, Constant):
+            continue
+        shape, _ = gem.compact_index_layout(tuple(impero_c.indices[temporary]))
+        total += numpy.prod(shape + temporary.shape, dtype=int)
+    return total
 
 
 def get_index_names(quadrature_indices, argument_multiindices, index_cache):

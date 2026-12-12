@@ -1,6 +1,8 @@
+import numpy
 import pytest
 
-from tsfc import impero_utils
+from gem import gem
+from tsfc import impero, impero_utils
 from gem.gem import Index, Indexed, IndexSum, Product, Variable
 
 
@@ -22,6 +24,80 @@ def test_loop_fusion():
         return impero_c.tree
 
     assert len(gencode(e1).children) == len(gencode(e2).children)
+
+
+def test_jagged_index_codegen():
+    import loopy as lp
+    import tsfc.loopy
+
+    n = 4
+    extent = n + 1
+    npts = 3
+    ndof = (n + 1) * (n + 2) // 2
+
+    rng = numpy.random.default_rng(7)
+    # Zero the table outside the simplex lattice p + q <= n, and clamp the
+    # Morton index table that gathers the coefficient there.
+    p_, q_ = numpy.indices((extent, extent))
+    inside = p_ + q_ <= n
+    B = rng.random((extent, extent, npts)) * inside[..., None]
+    morton = numpy.where(inside, (p_ + q_) * (p_ + q_ + 1) // 2 + q_, 0).astype(gem.uint_type)
+    c = rng.random(ndof)
+
+    i = Index(name="i", extent=npts)
+    p = Index(name="p", extent=extent)
+    q = gem.JaggedIndex(name="q", extent=extent, parents=(p,))
+
+    dof = gem.VariableIndex(Indexed(gem.Literal(morton, dtype=gem.uint_type), (p, q)))
+    integrand = Product(Indexed(Variable("c", (ndof,)), (dof,)),
+                        Indexed(gem.Literal(B), (p, q, i)))
+    expr = IndexSum(integrand, (p, q))
+
+    u = Variable("u", (npts,))
+    impero_c = impero_utils.compile_gem([(Indexed(u, (i,)), expr)], (i, p, q))
+    args = [lp.GlobalArg("u", dtype=numpy.float64, shape=(npts,)),
+            lp.GlobalArg("c", dtype=numpy.float64, shape=(ndof,))]
+    knl, _ = tsfc.loopy.generate(impero_c, args, numpy.float64)
+    knl = knl.copy(target=lp.ExecutableCTarget())
+
+    u_out = numpy.zeros(npts)
+    knl(c=c, u=u_out)
+    u_ref = numpy.tensordot(c[morton], B, axes=((0, 1), (0, 1)))
+    assert numpy.allclose(u_out, u_ref, rtol=1e-14)
+
+
+def test_componenttensor_sharing_uses_scalar_temporary():
+    """Keep shared work inside a component tensor's value loop."""
+    i = gem.Index(extent=3)
+    j = gem.Index(extent=3)
+    x = gem.Variable("x", (3,))
+    result = gem.Variable("result", (3,))
+    shared = 2 * gem.Indexed(x, (i,))
+    positive = gem.ComponentTensor(shared + 1, (i,))
+    negative = gem.ComponentTensor(shared - 1, (i,))
+    expression = gem.Indexed(positive, (j,)) \
+        + gem.Indexed(negative, (j,))
+
+    impero_c = impero_utils.compile_gem(
+        [(gem.Indexed(result, (j,)), expression)], (j,))
+
+    assert shared in impero_c.temporaries
+    assert impero_c.indices[shared] == ()
+
+
+def test_place_declarations_counts_equal_impero_subtrees():
+    """Equal Impero nodes are distinct occurrences in the loop tree."""
+    expression = gem.Variable("a", ()) * gem.Variable("b", ())
+    tree = impero.Block([
+        impero.Evaluate(expression),
+        impero.Evaluate(expression),
+    ])
+    temporaries = impero_utils.collect_temporaries(tree)
+
+    indices = impero_utils.place_declarations(
+        tree, temporaries, lambda node: node.free_indices)
+
+    assert indices[expression] == ()
 
 
 if __name__ == "__main__":

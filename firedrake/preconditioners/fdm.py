@@ -2757,11 +2757,15 @@ def evaluate_dual(source, target, derivative=None):
     """
     primal = source.get_nodal_basis()
     dual = target.get_dual_set()
-    A = dual.to_riesz(primal)
+    expansion_set = primal.get_expansion_set()
+    degree = primal.get_embedded_degree()
     B = primal.get_coeffs()
     if derivative in ("grad", "curl", "div"):
         dmats = primal.get_dmats()
         B = numpy.tensordot(B, dmats, axes=(-1, -1))
+        # dmats can express the gradient in the members of a lower degree.
+        degree = next(d for d in range(degree, -1, -1)
+                      if expansion_set.get_num_members(d) == len(dmats[0]))
         if derivative == "curl":
             d = B.shape[1]
             idx = ((i, j) for i in reversed(range(d)) for j in reversed(range(i+1, d)))
@@ -2772,6 +2776,8 @@ def evaluate_dual(source, target, derivative=None):
     elif derivative is not None:
         raise ValueError(f"Invalid derivative type {derivative}.")
 
+    ref_el = primal.get_reference_element()
+    A = dual.to_riesz(FIAT.polynomial_set.PolynomialSet(ref_el, degree, degree, expansion_set, B))
     B = B.reshape(-1, *A.shape[1:])
     V = numpy.tensordot(A, B, axes=(range(1, A.ndim), range(1, B.ndim)))
     return get_readonly_view(V)

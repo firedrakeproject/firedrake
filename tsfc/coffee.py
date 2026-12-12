@@ -4,17 +4,17 @@ algorithm operating on a GEM representation.
 This file is NOT for code generation as a COFFEE AST.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import chain, repeat
 import logging
 
 import numpy
 
-from gem.gem import ComponentTensor, Index, Indexed, IndexSum, one
+from gem.gem import ComponentTensor, Index, Indexed, IndexSum, Literal, one
 from gem.node import MemoizerArg
 from gem.cost import has_arithmetic
 from gem.optimise import (filtered_replace_indices,
-                          make_sum, make_product)
+                          make_sum, make_product, traverse_sum)
 from gem.refactorise import Monomial, MonomialSum
 from gem.utils import groupby
 
@@ -201,6 +201,42 @@ def factorise_atomics(monomials, optimal_atomics, linear_indices):
     return new_monomials
 
 
+def _extract_repeated_linear_maps(monomial_sum, linear_indices):
+    """Move uniform multiplicities from linear maps into scalar factors.
+
+    A repeated additive map is a scalar multiple of the map formed from its
+    distinct summands.  Keeping that scalar in the monomial remainder leaves
+    the atomic factor as the finite element map that should be materialised.
+
+    :arg monomial_sum: sum-of-products representation of a multilinear
+                       expression
+    :arg linear_indices: free indices identifying argument axes
+    :returns: representation with primitive linear maps and scalar
+              multiplicities
+    """
+    linear_set = frozenset(linear_indices)
+    result = MonomialSum()
+    for monomial in monomial_sum:
+        atomics = []
+        factors = []
+        for atomic in monomial.atomics:
+            involved = linear_set.intersection(atomic.free_indices)
+            if len(involved) == 1:
+                counts = Counter(traverse_sum(atomic))
+                multiplicity = min(counts.values())
+                if multiplicity > 1 and set(counts.values()) == {multiplicity}:
+                    # Every summand repeats the same number of times.
+                    atomic = make_sum(list(counts))
+                    factors.append(Literal(float(multiplicity)))
+            atomics.append(atomic)
+        result.add(
+            monomial.sum_indices,
+            atomics,
+            make_product((*factors, monomial.rest)),
+        )
+    return result
+
+
 def _share_linear_maps(monomial_sum, linear_indices):
     """Share equivalent linear maps of distinct form arguments.
 
@@ -212,6 +248,7 @@ def _share_linear_maps(monomial_sum, linear_indices):
     :returns: monomial sum whose equivalent maps index the same tensor
     """
     linear_indices = tuple(linear_indices)
+    monomial_sum = _extract_repeated_linear_maps(monomial_sum, linear_indices)
     linear_set = frozenset(linear_indices)
     canonical = {
         index.extent: Index(extent=index.extent)
@@ -219,6 +256,7 @@ def _share_linear_maps(monomial_sum, linear_indices):
     }
     replacer = MemoizerArg(filtered_replace_indices)
     groups = defaultdict(list)
+    representatives = {}
     for monomial in monomial_sum:
         for atomic in monomial.atomics:
             involved = linear_set.intersection(atomic.free_indices)
@@ -226,10 +264,14 @@ def _share_linear_maps(monomial_sum, linear_indices):
                 continue
             index, = involved
             normal = replacer(atomic, ((index, canonical[index.extent]),))
-            groups[normal].append((atomic, index))
+            # Identify an additive map independently of the order of its terms.
+            key = frozenset(Counter(traverse_sum(normal)).items())
+            groups[key].append((atomic, index))
+            representatives.setdefault(key, normal)
 
     replacements = {}
-    for normal, occurrences in groups.items():
+    for key, occurrences in groups.items():
+        normal = representatives[key]
         indices = {index for _, index in occurrences}
         if len(indices) < 2 or not has_arithmetic((normal,)):
             continue

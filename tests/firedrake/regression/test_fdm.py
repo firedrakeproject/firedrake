@@ -344,13 +344,15 @@ def test_ipdg_direct_solver(fs):
 
 @pytest.mark.parallel(nprocs=2)
 @pytest.mark.parametrize("mat_type", ("aij",))
-@pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])
-def test_tabulate_gradient(mesh, variant, degree, mat_type):
+@pytest.mark.parametrize("family0,variant,degree", [("Lagrange", "spectral", 1), ("Lagrange", "spectral", 4),
+                                                    ("Lagrange", "integral", 4), ("Lagrange", "fdm", 4),
+                                                    ("Bernstein", None, 4)])
+def test_tabulate_gradient(mesh, family0, variant, degree, mat_type):
     from firedrake.preconditioners.fdm import tabulate_exterior_derivative
     tdim = mesh.topological_dimension
     family = {1: "DG", 2: "RTCE", 3: "NCE"}[tdim]
 
-    V0 = FunctionSpace(mesh, "Lagrange", degree, variant=variant)
+    V0 = FunctionSpace(mesh, family0, degree, variant=variant)
     V1 = FunctionSpace(mesh, family, degree-(tdim == 1), variant=variant)
     D = tabulate_exterior_derivative(V0, V1, mat_type=mat_type)
 
