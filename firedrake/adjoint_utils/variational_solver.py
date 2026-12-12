@@ -156,15 +156,17 @@ class NonlinearVariationalSolverMixin:
 
         problem = self._ad_problem
 
-        # Build a new form so that we can update the coefficient
+        # Build new forms so that we can update the coefficient
         # values without affecting user code.
-        # We do this by copying all coefficients in the form and
+        # We do this by copying all coefficients in the forms and
         # symbolically replacing the old values with the new.
         F = problem.F
+        forms = [form for form in (problem.F, problem.J, problem.Jp, problem.E)
+                 if form is not None]
         replace_map = {}
-        for old_coeff in F.coefficients():
-            new_coeff = old_coeff.copy(deepcopy=True)
-            replace_map[old_coeff] = new_coeff
+        for old_coeff in chain.from_iterable(form.coefficients() for form in forms):
+            if old_coeff not in replace_map:
+                replace_map[old_coeff] = old_coeff.copy(deepcopy=True)
 
         # We need a handle to the new Function being
         # solved for so that we can create an NLVS.
@@ -175,6 +177,9 @@ class NonlinearVariationalSolverMixin:
         Jpnew = None
         if problem.Jp and problem.Jp is not problem.J:
             Jpnew = replace(problem.Jp, replace_map)
+        Enew = None
+        if problem.E:
+            Enew = replace(problem.E, replace_map)
 
         # We also need to "replace" all the bcs in
         # the new NLVS so we can modify those values
@@ -210,7 +215,14 @@ class NonlinearVariationalSolverMixin:
 
         # This NLVS will be used to recompute the solve.
         # TODO: replay count for constant_jacobian
-        nlvp = NonlinearVariationalProblem(Fnew, unew, J=Jnew, Jp=Jpnew, bcs=bcs_fwd)
+        nlvp = NonlinearVariationalProblem(
+            Fnew,
+            unew,
+            J=Jnew,
+            Jp=Jpnew,
+            objective=Enew,
+            bcs=bcs_fwd
+        )
         nlvp.is_linear = problem.is_linear
         nlvp._constant_jacobian = problem._constant_jacobian
 
