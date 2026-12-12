@@ -6,11 +6,15 @@ What this module does is independent of the generated code target.
 """
 
 import collections
-from functools import singledispatch
+import contextlib
+from functools import singledispatch, singledispatchmethod
 from itertools import chain, groupby
 
+import numpy as np
+import pytools
+
 from gem import gem, optimise
-from gem.node import traversal, collect_refcount
+from gem.node import Memoizer, traversal, collect_refcount
 
 from tsfc import impero as imp, scheduling
 
@@ -38,7 +42,7 @@ def preprocess_gem(expressions, replace_delta=True, remove_componenttensors=True
     return expressions
 
 
-def compile_gem(assignments, prefix_ordering, remove_zeros=False,
+def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
                 emit_return_accumulate=True):
     """Compiles GEM to Impero.
 
@@ -92,7 +96,12 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     # Determine declarations
     indices = place_declarations(tree, temporaries, get_indices)
 
+    # I think? means more cleanup
+    assert indices.keys() == set(temporaries)
+    tree = materialise_temporaries(tree, indices, scalar_type)
+
     # Prepare ImperoC (Impero AST + other data for code generation)
+    # TODO: temporaries no longer needed? indices too?
     return ImperoC(tree, temporaries, indices)
 
 
@@ -249,6 +258,101 @@ def place_declarations(tree, temporaries, get_indices):
     return indices
 
 
+def materialise_temporaries(insn, temp_indices, scalar_type):
+    visitor = TemporaryMaterialiser(temp_indices, scalar_type)
+    new_insn = visitor(insn)
+    unused = set(visitor.temporaries.keys()).difference(visitor.used)
+    assert not unused, (
+        "All temporaries that we create must be used inside another expression, "
+        f"found {unused} remaining"
+    )
+    return new_insn
+
+
+class TemporaryMaterialiser:
+    def __init__(self, temp_indices, scalar_type):
+        self.temp_indices = temp_indices  # needed at all?
+        self.scalar_type = scalar_type
+
+        self.name_gen = pytools.UniqueNameGenerator()
+        self.temporaries = {}
+        self.used = set()
+        super().__init__()
+
+    @singledispatchmethod
+    def __call__(self, insn):
+        raise TypeError(f"dont know for {type(insn).__name__}")
+
+    @__call__.register
+    def _(self, block: imp.Block) -> imp.Block:
+        return block.reconstruct((self(c) for c in block.children))
+
+    @__call__.register
+    def _(self, for_: imp.For) -> imp.For:
+        return for_.reconstruct(self(for_.statement))
+
+    @__call__.register
+    def _(self, evaluate: imp.Evaluate) -> imp.For | imp.Assignment:
+        expr = evaluate.expression
+        if isinstance(expr, gem.ListTensor):
+            # Evaluates nest, so do any necessary internal replacements first
+            replaced_exprs = [self._replace(e) for e in expr.array]
+            temp = self._make_temp_for_expr(expr, "eval")
+            assigns = []
+            for i, subexpr in enumerate(replaced_exprs):
+                assign = imp.Assignment(temp[i], subexpr)
+                assigns.append(assign)
+            return imp.Block(assigns)
+        else:
+            replaced_expr = self._replace(expr)
+            temp = self._make_temp_for_expr(expr, "eval")
+            return imp.Assignment(temp, replaced_expr)
+
+    @__call__.register
+    def _(self, init: imp.Initialise) -> imp.Initialise:
+        temp = self._make_temp_for_expr(init.indexsum, "acc")
+        return imp.Assignment(temp, gem.Literal(0))
+
+    @__call__.register
+    def _(self, ret: imp.Return) -> imp.Return:
+        assert ret.variable not in self.temporaries, \
+            "Cannot replace LHS with a temporary"
+        var = self._replace(ret.variable)
+        expr = self._replace(ret.expression)
+        return type(ret)(var, expr)
+
+    @__call__.register
+    def _(self, acc: imp.Accumulate):
+        rhs = self._replace(acc.indexsum.summand)
+        lhs = self.temporaries[acc.indexsum]
+        return imp.Assignment(lhs, lhs+rhs)
+
+    @__call__.register
+    def _(self, acc: imp.ReturnAccumulate) -> imp.Return:
+        assert acc.variable not in self.temporaries, \
+            "Cannot replace LHS with a temporary"
+        var = self._replace(acc.variable)
+        expr = self._replace(acc.indexsum.summand)
+        return imp.Assignment(var, var+expr)
+
+    def _replace(self, expr):
+        new_expr, used = replace(expr, self.temporaries, return_used=True)
+        self.used.update(used)
+        return new_expr
+
+    def _make_temp_for_expr(self, expr, prefix: str):
+        (_, dtype), = assign_dtypes([expr], self.scalar_type)
+        loop_idxs = self.temp_indices[expr]
+        shape = tuple(i.extent for i in loop_idxs) + expr.shape
+        temp = gem.Temporary(self.name_gen(prefix),
+                             shape=shape,
+                             dtype=dtype)
+        # indexed_temp = temp[*loop_idxs]
+        indexed_temp = gem.partial_indexed(temp, loop_idxs)
+        self.temporaries[expr] = indexed_temp
+        return indexed_temp
+
+
 def temp_refcount(temporaries, op):
     """Collects the number of times temporaries are referenced when
     generating code for an Impero terminal.
@@ -295,3 +399,146 @@ def temp_refcount(temporaries, op):
         raise AssertionError("unhandled operation: %s" % type(op))
 
     return counter
+
+
+def replace(insn, replace_map, *, return_used: bool = False):
+    replacer = Replacer(replace_map)
+    replaced = replacer(insn)
+    return (replaced, replacer.used) if return_used else replaced
+
+
+class Replacer:
+    def __init__(self, replace_map):
+        self.replace_map = replace_map
+        self.used = set()
+
+    def __call__(self, expr):
+        try:
+            replaced = self.replace_map[expr]
+        except KeyError:
+            return self.process(expr)
+        else:
+            self.used.add(expr)
+            return replaced
+
+    @singledispatchmethod
+    def process(self, insn):
+        raise TypeError("huh, ", type(insn).__name__)
+
+    @process.register
+    def _(self, var: gem.Terminal):
+        return var
+
+    @process.register(gem.Node)
+    @process.register(gem.Comparison)
+    def _(self, cond):
+        return cond.reconstruct(*(self(c) for c in cond.children))
+
+    @process.register
+    def _(self, lt: gem.ListTensor):
+        # return lt.reconstruct([self(c) for c in lt.children])
+        ops = []
+        var, index = ctx.pymbolic_variable_and_destruct(expr)
+        for multiindex, value in numpy.ndenumerate(expr.array):
+            ops.append(lp.Assignment(p.Subscript(var, index + multiindex), expression(value, ctx), within_inames=ctx.active_inames()))
+        return ops
+
+    @process.register
+    def _(self, indexed: gem.Indexed):
+        return indexed.reconstruct(self(indexed.aggregate))
+
+    @process.register
+    def _(self, indexed: gem.FlexiblyIndexed, /):
+        return indexed.reconstruct(self(indexed.variable))
+
+    @process.register(gem.Sum)  # gem.Operator?
+    @process.register(gem.Product)
+    @process.register(gem.Division)
+    def _(self, op):
+        return op.reconstruct(*(self(c) for c in op.children))
+
+    @process.register
+    def _(self, indexsum: gem.IndexSum):
+        return indexsum.reconstruct(self(indexsum.summand))
+
+    @process.register
+    def _(self, func: gem.MathFunction):
+        return func.reconstruct(*(self(c) for c in func.children))
+
+
+@singledispatch
+def _assign_dtype(expression, self):
+    return set.union(*map(self, expression.children))
+
+
+@_assign_dtype.register(gem.Terminal)
+def _assign_dtype_terminal(expression, self):
+    return {expression.dtype or self.scalar_type}
+
+
+@_assign_dtype.register(gem.Variable)
+def _assign_dtype_variable(expression, self):
+    return {expression.dtype or self.scalar_type}
+
+
+@_assign_dtype.register(gem.Zero)
+@_assign_dtype.register(gem.Identity)
+@_assign_dtype.register(gem.Delta)
+def _assign_dtype_real(expression, self):
+    return {expression.dtype or self.real_type}
+
+
+@_assign_dtype.register(gem.Literal)
+def _assign_dtype_identity(expression, self):
+    return {expression.array.dtype}
+
+
+@_assign_dtype.register(gem.Power)
+def _assign_dtype_power(expression, self):
+    # Conservative
+    return {expression.dtype or self.scalar_type}
+
+
+@_assign_dtype.register(gem.MathFunction)
+def _assign_dtype_mathfunction(expression, self):
+    if expression.name in {"abs", "real", "imag"}:
+        return {expression.dtype or self.real_type}
+    elif expression.name == "sqrt":
+        return {expression.dtype or self.scalar_type}
+    else:
+        return set.union(*map(self, expression.children))
+
+
+@_assign_dtype.register(gem.MinValue)
+@_assign_dtype.register(gem.MaxValue)
+def _assign_dtype_minmax(expression, self):
+    # UFL did correctness checking
+    return {expression.dtype or self.real_type}
+
+
+@_assign_dtype.register(gem.Conditional)
+def _assign_dtype_conditional(expression, self):
+    return set.union(*map(self, expression.children[1:]))
+
+
+@_assign_dtype.register(gem.Comparison)
+@_assign_dtype.register(gem.LogicalNot)
+@_assign_dtype.register(gem.LogicalAnd)
+@_assign_dtype.register(gem.LogicalOr)
+def _assign_dtype_logical(expression, self):
+    return {expression.dtype or np.int8}
+
+
+def assign_dtypes(expressions, scalar_type):
+    """Assign numpy data types to expressions.
+
+    Used for declaring temporaries when converting from Impero to lower level code.
+
+    :arg expressions: List of GEM expressions.
+    :arg scalar_type: Default scalar type.
+
+    :returns: list of tuples (expression, dtype)."""
+    mapper = Memoizer(_assign_dtype)
+    mapper.scalar_type = scalar_type
+    mapper.real_type = np.finfo(scalar_type).dtype
+    return [(e, np.result_type(*mapper(e))) for e in expressions]

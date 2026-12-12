@@ -31,19 +31,18 @@ setup_cache_dirs()
 
 # Initialise PETSc events for both import and entire duration of program
 import petsctools
-from firedrake import petsc
+from firedrake.petsc import PETSc as _PETSc
 _is_logging = "log_view" in petsctools.get_commandline_options()
 if _is_logging:
-    _main_event = petsc.PETSc.Log.Event("firedrake")
+    _main_event = _PETSc.Log.Event("firedrake")
     _main_event.begin()
 
-    _init_event = petsc.PETSc.Log.Event("firedrake.__init__")
+    _init_event = _PETSc.Log.Event("firedrake.__init__")
     _init_event.begin()
 
     import atexit
     atexit.register(lambda: _main_event.end())
     del atexit
-del petsc
 
 import ufl as _ufl  # Required for ufl.__all__
 from ufl import *

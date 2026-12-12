@@ -113,9 +113,8 @@ def handle(ops, push, decref, node):
         # Declared in the kernel header
         pass
     elif isinstance(node, gem.Constant):
-        # Constant literals inlined, unless tensor-valued
-        if node.shape:
-            ops.append(impero.Evaluate(node))
+        # Constant literals are always inlined to avoid redundant assignments
+        pass
     elif isinstance(node, gem.Zero):  # should rarely happen
         assert not node.shape
     elif isinstance(node, (gem.Indexed, gem.FlexiblyIndexed)):

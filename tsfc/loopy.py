@@ -8,7 +8,6 @@ from functools import singledispatch
 from collections import defaultdict, OrderedDict
 
 from gem import gem
-from gem.node import Memoizer
 
 import islpy as isl
 import loopy as lp
@@ -19,6 +18,7 @@ from loopy.symbolic import SubArrayRef
 from pytools import UniqueNameGenerator
 
 from tsfc import impero as imp
+from tsfc.impero_utils import assign_dtypes
 from tsfc.parameters import is_complex
 
 from contextlib import contextmanager
@@ -41,93 +41,21 @@ def profile_insns(kernel_name, instructions, log=False):
         return instructions, None, None
 
 
-@singledispatch
-def _assign_dtype(expression, self):
-    return set.union(*map(self, expression.children))
-
-
-@_assign_dtype.register(gem.Terminal)
-def _assign_dtype_terminal(expression, self):
-    return {expression.dtype or self.scalar_type}
-
-
-@_assign_dtype.register(gem.Variable)
-def _assign_dtype_variable(expression, self):
-    return {expression.dtype or self.scalar_type}
-
-
-@_assign_dtype.register(gem.Zero)
-@_assign_dtype.register(gem.Identity)
-@_assign_dtype.register(gem.Delta)
-def _assign_dtype_real(expression, self):
-    return {expression.dtype or self.real_type}
-
-
-@_assign_dtype.register(gem.Literal)
-def _assign_dtype_identity(expression, self):
-    return {expression.array.dtype}
-
-
-@_assign_dtype.register(gem.Power)
-def _assign_dtype_power(expression, self):
-    # Conservative
-    return {expression.dtype or self.scalar_type}
-
-
-@_assign_dtype.register(gem.MathFunction)
-def _assign_dtype_mathfunction(expression, self):
-    if expression.name in {"abs", "real", "imag"}:
-        return {expression.dtype or self.real_type}
-    elif expression.name == "sqrt":
-        return {expression.dtype or self.scalar_type}
-    else:
-        return set.union(*map(self, expression.children))
-
-
-@_assign_dtype.register(gem.MinValue)
-@_assign_dtype.register(gem.MaxValue)
-def _assign_dtype_minmax(expression, self):
-    # UFL did correctness checking
-    return {expression.dtype or self.real_type}
-
-
-@_assign_dtype.register(gem.Conditional)
-def _assign_dtype_conditional(expression, self):
-    return set.union(*map(self, expression.children[1:]))
-
-
-@_assign_dtype.register(gem.Comparison)
-@_assign_dtype.register(gem.LogicalNot)
-@_assign_dtype.register(gem.LogicalAnd)
-@_assign_dtype.register(gem.LogicalOr)
-def _assign_dtype_logical(expression, self):
-    return {expression.dtype or numpy.int8}
-
-
-def assign_dtypes(expressions, scalar_type):
-    """Assign numpy data types to expressions.
-
-    Used for declaring temporaries when converting from Impero to lower level code.
-
-    :arg expressions: List of GEM expressions.
-    :arg scalar_type: Default scalar type.
-
-    :returns: list of tuples (expression, dtype)."""
-    mapper = Memoizer(_assign_dtype)
-    mapper.scalar_type = scalar_type
-    mapper.real_type = numpy.finfo(scalar_type).dtype
-    return [(e, numpy.result_type(*mapper(e))) for e in expressions]
-
-
-class LoopyContext(object):
+class LoopyContext:
     def __init__(self, target=None):
+        name_generator = UniqueNameGenerator()
+        name_generator("const")  # pre-reserve this name because we don't want it
+        name_generator("eval")  # pre-reserve this name because we don't want it
+
         self.indices = {}  # indices for declarations and referencing values, from ImperoC
         self.active_indices = {}  # gem index -> pymbolic variable
         self.index_extent = OrderedDict()  # pymbolic variable for indices -> extent
         self.gem_to_pymbolic = {}  # gem node -> pymbolic variable
-        self.name_gen = UniqueNameGenerator()
+        self.name_gen = name_generator
         self.target = target
         self.loop_priorities = set()  # used to avoid disadvantageous loop interchanges
+        self.temporaries = {}  # mapping from gem expr to loopy temporary variable
+        self.used_temporaries = set()
 
     def fetch_multiindex(self, multiindex):
         indices = []
@@ -185,6 +113,17 @@ class LoopyContext(object):
             pym = self.gem_to_pymbolic[node]
         except KeyError:
             name = self.name_gen(node.name)
+
+            if isinstance(node, gem.Temporary):
+                temp = lp.TemporaryVariable(
+                    name,
+                    shape=node.shape,
+                    dtype=node.dtype,
+                    address_space=lp.AddressSpace.LOCAL,
+                    read_only=False,
+                )
+                self.temporaries[node] = temp
+
             pym = p.Variable(name)
             self.gem_to_pymbolic[node] = pym
         return pym
@@ -234,15 +173,15 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
     ctx.return_increments = return_increments
 
     # Create arguments
-    data = list(args)
-    for i, (temp, dtype) in enumerate(assign_dtypes(impero_c.temporaries, scalar_type)):
-        name = f"t{i}"
-        if isinstance(temp, gem.Constant):
-            data.append(lp.TemporaryVariable(name, shape=temp.shape, dtype=dtype, initializer=temp.array, address_space=lp.AddressSpace.LOCAL, read_only=True))
-        else:
-            shape = tuple([i.extent for i in ctx.indices[temp]]) + temp.shape
-            data.append(lp.TemporaryVariable(name, shape=shape, dtype=dtype, initializer=None, address_space=lp.AddressSpace.LOCAL, read_only=False))
-        ctx.gem_to_pymbolic[temp] = p.Variable(name)
+    # data = list(args)
+    # for i, (temp, dtype) in enumerate(assign_dtypes(impero_c.temporaries, scalar_type)):
+    #     name = f"t{i}"
+    #     if isinstance(temp, gem.Constant):
+    #         data.append(lp.TemporaryVariable(name, shape=temp.shape, dtype=dtype, initializer=temp.array, address_space=lp.AddressSpace.LOCAL, read_only=True))
+    #     else:
+    #         shape = tuple([i.extent for i in ctx.indices[temp]]) + temp.shape
+    #         data.append(lp.TemporaryVariable(name, shape=shape, dtype=dtype, initializer=None, address_space=lp.AddressSpace.LOCAL, read_only=False))
+    #     ctx.gem_to_pymbolic[temp] = p.Variable(name)
 
     # Create instructions
     instructions = statement(impero_c.tree, ctx)
@@ -264,7 +203,7 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
     knl = lp.make_kernel(
         domains,
         instructions,
-        data,
+        args + list(ctx.temporaries.values()),
         name=kernel_name,
         target=target,
         seq_dependencies=True,
@@ -273,6 +212,7 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         preambles=preamble,
         loop_priority=frozenset(ctx.loop_priorities),
     )
+    # breakpoint()
 
     return knl, event_name
 
@@ -362,49 +302,60 @@ def statement_returnaccumulate(leaf, ctx):
     return [lp.Assignment(lhs, rhs, within_inames=ctx.active_inames())]
 
 
-@statement.register(imp.Evaluate)
-def statement_evaluate(leaf, ctx):
-    expr = leaf.expression
-    if isinstance(expr, gem.ListTensor):
-        ops = []
-        var, index = ctx.pymbolic_variable_and_destruct(expr)
-        for multiindex, value in numpy.ndenumerate(expr.array):
-            ops.append(lp.Assignment(p.Subscript(var, index + multiindex), expression(value, ctx), within_inames=ctx.active_inames()))
-        return ops
-    elif isinstance(expr, gem.Constant):
-        return []
-    elif isinstance(expr, gem.ComponentTensor):
-        idx = ctx.gem_to_pym_multiindex(expr.multiindex)
-        var, sub_idx = ctx.pymbolic_variable_and_destruct(expr)
-        lhs = p.Subscript(var, sub_idx + idx)
-        with active_indices(dict(zip(expr.multiindex, idx)), ctx) as ctx_active:
-            return [lp.Assignment(lhs, expression(expr.children[0], ctx_active), within_inames=ctx_active.active_inames())]
-    elif isinstance(expr, gem.Inverse):
-        idx = ctx.pymbolic_multiindex(expr.shape)
-        var = ctx.pymbolic_variable(expr)
-        lhs = (SubArrayRef(idx, p.Subscript(var, idx)),)
+@statement.register
+def _(assignment: imp.Assignment, ctx):
+    return [
+        lp.Assignment(
+            expression(assignment.assignee, ctx, top=True),
+            expression(assignment.expression, ctx, top=True),
+            within_inames=ctx.active_inames(),
+        )
+    ]
 
-        idx_reads = ctx.pymbolic_multiindex(expr.children[0].shape)
-        var_reads = ctx.pymbolic_variable(expr.children[0])
-        reads = (SubArrayRef(idx_reads, p.Subscript(var_reads, idx_reads)),)
-        rhs = p.Call(p.Variable("inverse"), reads)
 
-        return [lp.CallInstruction(lhs, rhs, within_inames=ctx.active_inames())]
-    elif isinstance(expr, gem.Solve):
-        idx = ctx.pymbolic_multiindex(expr.shape)
-        var = ctx.pymbolic_variable(expr)
-        lhs = (SubArrayRef(idx, p.Subscript(var, idx)),)
-
-        reads = []
-        for child in expr.children:
-            idx_reads = ctx.pymbolic_multiindex(child.shape)
-            var_reads = ctx.pymbolic_variable(child)
-            reads.append(SubArrayRef(idx_reads, p.Subscript(var_reads, idx_reads)))
-        rhs = p.Call(p.Variable("solve"), tuple(reads))
-
-        return [lp.CallInstruction(lhs, rhs, within_inames=ctx.active_inames())]
-    else:
-        return [lp.Assignment(ctx.pymbolic_variable(expr), expression(expr, ctx, top=True), within_inames=ctx.active_inames())]
+# @statement.register(imp.Evaluate)
+# def statement_evaluate(leaf, ctx):
+#     expr = leaf.expression
+#     if isinstance(expr, gem.ListTensor):
+#         ops = []
+#         var, index = ctx.pymbolic_variable_and_destruct(expr)
+#         for multiindex, value in numpy.ndenumerate(expr.array):
+#             ops.append(lp.Assignment(p.Subscript(var, index + multiindex), expression(value, ctx), within_inames=ctx.active_inames()))
+#         return ops
+#     elif isinstance(expr, gem.Constant):
+#         return []
+#     elif isinstance(expr, gem.ComponentTensor):
+#         idx = ctx.gem_to_pym_multiindex(expr.multiindex)
+#         var, sub_idx = ctx.pymbolic_variable_and_destruct(expr)
+#         lhs = p.Subscript(var, sub_idx + idx)
+#         with active_indices(dict(zip(expr.multiindex, idx)), ctx) as ctx_active:
+#             return [lp.Assignment(lhs, expression(expr.children[0], ctx_active), within_inames=ctx_active.active_inames())]
+#     elif isinstance(expr, gem.Inverse):
+#         idx = ctx.pymbolic_multiindex(expr.shape)
+#         var = ctx.pymbolic_variable(expr)
+#         lhs = (SubArrayRef(idx, p.Subscript(var, idx)),)
+#
+#         idx_reads = ctx.pymbolic_multiindex(expr.children[0].shape)
+#         var_reads = ctx.pymbolic_variable(expr.children[0])
+#         reads = (SubArrayRef(idx_reads, p.Subscript(var_reads, idx_reads)),)
+#         rhs = p.Call(p.Variable("inverse"), reads)
+#
+#         return [lp.CallInstruction(lhs, rhs, within_inames=ctx.active_inames())]
+#     elif isinstance(expr, gem.Solve):
+#         idx = ctx.pymbolic_multiindex(expr.shape)
+#         var = ctx.pymbolic_variable(expr)
+#         lhs = (SubArrayRef(idx, p.Subscript(var, idx)),)
+#
+#         reads = []
+#         for child in expr.children:
+#             idx_reads = ctx.pymbolic_multiindex(child.shape)
+#             var_reads = ctx.pymbolic_variable(child)
+#             reads.append(SubArrayRef(idx_reads, p.Subscript(var_reads, idx_reads)))
+#         rhs = p.Call(p.Variable("solve"), tuple(reads))
+#
+#         return [lp.CallInstruction(lhs, rhs, within_inames=ctx.active_inames())]
+#     else:
+#         return [lp.Assignment(ctx.pymbolic_variable(expr), expression(expr, ctx, top=True), within_inames=ctx.active_inames())]
 
 
 def expression(expr, ctx, top=False):
@@ -543,17 +494,33 @@ def _expression_conditional(expr, ctx):
 
 @_expression.register(gem.Constant)
 def _expression_scalar(expr, ctx):
-    assert not expr.shape
-    v = expr.value
-    if numpy.isnan(v):
-        return p.Variable("NAN")
-    r = numpy.round(v, 1)
-    if r and numpy.abs(v - r) < ctx.epsilon:
-        return r
-    return v
+    if expr.shape:
+        try:
+            temp = ctx.temporaries[expr]
+        except KeyError:
+            name = ctx.name_gen("const")
+            temp = lp.TemporaryVariable(
+                name,
+                shape=expr.shape,
+                dtype=expr.dtype,
+                initializer=expr.array,
+                address_space=lp.AddressSpace.LOCAL,
+                read_only=True,
+            )
+            ctx.temporaries[expr] = temp
+        return p.Variable(temp.name)
+
+    else:
+        v = expr.value
+        if numpy.isnan(v):
+            return p.Variable("NAN")
+        r = numpy.round(v, 1)
+        if r and numpy.abs(v - r) < ctx.epsilon:
+            return r
+        return v
 
 
-@_expression.register(gem.Variable)
+@_expression.register(gem.Tensor)
 def _expression_variable(expr, ctx):
     return ctx.pymbolic_variable(expr)
 
