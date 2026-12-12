@@ -349,7 +349,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             output argument, or assign to it?
         :returns: :class:`Kernel` object
         """
-        impero_c, _, _, tabulations, active_variables = self.compile_gem(ctx)
+        impero_c, _, _, tabulations, active_variables = self.compile_gem(ctx, return_increments=return_increments)
         if impero_c is None:
             return self.construct_empty_kernel(name)
         info = self.integral_data_info

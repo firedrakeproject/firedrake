@@ -53,7 +53,26 @@ def _delta_inside(node, self):
                for child in node.children)
 
 
-def flatten(var_reps, index_cache):
+def flatten(var_reps, index_cache, return_increments=True):
+    """Flatten the integral representations into assignments.
+
+    Parameters
+    ----------
+    var_reps : collections.abc.Iterable
+        Pairs of a return variable and the list of its integral
+        representations.
+    index_cache : dict
+        The cache for :func:`gem.unconcatenate.unconcatenate`.
+    return_increments : bool
+        Whether the kernel will increment the return variables, rather than
+        assign to them.
+
+    Returns
+    -------
+    collections.abc.Iterable
+        Pairs of a return variable and the GEM expression that the kernel
+        stores in it.
+    """
     quadrature_indices = OrderedDict()
 
     pairs = []  # assignment pairs
@@ -99,7 +118,8 @@ def flatten(var_reps, index_cache):
         # result into delta_simplified.
         for variable, monomial_sum in zip(variables, monomial_sums):
             for monomial in monomial_sum:
-                var, s, a, r = delta_elimination(variable, *monomial, index_replacer)
+                var, s, a, r = delta_elimination(variable, *monomial, index_replacer,
+                                                 return_increments)
                 narrow_variables.setdefault(var)
                 delta_simplified[var].add(s, a, r)
 
@@ -134,8 +154,35 @@ def classify(argument_indices, expression, delta_inside):
         return COMPOUND
 
 
-def delta_elimination(variable, sum_indices, args, rest, index_replacer):
-    """IndexSum-Delta cancellation for monomials."""
+def delta_elimination(variable, sum_indices, args, rest, index_replacer, return_increments):
+    """Cancel the Deltas of a monomial against its sum indices.
+
+    For an increment, also cancel the Deltas against the indices of the
+    return variable. This narrows the return variable to the entries that
+    the Deltas select, and leaves the other entries unwritten.
+
+    Parameters
+    ----------
+    variable : gem.Node
+        The return variable.
+    sum_indices : tuple
+        The sum indices of the monomial.
+    args : tuple
+        The atomic factors of the monomial.
+    rest : gem.Node
+        The remaining factor of the monomial.
+    index_replacer : gem.node.MemoizerArg
+        The memoizer that replaces indices.
+    return_increments : bool
+        Whether the kernel will increment the return variable, rather than
+        assign to it.
+
+    Returns
+    -------
+    tuple
+        The return variable, the sum indices, the atomic factors and the
+        remaining factor after the cancellation.
+    """
     factors = list(args) + [variable, rest]  # construct factors
 
     def prune(factors):
@@ -150,16 +197,16 @@ def delta_elimination(variable, sum_indices, args, rest, index_replacer):
     sum_indices, factors = _delta_elimination(sum_indices, factors)
     factors = prune(factors)
 
-    # Cancel variable indices
-    var_indices, factors = _delta_elimination(variable.free_indices, factors)
-    factors = prune(factors)
+    if return_increments:
+        # Cancel variable indices
+        var_indices, factors = _delta_elimination(variable.free_indices, factors)
+        factors = prune(factors)
+        assert set(var_indices) == set(factors[-2].free_indices)
 
     # Destructure factors after cancellation
     rest = factors.pop()
     variable = factors.pop()
     args = [f for f in factors if f != one]
-
-    assert set(var_indices) == set(variable.free_indices)
     return variable, sum_indices, args, rest
 
 
