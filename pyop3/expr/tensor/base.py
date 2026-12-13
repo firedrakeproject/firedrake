@@ -155,7 +155,7 @@ class Tensor(TerminalExpression, abc.ABC):
             The assignment mode. Default is ``"write"``.
         eager : bool
             Should the assignment be performed eagerly? If :data:`False` then a
-            symbolic :class:`pyop3.Assignment` object is returned and the
+            symbolic :class:`pyop3.insn.base.Assignment` object is returned and the
             values held by ``self`` are unchanged. Default is :data:`False`.
         eager_strategy : typing.Literal["array", "compile"] | None
             If performing the assignment eagerly, should the operations be done
@@ -168,7 +168,7 @@ class Tensor(TerminalExpression, abc.ABC):
             assignments with ``eager_strategy`` ``"compile"``.
         _weakref : bool
             Should the assignee (``self``) be passed as a weakref to the
-            :class:`pyop3.Assignment` instead of a strong reference? The
+            :class:`pyop3.insn.base.Assignment` instead of a strong reference? The
             default value is :data:`True`. This option avoids a reference cycle
             and hence is useful for reducing load on the generational garbage
             collector. However, for code like:
@@ -187,7 +187,7 @@ class Tensor(TerminalExpression, abc.ABC):
 
         Returns
         -------
-        pyop3.Assignment | None
+        pyop3.insn.base.Assignment | None
             If ``eager`` is :data:`False` this method returns the symbolic assignment
             instruction. If ``eager`` is :data:`True` then nothing is returned.
 

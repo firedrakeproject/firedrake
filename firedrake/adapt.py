@@ -21,7 +21,7 @@ from firedrake.mesh import Mesh, DISTRIBUTION_PARAMETERS_NOOP
 from firedrake.netgen import _snap_to_netgen, _curve_netgen_mesh
 from firedrake.petsc import PETSc
 from firedrake.solving_utils import _SNESContext
-from firedrake.ufl_expr import TestFunction, TrialFunction, derivative
+from firedrake.ufl_expr import TestFunction, TrialFunction, action, adjoint, derivative
 from firedrake.variational_solver import (LinearVariationalProblem,
                                           LinearVariationalSolver,
                                           NonlinearVariationalSolver)
@@ -270,12 +270,12 @@ def _residual_indicators(F, weight, residual_degree, options_prefix):
 
 
 def _dorfler_mark(indicators: Function, fraction: float) -> Function:
-    """Mark cells whose error indicators are at least a fraction of the maximum.
+    """Mark cells whose error indicators are at least a fraction of the maximum in magnitude.
 
     Parameters
     ----------
     indicators
-        A DG0 `~firedrake.function.Function` with the cellwise error indicators.
+        A DG0 `~firedrake.function.Function` with the signed cellwise error indicators.
     fraction
         The fraction of the maximum indicator across the mesh, in ``(0, 1]``.
 
@@ -286,9 +286,9 @@ def _dorfler_mark(indicators: Function, fraction: float) -> Function:
     if not 0 < fraction <= 1:
         raise ValueError("marking_fraction must lie in (0, 1]")
     with indicators.dat.vec_ro as vec:
-        _, eta_max = vec.max()
+        eta_max = vec.norm(PETSc.NormType.NORM_INFINITY)
     markers = Function(indicators.function_space())
-    markers.dat.data_wo[:] = indicators.dat.data_ro >= fraction * eta_max
+    markers.dat.data_wo[:] = abs(indicators.dat.data_ro) >= fraction * eta_max
     return markers
 
 
@@ -299,9 +299,9 @@ class GoalEstimate:
     Let ``u`` and ``u_h`` denote the exact and discrete primal solutions.
     Let ``z`` and ``z_h`` denote the dual solutions in the enriched and
     primal spaces, respectively. The goal functional is ``J``, and
-    ``rho(u_h; v)`` is the negative of the residual form evaluated at
-    ``u_h`` with test function ``v``. The adjoint residual is
-    ``rho*(u_h, z_h; v) = J'(u_h)[v] - F'(u_h)[v, z_h]``.
+    ``rho(u_h; v) = -conj(F(u_h; v))``, where ``F`` is the residual form
+    evaluated at ``u_h`` with test function ``v``. The adjoint residual is
+    ``rho*(u_h, z_h; v) = J'(u_h)[v] - conj(F'(u_h)[v, z_h])``.
     """
 
     #: The number of degrees of freedom in the primal space.
@@ -400,9 +400,9 @@ class GoalOrientedMarker:
     with the options of the solver and the ``goal_enriched_`` options, which
     take precedence. The ``goal_cell_`` and ``goal_facet_`` options configure
     the local solves that distribute the estimate over the cells. The error
-    estimate requires solves with the transpose of the Jacobian, so the
-    preconditioners of the solver and of the ``goal_enriched_`` solver must
-    implement ``applyTranspose``.
+    estimate uses the Hermitian transpose of the Jacobian. The dual solve
+    uses a transpose solve, so the preconditioners of the solver and of the
+    ``goal_enriched_`` solver must implement ``applyTranspose``.
 
     Examples
     --------
@@ -563,37 +563,33 @@ class GoalOrientedMarker:
         assert high_solver.snes.getDM() == high_solver_dm
 
         primal_error = primal_high - current_solution
-        # The estimate is a sum of terms c * R(w), with a residual form R,
-        # a weight w and a coefficient c. F = -rho, so the primal terms have
-        # the weight -(z - z_h).
-        if estimate_type == "objective":
-            weighted_residuals = [(problem.F, primal_error, 0.5)]
-            solver_error = 0
-        else:
+        primal_weight = 0.5 * primal_error
+        adjoint_residual = None
+        solver_error = 0
+        if estimate_type != "objective":
             dual_low = Function(V, name="dual_low")
             goal_derivative = derivative(self.goal_functional, current_solution)
             rhs = assemble(goal_derivative, bcs=problem.bcs)
-            ctx.solve_jacobian(rhs, dual_low, transpose=True)
+            ctx.solve_jacobian(rhs, dual_low, adjoint=True)
 
             goal_high = replace(self.goal_functional, {current_solution: primal_high})
             dual_high = Function(high_space, name="dual_high")
             rhs_high = assemble(derivative(goal_high, primal_high), bcs=high_problem.bcs)
-            high_solver._ctx.solve_jacobian(rhs_high, dual_high, transpose=True)
+            high_solver._ctx.solve_jacobian(rhs_high, dual_high, adjoint=True)
 
-            dual_error = dual_high - dual_low
-            solver_error = assemble(_replace_arguments(problem.F, -dual_low))
-            if estimate_type == "primal":
-                weighted_residuals = [(problem.F, -dual_error, 1)]
-            else:
-                # Put z_h in the test slot and v in the trial slot of the Jacobian.
+            # F = -conj(rho), so the weight -(z - z_h) and a conjugate give
+            # rho(u_h; z - z_h).
+            primal_weight = dual_low - dual_high
+            solver_error = -assemble(_replace_arguments(problem.F, dual_low)).conjugate()
+            if estimate_type == "primal_adjoint":
+                primal_weight = 0.5 * primal_weight
                 v, _ = problem.J.arguments()
                 adjoint_residual = (derivative(self.goal_functional, current_solution, v)
-                                    - _replace_arguments(problem.J, dual_low, v))
-                weighted_residuals = [(problem.F, -dual_error, 0.5),
-                                      (adjoint_residual, primal_error, 0.5)]
+                                    - action(adjoint(problem.J), dual_low))
 
-        discretisation_error = sum(c * assemble(_replace_arguments(R, w))
-                                   for R, w, c in weighted_residuals)
+        discretisation_error = assemble(_replace_arguments(problem.F, primal_weight)).conjugate()
+        if adjoint_residual is not None:
+            discretisation_error += 0.5 * assemble(_replace_arguments(adjoint_residual, primal_error))
         estimate = self._estimate_error(
             current_solution, discretisation_error, solver_error, prefix
         )
@@ -604,8 +600,10 @@ class GoalOrientedMarker:
             # Returning None tells PETSc to stop adapting.
             return None
 
-        indicators = assemble(sum(c * _residual_indicators(R, w, residual_degree, prefix)
-                                  for R, w, c in weighted_residuals))
+        indicators = _residual_indicators(problem.F, primal_weight, residual_degree, prefix)
         with indicators.dat.vec_rw as vec:
-            vec.abs()
+            vec.conjugate()
+        if adjoint_residual is not None:
+            indicators += _residual_indicators(adjoint_residual, 0.5 * primal_error,
+                                               residual_degree, prefix)
         return _dorfler_mark(indicators, marking_fraction)

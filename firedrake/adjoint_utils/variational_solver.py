@@ -36,6 +36,7 @@ ForwardSolveRecomputeCache = namedtuple(
         "meshes",
         "solver",
         "replaced_deps",
+        "recompute_count"
     ]
 )
 
@@ -156,15 +157,17 @@ class NonlinearVariationalSolverMixin:
 
         problem = self._ad_problem
 
-        # Build a new form so that we can update the coefficient
+        # Build new forms so that we can update the coefficient
         # values without affecting user code.
-        # We do this by copying all coefficients in the form and
+        # We do this by copying all coefficients in the forms and
         # symbolically replacing the old values with the new.
         F = problem.F
+        forms = [form for form in (problem.F, problem.J, problem.Jp, problem.E)
+                 if form is not None]
         replace_map = {}
-        for old_coeff in F.coefficients():
-            new_coeff = old_coeff.copy(deepcopy=True)
-            replace_map[old_coeff] = new_coeff
+        for old_coeff in chain.from_iterable(form.coefficients() for form in forms):
+            if old_coeff not in replace_map:
+                replace_map[old_coeff] = old_coeff.copy(deepcopy=True)
 
         # We need a handle to the new Function being
         # solved for so that we can create an NLVS.
@@ -175,6 +178,9 @@ class NonlinearVariationalSolverMixin:
         Jpnew = None
         if problem.Jp and problem.Jp is not problem.J:
             Jpnew = replace(problem.Jp, replace_map)
+        Enew = None
+        if problem.E:
+            Enew = replace(problem.E, replace_map)
 
         # We also need to "replace" all the bcs in
         # the new NLVS so we can modify those values
@@ -209,8 +215,14 @@ class NonlinearVariationalSolverMixin:
         meshes = list(meshes)
 
         # This NLVS will be used to recompute the solve.
-        # TODO: replay count for constant_jacobian
-        nlvp = NonlinearVariationalProblem(Fnew, unew, J=Jnew, Jp=Jpnew, bcs=bcs_fwd)
+        nlvp = NonlinearVariationalProblem(
+            Fnew,
+            unew,
+            J=Jnew,
+            Jp=Jpnew,
+            objective=Enew,
+            bcs=bcs_fwd
+        )
         nlvp.is_linear = problem.is_linear
         nlvp._constant_jacobian = problem._constant_jacobian
 
@@ -233,6 +245,7 @@ class NonlinearVariationalSolverMixin:
             meshes=meshes,
             solver=nlvs,
             replaced_deps=tuple(replace_map.values()),
+            recompute_count=[0],
         )
 
     @cached_property
@@ -264,7 +277,6 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu, dFdm, dudm,
             aP=nlvp.Jp,
@@ -349,7 +361,6 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu_adj, dJdu, adj_sol,
             aP=adjoint(nlvp.Jp) if nlvp.Jp else None,
@@ -400,7 +411,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_hessian_cache(self):
         from firedrake import (
-            Function, TrialFunction, TestFunction,
+            Function, TestFunction,
             SpatialCoordinate, MeshGeometry,
         )
 
@@ -464,11 +475,9 @@ class NonlinearVariationalSolverMixin:
                 F_adj2 = action(-F, adj2_sol)
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
-                dm = TrialFunction(m.function_space())
-
-                dFdm_star = adjoint(derivative(-F, m, dm))
-                dFdm_adj = expand_derivatives(action(dFdm_star, adj_sol))
-                dFdm_adj2 = expand_derivatives(action(dFdm_star, adj2_sol))
+                dm = TestFunction(m.function_space())
+                dFdm_adj = expand_derivatives(derivative(action(-F, adj_sol), m, dm))
+                dFdm_adj2 = expand_derivatives(derivative(action(-F, adj2_sol), m, dm))
 
             args = (TestFunction(m._ad_function_space()),)
 

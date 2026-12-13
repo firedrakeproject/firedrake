@@ -70,7 +70,7 @@ def test_morley_constant_bc():
     T = FunctionSpace(mesh, "HDiv Trace", 0)
     q = TestFunction(T)
     n = FacetNormal(mesh)
-    moments = assemble(inner(grad(u), n) * q * ds)
+    moments = assemble(inner(dot(grad(u), n), q) * ds)
     parallel_assert(np.allclose(moments.dat.data_ro, 0, atol=1e-7),
                     msg="The mean normal derivative is not zero on a boundary edge")
 
