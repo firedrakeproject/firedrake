@@ -6,11 +6,26 @@ from firedrake.adjoint_utils.blocks import (
     NonlinearVariationalSolveBlock, CachedSolverBlock)
 from firedrake.adjoint_utils.blocks.solving import solve_init_params
 from firedrake.ufl_expr import derivative, adjoint, action
-from ufl import replace, Action
+from ufl import replace, ZeroBaseForm, Form
 from ufl.algorithms import expand_derivatives
 from ufl.domain import extract_domains
+from ufl.constantvalue import Zero
 from types import SimpleNamespace
 from collections import namedtuple
+
+
+def _set_arguments_if_zero(form, args):
+    """
+    If form is an empty ufl.Form or ufl.Zero then replace
+    it with a ZeroBaseForm with the provided arguments.
+
+    See: https://github.com/FEniCS/ufl/issues/396
+    """
+    if isinstance(form, Zero):
+        form = ZeroBaseForm(args)
+    if isinstance(form, Form) and form.empty():
+        form = ZeroBaseForm(args)
+    return form
 
 
 ForwardSolveRecomputeCache = namedtuple(
@@ -22,6 +37,7 @@ ForwardSolveRecomputeCache = namedtuple(
         "solver",
         "replaced_deps",
         "assemble_params",
+        "recompute_count"
     ]
 )
 
@@ -138,19 +154,21 @@ class NonlinearVariationalSolverMixin:
             DirichletBC,
             MatrixBase,
             NonlinearVariationalProblem,
-            NonlinearVariationalSolver)
+        )
 
         problem = self._ad_problem
 
-        # Build a new form so that we can update the coefficient
+        # Build new forms so that we can update the coefficient
         # values without affecting user code.
-        # We do this by copying all coefficients in the form and
+        # We do this by copying all coefficients in the forms and
         # symbolically replacing the old values with the new.
         F = problem.F
+        forms = [form for form in (problem.F, problem.J, problem.Jp, problem.E)
+                 if form is not None]
         replace_map = {}
-        for old_coeff in F.coefficients():
-            new_coeff = old_coeff.copy(deepcopy=True)
-            replace_map[old_coeff] = new_coeff
+        for old_coeff in chain.from_iterable(form.coefficients() for form in forms):
+            if old_coeff not in replace_map:
+                replace_map[old_coeff] = old_coeff.copy(deepcopy=True)
 
         # We need a handle to the new Function being
         # solved for so that we can create an NLVS.
@@ -161,6 +179,9 @@ class NonlinearVariationalSolverMixin:
         Jpnew = None
         if problem.Jp and problem.Jp is not problem.J:
             Jpnew = replace(problem.Jp, replace_map)
+        Enew = None
+        if problem.E:
+            Enew = replace(problem.E, replace_map)
 
         # We also need to "replace" all the bcs in
         # the new NLVS so we can modify those values
@@ -195,19 +216,24 @@ class NonlinearVariationalSolverMixin:
         meshes = list(meshes)
 
         # This NLVS will be used to recompute the solve.
-        # TODO: solver_parameters
         nlvp = NonlinearVariationalProblem(
             Fnew,
             unew,
             J=Jnew,
             Jp=Jpnew,
+            objective=Enew,
             bcs=bcs_fwd,
             form_compiler_parameters=problem.form_compiler_parameters,
         )
-        nlvs = NonlinearVariationalSolver(
+        nlvp.is_linear = problem.is_linear
+        nlvp._constant_jacobian = problem._constant_jacobian
+
+        # use type(self) in case we are a LinearVariationalSolver
+        nlvs = type(self)._ad_forward_solver_type(self)(
             nlvp,
             *self._ad_args_kwargs.forward_args,
-            **self._ad_args_kwargs.forward_kwargs)
+            **self._ad_args_kwargs.forward_kwargs
+        )
 
         # The original coefficients will be added as
         # dependencies to all solve blocks.
@@ -224,6 +250,7 @@ class NonlinearVariationalSolverMixin:
             assemble_params={
                 "form_compiler_parameters": problem.form_compiler_parameters,
             },
+            recompute_count=[0],
         )
 
     @cached_property
@@ -255,16 +282,18 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: solver_parameters
         lvp = LinearVariationalProblem(
             dFdu, dFdm, dudm,
+            aP=nlvp.Jp,
             bcs=self._ad_forward_cache.bcs,
+            constant_jacobian=nlvp._constant_jacobian,
             form_compiler_parameters=nlvp.form_compiler_parameters,
         )
         lvs = LinearVariationalSolver(
             lvp,
             *self._ad_args_kwargs.tlm_args,
-            **self._ad_args_kwargs.tlm_kwargs)
+            **self._ad_args_kwargs.tlm_kwargs
+        )
 
         tlm_rhs = dFdm
 
@@ -304,7 +333,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_adjoint_cache(self):
         from firedrake import (
-            Function, Cofunction, TrialFunction, Argument,
+            Function, Cofunction, TrialFunction,
             LinearVariationalProblem, LinearVariationalSolver,
             SpatialCoordinate, TestFunction,
         )
@@ -338,10 +367,11 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: solver_parameters
         lvp = LinearVariationalProblem(
             dFdu_adj, dJdu, adj_sol,
+            aP=adjoint(nlvp.Jp) if nlvp.Jp else None,
             bcs=self._ad_forward_cache.bcs,
+            constant_jacobian=nlvp._constant_jacobian,
             form_compiler_parameters=nlvp.form_compiler_parameters,
         )
         lvs = LinearVariationalSolver(
@@ -356,24 +386,10 @@ class NonlinearVariationalSolverMixin:
         dFdm_adj_forms = []
         for m in self._ad_forward_cache.replaced_deps:
             # Action of adjoint solution on dFdm
-            # TODO: Which of the two implementations should we use?
             dFdm = derivative(-F, m, TrialFunction(m.function_space()))
 
-            # 1. from previous cached implementation
             dFdm = adjoint(dFdm)
-            if isinstance(dFdm, Argument):
-                #  Corner case. Should be fixed more permanently upstream in UFL.
-                #  See: https://github.com/FEniCS/ufl/issues/395
-                dFdm = Action(dFdm, adj_sol)
-            else:
-                dFdm = dFdm * adj_sol
-
-            # 2. from GenericSolveBlock
-            # if isinstance(dFdm, ufl.Form):
-            #     dFdm = adjoint(dFdm)
-            #     dFdm = action(dFdm, adj_sol)
-            # else:
-            #     dFdm = dFdm(adj_sol)
+            dFdm = action(dFdm, adj_sol)
 
             dFdm_adj_forms.append(dFdm)
 
@@ -403,7 +419,7 @@ class NonlinearVariationalSolverMixin:
     @no_annotations
     def _ad_hessian_cache(self):
         from firedrake import (
-            Function, TrialFunction, TestFunction,
+            Function, TestFunction,
             SpatialCoordinate, MeshGeometry,
         )
 
@@ -467,30 +483,31 @@ class NonlinearVariationalSolverMixin:
                 F_adj2 = action(-F, adj2_sol)
                 dFdm_adj2 = derivative(F_adj2, X, dm)
             else:
-                dm = TrialFunction(m.function_space())
-                # XXX should we try inverting this back to the way it was before?
-                dFdm = derivative(F, m, dm)
+                dm = TestFunction(m.function_space())
+                dFdm_adj = expand_derivatives(derivative(action(-F, adj_sol), m, dm))
+                dFdm_adj2 = expand_derivatives(derivative(action(-F, adj2_sol), m, dm))
 
-                dFdm_adj = -expand_derivatives(action(adjoint(dFdm), adj_sol))
-                dFdm_adj2 = -action(adjoint(dFdm), adj2_sol)
+            args = (TestFunction(m._ad_function_space()),)
 
-            dFdm_adj2_forms.append(dFdm_adj2)
+            dFdm_adj2_forms.append(_set_arguments_if_zero(dFdm_adj2, args))
 
             d2Fdudm = derivative(dFdm_adj, u, tlm_output)
-            d2Fdudm_forms.append(expand_derivatives(d2Fdudm))
+            d2Fdudm = expand_derivatives(d2Fdudm)
+
+            d2Fdudm_forms.append(_set_arguments_if_zero(d2Fdudm, args))
 
             d2Fdm2_adj_forms_k = []
             for m2, dm2 in zip(self._ad_forward_cache.replaced_deps,
                                self._ad_tangent_cache.replaced_tlms):
                 d2Fdm2_adj = expand_derivatives(
                     derivative(dFdm_adj, m2, dm2))
-                d2Fdm2_adj_forms_k.append(d2Fdm2_adj)
+                d2Fdm2_adj_forms_k.append(_set_arguments_if_zero(d2Fdm2_adj, args))
 
             for m2, dm2 in zip(self._ad_forward_cache.meshes,
                                self._ad_tangent_cache.mesh_tlms):
                 X = SpatialCoordinate(m2)
                 d2Fdm2_adj = expand_derivatives(derivative(dFdm_adj, X, dm2))
-                d2Fdm2_adj_forms_k.append(d2Fdm2_adj)
+                d2Fdm2_adj_forms_k.append(_set_arguments_if_zero(d2Fdm2_adj, args))
 
             d2Fdm2_adj_forms.append(d2Fdm2_adj_forms_k)
 

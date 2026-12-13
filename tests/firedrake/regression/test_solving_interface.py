@@ -2,6 +2,7 @@ import pytest
 import numpy as np
 from firedrake import *
 from firedrake.petsc import PETSc
+from firedrake.utils import complex_mode
 from numpy.linalg import norm as np_norm
 import gc
 
@@ -317,7 +318,7 @@ def test_solve_sub_mat_type(mesh, sub_mat_type):
         P.getNestSubMatrix(i, j).getType() == sub_mat_type
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="Differentiation of energy not defined in Complex.")
+@pytest.mark.skipif(complex_mode, reason="Differentiation of energy not defined in Complex.")
 @pytest.mark.parametrize("mixed", (False, True), ids=("primal", "mixed"))
 def test_solve_pre_apply_bcs(mesh, mixed):
     """Solve a 1D hyperelasticity problem with linear exact solution.
@@ -524,7 +525,8 @@ def test_solve_jacobian_uses_own_operator():
 
 
 @pytest.mark.parametrize("solver_type", ("lu", "mg"))
-def test_solve_jacobian_matches_assembled_jacobian(solver_type):
+@pytest.mark.parametrize("use_adjoint", (False, True))
+def test_solve_jacobian_matches_variational_solve(solver_type, use_adjoint):
     solver_parameters = _jacobian_solver_parameters(solver_type)
     mesh = UnitSquareMesh(4, 4)
     V = FunctionSpace(mesh, "CG", 1)
@@ -535,14 +537,15 @@ def test_solve_jacobian_matches_assembled_jacobian(solver_type):
     bc = DirichletBC(V, 0, "on_boundary")
     L = inner(Constant(1), TestFunction(V))*dx
     b = assemble(L, bcs=bc)
-    J = assemble(derivative(solver._problem.F, u), bcs=bc)
+    J = solver._problem.J
+    if use_adjoint:
+        J = adjoint(J)
 
-    for transpose in (False, True):
-        actual = Function(V)
-        solver._ctx.solve_jacobian(b, actual, transpose=transpose)
-        expected = Function(V)
-        solve(J, expected, b, solver_parameters=solver_parameters)
-        assert np.allclose(actual.dat.data_ro, expected.dat.data_ro)
+    actual = Function(V)
+    solver._ctx.solve_jacobian(b, actual, adjoint=use_adjoint)
+    expected = Function(V)
+    solve(J == L, expected, bcs=bc, solver_parameters=solver_parameters)
+    assert np.allclose(actual.dat.data_ro, expected.dat.data_ro)
 
 
 @pytest.mark.parametrize("solver_type", ("lu", "mg"))
@@ -556,10 +559,9 @@ def test_solve_jacobian_without_prior_solve(solver_type):
     bc = DirichletBC(V, 0, "on_boundary")
     L = inner(Constant(1), TestFunction(V))*dx
     b = assemble(L, bcs=bc)
-    J = assemble(derivative(solver._problem.F, u), bcs=bc)
 
     actual = Function(V)
     solver._ctx.solve_jacobian(b, actual)
     expected = Function(V)
-    solve(J, expected, b, solver_parameters=solver_parameters)
+    solve(solver._problem.J == L, expected, bcs=bc, solver_parameters=solver_parameters)
     assert np.allclose(actual.dat.data_ro, expected.dat.data_ro)
