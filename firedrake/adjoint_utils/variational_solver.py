@@ -152,6 +152,8 @@ class NonlinearVariationalSolverMixin:
     def _ad_forward_cache(self):
         from firedrake import (
             DirichletBC,
+            Function,
+            LinearVariationalProblem,
             MatrixBase,
             NonlinearVariationalProblem,
         )
@@ -182,6 +184,17 @@ class NonlinearVariationalSolverMixin:
         Enew = None
         if problem.E:
             Enew = replace(problem.E, replace_map)
+
+        # If a or L contains u, solve for a new Function so that the old value of u stays a dependency.
+        func = problem.u_restrict
+        if isinstance(problem, LinearVariationalProblem) and not problem.restrict:
+            L = problem.L
+            if func in chain(problem.J.coefficients(), L.coefficients() if L != 0 else ()):
+                unew = Function(func.function_space())
+                Fnew = action(Jnew, unew)
+                if L != 0:
+                    Fnew -= replace(L, replace_map)
+                func = None
 
         # We also need to "replace" all the bcs in
         # the new NLVS so we can modify those values
@@ -242,7 +255,7 @@ class NonlinearVariationalSolverMixin:
         self._ad_dependencies_to_add = (*replace_map.keys(), *meshes, *bcs)
 
         return ForwardSolveRecomputeCache(
-            func=problem.u_restrict,
+            func=func,
             bcs=bcs_new,
             meshes=meshes,
             solver=nlvs,

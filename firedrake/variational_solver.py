@@ -697,6 +697,7 @@ class LinearVariationalProblem(NonlinearVariationalProblem):
         super(LinearVariationalProblem, self).__init__(F, u, bcs=bcs, J=a, Jp=aP,
                                                        form_compiler_parameters=form_compiler_parameters,
                                                        is_linear=True, restrict=restrict)
+        self.L = L
         self._constant_jacobian = constant_jacobian
 
 

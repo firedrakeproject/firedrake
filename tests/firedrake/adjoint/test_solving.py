@@ -662,6 +662,18 @@ def test_linear_problem_interpolate_rhs(use_solver, rg):
 
 
 @pytest.mark.skipcomplex
+def test_linear_solve_with_solution_in_rhs(rg):
+    mesh = UnitIntervalMesh(8)
+    V = FunctionSpace(mesh, "CG", 1)
+    m = Function(V).assign(1.0)
+    u = Function(V).assign(m)
+    v = TestFunction(V)
+    solve(TrialFunction(V)*v*dx == u/2*v*dx, u)
+    rf = ReducedFunctional(assemble(u**2*dx), Control(m))
+    assert taylor_test(rf, m, rg.uniform(V)) > 1.9
+
+
+@pytest.mark.skipcomplex
 def test_two_nonlinear_solves():
     # regression test for firedrake issue #1841
     mesh = UnitSquareMesh(1, 1)
