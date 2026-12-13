@@ -376,8 +376,6 @@ def test_netgen_subdomain_names_are_loaded():
     mesh = Mesh(ngmesh)
     labels = [1, 2, 3, 4]
 
-    assert mesh.topology.subdomain_names[1]["rect"] == labels
-
     V = FunctionSpace(mesh, "CG", 1)
     named = DirichletBC(V, 0, "rect")
     numeric = DirichletBC(V, 0, labels)

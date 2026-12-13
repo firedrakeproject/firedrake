@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
 import os
 from typing import Any
 
@@ -14,81 +13,37 @@ from firedrake.petsc import PETSc
 from firedrake.mesh.topology import plex_from_cell_list
 
 
-def _named_subdomain_labels(plex: PETSc.DMPlex) -> list[str]:
-    """Return the names of the labels that describe individual subdomains."""
-    standard_labels = {
-        "depth", "celltype", "marker",
-        dmcommon.VERTEX_SETS_LABEL, dmcommon.EDGE_SETS_LABEL,
-        dmcommon.FACE_SETS_LABEL, dmcommon.CELL_SETS_LABEL,
-    }
-    names = (plex.getLabelName(i) for i in range(plex.getNumLabels()))
-    return [name for name in names if name not in standard_labels]
-
-
-def _subdomain_names(
-    plex: PETSc.DMPlex, names: Sequence[str], dimensions: Sequence[int],
-) -> list[tuple[int, int, str]]:
-    """Return the dimension, subdomain id, and name of each subdomain stratum."""
-    depth_strata = [plex.getDepthStratum(dim) for dim in dimensions]
-    subdomain_names = []
-    for name in names:
-        for subdomain_id in plex.getLabelIdIS(name).indices:
-            points = plex.getStratumIS(name, subdomain_id)
-            if points:
-                # PETSc sorts these points. A label can span several dimensions
-                # if groups of different dimensions share a name.
-                indices = points.array
-                offsets = np.searchsorted(indices, depth_strata)
-                for dim, (start, end) in zip(dimensions, offsets):
-                    if start < end:
-                        subdomain_names.append((dim, int(subdomain_id), name))
-    return subdomain_names
-
-
-def _pop_subdomain_names(plex: PETSc.DMPlex) -> list[tuple[int, int, str]]:
-    """Return the subdomain names of every entity dimension and remove their labels."""
-    names = _named_subdomain_labels(plex)
-    subdomain_names = _subdomain_names(plex, names, range(plex.getDimension() + 1))
-    # Remove per-group labels before distribution and before Firedrake creates its labels.
-    for name in names:
-        plex.removeLabel(name)
-    return subdomain_names
-
-
 @PETSc.Log.EventDecorator()
 def _from_netgen(
     ngmesh: Any, netgen_flags: dict, comm: MPI.Comm,
-) -> tuple[PETSc.DMPlex, Any, list[tuple[int, int, str]]]:
+) -> tuple[PETSc.DMPlex, Any]:
     """Make the mesh and read the region names from a Netgen mesh.
 
-    Return the DMPlex, the Netgen mesh after the transformations that
-    ``netgen_flags`` requests, and the subdomain names.
+    Return the DMPlex and the Netgen mesh after the transformations that
+    ``netgen_flags`` specifies.
     """
     from firedrake.netgen import FiredrakeMesh
 
     petsctools.cite("Betteridge2024")
     with OptionsManager({"dm_plex_netgen_use_regions": True}, "").inserted_options():
         mesh_map = FiredrakeMesh(ngmesh, netgen_flags, comm).meshMap
-    plex = mesh_map.petscPlex
-    return plex, mesh_map.ngMesh, _pop_subdomain_names(plex)
+    return mesh_map.petscPlex, mesh_map.ngMesh
 
 
 @PETSc.Log.EventDecorator()
-def _from_gmsh(filename: str, comm: MPI.Comm, geometric_dim: int | None) -> tuple[PETSc.DMPlex, list[tuple[int, int, str]]]:
+def _from_gmsh(filename: str, comm: MPI.Comm, geometric_dim: int | None) -> PETSc.DMPlex:
     """Read the mesh and physical names from a Gmsh file."""
     options = {"dm_plex_gmsh_use_regions": True, "dm_plex_gmsh_use_generic": True}
     if geometric_dim is not None:
         options["dm_plex_gmsh_spacedim"] = geometric_dim
     with OptionsManager(options, "").inserted_options():
-        plex = PETSc.DMPlex().createFromFile(filename, comm=comm)
-    return plex, _pop_subdomain_names(plex)
+        return PETSc.DMPlex().createFromFile(filename, comm=comm)
 
 
 @PETSc.Log.EventDecorator()
-def _from_exodus(filename: str, comm: MPI.Comm) -> tuple[PETSc.DMPlex, list[tuple[int, int, str]]]:
+def _from_exodus(filename: str, comm: MPI.Comm) -> PETSc.DMPlex:
     """Read the mesh and side set names from an Exodus file."""
-    plex = PETSc.DMPlex().createExodusFromFile(filename, comm=comm)
-    return plex, _subdomain_names(plex, _named_subdomain_labels(plex), (plex.getDimension() - 1,))
+    return PETSc.DMPlex().createExodusFromFile(filename, comm=comm)
 
 
 @PETSc.Log.EventDecorator()

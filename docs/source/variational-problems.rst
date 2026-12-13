@@ -524,11 +524,17 @@ an iterable of literal constants:
 
    bc = DirichletBC(V, (1.0, 2.0), 1)
 
-A subdomain can also have a name. :func:`~.Mesh` loads subdomain names
-from Gmsh physical groups, Exodus side sets and Netgen regions. To give
-names to subdomain ids, pass ``cell_subdomain_names`` or
-``facet_subdomain_names`` to :func:`~.Mesh` or to a utility mesh. Each
-argument maps a name to one subdomain id or a sequence of them:
+A string subdomain id selects all points of the requested dimension
+that have a value in the PETSc label with that name. For example, if
+the label ``"region"`` marks cells and facets, ``dx("region")`` selects
+the marked cells and ``ds("region")`` selects the marked exterior facets.
+Each point contributes once even if it has several label values.
+
+:func:`~.Mesh` preserves the labels for Gmsh physical groups, Exodus
+side sets and Netgen regions. To add points to a label, pass
+``cell_subdomain_names`` or ``facet_subdomain_names`` to :func:`~.Mesh`
+or to a utility mesh. Each argument maps a label name to one integer
+marker or a sequence of markers:
 
 .. literalinclude:: ../../tests/firedrake/regression/test_bcs.py
    :language: python3

@@ -42,6 +42,7 @@ class ExtrudedMeshTopology(MeshTopology):
 
         # Set this before any versioned cache is read. It can be removed once super().__init__ is called.
         self._topology_version = 0
+        self._label_version = 0
 
         petsctools.cite("McRae2016")
         petsctools.cite("Bercea2016")
@@ -101,9 +102,6 @@ class ExtrudedMeshTopology(MeshTopology):
         # AbstractMeshTopology.__init__
         self._shared_data_cache = defaultdict(dict)
         self._max_work_functions = {}
-        # Subdomain names are set on the extruded mesh itself, because the
-        # entity dimensions differ from those of the base mesh
-        self.subdomain_names = {}
 
         # needed because we don't call super().__init__
         self._uid = f"mesh_{next(self.counter)}"

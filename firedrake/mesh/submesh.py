@@ -156,14 +156,15 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     subdim : int | None
         Topological dimension of the submesh.
         Defaults to ``mesh.topological_dimension``.
-    subdomain_id : int | Sequence | None
-        Subdomain ID representing the submesh.
+    subdomain_id : int | str | collections.abc.Sequence | None
+        Select a value in ``label_name`` or all points of dimension ``subdim``
+        in a named PETSc label.
         If multiple subdomain IDs are provided, their union is taken.
         If `None` the submesh will cover the entire domain,
         this is useful to obtain a codim-1 submesh over all facets or
         a submesh over a different communicator.
     label_name : str | None
-        Name of the label to search ``subdomain_id`` in.
+        Name of the label for integer subdomain ids.
         Defaults to ``'Cell Sets'`` or ``'Face Sets'`` depending on ``subdim``.
     name : str |  None
         Name of the submesh.
@@ -252,9 +253,6 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     elif isinstance(mesh.topology, VertexOnlyMeshTopology):
         raise NotImplementedError("Can not create a submesh of a ``VertexOnlyMesh``")
 
-    if subdomain_id is not None:
-        entity_dim = mesh.topological_dimension if subdim is None else subdim
-        subdomain_id = mesh.parse_subdomain_id(entity_dim, subdomain_id)
     subplex = dmcommon.submesh_create(mesh.topology_dm, subdim, label_name, subdomain_id, ignore_halo, comm=comm)
 
     comm = comm or mesh.comm

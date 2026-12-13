@@ -25,7 +25,6 @@ from firedrake.adjoint_utils.dirichletbc import DirichletBCMixin
 from firedrake.petsc import PETSc
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
-from firedrake.mesh import MeshGeometry
 
 __all__ = ['DirichletBC', 'homogenize', 'EquationBC']
 
@@ -35,8 +34,10 @@ class BCBase:
 
     :arg V: the :class:`.FunctionSpace` on which the boundary condition
         should be applied.
-    :arg sub_domain: the integer id(s) of the boundary region over which the
-        boundary condition should be applied. The string "on_boundary" may be used
+    :arg sub_domain: the integer markers or PETSc label names that select
+        the facets on which to apply the boundary condition. Each name
+        selects all facets that have a value in that label.
+        The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on
         the top and bottom boundaries of the extruded mesh respectively.
@@ -44,9 +45,6 @@ class BCBase:
     @PETSc.Log.EventDecorator()
     def __init__(self, V, sub_domain):
         self._function_space = V
-        mesh = V.mesh()
-        if isinstance(mesh, MeshGeometry):
-            sub_domain = mesh.parse_subdomain_id(mesh.topological_dimension - 1, sub_domain)
         self.sub_domain = () if sub_domain is None else utils.as_tuple(sub_domain)
         # If this BC is defined on a subspace (IndexedFunctionSpace or
         # ComponentFunctionSpace, possibly recursively), pull out the appropriate
@@ -299,8 +297,10 @@ class DirichletBC(BCBase, DirichletBCMixin):
     :arg g: the boundary condition values. This can be a :class:`firedrake.function.Function` on
         ``V`` or a UFL expression that can be interpolated or projected into
         ``V``. Numeric literals and sequences are converted to UFL expressions.
-    :arg sub_domain: the integer id(s) of the boundary region over which the
-        boundary condition should be applied. The string "on_boundary" may be used
+    :arg sub_domain: the integer markers or PETSc label names that select
+        the facets on which to apply the boundary condition. Each name
+        selects all facets that have a value in that label.
+        The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on
         the top and bottom boundaries of the extruded mesh respectively.

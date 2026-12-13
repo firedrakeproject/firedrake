@@ -74,6 +74,18 @@ def test_in_place_interpolation_preserves_reduction(access, initial, expected):
     assert np.allclose(f.dat.data_ro, expected)
 
 
+@pytest.mark.parallel([1, 2])
+def test_interpolate_on_named_cells():
+    mesh = UnitIntervalMesh(2)
+    x, = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "DG", 0)
+    left = Function(V).interpolate(conditional(x < 0.5, 1, 0))
+    mesh.mark_entities(left, 7, label_name="left")
+
+    result = Function(V).interpolate(Constant(1), subdomain_id="left")
+    parallel_assert(np.allclose(result.dat.data_ro, left.dat.data_ro))
+
+
 @pytest.mark.skipcomplex
 @pytest.mark.parallel([1, 2])
 @pytest.mark.parametrize("access", [op3.MIN_WRITE, op3.MAX_WRITE], ids=["min", "max"])

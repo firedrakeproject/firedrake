@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from os.path import abspath, dirname, join
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from pyop3.mpi import temp_internal_comm
 
 
 path = join(abspath(dirname(__file__)), '..', 'meshes')
@@ -204,33 +204,37 @@ def test_periodic_3d_solve():
     assert errornorm(u_exact_expr, uh, "L2") < 1e-12
 
 
-@pytest.mark.parallel([1, 2])
-@pytest.mark.parametrize("use_path_object", [False, True])
-def test_gmsh_subdomain_names_are_loaded(use_path_object: bool) -> None:
-    with TemporaryDirectory() as directory:
+def named_square(tmp_path, name):
+    with temp_internal_comm(COMM_WORLD) as comm:
         filename = None
-        if COMM_WORLD.rank == 0:
+        if comm.rank == 0:
             source = (Path(path) / "square.msh").read_text()
             physical_names = (
                 "$PhysicalNames\n3\n"
-                "1 1 \"left wall\"\n"
-                "1 2 \"firedrake_is_ghost\"\n"
-                "2 1 \"left wall\"\n"
+                f'1 1 "{name}"\n'
+                f'1 3 "{name}"\n'
+                f'2 1 "{name}"\n'
                 "$EndPhysicalNames\n"
             )
-            filename = Path(directory) / "named_square.msh"
+            filename = tmp_path / "named_square.msh"
             filename.write_text(source.replace("$EndMeshFormat\n", "$EndMeshFormat\n" + physical_names))
-        filename = COMM_WORLD.bcast(filename, root=0)
-        mesh = Mesh(filename if use_path_object else str(filename))
+        return comm.bcast(filename, root=0)
 
-    assert mesh.topology.subdomain_names == {
-        1: {"left wall": [1], "firedrake_is_ghost": [2]},
-        2: {"left wall": [1]},
-    }
-    for subdomain_id in ("left wall", "firedrake_is_ghost", 1, 2):
-        assert assemble(Constant(1) * ds(subdomain_id, domain=mesh)) == pytest.approx(1.0)
-    for subdomain_id in ("left wall", 1):
-        assert assemble(Constant(1) * dx(subdomain_id, domain=mesh)) == pytest.approx(1.0)
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("use_path_object", [False, True])
+@pytest.mark.parametrize("measure, expected", [(ds, 2), (dx, 1)])
+def test_gmsh_subdomain_dimension(tmp_path, use_path_object, measure, expected):
+    filename = named_square(tmp_path, "shared region")
+    mesh = Mesh(filename if use_path_object else str(filename))
+    assert assemble(1 * measure("shared region", domain=mesh)) == pytest.approx(expected)
+
+
+@pytest.mark.parallel([1, 2])
+def test_gmsh_reserved_label(tmp_path):
+    filename = named_square(tmp_path, "firedrake_is_ghost")
+    with pytest.raises(ValueError, match="firedrake_is_ghost"):
+        Mesh(filename)
 
 
 @pytest.mark.parallel([1, 2])

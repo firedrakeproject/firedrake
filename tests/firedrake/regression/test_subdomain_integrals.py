@@ -78,15 +78,44 @@ def test_cell_facet_subdomains(square, forms):
     assert np.allclose(part_mat, full_mat)
 
 
-def test_parse_subdomain_id_expands_facet_subdomain_names():
-    mesh = UnitSquareMesh(1, 1, facet_subdomain_names={"walls": [1, 2, 3]})
+@pytest.mark.parallel([1, 2])
+def test_named_subdomain_selects_all_marked_cells_once():
+    mesh = UnitIntervalMesh(4)
+    x, = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "DG", 0)
+    left = Function(V).interpolate(conditional(x < 0.5, 1, 0))
+    middle = Function(V).interpolate(conditional(abs(x - 0.5) < 0.25, 1, 0))
+    mesh.mark_entities(left, 7, label_name="region")
+    volume = 1 * dx("region", domain=mesh)
+    assert assemble(volume) == pytest.approx(0.5)
 
-    assert mesh.parse_subdomain_id(1, "walls") == (1, 2, 3)
-    assert mesh.parse_subdomain_id(1, ["walls", 4]) == (1, 2, 3, 4)
-    assert mesh.parse_subdomain_id(1, "on_boundary") == "on_boundary"
+    mesh.mark_entities(middle, 11, label_name="region")
+    assert assemble(volume) == pytest.approx(0.75)
 
+
+@pytest.mark.parallel([1, 2])
+def test_interior_facets_from_plex_depth_label():
+    mesh = UnitSquareMesh(1, 1)
+    assert assemble(1 * dS("depth", domain=mesh)) == pytest.approx(np.sqrt(2))
+
+
+@pytest.mark.parallel([1, 2])
+def test_named_subdomain_overlaps_integer_marker():
+    mesh = UnitSquareMesh(1, 1, facet_subdomain_names={"walls": [1, 2]})
+    boundary = ds(domain=mesh)
+
+    assert assemble(1 * (boundary + boundary("walls") + boundary(1))) == pytest.approx(7)
+
+
+def test_unmarked_cells_without_cell_sets():
+    mesh = UnitIntervalMesh(1)
+    assert assemble(1 * dx(UNMARKED, domain=mesh)) == pytest.approx(1)
+
+
+def test_missing_subdomain_label():
+    mesh = UnitSquareMesh(1, 1)
     with pytest.raises(ValueError, match="Subdomain 'missing'"):
-        mesh.parse_subdomain_id(1, "missing")
+        assemble(1 * ds("missing", domain=mesh))
 
 
 def test_measure_accepts_subdomain_name_with_domain():

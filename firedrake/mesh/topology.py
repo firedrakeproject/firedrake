@@ -139,6 +139,7 @@ class AbstractMeshTopology(abc.ABC):
         """
         self._topology_version = 0
         r"The current topology version which corresponds to the number of times this topology has been rebuilt in-place"
+        self._label_version = 0
         dmcommon.validate_mesh(topology_dm)
         topology_dm.setFromOptions()
         self.topology_dm = topology_dm
@@ -227,8 +228,6 @@ class AbstractMeshTopology(abc.ABC):
         self._max_work_functions = {}
         # Cell subsets for integration over subregions
         self._subsets = {}
-        # Human-readable subdomain names, keyed by topological entity dimension.
-        self.subdomain_names = {}
         # A set of weakrefs to meshes that are explicitly labelled as being
         # parallel-compatible for interpolation/projection/supermeshing
         # To set, do e.g.
@@ -966,12 +965,12 @@ class AbstractMeshTopology(abc.ABC):
     @cached_on(
         get_obj=lambda self, *a, **kw: self.topology,
         get_key=lambda self, *a, **kw: utils.freeze((a, kw)),
-        get_version=lambda self: self._topology_version
+        get_version=lambda self: (self._topology_version, self._label_version)
     )
     def iter(
         self,
         integral_type: str,
-        subdomain_id: Literal["everywhere", "otherwise"] | int | tuple[int, ...] = "everywhere",
+        subdomain_id: str | int | tuple[int | str, ...] = "everywhere",
         *,
         all_integer_subdomain_ids: Iterable[int] | None = None,
         intersect_meshes=None,
@@ -985,8 +984,10 @@ class AbstractMeshTopology(abc.ABC):
             The type of the integral (should be a valid UFL measure).
         subdomain_id
             The subdomain of the mesh to iterate over.
-            Either an integer, an iterable of integers or the special
-            subdomains ``"everywhere"`` or ``"otherwise"``.
+            Supply an integer marker, a PETSc label name, a tuple of markers
+            and names, or the special subdomains ``"everywhere"`` or ``"otherwise"``.
+            A name selects all points of the integration region that have
+            any value in that label.
         all_integer_subdomain_ids
             Information to interpret the
             ``"otherwise"`` subdomain.  ``"otherwise"`` means all
@@ -1106,17 +1107,13 @@ class AbstractMeshTopology(abc.ABC):
             # Get all points labelled with the subdomain ID
             dm_idxs = np.empty(0, dtype=IntType)
             for subdomain_id in subdomain_ids:
-                if subdomain_id == UNMARKED:
-                    dm_idxs_to_exclude = np.empty(0, dtype=IntType)
-                    # Note that this is different to all_integer_subdomain_ids
-                    # because that comes from the integral
-                    all_dm_subdomain_ids = self.topology_dm.getLabelIdIS(dmlabel_name).indices
-                    for subdomain_id_ in all_dm_subdomain_ids:
-                        dm_idxs_to_exclude = np.union1d(
-                            dm_idxs_to_exclude,
-                            utils.safe_is(self.topology_dm.getStratumIS(dmlabel_name, subdomain_id_)).indices,
-                        )
-                    matching_indices = np.setdiff1d(iterset_dm_idxs, dm_idxs_to_exclude, assume_unique=True)
+                if isinstance(subdomain_id, str):
+                    matching_indices = dmcommon.get_label_points(self.topology_dm, subdomain_id).indices
+                elif subdomain_id == UNMARKED:
+                    matching_indices = iterset_dm_idxs
+                    if self.topology_dm.hasLabel(dmlabel_name):
+                        marked = dmcommon.get_label_points(self.topology_dm, dmlabel_name)
+                        matching_indices = np.setdiff1d(iterset_dm_idxs, marked.indices, assume_unique=True)
                 else:
                     matching_indices = utils.safe_is(
                         self.topology_dm.getStratumIS(dmlabel_name, subdomain_id)
@@ -2022,6 +2019,9 @@ class AbstractMeshTopology(abc.ABC):
 class MeshTopology(AbstractMeshTopology):
     """A representation of mesh topology implemented on a PETSc DMPlex."""
 
+    _facet_and_ghost_labels = frozenset({"exterior_facets", "interior_facets", "firedrake_is_ghost"})
+    _reserved_labels = _facet_and_ghost_labels | {"depth", "celltype", "ghost"}
+
     @PETSc.Log.EventDecorator("CreateMesh")
     def __init__(
         self,
@@ -2395,12 +2395,7 @@ class MeshTopology(AbstractMeshTopology):
             raise TypeError(f"label_value must be an integer: got {label_value}")
         if label_name and not isinstance(label_name, str):
             raise TypeError(f"label_name must be `None` or a string: got {label_name}")
-        if label_name in ("depth",
-                          "celltype",
-                          "ghost",
-                          "exterior_facets",
-                          "interior_facets",
-                          "firedrake_is_ghost"):
+        if label_name in self._reserved_labels:
             raise ValueError(f"Label name {label_name} is reserved")
         if not isinstance(tf, function.CoordinatelessFunction):
             raise TypeError(f"tf must be an instance of CoordinatelessFunction: {type(tf)} is not CoordinatelessFunction")
@@ -2430,6 +2425,7 @@ class MeshTopology(AbstractMeshTopology):
         section = tV.dm.getLocalSection()
         array = tf.dat.data_ro_with_halos.real.astype(IntType)
         dmcommon.mark_points_with_function_array(plex, section, height, array, label, label_value)
+        self._label_version += 1
 
     @cached_method()
     def _submesh_make_entity_entity_map(

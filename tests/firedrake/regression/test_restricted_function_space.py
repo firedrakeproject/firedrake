@@ -664,10 +664,12 @@ def test_restrict_multigrid(degree, relax):
     assert errornorm(u_exact, u) < 1E-10
 
 
+@pytest.mark.parallel([1, 2])
 def test_restricted_function_space_accepts_subdomain_name():
     mesh = UnitSquareMesh(2, 2, facet_subdomain_names={"vertical": [1, 2]})
     V = FunctionSpace(mesh, "CG", 1)
+    bottom = RestrictedFunctionSpace(V, [3])
+    named = RestrictedFunctionSpace(bottom, "vertical")
+    numeric = RestrictedFunctionSpace(V, [1, 2, 3])
 
-    assert RestrictedFunctionSpace(V, "vertical").boundary_set == frozenset({1, 2})
-    nested = RestrictedFunctionSpace(RestrictedFunctionSpace(V, [3]), "vertical")
-    assert nested.boundary_set == frozenset({1, 2, 3})
+    assert named.dim() == numeric.dim()

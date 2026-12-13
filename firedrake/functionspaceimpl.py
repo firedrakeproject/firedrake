@@ -475,7 +475,8 @@ class WithGeometryBase:
         key = (entity_dofs_key(self.finat_element.entity_dofs()), sub_domain, self.boundary_set)
         return self.get_facet_closure_nodes(self.mesh(), key)
 
-    @cached_on(lambda self, mesh, key: mesh.topology, lambda self, mesh, key: key, get_version=lambda mesh_topology: mesh_topology._topology_version)
+    @cached_on(lambda self, mesh, key: mesh.topology, lambda self, mesh, key: key,
+               get_version=lambda topology: (topology._topology_version, topology._label_version))
     def get_facet_closure_nodes(self, mesh, key):
         """Function space nodes in the closure of facets with a given marker.
 
@@ -494,9 +495,10 @@ class WithGeometryBase:
 
         """
         _, sub_domain, boundary_set = key
-        if sub_domain not in {"on_boundary", "top", "bottom"}:
+        markers = {marker for marker in utils.as_tuple(sub_domain) if not isinstance(marker, str)}
+        if markers:
             valid = set(self._mesh.facet_markers)
-            invalid = set(sub_domain) - valid
+            invalid = markers - valid
             if invalid:
                 raise LookupError(f"BC construction got invalid markers {invalid}. "
                                   f"Valid markers are '{valid}'")

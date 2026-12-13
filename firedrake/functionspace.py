@@ -342,7 +342,6 @@ def RestrictedFunctionSpace(function_space, boundary_set=frozenset(), name=None)
     make_space = type(function_space)
     mesh = function_space.mesh()
 
-    boundary_set = mesh.parse_subdomain_id(mesh.topological_dimension - 1, boundary_set)
     boundary_set = as_tuple(boundary_set)
     if function_space.boundary_set:
         boundary_set = frozenset(boundary_set) | function_space.boundary_set
