@@ -36,6 +36,7 @@ ForwardSolveRecomputeCache = namedtuple(
         "meshes",
         "solver",
         "replaced_deps",
+        "recompute_count"
     ]
 )
 
@@ -214,7 +215,6 @@ class NonlinearVariationalSolverMixin:
         meshes = list(meshes)
 
         # This NLVS will be used to recompute the solve.
-        # TODO: replay count for constant_jacobian
         nlvp = NonlinearVariationalProblem(
             Fnew,
             unew,
@@ -245,6 +245,7 @@ class NonlinearVariationalSolverMixin:
             meshes=meshes,
             solver=nlvs,
             replaced_deps=tuple(replace_map.values()),
+            recompute_count=[0],
         )
 
     @cached_property
@@ -276,7 +277,6 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu, dFdm, dudm,
             aP=nlvp.Jp,
@@ -361,7 +361,6 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu_adj, dJdu, adj_sol,
             aP=adjoint(nlvp.Jp) if nlvp.Jp else None,

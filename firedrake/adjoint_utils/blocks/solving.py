@@ -132,7 +132,21 @@ class CachedSolverBlock(Block):
                    for _, dep in relevant_dependencies)
 
     def prepare_recompute_component(self, inputs, relevant_outputs):
-        return
+        # LVP "constant_jacobian" is only true over a single tape evaluation
+        # because the Control might be a coefficient in the Jacobian.
+        # This means that we need to invalidate the Jacobian each time we
+        # start a new evaluation of the tape.
+
+        tape = get_working_tape()
+        # Has the tape started a new evaluation from last time we rebuilt?
+        if self.forward_cache.recompute_count[0] == tape.recompute_count - 1:
+            # reset our own count
+            self.forward_cache.recompute_count[0] = tape.recompute_count
+            # flag all the Jacobians to be rebuilt
+            if self.forward_cache.solver._problem._constant_jacobian:
+                self.forward_cache.solver.invalidate_jacobian()
+                self.tangent_cache.solver.invalidate_jacobian()
+                self.adjoint_cache.solver.invalidate_jacobian()
 
     def recompute_component(self, inputs, block_variable, idx, prepared):
         self.update_dependencies(use_output=False)
