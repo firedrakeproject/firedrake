@@ -878,6 +878,9 @@ def solve_init_params(self, args, kwargs, varform):
 
     if hasattr(self, "tlm_kwargs") and len(self.tlm_kwargs) <= 0:
         self.tlm_kwargs = self.adj_kwargs.copy()
+        # The tangent linear operator is the forward Jacobian, so it gets the forward appctx.
+        if "appctx" in self.forward_kwargs:
+            self.tlm_kwargs["appctx"] = self.forward_kwargs["appctx"]
 
     solver_params = kwargs.get("solver_parameters", None)
     if solver_params is not None and "mat_type" in solver_params:
