@@ -593,6 +593,11 @@ jobs:
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
           CC=mpicc CXX=mpicxx \
             pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+
+          : # DROP BEFORE MERGE
+          pip install -v --ignore-installed --no-deps \
+            git+https://github.com/FEniCS/ufl.git@pbrubeck/feature/region-names
+
           firedrake-clean
           pip list
 
