@@ -263,6 +263,20 @@ def test_nlvs_checkpointed_adjoint_memory():
     assert delta_long == delta_short
 
 
+@pytest.mark.skipcomplex
+def test_restricted_problem():
+    mesh = UnitIntervalMesh(4)
+    V = FunctionSpace(mesh, "CG", 1)
+    f = Function(V).assign(1.0)
+    u = Function(V)
+    v = TestFunction(V)
+    F = (inner(grad(u), grad(v)) + u**3*v - f*v)*dx
+    problem = NonlinearVariationalProblem(F, u, bcs=DirichletBC(V, 0, "on_boundary"), restrict=True)
+    NonlinearVariationalSolver(problem).solve()
+    rf = ReducedFunctional(assemble(problem.u_restrict**2*dx), Control(f))
+    assert taylor_test(rf, f, Function(V).assign(1.0)) > 1.9
+
+
 if __name__ == "__main__":
     control_type = "ic_control"
     bc_type = "neumann_bc"
