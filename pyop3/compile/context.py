@@ -2,13 +2,16 @@ import abc
 import contextlib
 import dataclasses
 import functools
+import numbers
 from abc import abstractmethod
 from typing import Any, Self
 
+import loopy as lp
 import numpy as np
 import pymbolic as pym
 from immutabledict import immutabledict as idict
 from mpi4py import MPI
+from petsc4py import PETSc
 
 import pyop3.axis_tree
 import pyop3.buffer
@@ -360,7 +363,7 @@ class Pyop3Compiler(LoopVisitor):
             if buffer in self.named_terminal_buffer_intents:
                 self.buffer_intents[buffer] = self.named_terminal_buffer_intents[buffer]
             else:
-                assert intent == READ
+                assert intent == pyop3.constants.READ
                 self.buffer_intents[buffer] = intent
 
             # Inject constant buffer data into the generated code if sufficiently small
@@ -407,11 +410,9 @@ class Pyop3Compiler(LoopVisitor):
             self._arguments.append(arg)
             return self.kernel_names.setdefault(buffer_view, name_in_kernel)
 
-
     # FIXME, bad API but it is context-dependent
     def set_temporary_shapes(self, shapes):
         self._temporary_shapes = shapes
-
 
     @abstractmethod
     def lower_expr(self, expr, iname_maps,

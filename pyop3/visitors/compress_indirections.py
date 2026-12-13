@@ -5,7 +5,7 @@ import contextlib
 import functools
 import itertools
 import numbers
-from typing import Any
+from typing import Any, Never
 
 from immutabledict import immutabledict as idict
 from petsc4py import PETSc
@@ -223,7 +223,7 @@ class _CandidateIndirectionsCollector(pyop3.node.NodeVisitor):
     def _null(self, obj: Any, /, **kwargs):
         """Handler for terminals where we don't do anything."""
         if self._collecting:
-            return ((0, 0, ((self.index, obj, 0),)),)
+            return ()
         else:
             return idict({})
 
@@ -301,8 +301,9 @@ class _CandidateIndirectionsCollector(pyop3.node.NodeVisitor):
         dat_cost = dat_axes.local_size
         for loop_axes in dat_loop_axes.values():
             for loop_axis in loop_axes:
-                dat_cost *= loop_axis.component.local_max_size
-        assert isinstance(dat_cost, numbers.Integral)
+                dat_cost *= loop_axis.component.local_size
+        if not isinstance(dat_cost, numbers.Integral):
+            raise NotImplementedError("Ragged sizes are not supported")
 
         candidates = []
         layout_candidates = self(expr.layout, compress=compress)
@@ -342,6 +343,7 @@ class _CandidateIndirectionsCollector(pyop3.node.NodeVisitor):
     def _(self, tern: pyop3.expr.TernaryOperator, /, **kwargs) -> idict:
         return utils.merge_dicts(self(x, **kwargs) for x in tern.operands)
 
+    @process.register(pyop3.buffer.IndexedBuffer)
     @process.register(pyop3.expr.AxisVar)
     @process.register(pyop3.expr.LoopIndexVar)
     @process.register(pyop3.expr.Scalar)
@@ -358,7 +360,6 @@ class _CandidateIndirectionsCollector(pyop3.node.NodeVisitor):
         for i, layout in enumerate(layouts):
             assert isinstance(layout, pyop3.expr.CompositeDat)
             op_cost = pyop3.expr.visitors.loopified_shape(layout)[0].local_size
-
             cost_expr = pyop3.expr.NameVar((self.index, i))
             symdat = layout
             symdat_info = ((self.index, i), symdat, op_cost)
@@ -458,13 +459,13 @@ class _MaterializedIndirectionsInserter(pyop3.node.NodeVisitor):
         return (*super().get_cache_key(node, **kwargs), self._linear)
 
     @functools.singledispatchmethod
-    def process(self, obj: pyop3.obj.Object, /, *args, **kwargs):
+    def process(self, obj: pyop3.obj.Object, /, *args, **kwargs) -> Never:
         utils.raise_missing_dispatch_handler(obj)
 
     # {{{ pyop3.expr
 
     @process.register
-    def _(self, op: pyop3.expr.Operator, /, *, materialize_idxs) -> tuple:
+    def _(self, op: pyop3.expr.BinaryOperator, /, *, materialize_idxs) -> tuple:
         if self.index in materialize_idxs:
             assert self._linear
 
@@ -473,11 +474,9 @@ class _MaterializedIndirectionsInserter(pyop3.node.NodeVisitor):
             return pyop3.expr.visitors.materialize_composite_dat(symdat, self.comm, linear=True)
 
         else:
-            new_operands = [
-                self(o, materialize_idxs=materialize_idxs)
-                for o in op.operands
-            ]
-            return op.with_operands(new_operands)
+            new_a = self(op.a, materialize_idxs=materialize_idxs)
+            new_b = self(op.b, materialize_idxs=materialize_idxs)
+            return op.record_new(a=new_a, b=new_b)
 
     @process.register
     def _(self, expr: pyop3.expr.LinearDatBufferExpression, /, *, materialize_idxs):

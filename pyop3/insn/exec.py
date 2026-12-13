@@ -232,7 +232,6 @@ class InstructionExecutionContext:
                 executor.executable,
                 new_kernel_name_to_buffer_info,
                 new_buffer_intents,
-                executor.comm,
             )
 
         return executor
@@ -463,12 +462,14 @@ class CompiledCodeExecutor:
         executable: Executable,
         kernel_name_to_buffer_info,
         buffer_intents,
-        comm: MPI.Comm,
     ):
         self.executable = executable
         self.kernel_name_to_buffer_info = kernel_name_to_buffer_info
         self.buffer_intents = buffer_intents
-        self.comm = comm
+
+    @property
+    def comm(self):
+        return self.executable.comm
 
     @cached_property
     def _default_buffers(self):

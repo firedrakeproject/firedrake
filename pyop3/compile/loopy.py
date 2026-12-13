@@ -71,15 +71,15 @@ class LoopyExecutable(Executable):
         # ideally move this logic somewhere else
         cppargs = (
             *petsctools.get_petsc_dirs(prefix="-I", subdir="include"),
-            *(f"-I{incdir}" for incdir in self.include_dirs),
+            *(f"-I{incdir}" for incdir in self.extra_compiler_options.include_dirs),
         )
         ldargs = (
             *petsctools.get_petsc_dirs(prefix="-L", subdir="lib"),
             *petsctools.get_petsc_dirs(prefix="-Wl,-rpath,", subdir="lib"),
             "-lpetsc",
             "-lm",
-            *(f"-L{libdir}" for libdir in self.lib_dirs),
-            *(f"-l{lib}" for lib in self.libs),
+            *(f"-L{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
+            *(f"-l{lib}" for lib in self.extra_compiler_options.libs),
         )
 
         # NOTE: no - instead of this inspect the compiler parameters!!!
@@ -168,135 +168,6 @@ def _(arg: lp.ValueArg):
         return np.ctypeslib.as_ctypes_type(arg.dtype)
 
 
-# TODO: use overloadedexpressionevaluator
-@functools.singledispatch
-def _lower_expr(obj: Any, /, *args, **kwargs) -> pym.Expression:
-    raise TypeError(f"No handler defined for {type(obj).__name__}")
-
-
-@_lower_expr.register(numbers.Number)
-def _(num: numbers.Number, /, *args, **kwargs) -> numbers.Number:
-    return num
-
-
-@_lower_expr.register(pyop3.expr.Add)
-def _(add: pyop3.expr.Add, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(add.a, *args, **kwargs) + _lower_expr(add.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Sub)
-def _(sub: pyop3.expr.Sub, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(sub.a, *args, **kwargs) - _lower_expr(sub.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Mul)
-def _(mul: pyop3.expr.Mul, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(mul.a, *args, **kwargs) * _lower_expr(mul.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Modulo)
-def _(mod: pyop3.expr.Mod, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(mod.a, *args, **kwargs) % _lower_expr(mod.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Or)
-def _(or_: pyop3.expr.Or, /, *args, **kwargs) -> pym.Expression:
-    return pym.primitives.LogicalOr((_lower_expr(or_.a, *args, **kwargs), _lower_expr(or_.b, *args, **kwargs)))
-
-
-@_lower_expr.register(pyop3.expr.Neg)
-def _(neg: pyop3.expr.Neg, /, *args, **kwargs) -> pym.Expression:
-    return -_lower_expr(neg.a, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.FloorDiv)
-def _(fdiv: pyop3.expr.FloorDiv, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(fdiv.a, *args, **kwargs) // _lower_expr(fdiv.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Comparison)
-def _(cond, /, *args, **kwargs) -> pym.Expression:
-    return pym.primitives.Comparison(
-        _lower_expr(cond.a, *args, **kwargs),
-        cond._symbol,
-        _lower_expr(cond.b, *args, **kwargs),
-    )
-
-
-@_lower_expr.register(pyop3.expr.Conditional)
-def _(cond: pyop3.expr.Conditional, /, *args, **kwargs) -> pym.Expression:
-    return pym.primitives.If(_lower_expr(cond.a, *args, **kwargs), _lower_expr(cond.b, *args, **kwargs), _lower_expr(cond.c, *args, **kwargs))
-
-
-@_lower_expr.register(pyop3.expr.AxisVar)
-def _(axis_var: pyop3.expr.AxisVar, /, iname_maps, *args, **kwargs) -> pym.Expression:
-    active_indices = utils.just_one(iname_maps)
-    iname = active_indices[axis_var.axis.label]
-    return pym.var(iname) if iname is not None else 0
-
-
-@_lower_expr.register(pyop3.expr.LoopIndexVar)
-def _(loop_var: pyop3.expr.LoopIndexVar, /, iname_maps, loop_indices, *args, **kwargs) -> pym.Expression:
-    iname = loop_indices[(loop_var.loop_index.id, loop_var.axis.label)]
-    return pym.var(iname) if iname is not None else 0
-
-
-@_lower_expr.register(pyop3.expr.ScalarBufferExpression)
-def _(
-    expr: pyop3.expr.ScalarBufferExpression,
-    /,
-    iname_maps,
-    *,
-    intent,
-    context,
-    **kwargs,
-) -> pym.ExpressionNode:
-    return context.lower_buffer_access(expr.buffer_view, [0], iname_maps, intent=intent)
-
-
-@_lower_expr.register(pyop3.expr.LinearDatBufferExpression)
-def _(expr: pyop3.expr.LinearDatBufferExpression, /, iname_maps, *, intent, context, **kwargs) -> pym.Expression:
-    return context.lower_buffer_access(expr.buffer_view, [expr.layout], iname_maps, intent=intent)
-
-
-@_lower_expr.register(pyop3.expr.NonlinearDatBufferExpression)
-def _(expr: pyop3.expr.NonlinearDatBufferExpression, /, iname_maps, *, intent, paths, context, **kwargs) -> pym.Expression:
-    path = utils.just_one(paths)
-    return context.lower_buffer_access(
-        expr.buffer_view,
-        [expr.layouts[path]],
-        iname_maps,
-        intent=intent,
-    )
-
-
-@_lower_expr.register(pyop3.expr.MatPetscMatBufferExpression)
-def _(mat_expr: pyop3.expr.MatPetscMatBufferExpression, /, iname_maps, *, intent, paths, context) -> pym.Expression:
-    row_path, column_path = paths
-    layouts = (
-        mat_expr.row_layout.linearize(row_path),
-        mat_expr.column_layout.linearize(column_path),
-    )
-    return context.lower_buffer_access(
-        mat_expr.buffer_view,
-        layouts,
-        iname_maps,
-        intent=intent,
-    )
-
-
-@_lower_expr.register(pyop3.expr.MatArrayBufferExpression)
-def _(expr, /, iname_maps, *, intent, paths, context) -> pym.Expression:
-    row_path, column_path = paths
-    layouts = (expr.row_layouts[row_path], expr.column_layouts[column_path])
-    return context.lower_buffer_access(
-        expr.buffer_view,
-        layouts,
-        iname_maps,
-        intent=intent,
-    )
-
-
 class _MinSubscriptOffsetMapper(pym.mapper.IdentityMapper):
     def __init__(self):
         self.subscript_found = False
@@ -313,7 +184,7 @@ class _MinSubscriptOffsetMapper(pym.mapper.IdentityMapper):
         return utils.just_one(expr.index_tuple)
 
 
-def _min_subscript_offset(expr: pym.ExpressionNode) -> pym.ExpressionNode | None:
+def _min_subscript_offset(expr: pym.Expression) -> pym.Expression | None:
     """Return an expression for the minimum subscript offset in an expression.
 
     This is important because we sometimes need to be able to check if we are
@@ -676,8 +547,176 @@ class LoopyCompiler(Pyop3Compiler):
         self.add_assignment(lexpr, rexpr)
 
     def lower_expr(self, expr, iname_maps, *, intent=READ, paths=None):
-        # TODO: move into this class
-        return _lower_expr(expr, iname_maps, loop_indices=self.loop_indices, intent=intent, paths=paths, context=self)
+        return self._lower_expr(expr, iname_maps=iname_maps, intent=intent, paths=paths)
+
+    @functools.singledispatchmethod
+    def _lower_expr(self, expr, /, **kwargs):
+        utils.raise_missing_dispatch_handler(expr)
+
+    @_lower_expr.register
+    def _(self, num: numbers.Number, /, **kwargs) -> numbers.Number:
+        return num
+
+    @_lower_expr.register
+    def _(self, add: pyop3.expr.Add, /, **kwargs):
+        return (
+            self._lower_expr(add.a, **kwargs)
+            + self._lower_expr(add.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, sub: pyop3.expr.Sub, /, **kwargs):
+        return (
+            self._lower_expr(sub.a, **kwargs)
+            - self._lower_expr(sub.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, mul: pyop3.expr.Mul, /, **kwargs):
+        return (
+            self._lower_expr(mul.a, **kwargs)
+            * self._lower_expr(mul.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, mod: pyop3.expr.Modulo, /, **kwargs):
+        return (
+            self._lower_expr(mod.a, **kwargs)
+            % self._lower_expr(mod.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, or_: pyop3.expr.Or, /, **kwargs):
+        return pym.primitives.LogicalOr((
+            self._lower_expr(or_.a, **kwargs),
+            self._lower_expr(or_.b, **kwargs),
+        ))
+
+    @_lower_expr.register
+    def _(self, neg: pyop3.expr.Neg, /, **kwargs):
+        return -self._lower_expr(neg.a, **kwargs)
+
+    @_lower_expr.register
+    def _(self, fdiv: pyop3.expr.FloorDiv, /, **kwargs):
+        return (
+            self._lower_expr(fdiv.a, **kwargs)
+            // self._lower_expr(fdiv.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, cond: pyop3.expr.Comparison, /, **kwargs):
+        return pym.primitives.Comparison(
+            self._lower_expr(cond.a, **kwargs),
+            cond._symbol,
+            self._lower_expr(cond.b, **kwargs),
+        )
+
+    @_lower_expr.register
+    def _(self, cond: pyop3.expr.Conditional, /, **kwargs):
+        return pym.primitives.If(
+            self._lower_expr(cond.a, **kwargs),
+            self._lower_expr(cond.b, **kwargs),
+            self._lower_expr(cond.c, **kwargs),
+        )
+
+    @_lower_expr.register
+    def _(self, axis_var: pyop3.expr.AxisVar, /, *, iname_maps, **kwargs):
+        active_indices = utils.just_one(iname_maps)
+        iname = active_indices[axis_var.axis.label]
+        return pym.var(iname) if iname is not None else 0
+
+    @_lower_expr.register
+    def _(self, loop_var: pyop3.expr.LoopIndexVar, /, **kwargs):
+        iname = self.loop_indices[(loop_var.loop_index.id, loop_var.axis.label)]
+        return pym.var(iname) if iname is not None else 0
+
+    @_lower_expr.register
+    def _(
+        self,
+        expr: pyop3.expr.ScalarBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        **kwargs,
+    ):
+        return self.lower_buffer_access(expr.buffer_view, [0], iname_maps, intent=intent)
+
+    @_lower_expr.register
+    def _(
+        self,
+        expr: pyop3.expr.LinearDatBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        **kwargs,
+    ):
+        return self.lower_buffer_access(
+            expr.buffer_view,
+            [expr.layout],
+            iname_maps,
+            intent=intent,
+        )
+
+    @_lower_expr.register
+    def _(
+        self,
+        expr: pyop3.expr.NonlinearDatBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        paths,
+    ):
+        path = utils.just_one(paths)
+        return self.lower_buffer_access(
+            expr.buffer_view,
+            [expr.layouts[path]],
+            iname_maps,
+            intent=intent,
+        )
+
+    @_lower_expr.register
+    def _(
+        self,
+        mat_expr: pyop3.expr.MatPetscMatBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        paths,
+    ):
+        row_path, column_path = paths
+        layouts = (
+            mat_expr.row_layout.linearize(row_path),
+            mat_expr.column_layout.linearize(column_path),
+        )
+        return self.lower_buffer_access(
+            mat_expr.buffer_view,
+            layouts,
+            iname_maps,
+            intent=intent,
+        )
+
+    @_lower_expr.register(pyop3.expr.MatArrayBufferExpression)
+    def _(
+        self,
+        expr: pyop3.expr.MatArrayBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        paths,
+    ):
+        row_path, column_path = paths
+        layouts = (expr.row_layouts[row_path], expr.column_layouts[column_path])
+        return self.lower_buffer_access(
+            expr.buffer_view,
+            layouts,
+            iname_maps,
+            intent=intent,
+        )
 
     def finalize_kernel(
         self,
@@ -735,7 +774,6 @@ class LoopyCompiler(Pyop3Compiler):
         for key in sorted(kernel_name_to_buffer_map.keys()):
             sorted_kernel_names[key] = kernel_name_to_buffer_map[key]
 
-        breakpoint()
         return (
             LoopyExecutable(
                 translation_unit.with_kernel(entrypoint),
