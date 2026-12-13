@@ -328,3 +328,25 @@ def test_nlvs_callback(callback, rg):
     dJdm = J.block_variable.tlm_value
     Hm = c.block_variable.hessian_value.dat.inner(h.dat)
     assert taylor_test(Jhat, c.copy(deepcopy=True), h, dJdm=dJdm, Hm=Hm) > 2.9
+
+
+@pytest.mark.skipcomplex
+def test_hessian_raises_for_solve_output_without_tlm():
+    """Check that the Hessian through a solve whose output has no tangent linear value raises."""
+    tape = Tape()
+    set_working_tape(tape)
+    mesh = UnitIntervalMesh(4)
+    V = FunctionSpace(mesh, "CG", 1)
+    m = Function(V).assign(1.0)
+    u = Function(V)
+    v = TestFunction(V)
+    solve(TrialFunction(V)*v*dx == v*dx, u)
+    J = assemble(u*m*dx)
+
+    J.block_variable.adj_value = 1.0
+    m.block_variable.tlm_value = m
+    tape.evaluate_adj()
+    tape.evaluate_tlm()
+    J.block_variable.hessian_value = 0
+    with pytest.raises(NotImplementedError):
+        tape.evaluate_hessian()

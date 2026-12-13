@@ -291,6 +291,13 @@ class CachedSolverBlock(Block):
         if m is self.forward_cache.func:
             return None
 
+        if self.get_outputs()[0].tlm_value is None:
+            raise NotImplementedError(
+                "The Hessian through a solve whose output has no tangent linear value is not "
+                "implemented. Use ReducedFunctional.hessian, which evaluates only the blocks "
+                "that depend on the controls."
+            )
+
         if isinstance(m, firedrake.DirichletBC):
             bc = block_variable.output
             adj2_sol_bc = prepared["adj2_sol_bc"]
