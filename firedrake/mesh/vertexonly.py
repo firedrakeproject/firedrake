@@ -249,6 +249,15 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         return 0
 
     @cached_property_until_topology_changes
+    def point_sf(self) -> op3.LocalStarForest:
+        # Until ghost VoM points will be supported,
+        # each point is owned by exactly one rank,
+        # so the pointSF has no leaves on any rank.
+        _, ilocal, _ = self.topology_dm.getPointSF().getGraph()
+        assert len(ilocal) == 0
+        return op3.LocalStarForest(self.num_points, self.comm)
+
+    @cached_property_until_topology_changes
     def _composed_topology_migration_sfs(self) -> dict[int, PETSc.SF]:
         "Stores a SF to current topology version, keyed by their source version"
         return {}

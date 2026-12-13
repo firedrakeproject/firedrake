@@ -23,7 +23,7 @@ from pyop3.cache import cached_method
 from pyop3.collections import OrderedFrozenSet
 from pyop3.device import Device, get_current_device, on_host
 from pyop3.dtypes import IntType, ScalarType
-from pyop3.sf import NullStarForest, StarForest
+from pyop3.sf import LocalStarForest, StarForest
 from pyop3.utils import (
     readonly,
 )
@@ -334,7 +334,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         device_arrays = {get_current_device(): data}
 
         if sf is None:
-            sf = NullStarForest(data.size)
+            sf = LocalStarForest(data.size, comm=MPI.COMM_SELF)
         name = utils.maybe_generate_name(name, prefix, self.DEFAULT_PREFIX)
 
         if rank_equal and not constant:
