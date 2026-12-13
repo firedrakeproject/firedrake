@@ -748,7 +748,7 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
         regions = _prepare_regions_for_slice_component(slice_component, target_component.regions)
         indexed_regions = _index_regions(slice_component, regions, parent_exprs=seen_target_exprs)
 
-        if isinstance(target_component.sf, pyop3.sf.StarForest):
+        if target_component.sf is not None:
             # It is not possible to have a star forest attached to a
             # component with variable extent
             assert isinstance(target_component.local_size, numbers.Integral)
@@ -770,11 +770,7 @@ def _(slice_: Slice, /, target_axes, *, seen_target_exprs):
                         raise NotImplementedError
                     indices = slice_component.array.buffer.data_ro
 
-                if isinstance(target_component.sf, pyop3.sf.StarForest):
-                    sf = target_component.sf.filter(indices)
-                else:
-                    assert isinstance(target_component.sf, pyop3.sf.NullStarForest)
-                    sf = pyop3.sf.NullStarForest(indices.size)
+                sf = target_component.sf.filter(indices)
         else:
             sf = None
 

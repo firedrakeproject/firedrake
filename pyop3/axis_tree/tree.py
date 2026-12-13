@@ -49,6 +49,7 @@ from pyop3.mpi import collective, temp_internal_comm
 from pyop3.sf import (
     AbstractStarForest,
     StarForest,
+    LocalStarForest,
     single_star_sf,
 )
 from pyop3.utils import (
@@ -1231,11 +1232,8 @@ class AbstractIndexedAxisTree(LoopContextFreeAxisTreeLike):
         return self.record_new(_unindexed=subtree_unindexed, _targets=subtree_targets)
 
     @cached_property
-    def sf(self) -> StarForest:
-        petsc_sf = pyop3.sf.filter_petsc_sf(
-            self.unindexed.sf.sf, self._buffer_indices(include_ghosts=True), 0, self.buffer_size(include_ghosts=True)
-        )
-        return StarForest(petsc_sf, self.comm)
+    def sf(self) -> StarForest | LocalStarForest:
+        return self.unindexed.sf.filter(self._buffer_indices(include_ghosts=True))
 
 
 @pyop3.record.frozenrecord()

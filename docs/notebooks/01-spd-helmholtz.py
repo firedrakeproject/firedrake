@@ -58,7 +58,7 @@ import matplotlib.pyplot as plt
 # $$ u(x, y) = \cos(2\pi x)\cos(2\pi y). $$
 
 # %% [markdown]
-# However, we wish to employ this as an example for the finite element method, so lets go ahead and produce a numerical solution. First, we need our domain $\Omega$. Firedrake can read meshes from a number of popular mesh generators.  In addition, it provides utility functions to create many "standard" meshes in one, two, and three dimensions.  For a complete list of provided meshes, we can peruse the [online Firedrake documentation](https://www.firedrakeproject.org/apidoc/firedrake.mesh.utility_meshes.html#module-firedrake.mesh.utility_meshes).  Unsurprisingly, amongst them is a `UnitSquareMesh`.
+# However, we wish to employ this as an example for the finite element method, so lets go ahead and produce a numerical solution. First, we need our domain $\Omega$. Firedrake can read meshes from a number of popular mesh generators.  In addition, it provides utility functions to create many "standard" meshes in one, two, and three dimensions.  For a complete list of provided meshes, we can peruse the [online Firedrake documentation](https://www.firedrakeproject.org/apidoc/firedrake.html#module-firedrake.utility_meshes).  Unsurprisingly, amongst them is a `UnitSquareMesh`.
 
 # %% [markdown]
 # To start, we must make Firedrake available in the notebook.  It is available as a normal Python package, named `firedrake`.  To save on typing, we will import all of the public API into the current namespace
