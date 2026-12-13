@@ -1319,8 +1319,8 @@ def Mesh(
         plex.setName(_generate_default_mesh_topology_name(name))
 
     if from_netgen or isinstance(meshfile, str):
-        # The file reader can create labels on the root rank only. Check
-        # for conflicts before Firedrake marks facets and ghost points.
+        # Check for conflicts collectively because the mesh has not yet been
+        # distributed and only the root rank may have the imported labels.
         reserved = MeshTopology._facet_and_ghost_labels
         with temp_internal_comm(comm) as icomm:
             if icomm.allreduce(any(plex.hasLabel(name) for name in reserved), op=MPI.LOR):
