@@ -190,6 +190,30 @@ def test_nlvs_adjoint(control_type, bc_type, forcing_type):
         PETSc.Sys.Print(f"Hessian time: {etime - stime:.4f}")
 
 
+@pytest.mark.skipcomplex
+@pytest.mark.parametrize("kwarg", ["adj_kwargs", "tlm_kwargs"])
+def test_nlvs_adj_tlm_kwargs(kwarg):
+    """Check that the adjoint or tangent linear solve uses the options given to the constructor."""
+    mesh = UnitIntervalMesh(10)
+    x, = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    m = Function(V).interpolate(x)
+    h = Function(V).interpolate(x*x)
+    u = Function(V)
+    v = TestFunction(V)
+    F = (inner(grad(u), grad(v)) + u*v + u**3*v - m*v)*dx
+
+    # One CG iteration without a preconditioner cannot converge.
+    options = {"solver_parameters": {"ksp_type": "cg", "pc_type": "none", "ksp_max_it": 1}}
+    solver = NonlinearVariationalSolver(NonlinearVariationalProblem(F, u), **{kwarg: options})
+    solver.solve()
+    Jhat = ReducedFunctional(assemble(u**2*dx), Control(m))
+
+    evaluate = {"adj_kwargs": Jhat.derivative, "tlm_kwargs": lambda: Jhat.tlm(h)}
+    with pytest.raises(ConvergenceError):
+        evaluate[kwarg]()
+
+
 def _checkpointed_adjoint_growth(nt):
     """Return how many Functions in V a checkpointed gradient leaves alive.
 

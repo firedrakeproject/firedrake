@@ -120,6 +120,16 @@ class NonlinearVariationalSolverMixin:
         @wraps(init)
         def wrapper(self, problem, *args, **kwargs):
             self.ad_block_tag = kwargs.pop("ad_block_tag", None)
+            # Pop the args/kwargs for the cached solvers before init, which rejects them.
+            self._ad_args_kwargs = SimpleNamespace(
+                forward_args=kwargs.pop("forward_args", []),
+                forward_kwargs=kwargs.pop("forward_kwargs", {}),
+                adj_args=kwargs.pop("adj_args", []),
+                adj_kwargs=kwargs.pop("adj_kwargs", {}),
+                tlm_args=kwargs.pop("tlm_args", []),
+                tlm_kwargs=kwargs.pop("tlm_kwargs", {}),
+                assemble_kwargs={}
+            )
             init(self, problem, *args, **kwargs)
             self._ad_problem = problem
             self._ad_args = args
@@ -130,16 +140,6 @@ class NonlinearVariationalSolverMixin:
 
             self._ad_solver_cache = {}
 
-            # process args/kwargs for cached solvers
-            self._ad_args_kwargs = SimpleNamespace(
-                forward_args=kwargs.pop("forward_args", []),
-                forward_kwargs=kwargs.pop("forward_kwargs", {}),
-                adj_args=kwargs.pop("adj_args", []),
-                adj_kwargs=kwargs.pop("adj_kwargs", {}),
-                tlm_args=kwargs.pop("tlm_args", []),
-                tlm_kwargs=kwargs.pop("tlm_kwargs", {}),
-                assemble_kwargs={}
-            )
             solve_init_params(self._ad_args_kwargs,
                               args, kwargs, varform=True)
 
