@@ -8,35 +8,38 @@ Complex-shifted Laplacian preconditioning for the Helmholtz equation
     The demo was contributed by `Kars Knook
     <mailto:knook@maths.ox.ac.uk>`__.
 
+The demo requires a complex-valued Firedrake installation, see `complex install <https://www.firedrakeproject.org/install.html#prepared-configurations>`_.
+
 We consider the waveguide problem described in :cite:`cocquet2017large`.
-On the unit square :math:`\Omega`, we seek a complex-valued field :math:`u`
+On the unit square :math:`\Omega = [0,1]^2`, we seek a complex-valued field :math:`u`
 that satisfies
 
 .. math::
 
-    -\Delta u - (k^2 + \mathrm{i}\epsilon_0) u = f \quad \text{in } \Omega.
+    -\Delta u - (k^2 + \mathrm{i}\epsilon_s) u = f \quad &\text{in } \Omega,
 
-where :math:`k>0` is the wavenumber and :math:`\epsilon_0 \geq 0` is a damping parameter. 
-The case where :math:`\epsilon_0 = 0` is of particular interest to computational scientists because it models undamped stationary wave phenomena
-which have applications in medical and seismic imaging. 
-We impose :math:`u=0` on the top and bottom boundaries and the impedance
-condition :math:`\partial u/\partial n - \mathrm{i}ku=0` on the left and
-right boundaries. The source :math:`f` is one on the square
+    u = 0 \quad &\text{on } \partial \Omega_{\text{top,bottom}}, 
+
+    \partial u/\partial n - \mathrm{i}ku=0 \quad &\text{on } \partial \Omega_{\text{left,right}}, 
+
+where :math:`k>0` is the wavenumber and :math:`\epsilon_s \geq 0` is a damping parameter. 
+The case where :math:`\epsilon_s = 0` is of particular interest because it models undamped stationary wave phenomena
+which have applications in medical and seismic imaging.
+The source :math:`f` is one on the square
 :math:`[0.4,0.6]^2` and zero elsewhere. For the purpose of this demo we use small :math:`k=20`, but generally the high-frequency regime is most interesting. 
 We derive the weak form by multiplying the Helmholtz equation with a test
 function :math:`v` and integrating by parts
 
 .. math::
 
-    (\nabla u, \nabla v)_\Omega - (\partial u/\partial n, v)_{\partial \Omega} - (k^2+\mathrm{i}\epsilon_0) (u, v)_\Omega = (f,v)_\Omega.
+    (\nabla u, \nabla v)_\Omega - (\partial u/\partial n, v)_{\partial \Omega} - (k^2+\mathrm{i}\epsilon_s) (u, v)_\Omega = (f,v)_\Omega.
 
 Including the boundary conditions we obtain
 
 .. math::
 
-    (\nabla u, \nabla v)_\Omega - (\mathrm{i}ku, v)_{\partial \Omega_{\text{left, right}}} - (k^2+\mathrm{i}\epsilon_0) (u, v)_\Omega = (f,v)_\Omega.
+    (\nabla u, \nabla v)_\Omega - (\mathrm{i}ku, v)_{\partial \Omega_{\text{left,right}}} - (k^2+\mathrm{i}\epsilon_s) (u, v)_\Omega = (f,v)_\Omega.
 
-The demo requires a complex-valued Firedrake installation, see `complex install <https://www.firedrakeproject.org/install.html#prepared-configurations>`_.
 First, we construct a mesh hierarchy, a continuous piecewise linear space, and
 the trial and test functions:
 
@@ -55,14 +58,14 @@ the trial and test functions:
     v = TestFunction(V)
 
     k = Constant(20)
-    eps_0 = Constant(0)
+    eps_s = Constant(0)
 
 The weak form includes the impedance boundary condition and the Dirichlet boundary condition is enforced strongly.
 Firedrake's ``inner`` conjugates its second argument, which gives the complex weak form.
 
 .. code-block:: python
 
-    a = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps_0) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
+    a = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps_s) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
 
     inside = reduce(And, [ge(x, 0.4), le(x, 0.6), ge(y, 0.4), le(y, 0.6)])
     f = conditional(inside, 1, 0)
@@ -70,7 +73,7 @@ Firedrake's ``inner`` conjugates its second argument, which gives the complex we
     
     bcs = DirichletBC(V, 0, (3,4))
 
-Preconditioning the :math:`\epsilon_0=0` case with multigrid is notoriously difficult because the coarse mesh needs to be sufficiently fine relative to the wavelength
+Preconditioning the :math:`\epsilon_s=0` case with multigrid is notoriously difficult because the coarse mesh needs to be sufficiently fine relative to the wavelength
 in order for the coarse-grid operator to provide an accurate representation of the fine-grid operator. One approach is the complex-shifted
 Laplacian preconditioner which uses the same bilinear form and boundary conditions, but shifts
 :math:`k^2` to :math:`k^2 + \mathrm{i}\epsilon` where :math:`\epsilon > 0`.
@@ -101,7 +104,11 @@ in PETSc :cite:`cocquet2017large`.
             sp["pc_type"] = "lu"
         else:
             sp.update({
+                "pc_use_amat": False,
                 "pc_type": "mg",
+                "mg_coarse_ksp_type": "preonly",
+                "mg_coarse_pc_type": "lu",
+                "mg_coarse_pc_factor_mat_solver_type": "mumps",
                 "mg_levels_ksp_type": "gmres",
                 "mg_levels_pc_type": "jacobi",
                 "mg_levels_ksp_max_it": 5,
@@ -110,7 +117,7 @@ in PETSc :cite:`cocquet2017large`.
 
     for direct in (True, False):
         for shift in (True, False):
-            eps_0.assign(0)
+            eps_s.assign(0)
             if not shift or not direct:
                 sp = solver_parameters(direct=direct)
                 solver = LinearVariationalSolver(problem, solver_parameters=sp)
@@ -118,21 +125,21 @@ in PETSc :cite:`cocquet2017large`.
                     uh.assign(0)
                     eps.assign(float(k) ** power)
                     if shift:
-                        eps_0.assign(float(eps))
+                        eps_s.assign(float(eps))
                     solver.solve()
-                    print(f"direct = {direct}, eps_0 = {float(eps_0)}, eps = {float(eps)}")
+                    print(f"direct = {direct}, eps_s = {float(eps_s)}, eps = {float(eps)}")
                     print(f"FGMRES its = {solver.snes.getLinearSolveIterations()}")
 
-The real part of the solution for :math:`\epsilon_0=0` is displayed below:
+The real part of the solution for :math:`\epsilon_s=0` is displayed below:
    
 .. image:: complex_shifted_helmholtz.png  
    :width: 50%           
 
-By varying :math:`\epsilon` and :math:`\epsilon_0`, and solving directly and iteratively, we demonstrate the expected behaviour
+By varying :math:`\epsilon` and :math:`\epsilon_s`, and solving directly and iteratively, we demonstrate the expected behaviour
 of the complex-shifted Laplacian preconditioner in combination with multigrid methods, see the table below. 
 
 +---------------------+----------------------------------+------------------------------------------+-----------------------------------+
-| :math:`\epsilon`    | :math:`\epsilon_0 = 0`, direct   | :math:`\epsilon_0 = \epsilon`, multigrid | :math:`\epsilon_0 = 0`, multigrid |
+| :math:`\epsilon`    | :math:`\epsilon_s = 0`, direct   | :math:`\epsilon_s = \epsilon`, multigrid | :math:`\epsilon_s = 0`, multigrid |
 +=====================+==================================+==========================================+===================================+
 | :math:`\sqrt{k}`    | 7                                | 20                                       | 22                                |
 +---------------------+----------------------------------+------------------------------------------+-----------------------------------+
