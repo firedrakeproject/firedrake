@@ -8,8 +8,8 @@ Complex-shifted Laplacian preconditioning for the Helmholtz equation
     The demo was contributed by `Kars Knook
     <mailto:knook@maths.ox.ac.uk>`__.
 
-The demo requires a `complex-valued Firedrake installation <https://www.firedrakeproject.org/install.html#prepared-configurations>`_
-with MUMPS and Matplotlib.
+A `complex-valued Firedrake installation <https://www.firedrakeproject.org/install.html#prepared-configurations>`_
+with MUMPS and Matplotlib is required for this demo.
 
 We consider the waveguide problem described in :cite:`cocquet2017large`.
 On the unit square :math:`\Omega = [0,1]^2`, we seek a complex-valued field :math:`u`
@@ -39,8 +39,9 @@ Including the boundary conditions we obtain
 
 .. math::
 
-    (\nabla u, \nabla v)_\Omega - (\mathrm{i}ku, v)_{\partial \Omega_{\text{left,right}}} - (k^2+\mathrm{i}\epsilon) (u, v)_\Omega = (f,v)_\Omega.
+    (\nabla u, \nabla v)_\Omega - (\mathrm{i}ku, v)_{\partial \Omega_{\text{left,right}}} - (k^2+\mathrm{i}\epsilon) (u, v)_\Omega = (f,v)_\Omega,
 
+where we have restricted :math:`u,v \in \{z \in H^1: z=0 \text{ on } \partial \Omega_{\text{top,bottom}} \}`.
 First, we construct a mesh hierarchy, a continuous piecewise linear space, and
 the trial and test functions:
 
@@ -180,8 +181,7 @@ as a preconditioner as :math:`\epsilon_s` increases, even when LU applies its
 inverse. For the shifted system with :math:`\epsilon = \epsilon_s`, the
 multigrid iteration count decreases as the shift increases. These trends
 illustrate the difficulty of combining the two methods to obtain a
-:math:`k`-robust preconditioner. More advanced techniques, such as specialised
-domain decomposition methods, can help bridge this gap.
+:math:`k`-robust preconditioner. More advanced techniques, such as Hermitian Skew-Hermitian Splitting (HSS) iteration :cite:`cotter2025shifted`, can help bridge this gap.
 
 A Python script version of this demo can be found :demo:`here
 <complex_shifted_helmholtz.py>`.
