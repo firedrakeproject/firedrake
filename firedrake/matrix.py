@@ -12,13 +12,13 @@ from firedrake.slate import slate
 
 
 class DummyOP2Mat:
-    """A hashable implementation of M.handle"""
+    """A hashable implementation of ``M.handle``."""
     def __init__(self, handle):
         self.handle = handle
 
 
 def _get_mat_type(petscmat: PETSc.Mat) -> str:
-    """Maps PETSc matrix types to Firedrake notation"""
+    """Map PETSc matrix types to Firedrake notation."""
     from firedrake.interpolation import VomOntoVomMatContext
 
     mat_type = petscmat.getType()
@@ -46,17 +46,18 @@ def _get_mat_type(petscmat: PETSc.Mat) -> str:
 
 class MatrixBase(ufl.Matrix):
     """A representation of the linear operator associated with a bilinear form and bcs.
+
     Explicitly assembled matrices and matrix-free .matrix classes will derive from this.
 
     Parameters
     ----------
-    a
+    a : ufl.BaseForm | firedrake.slate.slate.TensorBase | tuple[ufl.Argument | ufl.Coargument, ufl.Argument | ufl.Coargument]
         A UFL BaseForm (with two arguments) that this MatrixBase represents,
         or a tuple of the arguments it represents, or a slate TensorBase.
-    bcs
+    bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
         An optional iterable of boundary conditions to apply to this :class:`MatrixBase`.
         Empty tuple by default.
-    fc_params
+    fc_params : dict[str, typing.Any] | None
         A dictionary of form compiler parameters for this matrix.
     """
 
@@ -110,7 +111,7 @@ class MatrixBase(ufl.Matrix):
 
     @property
     def bcs(self):
-        """The set of boundary conditions attached to this
+        """Return the set of boundary conditions attached to this
         :class:`.MatrixBase` (may be empty)."""
         return self._bcs
 
@@ -118,9 +119,12 @@ class MatrixBase(ufl.Matrix):
     def bcs(self, bcs):
         """Attach some boundary conditions to this :class:`MatrixBase`.
 
-        :arg bcs: a boundary condition (of type
+        Parameters
+        ----------
+        bcs : firedrake.bcs.DirichletBC | collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
+            A boundary condition (of type
             :class:`.DirichletBC`), or an iterable of boundary
-            conditions.  If bcs is None, erase all boundary conditions
+            conditions.  If ``bcs`` is ``None``, erase all boundary conditions
             on the :class:`.MatrixBase`.
         """
         if bcs is not None:
@@ -153,16 +157,16 @@ class Matrix(MatrixBase):
 
     Parameters
     ----------
-    a
+    a : ufl.BaseForm
         The bilinear form this :class:`Matrix` represents.
-    mat
+    mat : pyop3.Mat | petsc4py.PETSc.Mat
         The underlying matrix object. Either a PyOP2 Mat or a PETSc Mat.
-    bcs
+    bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
         An iterable of boundary conditions to apply to this :class:`Matrix`.
         Empty tuple by default.
-    fc_params
+    fc_params : dict[str, typing.Any] | None
         A dictionary of form compiler parameters for this matrix, by default None.
-    options_prefix
+    options_prefix : str | None
         PETSc options prefix to apply, by default None.
     """
 
@@ -195,18 +199,18 @@ class ImplicitMatrix(MatrixBase):
 
     Parameters
     ----------
-    a
+    a : ufl.BaseForm
         The bilinear form this :class:`ImplicitMatrix` represents.
-    ctx
+    ctx : firedrake.matrix_free.operators.ImplicitMatrixContext
         An :class:`firedrake.matrix_free.operators.ImplicitMatrixContext` that
         defines the operations of the matrix.
-    bcs
+    bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
         An iterable of boundary conditions to apply to this :class:`Matrix`.
-        May be `None` if there are no boundary conditions to apply.
+        May be ``None`` if there are no boundary conditions to apply.
         Empty tuple by default.
-    fc_params
+    fc_params : dict[str, typing.Any] | None
         A dictionary of form compiler parameters for this matrix, by default None.
-    options_prefix
+    options_prefix : str | None
         PETSc options prefix to apply, by default None.
     """
 
@@ -244,15 +248,15 @@ class AssembledMatrix(MatrixBase):
 
     Parameters
     ----------
-    args
+    args : tuple[ufl.Argument | ufl.Coargument, ufl.Argument | ufl.Coargument]
         A tuple of the arguments the matrix represents.
-    petscmat
+    petscmat : petsc4py.PETSc.Mat
         The PETSc matrix this object wraps.
-    bcs
-        an iterable of boundary conditions to apply to this :class:`Matrix`.
-        May be `None` if there are no boundary conditions to apply.
+    bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
+        An iterable of boundary conditions to apply to this :class:`Matrix`.
+        May be ``None`` if there are no boundary conditions to apply.
         Empty tuple by default.
-    options_prefix
+    options_prefix : str | None
         PETSc options prefix to apply, by default None.
     """
 
