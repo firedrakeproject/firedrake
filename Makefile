@@ -1,12 +1,12 @@
 .PHONY: ext
 ext:
 	@echo "    Building extension modules"
-	@python setup.py build_ext --inplace 2>&1 | tee build.log
+	@python3 setup.py build_ext --inplace 2>&1 | tee build.log
 
 .PHONY: extforce
 extforce:
 	@echo "    Force building all extension modules"
-	@python setup.py build_ext --inplace --force 2>&1 | tee build.log
+	@python3 setup.py build_ext --inplace --force 2>&1 | tee build.log
 
 .PHONY: lint
 lint: srclint actionlint dockerlint
@@ -22,18 +22,18 @@ endif
 .PHONY: srclint
 srclint:
 	@echo "    Linting firedrake"
-	@python -m flake8 $(FLAKE8_FORMAT) firedrake
+	@python3 -m flake8 $(FLAKE8_FORMAT) firedrake
 	@echo "    Linting firedrake scripts"
-	@python -m flake8 $(FLAKE8_FORMAT) firedrake/scripts --filename=*
-	@python -m flake8 $(FLAKE8_FORMAT) scripts --filename=*
+	@python3 -m flake8 $(FLAKE8_FORMAT) firedrake/scripts --filename=*
+	@python3 -m flake8 $(FLAKE8_FORMAT) scripts --filename=*
 	@echo "    Linting Cython code"
 	@cython-lint **/*.pyx
 	@echo "    Linting pyop3"
-	@python -m flake8 $(FLAKE8_FORMAT) pyop3
+	@python3 -m flake8 $(FLAKE8_FORMAT) pyop3
 	@echo "    Linting TSFC"
-	@python -m flake8 $(FLAKE8_FORMAT) tsfc
+	@python3 -m flake8 $(FLAKE8_FORMAT) tsfc
 	@echo "    Linting tests"
-	@python -m flake8 $(FLAKE8_FORMAT) tests
+	@python3 -m flake8 $(FLAKE8_FORMAT) tests
 
 .PHONY: actionlint
 actionlint:
@@ -59,8 +59,12 @@ dockerlint:
 
 .PHONY: typecheck
 typecheck:
-	@echo "    Type checking packages"
-	@python -m mypy -p firedrake -p pyop3 -p tsfc
+	@echo "    Type checking firedrake"
+	@python3 -m pyrefly check firedrake
+	@echo "    Type checking pyop3"
+	@python3 -m pyrefly check pyop3
+	@echo "    Type checking tsfc"
+	@python3 -m pyrefly check tsfc
 
 # NOTE: It is recommended to run this command from inside the 'firedrake'
 # Docker image to reduce the likelihood of test failures.
