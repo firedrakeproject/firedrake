@@ -387,11 +387,10 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
             component_sf = None
             component_sf_path = {}
             for offset_axis in offset_axes.axes:
-                if offset_axis.component.sf is not None:
+                if isinstance(offset_axis.component.sf, pyop3.sf.StarForest):
                     component_sf = offset_axis.component.sf
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
-
             if isinstance(component_sf, pyop3.sf.StarForest):
                 # Now get the section and build the new star forest. By default the
                 # section will drop values for all but the first region but here we
