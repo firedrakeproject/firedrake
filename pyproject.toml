@@ -253,7 +253,6 @@ disable_error_code = [
   "has-type",
   "import-not-found",
   "import-untyped",
-  "index",
   "list-item",
   "misc",
   "name-defined",
@@ -270,7 +269,6 @@ disable_error_code = [
   "type-arg",  # FIXME FIRST
   "type-var",
   "union-attr",
-  "valid-type",  # FIXME FIRST
   "var-annotated",
 ]
 

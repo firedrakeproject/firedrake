@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import abc
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 import functools
 from functools import cached_property
 import itertools
 import numbers
-from typing import Iterable, Literal, TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING
 import weakref
 
 import FIAT
@@ -16,6 +16,7 @@ from finat.element_factory import as_fiat_cell
 import gem
 from immutabledict import immutabledict as idict
 import numpy as np
+import numpy.typing as npt
 import petsctools
 from petsctools import get_external_packages
 import pyop3 as op3
@@ -770,7 +771,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(renumbering)
 
     @property
-    def _new_to_old_interior_facet_numbering(self) -> np.ndarray[IntType]:
+    def _new_to_old_interior_facet_numbering(self) -> npt.Array1D[IntType]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("interior_facet"),
             self._entity_dm_indices("interior_facet"),
@@ -778,7 +779,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(old_to_new_numbering)
 
     @property
-    def _new_to_old_exterior_facet_numbering(self) -> np.ndarray[IntType]:
+    def _new_to_old_exterior_facet_numbering(self) -> npt.Array1D[IntType]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("exterior_facet"),
             self._entity_dm_indices("exterior_facet"),
@@ -962,7 +963,7 @@ class AbstractMeshTopology(abc.ABC):
         integral_type: str,
         subdomain_id: Literal["everywhere", "otherwise"] | int | tuple[int, ...] = "everywhere",
         *,
-        all_integer_subdomain_ids: Iterable[int] | None = None,
+        all_integer_subdomain_ids: Mapping[str, Sequence[int]] | None = None,
         intersect_meshes=None,
         include_ghosts: bool = False,
     ) -> MeshLoopIndex:
@@ -2578,11 +2579,11 @@ class MeshTopology(AbstractMeshTopology):
         return op3.ScalarMap(connectivity)
 
     @cached_property
-    def _submesh_to_parent_plex_index_map(self) -> np.ndarray[IntType]:
+    def _submesh_to_parent_plex_index_map(self) -> npt.Array1D[IntType]:
         return self.topology_dm.getSubpointIS().indices
 
     @cached_property
-    def _parent_to_submesh_plex_index_map(self) -> np.ndarray[IntType]:
+    def _parent_to_submesh_plex_index_map(self) -> npt.Array1D[IntType]:
         """
 
         Points that are not present in ``self`` are given as '-1's.
