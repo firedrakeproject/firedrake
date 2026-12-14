@@ -28,8 +28,9 @@ class AssembleBlock(Block):
 
     def compute_action_adjoint(self, adj_input, arity_form, form=None,
                                c_rep=None, space=None, dform=None):
-        """This computes the action of the adjoint of the derivative of `form`
-           wrt `c_rep` on `adj_input`. In other words, it returns:
+        """Compute the action of the adjoint of the derivative of `form` wrt `c_rep` on `adj_input`.
+
+           In other words, it returns:
            `<(dform/dc_rep)*, adj_input>`
 
            - If `form` has arity 0 => `dform/dc_rep` is a 1-form and

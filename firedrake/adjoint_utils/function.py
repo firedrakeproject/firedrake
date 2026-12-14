@@ -99,8 +99,9 @@ class FunctionMixin(FloatingType):
     def _ad_annotate_assign(assign):
         @wraps(assign)
         def wrapper(self, other, *args, **kwargs):
-            """To disable the annotation, just pass :py:data:`annotate=False` to this routine, and it acts exactly like the
-            Firedrake assign call."""
+            """Annotate the assign operation.
+            
+            To disable the annotation, just pass :py:data:`annotate=False` to this routine, and it acts exactly like the Firedrake assign call."""
             ad_block_tag = kwargs.pop("ad_block_tag", None)
             # do not annotate in case of self assignment
             annotate = annotate_tape(kwargs) and self != other

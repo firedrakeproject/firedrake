@@ -167,7 +167,7 @@ class FunctionAssignBlock(Block):
             The output block variable.
         idx : int
             Index associated to the inputs list.
-        prepared :
+        prepared : object, optional
             The precomputed RHS value.
 
         Notes
@@ -313,9 +313,9 @@ class CofunctionAssignBlock(Block):
 
     Parameters
     ----------
-    lhs:
+    lhs : firedrake.Cofunction
         The target of the assignment.
-    rhs:
+    rhs : firedrake.Cofunction
         The cofunction being assigned.
     """
 
@@ -350,7 +350,7 @@ class CofunctionAssignBlock(Block):
             The output block variable.
         idx : int
             Index associated to the inputs list.
-        prepared :
+        prepared : object, optional
             The precomputed RHS value.
 
         Notes

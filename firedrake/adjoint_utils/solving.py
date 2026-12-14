@@ -6,9 +6,10 @@ import ufl
 
 
 def annotate_solve(solve):
-    """This solve routine wraps the Firedrake :func:`.solve` call. Its purpose is to annotate the model,
-    recording what solves occur and what forms are involved, so that the adjoint and tangent linear models may be
-    constructed automatically by pyadjoint.
+    """This solve routine wraps the Firedrake :func:`.solve` call.
+
+    Its purpose is to annotate the model, recording what solves occur and what forms are involved, so that
+    the adjoint and tangent linear models may be constructed automatically by pyadjoint.
 
     To disable the annotation, just pass ``annotate=False`` to this routine, and it acts exactly like the
     Firedrake solve call. This is useful in cases where the solve is known to be irrelevant or diagnostic
@@ -18,21 +19,27 @@ def annotate_solve(solve):
     The overloaded solve takes optional callback functions to extract adjoint solutions.
     All of the callback functions follow the same signature, taking a single argument of type Function.
 
-    Keyword Args:
-        adj_cb (:obj:`firedrake.function`, optional):
-            callback function supplying the adjoint solution in the interior. The boundary values are zero.
-        adj_bdy_cb (:obj:`firedrake.function`, optional):
-            callback function supplying the adjoint solution on the boundary.
-            The interior values are not guaranteed to be zero.
-        adj2_cb (:obj:`firedrake.function`, optional):
-            callback function supplying the second-order adjoint solution in the interior.
-            The boundary values are zero.
-        adj2_bdy_cb (:obj:`firedrake.function`, optional):
-            callback function supplying the second-order adjoint solution on
-            the boundary. The interior values are not guaranteed to be zero.
-        ad_block_tag (:obj:`string`, optional):
-            tag used to label the resulting block on the Pyadjoint tape. This
-            is useful for identifying which block is associated with which equation in the forward model.
+    Parameters
+    ----------
+    solve : callable
+        The Firedrake solve routine to wrap.
+
+    Other Parameters
+    ----------------
+    adj_cb : callable, optional
+        callback function supplying the adjoint solution in the interior. The boundary values are zero.
+    adj_bdy_cb : callable, optional
+        callback function supplying the adjoint solution on the boundary.
+        The interior values are not guaranteed to be zero.
+    adj2_cb : callable, optional
+        callback function supplying the second-order adjoint solution in the interior.
+        The boundary values are zero.
+    adj2_bdy_cb : callable, optional
+        callback function supplying the second-order adjoint solution on
+        the boundary. The interior values are not guaranteed to be zero.
+    ad_block_tag : str, optional
+        tag used to label the resulting block on the Pyadjoint tape. This
+        is useful for identifying which block is associated with which equation in the forward model.
 
     """
 
@@ -69,10 +76,7 @@ def annotate_solve(solve):
 
 
 def get_solve_blocks():
-    """
-    Extract all blocks of the tape which correspond
-    to PDE solves, except for those which correspond
-    to calls of the ``project`` operator.
+    """Extract all blocks of the tape which correspond to PDE solves, except for those which correspond to calls of the ``project`` operator.
     """
     return [
         block

@@ -147,7 +147,7 @@ class GenericSolveBlock(Block):
         return replace_coeffs
 
     def _replace_form(self, form, func=None):
-        """Replace the form coefficients with checkpointed values
+        """Replace the form coefficients with checkpointed values.
 
         func represents the initial guess if relevant.
         """
@@ -847,8 +847,7 @@ class ProjectBlock(SolveVarFormBlock):
 
 
 class SupermeshProjectBlock(Block):
-    r"""
-    Annotates supermesh projection.
+    r"""Annotate supermesh projection.
 
     Suppose we have a source space, :math:`V_A`, and a target space,
     :math:`V_B`. Projecting a source from :math:`V_A` to :math:`V_B` amounts to
@@ -935,8 +934,7 @@ class SupermeshProjectBlock(Block):
 
     def evaluate_adj_component(self, inputs, adj_inputs, block_variable, idx,
                                prepared=None):
-        """
-        Evaluate the adjoint to one output of the block
+        """Evaluate the adjoint to one output of the block.
 
         Recall that the forward propagation can be broken down as:
           Step 1. multiply :math:`w := M_{AB} * v_A`;
@@ -958,8 +956,10 @@ class SupermeshProjectBlock(Block):
 
     def evaluate_tlm_component(self, inputs, tlm_inputs, block_variable, idx,
                                prepared=None):
-        """
+        """Evaluate the tangent linear model (TLM) component of the block.
+
         Given that the input is a `Function`, we just have a linear operation.
+
         As such, the tlm is just the sum of each tlm input projected into the
         target space.
         """

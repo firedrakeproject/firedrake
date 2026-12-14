@@ -251,7 +251,7 @@ class DiskCheckpointer(TapePackageData):
         self.current_checkpoint_file = self._new_checkpoint_file()
 
     def __del__(self):
-        """Cleanup TemporaryDirectory if one was created"""
+        """Cleanup TemporaryDirectory if one was created."""
         if self.cleanup:
             if self._local_tmpdir is not None:
                 self._local_tmpdir.cleanup()
@@ -502,7 +502,7 @@ class DelegatedFunctionCheckpoint(CheckpointBase, OverloadedType):
 
     Parameters
     ----------
-    other: BlockVariable
+    other : pyadjoint.block_variable.BlockVariable
         The block variable to which we delegate checkpointing.
     """
     def __init__(self, other):

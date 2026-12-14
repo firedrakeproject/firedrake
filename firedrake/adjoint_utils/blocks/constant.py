@@ -12,13 +12,17 @@ def constant_from_values(constant, values=None):
     values of the new Constant instead, while still preserving the ufl_shape of
     `constant`.
 
-    Args:
-        constant: A constant with the ufl_shape to preserve. values
-        (numpy.array): An optional argument to use instead of
-        constant.values().
+    Parameters
+    ----------
+    constant : firedrake.Constant
+        A constant with the ufl_shape to preserve.
+    values : numpy.ndarray, optional
+        An optional argument to use instead of constant.values().
 
-    Returns:
-        Constant: The created Constant of the same type as `constant`.
+    Returns
+    -------
+    firedrake.Constant
+        The created Constant of the same type as `constant`.
 
     """
     values = constant.values() if values is None else values
