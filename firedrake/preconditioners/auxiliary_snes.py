@@ -168,18 +168,18 @@ class AuxiliaryOperatorSNES(SNESBase):
         ----------
         snes : petsc4py.PETSc.SNES
             The PETSc nonlinear solver object.
-        u_k :
+        u_k : firedrake.function.Function
             The current iterate :math:`u_{k}`.
-        u :
+        u : firedrake.function.Function
             The next iterate :math:`u_{k+1}` that will be solved for.
-        test :
+        test : firedrake.ufl_expr.Argument
             The test function.
 
         Returns
         -------
-        G : :class:`ufl.BaseForm`
+        G : ufl.BaseForm
             The preconditioning residual form.
-        bcs : Iterable[:class:`~.firedrake.bcs.DirichletBC`] | None
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
             The boundary conditions.
 
         Notes
