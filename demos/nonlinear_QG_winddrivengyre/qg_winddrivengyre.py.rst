@@ -243,7 +243,7 @@ elliptic solver,
   nonlinear_solver.solve()
 
 Now that we have the full solution to the nonlinear Stommel problem,
-we can plot it using the :func:`tripcolor <firedrake.pyplot.tripcolor>` function:
+we can plot it using the :func:`tripcolor <firedrake.pyplot.mpl.tripcolor>` function:
 
 .. code-block:: python
 

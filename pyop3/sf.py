@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import abc
-import numbers
 from functools import cached_property
 from typing import Any, Self
 
@@ -64,6 +63,16 @@ class AbstractStarForest(pyop3.obj.Object):
         pass
 
     @abc.abstractmethod
+    def renumber(self, new_to_old: np.ndarray) -> Self:
+        """Return a star forest with renumbered points."""
+        pass
+
+    @abc.abstractmethod
+    def filter(self, indices: np.ndarray) -> Self:
+        """Return a star forest that only contains points in ``indices``."""
+        pass
+
+    @abc.abstractmethod
     def broadcast_begin(self, *args):
         pass
 
@@ -98,7 +107,7 @@ class StarForest(AbstractStarForest):
     """Debugging attribute, turn exchanges into errors."""
     # only for root values, bcasting is fine I think
 
-    def __init__(self, sf, comm) -> None:
+    def __init__(self, sf: PETSc.SF, comm: MPI.Comm) -> None:
         object.__setattr__(self, "sf", sf)
         object.__setattr__(self, "_comm", comm)
 
@@ -217,6 +226,10 @@ class StarForest(AbstractStarForest):
     def graph(self):
         return self.sf.getGraph()
 
+    def renumber(self, new_to_old: np.ndarray) -> Self:
+        petsc_sf = renumber_petsc_sf(self.sf, new_to_old)
+        return type(self)(petsc_sf, self.comm)
+
     # @_check_poison
     def broadcast(self, *args):
         self.broadcast_begin(*args)
@@ -282,13 +295,22 @@ class StarForest(AbstractStarForest):
         return type(self)(petsc_sf, self.comm)
 
 
-# FIXME: Do we really need to have a size attr?
-class NullStarForest(AbstractStarForest):
+@pyop3.record.record()
+class LocalStarForest(AbstractStarForest):
 
     # {{{ instance attrs
 
-    def __init__(self, size):
-        self.size = size
+    size: int
+    _comm: MPI.Comm
+
+    def __init__(self, size, comm) -> None:
+        # A local SF means that the SF has no leaves on any rank by construction.
+        # By having a comm attr, this type of SF fits both cases where it needs
+        # to be attached to rank-local objects (e.g., ArrayBuffers) and to
+        # global objects (e.g., mesh-level data).
+        # Callers that require rank-local data pass MPI.COMM_SELF.
+        object.__setattr__(self, "size", size)
+        object.__setattr__(self, "_comm", comm)
 
     # }}}
 
@@ -296,9 +318,12 @@ class NullStarForest(AbstractStarForest):
 
     @classmethod
     def merge(cls, sfs) -> Self:
+        """Return a star forest that holds the points of every
+        star forest in ``sfs``."""
         assert all(isinstance(sf, cls) for sf in sfs)
         size = sum(sf.size for sf in sfs)
-        return cls(size)
+        comm = utils.single_valued(sf.comm for sf in sfs)
+        return cls(size, comm)
 
     # {{{ interface impls
 
@@ -306,7 +331,22 @@ class NullStarForest(AbstractStarForest):
         return hash((type(self), self.size))
 
     def __eq__(self, /, other: Any) -> bool:
-        return type(other) is type(self) and other.size == self.size
+        return (
+            type(other) is type(self)
+            and other.size == self.size
+            and other.comm == self.comm
+        )
+
+    @property
+    def comm(self) -> MPI.Comm:
+        return self._comm
+
+    @cached_property
+    @pyop3.mpi.collective
+    def sf(self) -> PETSc.SF:
+        sf = PETSc.SF().create(self.comm)
+        sf.setGraph(self.size, [], [])
+        return sf
 
     @property
     def ileaf(self):
@@ -320,6 +360,15 @@ class NullStarForest(AbstractStarForest):
     def num_ghost(self) -> int:
         return 0
 
+    def renumber(self, new_to_old: np.ndarray) -> Self:
+        # Renumbering a star forest involves permuting its leaves
+        # and remote positions on the owning rank. Since a local SF
+        # has neither, renumbering is an identity operation.
+        return self
+
+    def filter(self, indices) -> Self:
+        return type(self)(indices.size, self.comm)
+
     def broadcast_begin(self, *args):
         pass
 
@@ -329,18 +378,7 @@ class NullStarForest(AbstractStarForest):
     # }}}
 
     def __repr__(self, /) -> str:
-        return f"NullStarForest({self.size})"
-
-    # TODO: This leads to some very unclear semantics. Basically there are
-    # subtle differences between having a null star forest and an SF that is
-    # 'None' and sometimes we want to treat them as equivalent and other
-    # times not.
-    def __bool__(self) -> bool:
-        return False
-
-    @property
-    def comm(self) -> MPI.Comm:
-        return MPI.COMM_SELF
+        return f"LocalStarForest({self.size}, {self.comm.name})"
 
     def reduce_begin(self, *args):
         pass
@@ -364,11 +402,4 @@ def single_star_sf(comm: MPI.Comm, size: IntType = IntType.type(1), root: int = 
     else:
         ilocal = np.arange(size, dtype=np.int32)
         iremote = np.stack([np.full(size, root, dtype=np.int32), ilocal], axis=1)
-    return StarForest.from_graph(size, ilocal, iremote, comm)
-
-
-def local_sf(size: numbers.Integral, comm: MPI.Comm) -> StarForest:
-    size = IntType.type(size)
-    ilocal = np.empty(0, dtype=IntType)
-    iremote = np.empty(0, dtype=IntType)
     return StarForest.from_graph(size, ilocal, iremote, comm)

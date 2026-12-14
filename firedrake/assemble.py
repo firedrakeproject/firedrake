@@ -31,9 +31,6 @@ from firedrake.slate.slac.kernel_builder import CellFacetKernelArg, LayerCountKe
 from firedrake.utils import ScalarType, tuplify
 
 
-__all__ = "assemble",
-
-
 _FORM_CACHE_KEY = "firedrake.assemble.FormAssembler"
 """Entry used in form cache to try and reuse assemblers where possible."""
 
@@ -149,7 +146,7 @@ def assemble(expr, *args, **kwargs):
     return get_assembler(expr, *args, **kwargs).assemble(**assemble_kwargs)
 
 
-def get_form_assembler(form: ufl.form.Form | ufl.Interpolate | slate.TensorBase,
+def get_form_assembler(form: ufl.form.Form | ufl.ZeroBaseForm | ufl.Interpolate | slate.TensorBase,
                        *args, **kwargs) -> "FormAssembler":
     """Construct the assembler for the rank of ``form``, forwarding the options it takes."""
     diagonal = kwargs.pop("diagonal", False)
@@ -195,7 +192,7 @@ def get_assembler(form, *args, **kwargs):
                 f"Arguments in {type(form).__name__} must be numbered contiguously from zero; "
                 f"got {sorted(numbers)}."
             )
-    if isinstance(form, (ufl.form.Form, slate.TensorBase)) and not BaseFormAssembler.base_form_operands(form):
+    if isinstance(form, (ufl.form.Form, ufl.ZeroBaseForm, slate.TensorBase)) and not BaseFormAssembler.base_form_operands(form):
         return get_form_assembler(form, *args, **kwargs)
     elif isinstance(form, ufl.core.expr.Expr) and not isinstance(form, ufl.form.BaseForm):
         # Preprocessing can turn a BaseForm into a pointwise expression.
@@ -474,11 +471,11 @@ class BaseFormAssembler(AbstractFormAssembler):
 
         Parameters
         ----------
-        a : ufl.BaseForm or tuple[BaseArgument, BaseArgument]
+        a : ufl.BaseForm or tuple[ufl.BaseArgument, ufl.BaseArgument]
             Underlying form or its arguments, used to construct a new output matrix.
-        lhs, rhs : firedrake.Function or firedrake.Cofunction or MatrixBase
+        lhs, rhs : firedrake.function.Function or firedrake.cofunction.Cofunction or MatrixBase
             Assembled left and right operands.
-        tensor : firedrake.Function or firedrake.Cofunction or MatrixBase or None
+        tensor : firedrake.function.Function or firedrake.cofunction.Cofunction or MatrixBase or None
             Existing tensor in which to store the result. If None, allocate a
             new tensor. This parameter is ignored for scalar results.
         bcs : Sequence[DirichletBC or EquationBC or EquationBCSplit]
@@ -488,7 +485,7 @@ class BaseFormAssembler(AbstractFormAssembler):
 
         Returns
         -------
-        float or complex or firedrake.Function or firedrake.Cofunction or MatrixBase
+        float or complex or firedrake.function.Function or firedrake.cofunction.Cofunction or MatrixBase
             Result of the contraction.
         """
         if isinstance(lhs, MatrixBase):
@@ -559,7 +556,7 @@ class BaseFormAssembler(AbstractFormAssembler):
 
         # Deal with 1-form bcs outside the visitor
         rank = len(self._form.arguments())
-        if rank == 1 and not isinstance(result, ufl.ZeroBaseForm):
+        if rank == 1:
             for bc in self._bcs:
                 OneFormAssembler._apply_bc(self, result, bc, u=current_state)
         return result
@@ -577,11 +574,11 @@ class BaseFormAssembler(AbstractFormAssembler):
     def base_form_assembly_visitor(self, expr, tensor, bcs, *args):
         r"""Assemble a :class:`~ufl.classes.BaseForm` object given its assembled operands.
 
-            This functions contains the assembly handlers corresponding to the different nodes that
-            can arise in a `~ufl.classes.BaseForm` object. It is called by :func:`assemble_base_form`
-            in a post-order fashion.
+        This functions contains the assembly handlers corresponding to the different nodes that
+        can arise in a `~ufl.classes.BaseForm` object. It is called by ``_assemble_base_form``
+        in a post-order fashion.
         """
-        if isinstance(expr, (ufl.form.Form, slate.TensorBase)):
+        if isinstance(expr, (ufl.form.Form, ufl.ZeroBaseForm, slate.TensorBase)):
             # Only the output matrix uses the requested allocation integral types.
             # An inner matrix may live on a mesh without them (e.g. a vertex-only mesh).
             allocation_integral_types = self._allocation_integral_types if expr is self._form else None
@@ -757,9 +754,7 @@ class BaseFormAssembler(AbstractFormAssembler):
             )
         elif tensor and isinstance(expr, (firedrake.Function, firedrake.Cofunction, firedrake.MatrixBase)):
             return tensor.assign(expr)
-        elif tensor and isinstance(expr, ufl.ZeroBaseForm):
-            return tensor.zero()
-        elif isinstance(expr, (ufl.Coefficient, ufl.Cofunction, ufl.Matrix, ufl.Argument, ufl.Coargument, ufl.ZeroBaseForm)):
+        elif isinstance(expr, (ufl.Coefficient, ufl.Cofunction, ufl.Matrix, ufl.Argument, ufl.Coargument)):
             return expr
         else:
             raise TypeError(f"Unrecognised BaseForm instance: {expr}")
@@ -865,8 +860,8 @@ class FormAssembler(AbstractFormAssembler):
 
     def __new__(cls, *args, **kwargs):
         form = args[0]
-        if not isinstance(form, (ufl.Form, ufl.Interpolate, slate.TensorBase)):
-            raise TypeError(f"The first positional argument must be of ufl.Form, ufl.Interpolate, or slate.TensorBase: got {type(form)} ({form})")
+        if not isinstance(form, (ufl.Form, ufl.ZeroBaseForm, ufl.Interpolate, slate.TensorBase)):
+            raise TypeError(f"The first positional argument must be of ufl.Form, ufl.ZeroBaseForm, ufl.Interpolate, or slate.TensorBase: got {type(form)} ({form})")
         # It is expensive to construct new assemblers because extracting the data
         # from the form is slow. Since all of the data structures in the assembler
         # are persistent apart from the output tensor, we stash the assembler on the
@@ -943,6 +938,7 @@ class ParloopFormAssembler(FormAssembler):
         self._needs_zeroing = needs_zeroing
         self._pyop3_compiler_parameters = pyop3_compiler_parameters or {}
         self._access = access
+        self._parloops = {}
 
     @with_heavy_caches(lambda self, *a, **kw: get_mesh_topologies(self._form))
     def assemble(self, tensor=None, current_state=None):
@@ -978,6 +974,11 @@ class ParloopFormAssembler(FormAssembler):
         else:
             self._check_tensor(tensor)
             if self._needs_zeroing:
+                if isinstance(tensor, MatrixBase):
+                    # Attach the boundary conditions here, because the EquationBC
+                    # assemblers will add to this matrix with needs_zeroing=False and
+                    # will eliminate the DirichletBC columns in tensor.bcs.
+                    tensor.bcs = self._bcs
                 # This is a big ol' hack to get subfunctions working
                 op3_tensor = self._as_pyop3_type(tensor)
                 # Use >= instead of == so we also work for Real
@@ -989,13 +990,13 @@ class ParloopFormAssembler(FormAssembler):
                     op3_tensor.zero(eager=True, eager_strategy="array")
 
         for (local_kernel, _), parloop_info in zip(self.local_kernels, self.parloops(tensor)):
-            parloop, lgmaps, setup_callables = parloop_info
+            parloop, lgmaps, setup_callables, tensor_name = parloop_info
             for setup in setup_callables:
                 setup(tensor)
 
             subtensor = self._as_pyop3_type(tensor, local_kernel.indices)
             with modified_lgmaps(subtensor, lgmaps):
-                arg_replace_map = {self._tensor_id[local_kernel]: subtensor}
+                arg_replace_map = {tensor_name: subtensor}
                 parloop(**arg_replace_map, compiler_parameters=pyop3_compiler_parameters)
 
         for bc in self._bcs:
@@ -1018,28 +1019,44 @@ class ParloopFormAssembler(FormAssembler):
 
         Parameters
         ----------
-        tensor : firedrake.Function or firedrake.Cofunction or firedrake.matrix.MatrixBase
+        tensor : firedrake.function.Function or firedrake.cofunction.Cofunction or firedrake.matrix.MatrixBase
             The Firedrake tensor to convert.
         indices : tuple of int or None, optional
             Component indices with which to select a sub-tensor.
 
         Returns
         -------
-        pyop3.Scalar or pyop3.Dat or pyop3.Mat
+        pyop3.expr.tensor.scalar.Scalar or pyop3.expr.tensor.dat.Dat or pyop3.expr.tensor.mat.Mat
             The PyOP3 object that represents ``tensor``.
         """
 
     def parloops(self, tensor):
-        if hasattr(self, "_parloops"):
-            assert hasattr(self, "_tensor_id")
-        else:
-            tensor_id = {}
+        """Return the loops that assemble the form into ``tensor``.
+
+        Parameters
+        ----------
+        tensor : firedrake.cofunction.Cofunction or firedrake.function.Function or matrix.MatrixBase or pyop3.expr.tensor.scalar.Scalar
+            The output tensor.
+
+        Returns
+        -------
+        list
+            For each local kernel, a tuple of the loop, the local-to-global maps to
+            use during the loop, the callables to execute before the loop, and the
+            name of the output argument of the loop.
+
+        """
+        # A call of a loop replaces only the buffers of its arguments. Therefore,
+        # we store the loops for each data layout of the output tensor. For
+        # example, a subfunction of a mixed function needs different loops from
+        # a standalone function on the same space.
+        key = self._as_pyop3_type(tensor).axis_trees
+        parloops_ = self._parloops.get(key)
+        if parloops_ is None:
             parloops_ = []
             for local_kernel, subdomain_id in self.local_kernels:
                 # TODO: Move this about
                 subtensor = self._as_pyop3_type(tensor, local_kernel.indices)
-
-                tensor_id[local_kernel] = subtensor.name
 
                 parloop_builder = ParloopBuilder(
                     self._form,
@@ -1054,11 +1071,11 @@ class ParloopFormAssembler(FormAssembler):
                     parloop_builder.build(),
                     parloop_builder.collect_lgmaps(tensor, local_kernel.indices),
                     parloop_builder.setup_callables,
+                    subtensor.name,
                 ))
-            self._parloops = parloops_
-            self._tensor_id = tensor_id
+            self._parloops[key] = parloops_
 
-        return self._parloops
+        return parloops_
 
     @cached_property
     def local_kernels(self):
@@ -1071,7 +1088,7 @@ class ParloopFormAssembler(FormAssembler):
             each possible combination.
 
         """
-        if isinstance(self._form, (ufl.Form, ufl.Interpolate)):
+        if isinstance(self._form, (ufl.Form, ufl.ZeroBaseForm, ufl.Interpolate)):
             kernels = tsfc_interface.compile_form(
                 self._form, "form", diagonal=self.diagonal,
                 parameters=self._form_compiler_params, access=self._access
@@ -1130,10 +1147,7 @@ class ZeroFormAssembler(ParloopFormAssembler):
         super().__init__(form, bcs=None, form_compiler_parameters=form_compiler_parameters, pyop3_compiler_parameters=None)
 
     def allocate(self):
-        # Getting the comm attribute of a form isn't straightforward
-        # form.ufl_domains()[0].comm seems the most robust method
-        # revisit in a refactor
-        return op3.Scalar(PETSc.ScalarType(0.0), comm=self._form.ufl_domains()[0].comm)
+        return op3.Scalar(PETSc.ScalarType(0.0), comm=tsfc_interface._compile_form_comm(self._form))
 
     def _apply_bc(self, tensor, bc, u=None):
         pass
@@ -1250,7 +1264,7 @@ class OneFormAssembler(ParloopFormAssembler):
 
 
 def TwoFormAssembler(form, *args, **kwargs):
-    assert isinstance(form, (ufl.form.Form, ufl.Interpolate, slate.TensorBase))
+    assert isinstance(form, (ufl.form.Form, ufl.ZeroBaseForm, ufl.Interpolate, slate.TensorBase))
     mat_type = kwargs.pop('mat_type', None)
     sub_mat_type = kwargs.pop('sub_mat_type', None)
     mat_spec = make_mat_spec(mat_type, sub_mat_type, form.arguments())
@@ -1372,7 +1386,7 @@ class ExplicitMatrixAssembler(ParloopFormAssembler):
 
     Parameters
     ----------
-    form : ufl.Form or slate.TensorBasehe
+    form : ufl.Form or slate.TensorBase
         2-form.
 
     Notes
@@ -1729,7 +1743,7 @@ class MatrixFreeAssembler(AbstractFormAssembler):
 
 
 class ParloopBuilder:
-    """Class that builds a :class:`op2.Parloop`.
+    """Class that builds a :class:`pyop3.insn.base.Loop`.
 
     Parameters
     ----------
@@ -1809,7 +1823,10 @@ class ParloopBuilder:
         # A boundary condition only constrains the argument that shares its space.
         row_bcs = [bc for bc in self._bcs
                    if bc.parent_function_space.topological == row_space.topological]
-        col_bcs = [bc for bc in self._bcs
+        # Eliminate the same DirichletBC columns in the domain rows and in the rows of
+        # each EquationBC, because the residual lifts the DirichletBCs in all of these
+        # rows. matrix.bcs includes the DirichletBCs nested inside each EquationBC.
+        col_bcs = [bc for bc in matrix.bcs
                    if isinstance(bc, DirichletBC)
                    and bc.parent_function_space.topological == column_space.topological]
 

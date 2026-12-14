@@ -13,8 +13,6 @@ import finat
 import ufl
 import finat.ufl
 
-__all__ = ("PMGPC", "PMGSNES")
-
 
 class PMGBase(PCSNESBase):
     """A class for implementing p-multigrid.
@@ -87,7 +85,7 @@ class PMGBase(PCSNESBase):
         if ctx is None:
             raise ValueError("No context found.")
         if not isinstance(ctx, _SNESContext):
-            raise ValueError("Don't know how to get form from %r" % ctx)
+            raise ValueError(f"Don't know how to get form from {ctx!r}")
         fcp = ctx._problem.form_compiler_parameters
         mode = fcp.get("mode", "spectral") if fcp is not None else "spectral"
 
@@ -169,7 +167,7 @@ class PMGBase(PCSNESBase):
         Parameters
         ----------
         fdm
-            The fine-level DM, holding the fine :class:`~.solving_utils._SNESContext`
+            The fine-level DM, holding the fine :class:`firedrake.solving_utils._SNESContext`
             as its application context.
         comm
             The communicator for the coarse DM (ignored, PETSc callback signature).
@@ -177,7 +175,7 @@ class PMGBase(PCSNESBase):
         Returns
         -------
         PETSc.DM
-            The coarse DM, holding the coarsened :class:`~.solving_utils._SNESContext`
+            The coarse DM, holding the coarsened :class:`firedrake.solving_utils._SNESContext`
             as its application context.
         """
         fctx = get_appctx(fdm)

@@ -177,18 +177,18 @@ class DumbCheckpoint:
             if self._single:
                 if self._made_file:
                     raise ValueError("Can't call new_file without name with 'single_file'")
-                name = "%s.h5" % (self._basename)
+                name = f"{self._basename}.h5"
                 self._made_file = True
             else:
-                name = "%s_%s.h5" % (self._basename, self._fidx)
+                name = f"{self._basename}_{self._fidx}.h5"
             self._fidx += 1
         else:
-            name = "%s.h5" % name
+            name = f"{name}.h5"
 
         import os
         exists = os.path.exists(name)
         if self.mode == FILE_READ and not exists:
-            raise IOError("File '%s' does not exist, cannot be opened for reading" % name)
+            raise IOError(f"File '{name}' does not exist, cannot be opened for reading")
         mode = self.mode
         if mode == FILE_UPDATE and not exists:
             mode = FILE_CREATE
@@ -197,8 +197,7 @@ class DumbCheckpoint:
         if self.mode == FILE_READ:
             nprocs = self.read_attribute("/", "nprocs")
             if nprocs != self.comm.size:
-                raise ValueError("Process mismatch: written on %d, have %d" %
-                                 (nprocs, self.comm.size))
+                raise ValueError(f"Process mismatch: written on {nprocs}, have {self.comm.size}")
         else:
             self.write_attribute("/", "nprocs", self.comm.size)
 
@@ -234,7 +233,7 @@ class DumbCheckpoint:
         If a timestep is set, this incorporates the current timestep
         index.  See :meth:`.set_timestep`."""
         if self._time is not None:
-            return "/fields/%d" % self._tidx
+            return f"/fields/{self._tidx}"
         return "/fields"
 
     def _write_timestep_attr(self, group):
@@ -308,7 +307,7 @@ class DumbCheckpoint:
         try:
             self.h5file[obj].attrs[name] = val
         except KeyError:
-            raise AttributeError("Object '%s' not found" % obj)
+            raise AttributeError(f"Object '{obj}' not found")
 
     def read_attribute(self, obj, name, default=None):
         r"""Read an HDF5 attribute on a specified data object.
@@ -324,7 +323,7 @@ class DumbCheckpoint:
         except KeyError:
             if default is not None:
                 return default
-            raise AttributeError("Attribute '%s' on '%s' not found" % (name, obj))
+            raise AttributeError(f"Attribute '{name}' on '{obj}' not found")
 
     def has_attribute(self, obj, name):
         r"""Check for existance of an HDF5 attribute on a specified data object.
@@ -383,7 +382,7 @@ class HDF5File:
 
         exists = os.path.exists(filename)
         if file_mode == 'r' and not exists:
-            raise IOError("File '%s' does not exist, cannot be opened for reading" % filename)
+            raise IOError(f"File '{filename}' does not exist, cannot be opened for reading")
 
         # Create the directory if necessary
         dirname = os.path.dirname(filename)
@@ -401,8 +400,7 @@ class HDF5File:
         if file_mode == 'r':
             nprocs = self.attributes('/')['nprocs']
             if nprocs != self.comm.size:
-                raise ValueError("Process mismatch: written on %d, have %d" %
-                                 (nprocs, self.comm.size))
+                raise ValueError(f"Process mismatch: written on {nprocs}, have {self.comm.size}")
         else:
             self.attributes('/')['nprocs'] = self.comm.size
 
@@ -471,7 +469,7 @@ class HDF5File:
             )
 
         if timestamp is not None:
-            suffix = "/%.15e" % timestamp
+            suffix = f"/{timestamp:.15e}"
             path = path + suffix
 
         with function.dat.vec_ro as v:
@@ -516,7 +514,7 @@ class HDF5File:
                 "Function communicator does not match HDF5File communicator."
             )
         if timestamp is not None:
-            suffix = "/%.15e" % timestamp
+            suffix = f"/{timestamp:.15e}"
             path = path + suffix
 
         with function.dat.vec_wo as v:
@@ -550,10 +548,10 @@ def _generate_function_space_name(V):
         elem = Vsub.ufl_element()
         if isinstance(elem, finat.ufl.RestrictedElement):
             # RestrictedElement.shortstr() contains '<>|{}'.
-            elem_name = "RestrictedElement(%s,%s)" % (elem.sub_element().shortstr(), elem.restriction_domain())
+            elem_name = f"RestrictedElement({elem.sub_element().shortstr()},{elem.restriction_domain()})"
         elif isinstance(elem, finat.ufl.EnrichedElement):
             # EnrichedElement.shortstr() contains '<>+'.
-            elem_name = "EnrichedElement(%s)" % ",".join(e.shortstr() for e in elem._elements)
+            elem_name = f"EnrichedElement({','.join(e.shortstr() for e in elem._elements)})"
         else:
             elem_name = elem.shortstr()
             elem_name = elem_name.replace('?', 'None')
@@ -574,7 +572,7 @@ def _generate_function_space_name(V):
 
 
 class TemporaryFunctionCheckpointFile:
-    """An HDF5 file for saving and loading :class:`~.Function` data on a sub-communicator.
+    """An HDF5 file for saving and loading :class:`firedrake.function.Function` data on a sub-communicator.
 
     This class has a deliberately narrow contract that differs from
     :class:`CheckpointFile` in several important ways:
@@ -583,7 +581,7 @@ class TemporaryFunctionCheckpointFile:
       COMM_WORLD (e.g. ``COMM_SELF`` for per-rank files, or a node-local
       communicator for per-node files). All I/O is collective only on that
       communicator — no COMM_WORLD operations are performed.
-    - It stores and retrieves :class:`~.Function` *data* (the local Vec
+    - It stores and retrieves :class:`firedrake.function.Function` *data* (the local Vec
       array) only. It has no knowledge of mesh topology, DM sections, or
       PETSc SF. This is why :meth:`load_function` takes a
       :class:`~.FunctionSpace` rather than a mesh: the caller already holds
@@ -593,7 +591,7 @@ class TemporaryFunctionCheckpointFile:
       and restore.
     - The caller is responsible for assigning unique ``name``/``idx`` pairs
       on save and for restoring the correct ``name`` and ``count`` on the
-      returned :class:`~.Function` after load.
+      returned :class:`firedrake.function.Function` after load.
 
     These constraints are intentional. Using :class:`CheckpointFile` with a
     sub-communicator deadlocks on load because the mesh DM operations
@@ -623,11 +621,11 @@ class TemporaryFunctionCheckpointFile:
 
         Parameters
         ----------
-        function : Function
+        function : firedrake.function.Function
             The function whose data to save.
         name : str
             Dataset name. The caller is responsible for uniqueness across
-            saves to this file (see :class:`CheckpointFunction`).
+            saves to this file (see :class:`firedrake.adjoint_utils.checkpointing.CheckpointFunction`).
         idx : int
             Dataset index. Together with ``name`` this uniquely identifies
             the stored dataset.
@@ -658,7 +656,7 @@ class TemporaryFunctionCheckpointFile:
 
         Returns
         -------
-        Function
+        firedrake.function.Function
             A new Function with data loaded from disk. The caller is
             responsible for restoring the correct ``name`` and ``count``
             on the returned Function.
@@ -964,7 +962,7 @@ class CheckpointFile:
 
         Parameters
         ----------
-        mesh : firedrake.mesh.MeshGeometry
+        mesh : firedrake.mesh.geometry.MeshGeometry
             The mesh containing the function to be queried.
         name : str
             The name of the function whose timestepping history is to be retrieved.
@@ -1240,12 +1238,12 @@ class CheckpointFile:
             whether to reorder the mesh; see `firedrake.Mesh`.
         distribution_parameters : dict
             the `distribution_parameters` used for distributing the mesh; see `firedrake.Mesh`.
-        topology : firedrake.mesh.MeshTopology
+        topology : firedrake.mesh.topology.MeshTopology
             the underlying mesh topology if already known.
 
         Returns
         -------
-        firedrake.mesh.MeshGeometry
+        firedrake.mesh.geometry.MeshGeometry
             the loaded mesh.
 
         """
@@ -1939,5 +1937,5 @@ class CheckpointFile:
                 return self.create_group(name)
             grp = _self[name]
             if not isinstance(grp, h5py.Group):
-                raise TypeError("Incompatible object (%s) already exists" % grp.__class__.__name__)
+                raise TypeError(f"Incompatible object ({grp.__class__.__name__}) already exists")
             return grp

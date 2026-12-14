@@ -12,8 +12,8 @@ class LinearSolver(LinearVariationalSolver):
     def __init__(self, A, *, P=None, **kwargs):
         """A linear solver for assembled systems (Ax = b) with constant A.
 
-        :arg A: a :class:`~.MatrixBase` (the operator).
-        :arg P: an optional :class:`~.MatrixBase` to construct any
+        :arg A: a :class:`MatrixBase <firedrake.MatrixBase>` (the operator).
+        :arg P: an optional :class:`MatrixBase <firedrake.MatrixBase>` to construct any
              preconditioner from; if none is supplied ``A`` is
              used to construct the preconditioner.
         :kwarg solver_parameters: (optional) dict of solver parameters.
@@ -39,9 +39,9 @@ class LinearSolver(LinearVariationalSolver):
         """
         from firedrake.matrix import MatrixBase
         if not isinstance(A, MatrixBase):
-            raise TypeError("Provided operator is a '%s', not a MatrixBase" % type(A).__name__)
+            raise TypeError(f"Provided operator is a '{type(A).__name__}', not a MatrixBase")
         if P is not None and not isinstance(P, MatrixBase):
-            raise TypeError("Provided preconditioner is a '%s', not a MatrixBase" % type(P).__name__)
+            raise TypeError(f"Provided preconditioner is a '{type(P).__name__}', not a MatrixBase")
 
         test, trial = A.arguments()
         self.x = Function(trial.function_space())

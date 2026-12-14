@@ -72,7 +72,9 @@ class EntityNodeMap:
             and other.integral_type == self.integral_type
         )
 
-    dtype = PETSc.IntType
+    @property
+    def dtype(self):
+        return PETSc.IntType
 
     @cached_property
     def values(self) -> numpy.ndarray:
@@ -251,7 +253,6 @@ class PatchCallable:
         elif self.kinfo.integral_type == "exterior_facet":
             add_dat(self._mesh.exterior_facet_local_facet_indices, 1)
 
-        # breakpoint()
         return args, names, state_index
 
     @cached_property
@@ -759,7 +760,7 @@ class PlaneSmoother:
         sentinel = object()
         sweeps = PETSc.Options(prefix).getString("pc_patch_construct_ps_sweeps", default=sentinel)
         if sweeps == sentinel:
-            raise ValueError("Must set %spc_patch_construct_ps_sweeps" % prefix)
+            raise ValueError(f"Must set {prefix}pc_patch_construct_ps_sweeps")
 
         patches = []
         import re
@@ -771,7 +772,7 @@ class PlaneSmoother:
                 try:
                     axis = context.appctx[sweep_split[0]]
                 except KeyError:
-                    raise KeyError("PlaneSmoother axis key %s not provided" % sweep_split[0])
+                    raise KeyError(f"PlaneSmoother axis key {sweep_split[0]} not provided")
 
             dir = {'+': +1, '-': -1}[sweep_split[1]]
             # Either use equispaced bins for relaxation or get from appctx
@@ -783,7 +784,7 @@ class PlaneSmoother:
                     divisions = context.appctx[sweep_split[2]]
                     entities = self.sort_entities(dm, axis, dir, divisions=divisions)
                 except KeyError:
-                    raise KeyError("PlaneSmoother division key %s not provided" % sweep_split[2:])
+                    raise KeyError(f"PlaneSmoother division key {sweep_split[2:]} not provided")
 
             for patch in entities:
                 if not patch:
@@ -803,7 +804,7 @@ class PatchBase(PCSNESBase):
         if ctx is None:
             raise ValueError("No context found on form")
         if not isinstance(ctx, _SNESContext):
-            raise ValueError("Don't know how to get form from %r" % ctx)
+            raise ValueError(f"Don't know how to get form from {ctx!r}")
 
         J, bcs = self.form(obj)
         V = J.arguments()[0].function_space()
@@ -935,7 +936,7 @@ class PatchBase(PCSNESBase):
                     )
 
         patch.setDM(self.plex)
-        patch.setPatchCellNumbering(mesh_unique._plex_to_entity_numbering_sec("cell"))
+        patch.setPatchCellNumbering(mesh_unique._dm_to_entity_numbering_sec("cell"))
 
         dms = [V_.dm for V_ in V]
         cell_dof_maps = [V_.cell_dof_map_dat.data_ro for V_ in V]
@@ -973,9 +974,9 @@ class PatchBase(PCSNESBase):
     def user_construction_op(self, obj, *args, **kwargs):
         prefix = obj.getOptionsPrefix() or ""
         sentinel = object()
-        usercode = PETSc.Options(prefix).getString("%s_patch_construct_python_type" % self._objectname, default=sentinel)
+        usercode = PETSc.Options(prefix).getString(f"{self._objectname}_patch_construct_python_type", default=sentinel)
         if usercode == sentinel:
-            raise ValueError("Must set %s%s_patch_construct_python_type" % (prefix, self._objectname))
+            raise ValueError(f"Must set {prefix}{self._objectname}_patch_construct_python_type")
 
         (modname, funname) = usercode.rsplit('.', 1)
         mod = __import__(modname)

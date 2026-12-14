@@ -125,6 +125,23 @@ class CommMismatchException(Pyop3Exception):
 # }}}
 
 
+# {{{ data access
+
+class NestedVecContextException(Pyop3Exception):
+    """Exception raised when a PETSc Vec context is opened on a Dat that already has one open."""
+
+
+class FrozenBufferException(Pyop3Exception):
+    """Exception raised when a buffer is modified while it is frozen.
+
+    A buffer is frozen while a PETSc Vec context is open on it, for example inside
+    with dat.vec_rw.
+
+    """
+
+# }}}
+
+
 # to organise/check:
 class ExpectedLinearAxisTreeException(Pyop3Exception):
     ...

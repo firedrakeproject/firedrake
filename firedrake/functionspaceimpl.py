@@ -9,6 +9,7 @@ import abc
 import collections
 import dataclasses
 import functools
+import itertools
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Mapping, Sequence, Set
@@ -34,6 +35,7 @@ from ufl.cell import CellSequence
 from ufl.duals import is_dual, is_primal
 from pyop3.pyop2_utils import as_tuple
 
+import firedrake.logging
 from firedrake import dmhooks, utils
 from firedrake.cython import dmcommon
 from firedrake.mesh import MeshTopology, ExtrudedMeshTopology, VertexOnlyMeshTopology, extract_mesh_topologies
@@ -340,8 +342,7 @@ class WithGeometryBase:
                 if not cache[k]:
                     del cache[k]
             if val < len(cache):
-                raise ValueError("Can't set work function cache smaller (%d) than current checked out functions (%d)" %
-                                 (val, len(cache)))
+                raise ValueError(f"Can't set work function cache smaller ({int(val)}) than current checked out functions ({len(cache)})")
         self.mesh().set_max_work_functions(self, val)
 
     def get_work_function(self, zero=True):
@@ -376,8 +377,7 @@ class WithGeometryBase:
                     function.dat.zero(eager=True)
                 return function
         if len(cache) == self.max_work_functions:
-            raise ValueError("Can't check out more than %d work functions." %
-                             self.max_work_functions)
+            raise ValueError(f"Can't check out more than {self.max_work_functions} work functions.")
         from firedrake import Function
         function = Function(self)
         cache[function] = True
@@ -426,10 +426,10 @@ class WithGeometryBase:
         return len(self.topological)
 
     def __repr__(self):
-        return "%s(%r, %r)" % (self.__class__.__name__, self.topological, self.mesh())
+        return f"{self.__class__.__name__}({self.topological!r}, {self.mesh()!r})"
 
     def __str__(self):
-        return "%s(%s, %s)" % (self.__class__.__name__, self.topological, self.mesh())
+        return f"{self.__class__.__name__}({self.topological}, {self.mesh()})"
 
     def __iter__(self):
         return iter(self.subspaces)
@@ -656,7 +656,7 @@ class AxisConstraint:
 
     Parameters
     ----------
-    axis: pyop3.Axis
+    axis: pyop3.axis_tree.tree.Axis
         The axis.
     within_axes: Mapping[str, str]
         Axis, component label pairs that this axis must be beneath. For instance
@@ -984,12 +984,6 @@ class AbstractFunctionSpace:
         self,
         iter_type: Literal["cell", "exterior_facet", "interior_facet"],
     ) -> op3.Dat:
-        # these are actually OK, but they shouldn't be used as offsets
-        # if len(self) > 1:
-        #     raise TypeError("Cannot tabulate cell node maps for mixed spaces")
-        # if self.boundary_set:
-        #     raise TypeError("Cannot tabulate cell node maps for restricted spaces")
-
         # To convert between the fully unrolled DoF map and a node-wise one
         # we just need to stride and divide by the block size.
         dof_map_dat = self._iterset_to_dof_map_dat(iter_type)
@@ -1619,7 +1613,7 @@ class FunctionSpace(AbstractFunctionSpace):
         return base_section
 
     @cached_property_until_mesh_topology_changes
-    @utils.deprecated("field_ises")
+    @utils.deprecated_rename("field_ises")
     def _ises(self):
         """A list of PETSc ISes defining the global indices for each set in
         the DataSet.
@@ -1712,8 +1706,9 @@ class FunctionSpace(AbstractFunctionSpace):
         This is different to the usual section where restricted values are
         skipped.
 
-        This section should only be used to apply boundary condition values
-        to restricted function spaces.
+        This section numbers the DoFs in the same order as the nodal axis.
+        Use it to find the nodes of a restricted function space, for example
+        the nodes of a boundary condition.
 
         """
         if not self.boundary_set:
@@ -1754,9 +1749,7 @@ class FunctionSpace(AbstractFunctionSpace):
         yield self
 
     def __repr__(self):
-        return "FunctionSpace(%r, %r, name=%r)" % (self.mesh(),
-                                                   self.ufl_element(),
-                                                   self.name)
+        return f"FunctionSpace({self.mesh()!r}, {self.ufl_element()!r}, name={self.name!r})"
 
     def __str__(self):
         return self.__repr__()
@@ -1910,8 +1903,7 @@ class RestrictedFunctionSpace(FunctionSpace):
             self.boundary_set == other.boundary_set
 
     def __repr__(self):
-        return self.__class__.__name__ + "(%r, name=%r, boundary_set=%r)" % (
-            str(self.function_space), self.name, self.boundary_set)
+        return self.__class__.__name__ + f"({str(self.function_space)!r}, name={self.name!r}, boundary_set={self.boundary_set!r})"
 
     def __hash__(self):
         return hash((self.mesh(), self.layout, self.ufl_element(),
@@ -1944,14 +1936,29 @@ class MixedFunctionSpace(AbstractFunctionSpace):
             raise RuntimeError(f"len(mesh) ({len(mesh)}) != len(spaces) ({len(spaces)})")
 
         if _labels is None:
-            _labels = tuple(
-                subspace.name or f"functionspace{i}"
-                for i, subspace in enumerate(spaces)
-            )
+            _labels = []
+            duplicate_labels = False
+            for i, subspace in enumerate(spaces):
+                label = subspace.name if subspace.name else f"functionspace{i}"
+                if label in _labels:
+                    duplicate_labels = True
+                    # generate a unique label
+                    for j in itertools.count():
+                        if (label_ := f"{label}_{j}") not in _labels:
+                            label = label_
+                            break
+                _labels.append(label)
+            _labels = tuple(_labels)
+
+            if duplicate_labels:
+                firedrake.logging.info(
+                    "Subspaces with the same name have been used to build a "
+                    f"mixed space. The axis labels have been uniquified to: {_labels}."
+                )
         else:
             _labels = tuple(_labels)
-        if not utils.has_unique_entries(_labels):
-            raise ValueError("_labels must be unique")
+            if not utils.has_unique_entries(_labels):
+                raise ValueError("_labels must be unique")
 
         # If 'layout' isn't provided then build from the subspaces
         if layout is None:
@@ -2084,7 +2091,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     def __eq__(self, other):
         if not isinstance(other, MixedFunctionSpace) or len(other) != len(self):
             return False
-        return all(s == o for s, o in zip(self, other))
+        return self._labels == other._labels and all(s == o for s, o in zip(self, other))
 
     def __ne__(self, other):
         return not self.__eq__(other)
@@ -2122,11 +2129,10 @@ class MixedFunctionSpace(AbstractFunctionSpace):
         return iter(self._spaces)
 
     def __repr__(self):
-        return "MixedFunctionSpace(%s, name=%r)" % \
-            (", ".join(repr(s) for s in self), self.name)
+        return f"MixedFunctionSpace({', '.join(repr(s) for s in self)}, name={self.name!r})"
 
     def __str__(self):
-        return "MixedFunctionSpace(%s)" % ", ".join(str(s) for s in self)
+        return f"MixedFunctionSpace({', '.join(str(s) for s in self)})"
 
     @cached_property
     def value_size(self):
@@ -2183,7 +2189,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
         return tuple(ises)
 
     @property
-    @utils.deprecated("field_ises")
+    @utils.deprecated_rename("field_ises")
     def _ises(self):
         """A list of PETSc ISes defining the global indices for each set in
         the DataSet.
@@ -2212,7 +2218,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     # NOTE: This function is exactly the same as make_dat for a non-mixed space
     @_with_mesh_heavy_cache
     def make_dat(self, val=None, valuetype=None, name=None):
-        """Return a newly allocated :class:`pyop3.Dat` for this space."""
+        """Return a newly allocated :class:`pyop3.expr.tensor.dat.Dat` for this space."""
         if val is not None and val.size != self.axes.local_size:
             raise ValueError("Provided array has the wrong number of entries")
 
@@ -2251,19 +2257,13 @@ class ProxyFunctionSpace(FunctionSpace):
         return FunctionSpace.__repr__(self)
 
     def __str__(self):
-        return "%sProxyFunctionSpace(%s, %s, name=%s, index=%s, component=%s)" % \
-            (str(self.identifier).capitalize(),
-             self.mesh(),
-             self.ufl_element(),
-             self.name,
-             self.index,
-             self.component)
+        return f"{str(self.identifier).capitalize()}ProxyFunctionSpace({self.mesh()}, {self.ufl_element()}, name={self.name}, index={self.index}, component={self.component})"
 
     identifier = None
     r"""An optional identifier, for debugging purposes."""
 
     no_dats = False
-    r"""Can this proxy make :class:`pyop3.Dat` objects"""
+    r"""Can this proxy make :class:`pyop3.expr.tensor.dat.Dat` objects"""
 
     def collapse(self) -> "FunctionSpace":
         """Drop the proxy metadata, returning a plain function space.
@@ -2277,12 +2277,12 @@ class ProxyFunctionSpace(FunctionSpace):
 
     @_with_mesh_heavy_cache
     def make_dat(self, *args, **kwargs):
-        r"""Create a :class:`pyop3.Dat`.
+        r"""Create a :class:`pyop3.expr.tensor.dat.Dat`.
 
         :raises ValueError: if :attr:`no_dats` is ``True``.
         """
         if self.no_dats:
-            raise ValueError("Can't build Function on %s function space" % self.identifier)
+            raise ValueError(f"Can't build Function on {self.identifier} function space")
         return super(ProxyFunctionSpace, self).make_dat(*args, **kwargs)
 
 
@@ -2317,7 +2317,7 @@ class ProxyRestrictedFunctionSpace(RestrictedFunctionSpace):
     r"""An optional identifier, for debugging purposes."""
 
     no_dats = False
-    r"""Can this proxy make :class:`pyop3.Dat` objects"""
+    r"""Can this proxy make :class:`pyop3.expr.tensor.dat.Dat` objects"""
 
     def collapse(self) -> "RestrictedFunctionSpace":
         """Drop the proxy metadata, returning a plain restricted space.
@@ -2336,12 +2336,12 @@ class ProxyRestrictedFunctionSpace(RestrictedFunctionSpace):
 
     @_with_mesh_heavy_cache
     def make_dat(self, *args, **kwargs):
-        r"""Create a :class:`pyop3.Dat`.
+        r"""Create a :class:`pyop3.expr.tensor.dat.Dat`.
 
         :raises ValueError: if :attr:`no_dats` is ``True``.
         """
         if self.no_dats:
-            raise ValueError("Can't build Function on %s function space" % self.identifier)
+            raise ValueError(f"Can't build Function on {self.identifier} function space")
         return super(ProxyRestrictedFunctionSpace, self).make_dat(*args, **kwargs)
 
 

@@ -63,9 +63,9 @@ class CoordinatelessFunction(ufl.Coefficient):
             The primal space on which to build this :class:`CoordinatelessFunction`.
             If another :class:`firedrake.function.Function` is passed here, its
             function space will be used to build this :class:`CoordinatelessFunction`.
-        val : array_like or pyop3.Dat or CoordinatelessFunction, optional
+        val : array_like or pyop3.expr.tensor.dat.Dat or CoordinatelessFunction, optional
             The initial values of this coordinateless function.
-            If ``val`` is a :class:`pyop3.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
+            If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
         name : str, optional
             A user-defined name for this :class:`CoordinatelessFunction`.
         dtype : numpy.dtype, optional
@@ -89,7 +89,7 @@ class CoordinatelessFunction(ufl.Coefficient):
         self.comm = function_space.comm
         self._function_space = function_space
         self.uid = _new_uid(self.comm)
-        self._name = name or 'function_%d' % self.uid
+        self._name = name or f"function_{self.uid}"
         self._label = "a function"
 
         self._parent = parent
@@ -306,7 +306,7 @@ class Function(ufl.Coefficient, FunctionMixin):
             Alternatively, another :class:`Function` may be passed here and its function space
             will be used to build this :class:`Function`.  In this
             case, the function values are copied.
-        :param val: NumPy array-like (or :class:`pyop3.Dat`) providing initial values (optional).
+        :param val: NumPy array-like (or :class:`pyop3.expr.tensor.dat.Dat`) providing initial values (optional).
             If val is an existing :class:`Function`, then the data will be shared.
         :param name: user-defined name for this :class:`Function` (optional).
         :param dtype: optional data type for this :class:`Function`
@@ -474,7 +474,7 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Parameters
         ----------
-        subset : pyop3.Index | None
+        subset : pyop3.index_tree.tree.Index | None
              A subset of the domain indicating the nodes to zero.
              If `None` then the whole function is zeroed.
 
@@ -497,7 +497,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         ----------
         expr : ufl.core.expr.Expr
             Expression to be assigned.
-        subset : pyop3.Index
+        subset : pyop3.index_tree.tree.Index
             Subset of nodes to assign to.
         allow_missing_dofs : bool
             Permit assignment between objects with mismatching nodes. If `True` then
@@ -719,7 +719,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         elif len(arg.shape) == 1 and gdim == 1:
             arg = arg.reshape(-1, 1)
         else:
-            raise ValueError("Point dimension (%d) does not match geometric dimension (%d)." % (arg.shape[-1], gdim))
+            raise ValueError(f"Point dimension ({arg.shape[-1]}) does not match geometric dimension ({gdim}).")
 
         # Check if we have got the same points on each process
         with op3.mpi.temp_internal_comm(self.comm) as icomm:
@@ -961,7 +961,7 @@ def make_c_evaluate(function, c_name="evaluate", ldargs=None, tolerance=None):
     dll = op3.cc.load(
         src, "c",
         cppargs=(
-            f"-I{path.dirname(__file__)}",
+            f"-I{path.join(path.dirname(__file__), 'mesh')}",
             f"-I{sys.prefix}/include",
             f"-I{firedrake_rtree.get_include()}",
             *petsctools.get_petsc_dirs(prefix="-I", subdir="include"),

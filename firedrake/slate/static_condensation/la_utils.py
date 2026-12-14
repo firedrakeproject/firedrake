@@ -33,7 +33,7 @@ def condense_and_forward_eliminate(A, b, elim_fields, prefix, pc):
 
     :arg A: a `slate.Tensor` corresponding to the
             mixed UFL operator.
-    :arg b: a `firedrake.Function` corresponding
+    :arg b: a `firedrake.function.Function` corresponding
             to the right-hand side.
     :arg elim_fields: a `tuple` of indices denoting
                       which fields to eliminate.
@@ -102,9 +102,9 @@ def backward_solve(A, b, x, schur_builder, reconstruct_fields):
 
     :arg A: a `slate.Tensor` corresponding to the
             mixed UFL operator.
-    :arg b: a `firedrake.Function` corresponding
+    :arg b: a `firedrake.function.Function` corresponding
             to the right-hand side.
-    :arg x: a `firedrake.Function` corresponding
+    :arg x: a `firedrake.function.Function` corresponding
             to the solution.
     :arg schur_builder: a `SchurComplementBuilder`
     :arg reconstruct_fields: a `tuple` of indices denoting
@@ -203,7 +203,7 @@ def backward_solve(A, b, x, schur_builder, reconstruct_fields):
         systems.append(LAContext(lhs=A_e0e0inv, rhs=r_e0, field_idx=(id_e0,)))
 
     else:
-        msg = "Not implemented for systems with %s fields" % nfields
+        msg = f"Not implemented for systems with {nfields} fields"
         raise NotImplementedError(msg)
 
     return systems
