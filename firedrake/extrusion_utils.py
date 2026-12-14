@@ -17,28 +17,39 @@ from ufl.domain import extract_unique_domain
 @with_heavy_caches(lambda extr_top, *a, **kw: [extr_top])
 def make_extruded_coords(extruded_topology, base_coords, ext_coords,
                          layer_height, extrusion_type='uniform', kernel=None):
-    """
-    Given either a kernel or a (fixed) layer_height, compute an
-    extruded coordinate field for an extruded mesh.
+    """Compute an extruded coordinate field for an extruded mesh given either
+    a kernel or a (fixed) ``layer_height``.
 
-    :arg extruded_topology: an :class:`~.ExtrudedMeshTopology` to extrude
-         a coordinate field for.
-    :arg base_coords: a :class:`firedrake.function.Function` to read the base
-         coordinates from.
-    :arg ext_coords: a :class:`firedrake.function.Function` to write the extruded
-         coordinates into.
-    :arg layer_height: the height for each layer.  Either a scalar,
-         where layers will be equi-spaced at the specified height, or a
-         1D array of variable layer heights to use through the extrusion.
-    :arg extrusion_type: the type of extrusion to use.  Predefined
-         options are either "uniform" (creating equi-spaced layers by
-         extruding in the (n+1)dth direction), "radial" (creating
-         equi-spaced layers by extruding in the outward direction from
-         the origin) or "radial_hedgehog" (creating equi-spaced layers
-         by extruding coordinates in the outward cell-normal
-         direction, needs a P1dgxP1 coordinate field).
-    :arg kernel: an optional kernel to carry out coordinate extrusion.
+    Parameters
+    ----------
+    extruded_topology : firedrake.mesh.extruded.ExtrudedMeshTopology
+        An :class:`~.ExtrudedMeshTopology` to extrude a coordinate field for.
+    base_coords : firedrake.function.CoordinatelessFunction | firedrake.function.Function
+        A :class:`firedrake.function.Function` to read the base coordinates from.
+    ext_coords : firedrake.function.CoordinatelessFunction | firedrake.function.Function
+        A :class:`firedrake.function.Function` to write the extruded coordinates into.
+    layer_height : numpy.typing.ArrayLike
+        The height for each layer. Either a scalar,
+        where layers will be equi-spaced at the specified height, or a
+        1D array of variable layer heights to use through the extrusion.
+    extrusion_type : str
+        The type of extrusion to use. Predefined
+        options are either "uniform" (creating equi-spaced layers by
+        extruding in the (n+1)dth direction), "radial" (creating
+        equi-spaced layers by extruding in the outward direction from
+        the origin) or "radial_hedgehog" (creating equi-spaced layers
+        by extruding coordinates in the outward cell-normal
+        direction, needs a P1dgxP1 coordinate field).
+    kernel : object | None
+        An optional kernel to carry out coordinate extrusion.
 
+    Raises
+    ------
+    NotImplementedError
+        If a custom kernel is supplied.
+
+    Notes
+    -----
     The kernel signature (if provided) is::
 
         void kernel(double **base_coords, double **ext_coords,
@@ -245,9 +256,12 @@ def make_extruded_coords(extruded_topology, base_coords, ext_coords,
 
 
 def is_real_tensor_product_element(element):
-    """Is the provided FInAT element a tensor product involving the real space?
+    """Return whether the provided FInAT element is a tensor product involving the real space.
 
-    :arg element: A scalar FInAT element.
+    Parameters
+    ----------
+    element : finat.finiteelementbase.FiniteElementBase
+        A scalar FInAT element.
     """
     assert not isinstance(element, finat.TensorFiniteElement)
 
