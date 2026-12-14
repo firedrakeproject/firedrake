@@ -67,16 +67,24 @@ class DumbCheckpoint:
     to disk in parallel (using HDF5) and reloading them on the same
     number of processes and a :func:`~.Mesh` constructed identically.
 
-    :arg basename: the base name of the checkpoint file.
-    :arg single_file: Should the checkpoint object use only a single
-         on-disk file (irrespective of the number of stored
-         timesteps)?  See :meth:`~.DumbCheckpoint.new_file` for more
-         details.
-    :arg mode: the access mode (one of :data:`~.FILE_READ`,
-         :data:`~.FILE_CREATE`, or :data:`~.FILE_UPDATE`)
-    :arg comm: (optional) communicator the writes should be collective
-         over.
+    Parameters
+    ----------
+    basename : str
+        The base name of the checkpoint file.
+    single_file : bool
+        Should the checkpoint object use only a single
+        on-disk file (irrespective of the number of stored
+        timesteps)?  See :meth:`~.DumbCheckpoint.new_file` for more
+        details.
+    mode : petsc4py.PETSc.Viewer.FileMode
+        The access mode (one of :data:`~.FILE_READ`,
+        :data:`~.FILE_CREATE`, or :data:`~.FILE_UPDATE`).
+    comm : mpi4py.MPI.Comm | None
+        (optional) communicator the writes should be collective
+        over.
 
+    Notes
+    -----
     This object can be used in a context manager (in which case it
     closes the file when the scope is exited).
 
@@ -92,7 +100,6 @@ class DumbCheckpoint:
 
        ``DumbCheckpoint`` is deprecated and will be removed soon.  Use
        :class:`~.CheckpointFile` instead.
-
     """
     def __init__(self, basename, single_file=True,
                  mode=FILE_UPDATE, comm=None):
@@ -117,10 +124,14 @@ class DumbCheckpoint:
     def set_timestep(self, t, idx=None):
         r"""Set the timestep for output.
 
-        :arg t: The timestep value.
-        :arg idx: An optional timestep index to use, otherwise an
-             internal index is used, incremented by 1 every time
-             :meth:`set_timestep` is called.
+        Parameters
+        ----------
+        t : float
+            The timestep value.
+        idx : int | None
+            An optional timestep index to use, otherwise an
+            internal index is used, incremented by 1 every time
+            :meth:`set_timestep` is called.
         """
         if idx is not None:
             self._tidx = idx
@@ -152,9 +163,14 @@ class DumbCheckpoint:
     def new_file(self, name=None):
         r"""Open a new on-disk file for writing checkpoint data.
 
-        :arg name: An optional name to use for the file, an extension
-             of ``.h5`` is automatically appended.
+        Parameters
+        ----------
+        name : str | None
+            An optional name to use for the file, an extension
+            of ``.h5`` is automatically appended.
 
+        Notes
+        -----
         If ``name`` is not provided, a filename is generated from the
         ``basename`` used when creating the :class:`~.DumbCheckpoint`
         object.  If ``single_file`` is ``True``, then we write to
@@ -203,7 +219,7 @@ class DumbCheckpoint:
 
     @property
     def vwr(self):
-        r"""The PETSc Viewer used to store and load function data."""
+        r"""Return the PETSc Viewer used to store and load function data."""
         if hasattr(self, '_vwr'):
             return self._vwr
         self.new_file()
@@ -211,7 +227,7 @@ class DumbCheckpoint:
 
     @property
     def h5file(self):
-        r"""An h5py File object pointing at the open file handle."""
+        r"""Return an h5py File object pointing at the open file handle."""
         if hasattr(self, '_h5file'):
             return self._h5file
         self._h5file = h5i.get_h5py_file(self.vwr)
@@ -219,7 +235,7 @@ class DumbCheckpoint:
 
     @PETSc.Log.EventDecorator()
     def close(self):
-        r"""Close the checkpoint file (flushing any pending writes)"""
+        r"""Close the checkpoint file (flushing any pending writes)."""
         if hasattr(self, "_vwr"):
             self._vwr.destroy()
             del self._vwr
@@ -247,10 +263,16 @@ class DumbCheckpoint:
     def store(self, function, name=None):
         r"""Store a function in the checkpoint file.
 
-        :arg function: The function to store.
-        :arg name: an (optional) name to store the function under.  If
-             not provided, uses ``function.name()``.
+        Parameters
+        ----------
+        function : firedrake.function.Function
+            The function to store.
+        name : str | None
+            An (optional) name to store the function under.  If
+            not provided, uses ``function.name()``.
 
+        Notes
+        -----
         This function is timestep-aware and stores to the appropriate
         place if :meth:`set_timestep` has been called.
         """
@@ -271,12 +293,18 @@ class DumbCheckpoint:
 
     @PETSc.Log.EventDecorator()
     def load(self, function, name=None):
-        r"""Store a function from the checkpoint file.
+        r"""Load a function from the checkpoint file.
 
-        :arg function: The function to load values into.
-        :arg name: an (optional) name used to find the function values.  If
-             not provided, uses ``function.name()``.
+        Parameters
+        ----------
+        function : firedrake.function.Function
+            The function to load values into.
+        name : str | None
+            An (optional) name used to find the function values.  If
+            not provided, uses ``function.name()``.
 
+        Notes
+        -----
         This function is timestep-aware and reads from the appropriate
         place if :meth:`set_timestep` has been called.
         """
@@ -298,11 +326,19 @@ class DumbCheckpoint:
     def write_attribute(self, obj, name, val):
         r"""Set an HDF5 attribute on a specified data object.
 
-        :arg obj: The path to the data object.
-        :arg name: The name of the attribute.
-        :arg val: The attribute value.
+        Parameters
+        ----------
+        obj : str
+            The path to the data object.
+        name : str
+            The name of the attribute.
+        val : typing.Any
+            The attribute value.
 
-        Raises :exc:`AttributeError` if writing the attribute fails.
+        Raises
+        ------
+        AttributeError
+            If writing the attribute fails.
         """
         try:
             self.h5file[obj].attrs[name] = val
@@ -312,11 +348,16 @@ class DumbCheckpoint:
     def read_attribute(self, obj, name, default=None):
         r"""Read an HDF5 attribute on a specified data object.
 
-        :arg obj: The path to the data object.
-        :arg name: The name of the attribute.
-        :arg default: Optional default value to return.  If not
-             provided an :exc:`AttributeError` is raised if the
-             attribute does not exist.
+        Parameters
+        ----------
+        obj : str
+            The path to the data object.
+        name : str
+            The name of the attribute.
+        default : typing.Any
+            Optional default value to return.  If not
+            provided an :exc:`AttributeError` is raised if the
+            attribute does not exist.
         """
         try:
             return self.h5file[obj].attrs[name]
@@ -326,10 +367,14 @@ class DumbCheckpoint:
             raise AttributeError(f"Attribute '{name}' on '{obj}' not found")
 
     def has_attribute(self, obj, name):
-        r"""Check for existance of an HDF5 attribute on a specified data object.
+        r"""Check for existence of an HDF5 attribute on a specified data object.
 
-        :arg obj: The path to the data object.
-        :arg name: The name of the attribute.
+        Parameters
+        ----------
+        obj : str
+            The path to the data object.
+        name : str
+            The name of the attribute.
         """
         try:
             return (name in self.h5file[obj].attrs)
@@ -354,12 +399,19 @@ class HDF5File:
     to disk in parallel (using HDF5) and reloading them on the same
     number of processes and a :func:`~.Mesh` constructed identically.
 
-    :arg filename: filename (including suffix .h5) of checkpoint file.
-    :arg file_mode: the access mode, passed directly to h5py, see
+    Parameters
+    ----------
+    filename : str | os.PathLike
+        Filename (including suffix .h5) of checkpoint file.
+    file_mode : str
+        The access mode, passed directly to h5py, see
         :class:`h5py.File` for details on the meaning.
-    :arg comm: communicator the writes should be collective
-         over.
+    comm : mpi4py.MPI.Comm | None
+        Communicator the writes should be collective
+        over.
 
+    Notes
+    -----
     This object can be used in a context manager (in which case it
     closes the file when the scope is exited).
 
@@ -367,7 +419,6 @@ class HDF5File:
 
        HDF5File class will soon be deprecated.
        Use :class:`~.CheckpointFile` class instead.
-
     """
     def __init__(self, filename, file_mode, comm=None):
         import warnings
@@ -407,7 +458,10 @@ class HDF5File:
     def _set_timestamp(self, t):
         r"""Set the timestamp for storing.
 
-        :arg t: The timestamp value.
+        Parameters
+        ----------
+        t : float
+            The timestamp value.
         """
         if self._mode == 'r':
             return
@@ -423,7 +477,7 @@ class HDF5File:
         return timestamps
 
     def close(self):
-        r"""Close the checkpoint file (flushing any pending writes)"""
+        r"""Close the checkpoint file (flushing any pending writes)."""
         if hasattr(self, '_h5file'):
             self._h5file.flush()
             # Need to explicitly close the h5py File so that all
@@ -445,9 +499,9 @@ class HDF5File:
         ----------
         function : firedrake.function.Function
             The function to store.
-        path :
+        path : str
             The path to store the function under.
-        timestamp :
+        timestamp : float | None
             Timestamp associated with ``function``, or ``None`` for stationary data.
 
         Raises
@@ -495,9 +549,9 @@ class HDF5File:
         ----------
         function : firedrake.function.Function
             The function to load values into.
-        path :
+        path : str
             The path under which the function is stored.
-        timestamp :
+        timestamp : float | None
             Timestamp associated with ``function``, or ``None`` for stationary data.
 
         Raises
@@ -522,7 +576,13 @@ class HDF5File:
             v.array[:] = dset[slice(*v.getOwnershipRange())]
 
     def attributes(self, obj):
-        r""":arg obj: The path to the group."""
+        r"""Return the attributes of the group.
+
+        Parameters
+        ----------
+        obj : str
+            The path to the group.
+        """
         return self._h5file[obj].attrs
 
     def __enter__(self):
@@ -540,7 +600,7 @@ def _generate_function_space_name(V):
 
     Parameters
     ----------
-    V : FunctionSpace
+    V : firedrake.functionspaceimpl.WithGeometryBase
         The function space to generate a name for.
     """
     V_names = [PREFIX + "_function_space"]
@@ -623,10 +683,10 @@ class TemporaryFunctionCheckpointFile:
         ----------
         function : firedrake.function.Function
             The function whose data to save.
-        name : str
+        name : str | None
             Dataset name. The caller is responsible for uniqueness across
             saves to this file (see :class:`firedrake.adjoint_utils.checkpointing.CheckpointFunction`).
-        idx : int
+        idx : int | None
             Dataset index. Together with ``name`` this uniquely identifies
             the stored dataset.
         """
@@ -647,11 +707,11 @@ class TemporaryFunctionCheckpointFile:
 
         Parameters
         ----------
-        function_space : FunctionSpace
+        function_space : firedrake.functionspaceimpl.WithGeometry
             The function space for the returned Function.
         name : str
             Dataset name as passed to :meth:`save_function`.
-        idx : int
+        idx : int | None
             Dataset index as passed to :meth:`save_function`.
 
         Returns
@@ -698,15 +758,21 @@ class CheckpointFile:
 
     r"""Checkpointing meshes and :class:`firedrake.function.Function` s in an HDF5 file.
 
-    :arg filename: the name of the HDF5 checkpoint file (.h5 or .hdf5).
-    :arg mode: the file access mode (:obj:`~.FILE_READ`, :obj:`~.FILE_CREATE`, :obj:`~.FILE_UPDATE`) or ('r', 'w', 'a').
-    :arg comm: the communicator.
+    Parameters
+    ----------
+    filename : str
+        The name of the HDF5 checkpoint file (.h5 or .hdf5).
+    mode : str | petsc4py.PETSc.Viewer.FileMode
+        The file access mode (:obj:`~.FILE_READ`, :obj:`~.FILE_CREATE`, :obj:`~.FILE_UPDATE`) or ('r', 'w', 'a').
+    comm : mpi4py.MPI.Comm
+        The communicator.
 
+    Notes
+    -----
     This object allows for a scalable and flexible checkpointing of states.
     One can save and load meshes and :class:`firedrake.function.Function` s entirely in parallel
     without needing to gather them to or scatter them from a single process.
     One can also use different number of processes for saving and for loading.
-
     """
 
     latest_version = '3.0.0'
@@ -764,9 +830,14 @@ class CheckpointFile:
     def save_mesh(self, mesh, distribution_name=None, permutation_name=None):
         r"""Save a mesh.
 
-        :arg mesh: the mesh to save.
-        :kwarg distribution_name: the name under which distribution is saved; if `None`, auto-generated name will be used.
-        :kwarg permutation_name: the name under which permutation is saved; if `None`, auto-generated name will be used.
+        Parameters
+        ----------
+        mesh : firedrake.mesh.geometry.MeshGeometry
+            The mesh to save.
+        distribution_name : str | None
+            The name under which distribution is saved; if `None`, auto-generated name will be used.
+        permutation_name : str | None
+            The name under which permutation is saved; if `None`, auto-generated name will be used.
         """
         # TODO: Add general MeshSequence support.
         mesh = mesh.unique()
@@ -1097,14 +1168,20 @@ class CheckpointFile:
     def save_function(self, f, idx=None, name=None, timestepping_info=None):
         r"""Save a :class:`firedrake.function.Function`.
 
-        :arg f: the :class:`firedrake.function.Function` to save.
-        :kwarg idx: optional timestepping index. A function can
+        Parameters
+        ----------
+        f : firedrake.function.Function
+            The :class:`firedrake.function.Function` to save.
+        idx : int | None
+            Optional timestepping index. A function can
             either be saved in timestepping mode or in normal
             mode (non-timestepping); for each function of interest,
             this method must always be called with the idx parameter
             set or never be called with the idx parameter set.
-        :kwarg name: optional alternative name to save the function under.
-        :kwarg timestepping_info: optional (requires idx) additional information
+        name : str | None
+            Optional alternative name to save the function under.
+        timestepping_info : dict[str, float] | None
+            Optional (requires idx) additional information
             such as time, timestepping that can be stored along a function for
             each index.
         """
@@ -1233,19 +1310,18 @@ class CheckpointFile:
         Parameters
         ----------
         name : str
-            the name of the mesh to load (default to `firedrake.mesh.DEFAULT_MESH_NAME`).
-        reorder : bool
-            whether to reorder the mesh; see `firedrake.Mesh`.
-        distribution_parameters : dict
-            the `distribution_parameters` used for distributing the mesh; see `firedrake.Mesh`.
-        topology : firedrake.mesh.topology.MeshTopology
-            the underlying mesh topology if already known.
+            The name of the mesh to load (default to `firedrake.mesh.DEFAULT_MESH_NAME`).
+        reorder : bool | None
+            Whether to reorder the mesh; see `firedrake.Mesh`.
+        distribution_parameters : dict | None
+            The `distribution_parameters` used for distributing the mesh; see `firedrake.Mesh`.
+        topology : firedrake.mesh.topology.AbstractMeshTopology | None
+            The underlying mesh topology if already known.
 
         Returns
         -------
         firedrake.mesh.geometry.MeshGeometry
-            the loaded mesh.
-
+            The loaded mesh.
         """
         tmesh_name = self._get_mesh_name_topology_name_map()[name]
         path = self._path_to_topology_extruded(tmesh_name)
@@ -1331,11 +1407,20 @@ class CheckpointFile:
     def _load_mesh_topology(self, tmesh_name, reorder, distribution_parameters):
         """Load the :class:`~.MeshTopology`.
 
-        :arg tmesh_name: The name of the :class:`~.MeshTopology` to load.
-        :arg reorder: whether to reorder the mesh (bool); see :func:`~.Mesh`.
-        :arg distribution_parameters: the `distribution_parameters` used for
+        Parameters
+        ----------
+        tmesh_name : str
+            The name of the :class:`~.MeshTopology` to load.
+        reorder : bool | None
+            Whether to reorder the mesh (bool); see :func:`~.Mesh`.
+        distribution_parameters : dict | None
+            The `distribution_parameters` used for
             distributing the mesh; see :func:`~.Mesh`.
-        :returns: The loaded :class:`~.MeshTopology`.
+
+        Returns
+        -------
+        firedrake.mesh.topology.AbstractMeshTopology
+            The loaded :class:`~.MeshTopology`.
         """
         # -- Load DMPlex --
         path = self._path_to_distributions(tmesh_name)
@@ -1479,11 +1564,20 @@ class CheckpointFile:
     def load_function(self, mesh, name, idx=None):
         r"""Load a :class:`firedrake.function.Function` defined on `mesh`.
 
-        :arg mesh: the mesh on which the function is defined.
-        :arg name: the name of the :class:`firedrake.function.Function` to load.
-        :kwarg idx: optional timestepping index. A function can
+        Parameters
+        ----------
+        mesh : firedrake.mesh.geometry.MeshGeometry
+            The mesh on which the function is defined.
+        name : str
+            The name of the :class:`firedrake.function.Function` to load.
+        idx : int | None
+            Optional timestepping index. A function can
             be loaded with idx only when it was saved with idx.
-        :returns: the loaded :class:`firedrake.function.Function`.
+
+        Returns
+        -------
+        firedrake.function.Function
+            The loaded :class:`firedrake.function.Function`.
         """
         # TODO: Add general MeshSequence support.
         mesh = mesh.unique()
@@ -1706,9 +1800,14 @@ class CheckpointFile:
     def _write_pickled_dict(self, path, name, the_dict):
         """Pickle a dict and write it as attribute.
 
-        :arg path: the path at which the attribute is to be written.
-        :arg name: the name of the attribute.
-        :arg the_dict: the dict to pickle and write.
+        Parameters
+        ----------
+        path : str
+            The path at which the attribute is to be written.
+        name : str
+            The name of the attribute.
+        the_dict : dict
+            The dict to pickle and write.
         """
         self.require_group(path)
         self.set_attr(path, name, self._pickle(the_dict))
@@ -1716,9 +1815,17 @@ class CheckpointFile:
     def _read_pickled_dict(self, path, name):
         """Read attribute and unpickle it to get a dict.
 
-        :arg path: the path at which the attribute is found.
-        :arg name: the name of the attribute.
-        :returns: the unpickled dict
+        Parameters
+        ----------
+        path : str
+            The path at which the attribute is found.
+        name : str
+            The name of the attribute.
+
+        Returns
+        -------
+        dict
+            The unpickled dict.
         """
         if path in self.h5pyfile and self.has_attr(path, name):
             return self._unpickle(self.get_attr(path, name))
@@ -1801,7 +1908,7 @@ class CheckpointFile:
 
     @property
     def h5pyfile(self):
-        r"""An h5py File object pointing at the open file handle."""
+        r"""Return an h5py File object pointing at the open file handle."""
         if hasattr(self, '_h5pyfile'):
             return self._h5pyfile
         self._h5pyfile = h5i.get_h5py_file(self.viewer)
@@ -1810,27 +1917,48 @@ class CheckpointFile:
     def set_attr(self, path, key, val):
         r"""Set an HDF5 attribute at specified path.
 
-        :arg path: The path at which the attribute is set.
-        :arg key: The attribute key.
-        :arg val: The attribute value.
+        Parameters
+        ----------
+        path : str
+            The path at which the attribute is set.
+        key : str
+            The attribute key.
+        val : typing.Any
+            The attribute value.
         """
         self.h5pyfile[path].attrs[key] = val
 
     def get_attr(self, path, key):
         r"""Get an HDF5 attribute at specified path.
 
-        :arg path: The path at which the attribute is found.
-        :arg key: The attribute key.
-        :returns: The attribute value.
+        Parameters
+        ----------
+        path : str
+            The path at which the attribute is found.
+        key : str
+            The attribute key.
+
+        Returns
+        -------
+        typing.Any
+            The attribute value.
         """
         return self.h5pyfile[path].attrs[key]
 
     def has_attr(self, path, key):
         r"""Check if an HDF5 attribute exists at specified path.
 
-        :arg path: The path at which the attribute is sought.
-        :arg key: The attribute key.
-        :returns: `True` if the attribute is found.
+        Parameters
+        ----------
+        path : str
+            The path at which the attribute is sought.
+        key : str
+            The attribute key.
+
+        Returns
+        -------
+        bool
+            `True` if the attribute is found.
         """
         return key in self.h5pyfile[path].attrs
 
@@ -1883,9 +2011,15 @@ class CheckpointFile:
     def create_group(self, name, track_order=None):
         r"""Mimic :meth:`h5py.Group.create_group`.
 
-        :arg name: The name of the group.
-        :kwarg track_order: Whether to track dataset/group/attribute creation order.
+        Parameters
+        ----------
+        name : str | bytes
+            The name of the group.
+        track_order : bool | None
+            Whether to track dataset/group/attribute creation order.
 
+        Notes
+        -----
         In this method we customise the :class:`h5py.h5p.PropGCID`
         object from which we create the `h5py.h5g.GroupID` object
         to avoid the "object header message is too large" error
@@ -1921,8 +2055,13 @@ class CheckpointFile:
     def require_group(self, name):
         r"""Mimic :meth:`h5py.Group.require_group`.
 
-        :arg name: name of the group.
+        Parameters
+        ----------
+        name : str | bytes
+            Name of the group.
 
+        Notes
+        -----
         This method uses :meth:`~.CheckpointFile.create_group`
         instead of :meth:`h5py.Group.create_group` to create
         an :class:`h5py.Group` object from an :class:`h5py.h5g.GroupID`
