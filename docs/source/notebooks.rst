@@ -58,7 +58,9 @@ The notebooks
     This notebook looks at a simple nonlinear problem, the viscous Burgers'
     equation, and also treats simple timestepping schemes.  We learn about
     formulating nonlinear, as opposed to linear problems, and also a little bit
-    about how to write efficient Firedrake code.
+    about how to write efficient Firedrake code. Finally, an introduction
+    to the Irksome package for automatic implementation of Runge-Kutta methods
+    is given.
 
 :doc:`A mixed formulation of the Poisson equation <notebooks/05-mixed-poisson>`
     Here we look at our first mixed finite element problem, a dual formulation
