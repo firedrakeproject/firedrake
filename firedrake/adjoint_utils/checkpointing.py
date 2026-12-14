@@ -56,19 +56,19 @@ def enable_disk_checkpointing(dirname=None, comm=COMM_WORLD, cleanup=True,
 
     Disk checkpointing is fully enabled by calling::
 
-        enable_disk_checkpointing()
-        tape = get_working_tape()
+        enable_disk_checkpointing() tape = get_working_tape()
         tape.enable_checkpointing(schedule)
 
-    Here, ``schedule`` is a checkpointing schedule from the `checkpoint_schedules
-    package <https://www.firedrakeproject.org/checkpoint_schedules/>`_. For example,
-    to checkpoint every timestep on disk, use::
+    Here, ``schedule`` is a checkpointing schedule from the
+    `checkpoint_schedules package
+    <https://www.firedrakeproject.org/checkpoint_schedules/>`_. For example, to
+    checkpoint every timestep on disk, use::
 
-        from checkpoint_schedules import SingleDiskStorageSchedule
-        schedule = SingleDiskStorageSchedule()
+        from checkpoint_schedules import SingleDiskStorageSchedule schedule =
+        SingleDiskStorageSchedule()
 
-    `checkpoint_schedules` provides other schedules for checkpointing to memory, disk,
-    or a combination of both.
+    ``checkpoint_schedules`` provides other schedules for checkpointing to
+    memory, disk, or a combination of both.
 
     For HPC systems with fast node-local storage, function data can be
     checkpointed on a sub-communicator to avoid parallel HDF5 overhead::
@@ -79,9 +79,9 @@ def enable_disk_checkpointing(dirname=None, comm=COMM_WORLD, cleanup=True,
     Parameters
     ----------
     dirname : str
-        The directory in which the shared disk checkpoints should be stored.
-        If not specified then the current working directory is used.
-        Checkpoints are stored in a temporary subdirectory of this directory.
+        The directory in which the shared disk checkpoints should be stored. If
+        not specified then the current working directory is used. Checkpoints
+        are stored in a temporary subdirectory of this directory.
     comm : mpi4py.MPI.Intracomm
         The MPI communicator over which the computation to be disk checkpointed
         is defined. This will usually match the communicator on which the
@@ -90,22 +90,21 @@ def enable_disk_checkpointing(dirname=None, comm=COMM_WORLD, cleanup=True,
         If set to False, checkpoint files will not be deleted when no longer
         required. This is usually only useful for debugging.
     checkpoint_comm : mpi4py.MPI.Intracomm or None
-        If specified, function data is checkpointed using PETSc Vec I/O on
-        this communicator instead of using Firedrake's CheckpointFile. This
-        bypasses parallel HDF5 and is ideal for node-local storage on HPC
-        systems. Passing ``MPI.COMM_SELF`` gives each rank its own file,
-        while a shared node communicator groups ranks that share storage.
-        The mesh checkpoint (via ``checkpointable_mesh``) always uses shared
-        storage. Requires the same communicator layout on restore.
+        If specified, function data is checkpointed using PETSc Vec I/O on this
+        communicator instead of using Firedrake's CheckpointFile. This bypasses
+        parallel HDF5 and is ideal for node-local storage on HPC systems.
+        Passing ``MPI.COMM_SELF`` gives each rank its own file, while a shared
+        node communicator groups ranks that share storage. The mesh checkpoint
+        (via ``checkpointable_mesh``) always uses shared storage. Requires the
+        same communicator layout on restore.
     checkpoint_dir : str or None
-        The directory in which checkpoint_comm files are stored. Only used
-        when ``checkpoint_comm`` is not None. Each group of ranks sharing
-        a checkpoint_comm creates a temporary subdirectory here. This
-        directory must be accessible from all ranks within each
-        checkpoint_comm group. For example, using a node-local path like
-        /tmp is safe when checkpoint_comm groups ranks on the same node,
-        but would fail if checkpoint_comm spans nodes whose filesystems
-        are not shared.
+        The directory in which checkpoint_comm files are stored. Only used when
+        ``checkpoint_comm`` is not None. Each group of ranks sharing a
+        checkpoint_comm creates a temporary subdirectory here. This directory
+        must be accessible from all ranks within each checkpoint_comm group.
+        For example, using a node-local path like /tmp is safe when
+        checkpoint_comm groups ranks on the same node, but would fail if
+        checkpoint_comm spans nodes whose filesystems are not shared.
     """
     tape = get_working_tape()
     if "firedrake" not in tape._package_data:
