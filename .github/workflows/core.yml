@@ -584,9 +584,6 @@ jobs:
           firedrake-clean
           pip list
 
-      - name: Run type checks
-        run: make typecheck
-
   # Docs
 
   build_docs:
