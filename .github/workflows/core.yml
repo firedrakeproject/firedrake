@@ -579,7 +579,7 @@ jobs:
       - name: Install Firedrake
         run: |
           pip install --verbose -r requirements-build.txt
-          pip install --verbose --no-build-isolation .
+          pip install --verbose --no-build-isolation --editable .
           pip install pyrefly
           firedrake-clean
           pip list
