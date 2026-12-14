@@ -13,17 +13,16 @@ from firedrake.ufl_expr import adjoint
 
 
 class HybridizationPC(SCBase):
-
-    needs_python_pmat = True
-
-    """A Slate-based python preconditioner that solves a
-    mixed H(div)-conforming problem using hybridization.
+    """Solve a mixed H(div)-conforming problem using a Slate-based Python
+    preconditioner that uses hybridization.
     Currently, this preconditioner supports the hybridization
     of the RT and BDM mixed methods of arbitrary degree.
 
     The forward eliminations and backwards reconstructions
     are performed element-local using the Slate language.
     """
+
+    needs_python_pmat = True
 
     @PETSc.Log.EventDecorator("HybridInit")
     def initialize(self, pc):
@@ -259,7 +258,7 @@ class HybridizationPC(SCBase):
         self._reconstruction_calls()
 
     def _reconstruction_calls(self):
-        """This generates the reconstruction calls for the unknowns using the
+        """Generate the reconstruction calls for the unknowns using the
         Lagrange multipliers.
         """
         from firedrake.assemble import get_assembler
@@ -315,8 +314,12 @@ class HybridizationPC(SCBase):
         provide the reduced right-hand side for the condensed
         system.
 
-        :arg pc: a Preconditioner instance.
-        :arg x: a PETSc vector containing the incoming right-hand side.
+        Parameters
+        ----------
+        pc : PETSc.PC
+            A Preconditioner instance.
+        x : PETSc.Vec
+            A PETSc vector containing the incoming right-hand side.
         """
 
         with PETSc.Log.Event("HybridBreak"):
@@ -352,7 +355,10 @@ class HybridizationPC(SCBase):
         """Solve the condensed linear system for the
         condensed field.
 
-        :arg pc: a Preconditioner instance.
+        Parameters
+        ----------
+        pc : PETSc.PC
+            A Preconditioner instance.
         """
 
         dm = self.trace_ksp.getDM()
@@ -371,8 +377,12 @@ class HybridizationPC(SCBase):
     def backward_substitution(self, pc, y):
         """Perform the backwards recovery of eliminated fields.
 
-        :arg pc: a Preconditioner instance.
-        :arg y: a PETSc vector for placing the resulting fields.
+        Parameters
+        ----------
+        pc : PETSc.PC
+            A Preconditioner instance.
+        y : PETSc.Vec
+            A PETSc vector for placing the resulting fields.
         """
         # We assemble the unknown which is an expression
         # of the first eliminated variable.
@@ -401,7 +411,7 @@ class HybridizationPC(SCBase):
             v.copy(y)
 
     def view(self, pc, viewer=None):
-        """Viewer calls for the various configurable objects in this PC."""
+        """Make viewer calls for the various configurable objects in this PC."""
         super(HybridizationPC, self).view(pc, viewer)
         if hasattr(self, "trace_ksp"):
             viewer.printfASCII("Applying hybridization to mixed problem.\n")

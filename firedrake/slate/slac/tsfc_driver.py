@@ -18,34 +18,39 @@ ContextKernel = collections.namedtuple("ContextKernel",
                                         "original_integral_type",
                                         "tsfc_kernels"])
 ContextKernel.__doc__ = """\
-A bundled object containing TSFC subkernels corresponding to a
+Bundle TSFC subkernels corresponding to a
 particular integral type.
 
-:param tensor: The terminal Slate tensor corresponding to the
-               list of TSFC assembly kernels.
-:param coefficients: The local coefficients of the tensor contained
-                     in the integrands (arguments for TSFC subkernels).
-:param constants: The local constants of the tensor contained in the integrands.
-:param original_integral_type: The unmodified measure type
-                               of the form integrals.
-:param tsfc_kernels: A list of local tensor assembly kernels
-                     provided by TSFC."""
+Parameters
+----------
+tensor : firedrake.slate.slate.Tensor
+    The terminal Slate tensor corresponding to the list of TSFC assembly kernels.
+coefficients : tuple
+    The local coefficients of the tensor contained in the integrands (arguments for TSFC
+    subkernels).
+constants : tuple
+    The local constants of the tensor contained in the integrands.
+original_integral_type : str
+    The unmodified measure type of the form integrals.
+tsfc_kernels : list
+    A list of local tensor assembly kernels provided by TSFC.
+"""
 
 
 def compile_terminal_form(tensor, prefix, *, tsfc_parameters=None):
-    """Compiles the TSFC form associated with a Slate :class:`firedrake.slate.slate.Tensor`
+    """Compile the TSFC form associated with a Slate :class:`firedrake.slate.slate.Tensor`
     object. This function will return a :class:`ContextKernel`
     which stores information about the original tensor, integral types
     and the corresponding TSFC kernels.
 
     Parameters
     ----------
-    tensor
+    tensor : firedrake.slate.slate.Tensor
         A Slate `firedrake.slate.slate.Tensor`.
-    prefix
+    prefix : str | None
         An optional `string` indicating the prefix for the
         subkernel.
-    tsfc_parameters
+    tsfc_parameters : dict | None
         An optional `dict` of parameters to provide
         TSFC.
 
@@ -53,7 +58,6 @@ def compile_terminal_form(tensor, prefix, *, tsfc_parameters=None):
     -------
     ContextKernel
         A `ContextKernel` containing all relevant information.
-
     """
 
     assert tensor.terminal, (
@@ -91,7 +95,7 @@ def compile_terminal_form(tensor, prefix, *, tsfc_parameters=None):
 
 
 def transform_integrals(integrals):
-    """Generates a mapping of the form:
+    """Generate a mapping of the form:
 
     ``{original_integral_type: transformed_integrals}``
 
