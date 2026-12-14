@@ -305,7 +305,10 @@ def gather_integer_subdomain_ids(knls):
 
     This is needed to correctly interpret the ``"otherwise"`` subdomain ID.
 
-    :arg knls: Iterable of :class:`SplitKernel` objects.
+    Parameters
+    ----------
+    knls : collections.abc.Iterable[SplitKernel]
+        Iterable of :class:`SplitKernel` objects.
     """
     all_integer_subdomain_ids = collections.defaultdict(lambda: collections.defaultdict(set))
     for _, kinfo in knls:
@@ -353,10 +356,17 @@ def as_pyop3_local_kernel(
 def extract_numbered_coefficients(expr, numbers):
     """Return expression coefficients specified by a numbering.
 
-    :arg expr: A UFL expression.
-    :arg numbers: Iterable of indices used for selecting the correct coefficients
-        from ``expr``.
-    :returns: A list of UFL coefficients.
+    Parameters
+    ----------
+    expr : ufl.core.expr.Expr | ufl.BaseForm
+        A UFL expression.
+    numbers : collections.abc.Iterable[int]
+        Iterable of indices used for selecting the correct coefficients from ``expr``.
+
+    Returns
+    -------
+    list[ufl.coefficient.BaseCoefficient]
+        A list of UFL coefficients.
     """
     orig_coefficients = ufl.algorithms.extract_coefficients(expr)
     coefficients = []
