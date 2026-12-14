@@ -1,4 +1,4 @@
-"""Define a symbolic language and framework for performing
+"""Slate is a symbolic language defining a framework for performing
 linear algebra operations on finite element tensors. It is similar
 in principle to most linear algebra libraries in notation.
 

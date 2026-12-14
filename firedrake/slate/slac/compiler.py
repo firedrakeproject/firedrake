@@ -1,4 +1,4 @@
-"""Compile Slate expressions with Slate's Linear Algebra Compiler. This module is
+"""This is Slate's Linear Algebra Compiler. This module is
 responsible for generating C kernel functions representing
 symbolic linear algebra expressions written in Slate.
 
