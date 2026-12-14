@@ -57,6 +57,11 @@ dockerlint:
 			|| exit 1; \
 	done
 
+.PHONY: typecheck
+typecheck:
+	@echo "    Running type checker"
+	@python -m mypy -p firedrake -p pyop3 -p tsfc
+
 # NOTE: It is recommended to run this command from inside the 'firedrake'
 # Docker image to reduce the likelihood of test failures.
 .PHONY: test_durations
