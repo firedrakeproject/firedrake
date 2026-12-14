@@ -28,17 +28,38 @@ class AssembleBlock(Block):
 
     def compute_action_adjoint(self, adj_input, arity_form, form=None,
                                c_rep=None, space=None, dform=None):
-        """Compute the action of the adjoint of the derivative of `form` wrt `c_rep` on `adj_input`.
+        """Compute the adjoint action of a form derivative.
 
-           In other words, it returns:
-           `<(dform/dc_rep)*, adj_input>`
+        The result is `<(dform/dc_rep)*, adj_input>`.
 
-           - If `form` has arity 0 => `dform/dc_rep` is a 1-form and
-             `adj_input` a float, we can simply use the `*` operator.
+        - If `form` has arity 0 => `dform/dc_rep` is a 1-form and
+          `adj_input` a float, we can simply use the `*` operator.
 
-           - If `form` has arity 1 => `dform/dc_rep` is a 2-form and we can
-             symbolically take its adjoint and then apply the action on
-             `adj_input`, to finally assemble the result.
+        - If `form` has arity 1 => `dform/dc_rep` is a 2-form and we can
+          symbolically take its adjoint and then apply the action on
+          `adj_input`, to finally assemble the result.
+
+        Parameters
+        ----------
+        adj_input : float or firedrake.Cofunction
+            Adjoint input to apply.
+        arity_form : int
+            Number of arguments in `form`.
+        form : ufl.Form, optional
+            Form to differentiate.
+        c_rep : ufl.core.expr.Expr, optional
+            Coefficient or spatial-coordinate expression with respect to which the derivative is taken.
+        space : firedrake.FunctionSpace, optional
+            Function space used to construct the test or trial function for the derivative.
+        dform : ufl.Form, optional
+            Derivative form to use; computed from `form`, `c_rep`, and `space` when omitted.
+
+        Returns
+        -------
+        adj_output : firedrake.Cofunction or pyadjoint.AdjFloat
+            The adjoint action of the form derivative.
+        dform : ufl.Form
+            The derivative form.
         """
         if arity_form == 0:
             if dform is None:
