@@ -640,7 +640,7 @@ def streamline(function, point, direction=+1, tolerance=3e-3, loc_tolerance=1e-1
     ----------
     function : firedrake.function.Function
         The Firedrake :class:`firedrake.function.Function` to plot.
-    point : numpy.typing.ArrayLike
+    point : :data:`numpy.typing.ArrayLike`
         The starting point of the streamline.
     direction : int
         Either +1 or -1 to integrate forward or backward.
