@@ -59,7 +59,7 @@ SERIAL_DEMOS = [
     Demo(('submesh_reaction_diffusion', 'submesh_reaction_diffusion'), ["netgen", "vtk"]),
     Demo(('nonlinear_pc', 'nonlinear_pc_allen_cahn'), []),
     Demo(('reynolds_robust_navier_stokes_hdiv', 'reynolds_robust_navier_stokes_hdiv'), ["vtk"]),
-    Demo(('complex_shifted_helmholtz', 'complex_shifted_helmholtz'), ["complex"]),
+    Demo(('complex_shifted_helmholtz', 'complex_shifted_helmholtz'), ["complex", "matplotlib", "mumps"]),
 ]
 PARALLEL_DEMOS = [
     Demo(("full_waveform_inversion", "full_waveform_inversion"), ["adjoint"]),
@@ -92,9 +92,10 @@ def test_no_missing_demos():
 def _maybe_skip_demo(demo, skip_dependency):
     skip_dep, dependency_skip_markers_and_reasons = skip_dependency
 
-    if "complex" in demo.requirements and not complex_mode:
+    requires_complex = "complex" in demo.requirements
+    if requires_complex and not complex_mode:
         pytest.skip("Demo requires complex mode")
-    elif complex_mode:
+    elif not requires_complex and complex_mode:
         pytest.skip("Demo is not designed for complex mode")
 
     # Add pytest skips for missing imports or packages

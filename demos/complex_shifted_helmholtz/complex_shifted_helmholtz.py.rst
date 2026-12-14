@@ -8,7 +8,8 @@ Complex-shifted Laplacian preconditioning for the Helmholtz equation
     The demo was contributed by `Kars Knook
     <mailto:knook@maths.ox.ac.uk>`__.
 
-The demo requires a complex-valued Firedrake installation, see `complex install <https://www.firedrakeproject.org/install.html#prepared-configurations>`_.
+The demo requires a `complex-valued Firedrake installation <https://www.firedrakeproject.org/install.html#prepared-configurations>`_
+with MUMPS and Matplotlib.
 
 We consider the waveguide problem described in :cite:`cocquet2017large`.
 On the unit square :math:`\Omega = [0,1]^2`, we seek a complex-valued field :math:`u`
@@ -16,14 +17,14 @@ that satisfies
 
 .. math::
 
-    -\Delta u - (k^2 + \mathrm{i}\epsilon_s) u = f \quad &\text{in } \Omega,
+    -\Delta u - (k^2 + \mathrm{i}\epsilon) u = f \quad &\text{in } \Omega,
 
     u = 0 \quad &\text{on } \partial \Omega_{\text{top,bottom}}, 
 
     \partial u/\partial n - \mathrm{i}ku=0 \quad &\text{on } \partial \Omega_{\text{left,right}}, 
 
-where :math:`k>0` is the wavenumber and :math:`\epsilon_s \geq 0` is a damping parameter. 
-The case where :math:`\epsilon_s = 0` is of particular interest because it models undamped stationary wave phenomena
+where :math:`k>0` is the wavenumber and :math:`\epsilon \geq 0` is a damping parameter.
+The case where :math:`\epsilon = 0` is of particular interest because it models undamped stationary wave phenomena
 which have applications in medical and seismic imaging.
 The source :math:`f` is one on the square
 :math:`[0.4,0.6]^2` and zero elsewhere. For the purpose of this demo we use small :math:`k=20`, but generally the high-frequency regime is most interesting. 
@@ -32,13 +33,13 @@ function :math:`v` and integrating by parts
 
 .. math::
 
-    (\nabla u, \nabla v)_\Omega - (\partial u/\partial n, v)_{\partial \Omega} - (k^2+\mathrm{i}\epsilon_s) (u, v)_\Omega = (f,v)_\Omega.
+    (\nabla u, \nabla v)_\Omega - (\partial u/\partial n, v)_{\partial \Omega} - (k^2+\mathrm{i}\epsilon) (u, v)_\Omega = (f,v)_\Omega.
 
 Including the boundary conditions we obtain
 
 .. math::
 
-    (\nabla u, \nabla v)_\Omega - (\mathrm{i}ku, v)_{\partial \Omega_{\text{left,right}}} - (k^2+\mathrm{i}\epsilon_s) (u, v)_\Omega = (f,v)_\Omega.
+    (\nabla u, \nabla v)_\Omega - (\mathrm{i}ku, v)_{\partial \Omega_{\text{left,right}}} - (k^2+\mathrm{i}\epsilon) (u, v)_\Omega = (f,v)_\Omega.
 
 First, we construct a mesh hierarchy, a continuous piecewise linear space, and
 the trial and test functions:
@@ -58,14 +59,14 @@ the trial and test functions:
     v = TestFunction(V)
 
     k = Constant(20)
-    eps_s = Constant(0)
+    eps = Constant(0)
 
 The weak form includes the impedance boundary condition and the Dirichlet boundary condition is enforced strongly.
-Firedrake's ``inner`` conjugates its second argument, which gives the complex weak form.
+:func:`ufl.inner` conjugates its second argument, which gives the complex weak form.
 
 .. code-block:: python
 
-    a = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps_s) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
+    a = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
 
     inside = reduce(And, [ge(x, 0.4), le(x, 0.6), ge(y, 0.4), le(y, 0.6)])
     f = conditional(inside, 1, 0)
@@ -73,25 +74,29 @@ Firedrake's ``inner`` conjugates its second argument, which gives the complex we
     
     bcs = DirichletBC(V, 0, (3,4))
 
-Preconditioning the :math:`\epsilon_s=0` case with multigrid is notoriously difficult because the coarse mesh needs to be sufficiently fine relative to the wavelength
+Preconditioning the :math:`\epsilon=0` case with multigrid is notoriously difficult because the coarse mesh needs to be sufficiently fine relative to the wavelength
 in order for the coarse-grid operator to provide an accurate representation of the fine-grid operator. One approach is the complex-shifted
 Laplacian preconditioner which uses the same bilinear form and boundary conditions, but shifts
-:math:`k^2` to :math:`k^2 + \mathrm{i}\epsilon` where :math:`\epsilon > 0`.
-The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon=\mathcal{O}(k)`,
+:math:`k^2` to :math:`k^2 + \mathrm{i}\epsilon_s` where :math:`\epsilon_s > 0`.
+The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon_s=\mathcal{O}(k)`,
 but standard multigrid methods are only robust for an :math:`\mathcal{O}(k^2)` shifted operator. 
-We initialise :math:`\epsilon=0` and supply the operator corresponding to the preconditioner to ``LinearVariatonalProblem``:
+We initialise :math:`\epsilon_s=0` and use :func:`ufl.replace` to obtain
+``aP`` from ``a`` by replacing the damping coefficient ``eps`` with the shift
+``eps_s``. We pass both forms to :class:`~firedrake.LinearVariationalProblem`.
 
 .. code-block:: python
 
-    eps = Constant(0)
-    aP = inner(grad(u), grad(v))*dx - (k**2 + 1j*eps) * inner(u, v)*dx - inner(1j*k*u, v)*ds((1,2))
-    
+    eps_s = Constant(0)
+    aP = replace(a, {eps: eps_s})
+
     uh = Function(V)
     problem = LinearVariationalProblem(a, L, uh, bcs=bcs, aP=aP)
 
-Finally, we solve the waveguide problem using the complex-shifted Laplacian preconditioner with geometric multigrid.
-We solve directly on the coarse mesh and use GMRES-Jacobi smoothers because Richardson iteration requires a complex damping parameter which is not supported 
-in PETSc :cite:`cocquet2017large`.
+Firedrake rediscretises both ``a`` and ``aP`` on each level of the mesh hierarchy.
+By default, PETSc uses the matrix from ``a`` to compute residuals in each
+multigrid KSP. Set ``pc_use_amat`` to ``False`` to build the entire multigrid
+cycle with the shifted matrices from ``aP``. The outer FGMRES iteration solves
+the system defined by ``a`` and uses the matrix from ``a`` to compute the residual.
 
 .. code-block:: python
 
@@ -116,44 +121,67 @@ in PETSc :cite:`cocquet2017large`.
         return sp
 
     for direct in (True, False):
-        for shift in (True, False):
-            eps_s.assign(0)
-            if not shift or not direct:
-                sp = solver_parameters(direct=direct)
-                solver = LinearVariationalSolver(problem, solver_parameters=sp)
-                for power in (0.5, 1.0, 1.5, 2.0):
-                    uh.assign(0)
-                    eps.assign(float(k) ** power)
-                    if shift:
-                        eps_s.assign(float(eps))
-                    solver.solve()
-                    print(f"direct = {direct}, eps_s = {float(eps_s)}, eps = {float(eps)}")
-                    print(f"FGMRES its = {solver.snes.getLinearSolveIterations()}")
+        for shift in (False, True):
+            sp = solver_parameters(direct=direct)
+            solver = LinearVariationalSolver(problem, solver_parameters=sp)
+            for power in (0.5, 1.0, 1.5, 2.0):
+                uh.assign(0)
+                eps_s.assign(k**power)
+                eps.assign(eps_s if shift else 0)
+                solver.solve()
+                print(f"direct = {direct}, eps = {eps.values()[0]}, eps_s = {eps_s.values()[0]}")
+                print(f"FGMRES its = {solver.snes.getLinearSolveIterations()}")
+            if not direct and not shift:
+                uh_undamped = uh.copy(deepcopy=True)
 
-The real part of the solution for :math:`\epsilon_s=0` is displayed below:
-   
-.. image:: complex_shifted_helmholtz.png  
-   :width: 50%           
+Plot the real and imaginary parts of the undamped solution computed with
+multigrid and a preconditioner shift of :math:`\epsilon_s=k^2`.
 
-By varying :math:`\epsilon` and :math:`\epsilon_s`, and solving directly and iteratively, we demonstrate the expected behaviour
-of the complex-shifted Laplacian preconditioner in combination with multigrid methods, see the table below. 
+.. code-block:: python
 
-+---------------------+----------------------------------+------------------------------------------+-----------------------------------+
-| :math:`\epsilon`    | :math:`\epsilon_s = 0`, direct   | :math:`\epsilon_s = \epsilon`, multigrid | :math:`\epsilon_s = 0`, multigrid |
-+=====================+==================================+==========================================+===================================+
-| :math:`\sqrt{k}`    | 7                                | 20                                       | 22                                |
-+---------------------+----------------------------------+------------------------------------------+-----------------------------------+
-| :math:`k`           | 11                               | 18                                       | 21                                |
-+---------------------+----------------------------------+------------------------------------------+-----------------------------------+
-| :math:`k\sqrt{k}`   | 22                               | 11                                       | 23                                |
-+---------------------+----------------------------------+------------------------------------------+-----------------------------------+
-| :math:`k^2`         | 96                               | 6                                        | 26                                |
-+---------------------+----------------------------------+------------------------------------------+-----------------------------------+
+    import matplotlib.pyplot as plt
+    from firedrake.pyplot import tripcolor
 
-Whilst we have demonstrated that complex-shifted Laplacian preconditioning works best with a small shift and multigrid methods
-work best with a large shift, as :math:`k` increases (and the mesh refined)
-these methods cannot straightforwardly be combined to get a :math:`k`-robust
-preconditioner. More advanced techniques, e.g. :cite:`cotter2025shifted`, are needed to bridge this gap. 
+    fig, (ax_real, ax_imag) = plt.subplots(1, 2, figsize=(11, 5), layout="constrained")
+    real_colors = tripcolor(uh_undamped, axes=ax_real, complex_component="real", cmap="coolwarm")
+    imag_colors = tripcolor(uh_undamped, axes=ax_imag, complex_component="imag", cmap="coolwarm")
+    fig.colorbar(real_colors, ax=ax_real, shrink=0.75, label=r"$\mathrm{Re}(u)$")
+    fig.colorbar(imag_colors, ax=ax_imag, shrink=0.75, label=r"$\mathrm{Im}(u)$")
+    for ax in (ax_real, ax_imag):
+        ax.set_aspect("equal")
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+    fig.savefig("complex_shifted_helmholtz.png", dpi=150)
+    plt.close(fig)
+
+.. image:: complex_shifted_helmholtz.png
+   :width: 100%
+
+The table compares LU and multigrid for both the undamped and shifted systems.
+When :math:`\epsilon = \epsilon_s`, the preconditioner equals the system operator.
+LU then applies its inverse exactly, so FGMRES converges in one iteration.
+
+.. table:: FGMRES iteration counts
+
+   +----------------------------+------------------------------+---------------------------------------+---------------------------------+------------------------------------------+
+   | Shift (:math:`\epsilon_s`) | :math:`\epsilon = 0`, direct | :math:`\epsilon = \epsilon_s`, direct | :math:`\epsilon = 0`, multigrid | :math:`\epsilon = \epsilon_s`, multigrid |
+   +============================+==============================+=======================================+=================================+==========================================+
+   | :math:`\sqrt{k}`           | 7                            | 1                                     | 21                              | 20                                       |
+   +----------------------------+------------------------------+---------------------------------------+---------------------------------+------------------------------------------+
+   | :math:`k`                  | 11                           | 1                                     | 20                              | 18                                       |
+   +----------------------------+------------------------------+---------------------------------------+---------------------------------+------------------------------------------+
+   | :math:`k\sqrt{k}`          | 22                           | 1                                     | 25                              | 11                                       |
+   +----------------------------+------------------------------+---------------------------------------+---------------------------------+------------------------------------------+
+   | :math:`k^2`                | 96                           | 1                                     | 91                              | 6                                        |
+   +----------------------------+------------------------------+---------------------------------------+---------------------------------+------------------------------------------+
+
+For the undamped system, the complex-shifted Laplacian becomes less effective
+as a preconditioner as :math:`\epsilon_s` increases, even when LU applies its
+inverse. For the shifted system with :math:`\epsilon = \epsilon_s`, the
+multigrid iteration count decreases as the shift increases. These trends
+illustrate the difficulty of combining the two methods to obtain a
+:math:`k`-robust preconditioner. More advanced techniques, such as specialised
+domain decomposition methods, can help bridge this gap.
 
 A Python script version of this demo can be found :demo:`here
 <complex_shifted_helmholtz.py>`.
