@@ -547,7 +547,6 @@ class DictLikeDiskAccess(MutableMapping):
         except FileNotFoundError:
             raise KeyError("File not on disk, cache miss")
         except (OSError, EOFError, pickle.UnpicklingError) as e:
-            # An exception on one rank would leave the other ranks waiting in 'parallel_cache'.
             pyop3.log.warning(
                 f"Cannot read the cache file {filepath.with_suffix(self.extension)} "
                 f"({e}), so it counts as a cache miss"
@@ -667,11 +666,6 @@ def parallel_cache(
         to the others. If `False` then values are generated on all ranks.
         This option can only be `True` if the operation can be executed in
         serial; else it will deadlock.
-
-        With a disk cache, the wrapper is collective on every miss of the
-        memory cache, so all ranks of the communicator must call it. With
-        ``bcast=False``, the ranks use the value from disk only if every rank
-        has it, so the function can be collective.
     heavy : bool
         Do the objects stored in the cache have a large memory footprint? If
         yes then this cache is only used when a 'heavy' cache is set (see the
