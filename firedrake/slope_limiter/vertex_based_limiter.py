@@ -21,10 +21,12 @@ class VertexBasedLimiter(Limiter):
     """
 
     def __init__(self, space):
-        """
-        Initialise limiter
+        """Initialise limiter
 
-        :param space : FunctionSpace instance
+        Parameters
+        ----------
+        space : firedrake.functionspace.FunctionSpace
+            FunctionSpace instance
         """
 
         if utils.complex_mode:
@@ -72,7 +74,10 @@ class VertexBasedLimiter(Limiter):
         """
         Constructs a linear problem for computing the centroids
 
-        :return: LinearSolver instance
+        Returns
+        -------
+        firedrake.linear_solver.LinearSolver
+            LinearSolver instance
         """
         u = TrialFunction(self.P0)
         v = TestFunction(self.P0)
