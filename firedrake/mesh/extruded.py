@@ -569,4 +569,4 @@ def ExtrudedMesh(
 
 
 def _make_is_general(indices):
-    return PETSc.IS().createGeneral(indices, comm=MPI.COMM_SELF)
+    return PETSc.IS().createGeneral(indices, comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]

@@ -790,10 +790,10 @@ class PlaneSmoother:
                 if not patch:
                     continue
                 else:
-                    iset = PETSc.IS().createGeneral(patch, comm=COMM_SELF)
+                    iset = PETSc.IS().createGeneral(patch, comm=COMM_SELF)  # type: ignore [bad-argument-type]
                     patches.append(iset)
 
-        iterationSet = PETSc.IS().createStride(size=len(patches), first=0, step=1, comm=COMM_SELF)
+        iterationSet = PETSc.IS().createStride(size=len(patches), first=0, step=1, comm=COMM_SELF)  # type: ignore [bad-argument-type]
         return (patches, iterationSet)
 
 

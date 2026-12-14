@@ -635,7 +635,10 @@ class FDMPC(PCBase):
         if shape[2] > 1:
             ai *= shape[2]
             data = numpy.tile(numpy.eye(shape[2], dtype=data.dtype), shape[:1] + (1,)*(len(shape)-1))
-        return PETSc.Mat().createAIJ((nrows, nrows), csr=(ai, aj, data), comm=COMM_SELF)
+        return PETSc.Mat().createAIJ(
+            (nrows, nrows), csr=(ai, aj, data),
+            comm=COMM_SELF,  # type: ignore [bad-argument-type]
+        )
 
     @cached_property
     def _element_kernels(self):

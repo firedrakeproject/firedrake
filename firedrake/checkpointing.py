@@ -193,7 +193,7 @@ class DumbCheckpoint:
         if mode == FILE_UPDATE and not exists:
             mode = FILE_CREATE
         self._vwr = PETSc.ViewerHDF5().create(name, mode=mode,
-                                              comm=self.comm)
+                                              comm=self.comm)  # type: ignore [bad-argument-type]
         if self.mode == FILE_READ:
             nprocs = self.read_attribute("/", "nprocs")
             if nprocs != self.comm.size:
@@ -728,7 +728,8 @@ class CheckpointFile:
         self.filename = filename
         self.comm = comm
         r"""The neme of the checkpoint file."""
-        self.viewer.create(filename, mode=mode, comm=self.comm)
+        self.viewer.create(filename, mode=mode,
+                           comm=self.comm)  # type: ignore [bad-argument-type]
         self.commkey = self.comm.py2f()
         assert self.commkey != MPI.COMM_NULL.py2f()
         self._function_spaces = {}
@@ -1364,7 +1365,7 @@ class CheckpointFile:
             permutation_name = None
             perm_is = None
         plex = PETSc.DMPlex()
-        plex.create(comm=self.comm)
+        plex.create(comm=self.comm)  # type: ignore [bad-argument-type]
         plex.setName(tmesh_name)
         # Check format
         path = os.path.join(self._path_to_topology(tmesh_name), "topology")

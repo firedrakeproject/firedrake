@@ -16,7 +16,7 @@ def _from_gmsh(filename, comm=None):
         COMM_WORLD).
     """
     comm = comm or COMM_WORLD
-    gmsh_plex = PETSc.DMPlex().createFromFile(filename, comm=comm)
+    gmsh_plex = PETSc.DMPlex().createFromFile(filename, comm=comm)  # type: ignore [bad-argument-type]
 
     return gmsh_plex
 

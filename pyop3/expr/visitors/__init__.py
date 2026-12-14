@@ -28,7 +28,7 @@ from pyop3.axis_tree.tree import (
 from pyop3.cache import memory_cache
 from pyop3.collections import OrderedFrozenSet, OrderedSet
 from pyop3.dtypes import IntType
-from pyop3.expr.base import ExpressionT, conditional, loopified_shape
+from pyop3.expr.base import conditional, loopified_shape
 from pyop3.expr.tensor import Dat, Mat, Scalar
 from pyop3.expr.tensor.base import (
     OutOfPlaceCallableTensorTransform,

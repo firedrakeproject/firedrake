@@ -64,7 +64,7 @@ def garbage_cleanup(obj: Any) -> None:
     gc.collect()
     comm = _extract_comm(obj)
     if comm:
-        PETSc.garbage_cleanup(comm)
+        PETSc.garbage_cleanup(comm)  # type: ignore [bad-argument-type]
     else:
         raise FiredrakePETScError("No comm found, cannot clean up garbage")
 
@@ -84,7 +84,7 @@ def garbage_view(obj: Any) -> None:
     gc.collect()
     comm = _extract_comm(obj)
     if comm:
-        PETSc.garbage_view(comm)
+        PETSc.garbage_view(comm)  # type: ignore [bad-argument-type]
     else:
         raise FiredrakePETScError("No comm found, cannot view garbage")
 

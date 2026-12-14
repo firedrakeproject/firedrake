@@ -754,7 +754,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property_until_topology_changes
     def _new_to_old_point_numbering_is(self) -> PETSc.IS:
-        return PETSc.IS().createGeneral(self._new_to_old_point_numbering, comm=MPI.COMM_SELF)
+        return PETSc.IS().createGeneral(self._new_to_old_point_numbering, comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]
 
     @cached_property_until_topology_changes
     def _old_to_new_cell_numbering(self) -> np.ndarray:

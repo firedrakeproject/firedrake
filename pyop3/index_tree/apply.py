@@ -4,6 +4,7 @@ import functools
 import itertools
 import numbers
 import types
+import typing
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,7 @@ from pyop3.index_tree.tree import (
     AffineSliceComponent,
     CalledMap,
     LoopContextFreeLoopIndex,
+    IndexTree,
     RegionSliceComponent,
     ScalarIndex,
     Slice,

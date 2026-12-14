@@ -346,7 +346,7 @@ class LocalLoopyKernelBuilder:
         return insn
 
     def generate_wrapper_kernel_args(self, tensor2temp):
-        args: list[lp.KernelArgument] = []
+        args: list[loopy.KernelArgument] = []
         tmp_args = []
 
         if self.bag.needs_coordinates:

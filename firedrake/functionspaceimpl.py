@@ -1638,7 +1638,7 @@ class FunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def local_ises(self) -> tuple[PETSc.IS]:
-        is_ = PETSc.IS().createStride(self.axes.buffer_size(include_ghosts=True), comm=MPI.COMM_SELF)
+        is_ = PETSc.IS().createStride(self.axes.buffer_size(include_ghosts=True), comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]
         is_.setBlockSize(self.block_size)
         return (is_,)
 
@@ -2211,7 +2211,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
         ises = []
         for label in self._labels:
             idxs = self.axes[label]._buffer_indices(include_ghosts=True)
-            is_ = PETSc.IS().createGeneral(idxs, comm=MPI.COMM_SELF)
+            is_ = PETSc.IS().createGeneral(idxs, comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]
             ises.append(is_)
         return tuple(ises)
 

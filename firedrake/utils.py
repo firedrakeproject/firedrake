@@ -256,7 +256,7 @@ def safe_is(is_: PETSc.IS, *, comm=MPI.COMM_SELF) -> PETSc.IS:
     are not correctly initialised.
 
     """
-    return is_ if is_ else PETSc.IS().createStride(0, comm=comm).toGeneral()
+    return is_ if is_ else PETSc.IS().createStride(0, comm=comm).toGeneral()  # type: ignore [bad-argument-type]
 
 
 def check_netgen_installed() -> None:

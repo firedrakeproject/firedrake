@@ -120,7 +120,7 @@ def IntervalMesh(
         simplex=False,
         periodic=False,
         interpolate=True,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
 
@@ -211,7 +211,7 @@ def PeriodicIntervalMesh(
         periodic=True,
         interpolate=True,
         sparseLocalize=False,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
 
@@ -573,7 +573,7 @@ def RectangleMesh(
         upper=(Lx, Ly),
         simplex=False,
         interpolate=True,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
 
@@ -932,7 +932,7 @@ def PeriodicRectangleMesh(
         periodic=periodic,
         interpolate=True,
         sparseLocalize=False,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
     if not quadrilateral:
@@ -1591,7 +1591,7 @@ def BoxMesh(
             simplex=False,
             periodic=False,
             interpolate=True,
-            comm=comm,
+            comm=comm,  # type: ignore [bad-argument-type]
         )
         _mark_mesh_boundaries(plex)
         return Mesh(
@@ -1818,7 +1818,7 @@ def PeriodicBoxMesh(
             periodic=directions,
             interpolate=True,
             sparseLocalize=False,
-            comm=comm,
+            comm=comm,  # type: ignore [bad-argument-type]
         )
         _mark_mesh_boundaries(plex)
         return Mesh(
