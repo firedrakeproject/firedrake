@@ -243,7 +243,6 @@ module = [
 ]
 disable_error_code = [
   "abstract",
-  "arg-type",  # FIXME FIRST
   "assignment",  # FIXME FIRST
   "attr-defined",
   "call-arg",

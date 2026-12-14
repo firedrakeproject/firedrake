@@ -274,7 +274,7 @@ class BCBase:
             index = 0
         cmpt = fs.component
         # TODO: need to test this logic
-        field_renumbering = dict([f, i] for i, f in enumerate(field))
+        field_renumbering = dict((f, i) for i, f in enumerate(field))
         if index in field:
             if len(field) == 1:
                 W = V

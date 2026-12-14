@@ -1,6 +1,7 @@
 import abc
 from enum import Enum
 from functools import cached_property
+from collections.abc import Sequence
 from typing import Iterable
 from textwrap import dedent
 import math
@@ -694,7 +695,7 @@ class MixedCovarianceOperator(CovarianceOperatorBase):
     CovarianceMat
     ~firedrake.preconditioners.covariance.CovariancePC
     """
-    def __init__(self, W: WithGeometry, subcovariances: Iterable[CovarianceOperatorBase]):
+    def __init__(self, W: WithGeometry, subcovariances: Sequence[CovarianceOperatorBase]):
         if len(subcovariances) != len(W.subspaces):
             raise ValueError(
                 "Need one covariance operator per component of mixed space")

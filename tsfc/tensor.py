@@ -23,7 +23,7 @@ def einsum(factors, sum_indices):
     subscript_parts = []
     for factor in factors:
         literal, = factor.children
-        selectors = []
+        selectors: list[int | slice] = []
         letters = []
         for index in factor.multiindex:
             if isinstance(index, int):

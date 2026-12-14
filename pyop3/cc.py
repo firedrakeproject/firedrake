@@ -277,7 +277,8 @@ def sniff_compiler(exe, comm=mpi.COMM_WORLD):
                 machine = platform.uname().machine
                 if machine == "arm64":
                     compiler = MacClangARMCompiler
-                elif machine == "x86_64":
+                else:
+                    assert machine == "x86_64"
                     compiler = MacClangCompiler
             elif name == "GNU":
                 compiler = MacGNUCompiler
@@ -289,6 +290,7 @@ def sniff_compiler(exe, comm=mpi.COMM_WORLD):
         # Now try and get a version number
         temp = Compiler()
         version = sniff_compiler_version(temp)
+        assert compiler is not None
         compiler = partial(compiler, version=version)
 
     return comm.bcast(compiler, root=0)

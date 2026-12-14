@@ -750,7 +750,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         mixed = type(self.function_space().ufl_element()) is MixedElement
 
         # Local evaluation
-        l_result = []
+        l_result: list[tuple[int, Any]] = []
         for i, p in enumerate(points):
             try:
                 if mixed:

@@ -1001,7 +1001,7 @@ class FiredrakeDMSwarm(PETSc.DMSwarm):
         remote[:, 1] = owner_indices
 
         sf = self.getPointSF()
-        sf.setGraph(npoints, local, remote)
+        sf.setGraph(npoints, local, remote)  # type: ignore [arg-type]
         self.setPointSF(sf)
 
     @contextmanager

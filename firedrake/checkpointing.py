@@ -845,7 +845,7 @@ class CheckpointFile:
                     reflected = o_r_map[tmesh.entity_orientations[:tmesh.cells.owned.local_size, -1]]
                     reflected_indices = (reflected == 1)
                     canonical_cell_orientations[reflected_indices] = 1 - canonical_cell_orientations[reflected_indices]
-                    cell_orientations_iset = PETSc.IS().createGeneral(canonical_cell_orientations, comm=tmesh.comm)
+                    cell_orientations_iset = PETSc.IS().createGeneral(canonical_cell_orientations, comm=tmesh.comm)  # type: ignore [arg-type]
                     cell_orientations_iset.setName("_".join([PREFIX_IMMERSED, "cell_orientations_iset"]))
                     self.viewer.pushGroup(path)
                     cell_orientations_iset.view(self.viewer)
@@ -1307,7 +1307,7 @@ class CheckpointFile:
                 _, _, lsf = self._function_load_utils[tmesh_key + sd_key]
                 nroots, _, _ = lsf.getGraph()
                 cell_orientations_a = np.empty(nroots, dtype=utils.IntType)
-                cell_orientations_a_iset = PETSc.IS().createGeneral(cell_orientations_a, comm=self.comm)
+                cell_orientations_a_iset = PETSc.IS().createGeneral(cell_orientations_a, comm=self.comm)  # type: ignore [arg-type]
                 cell_orientations_a_iset.setName("_".join([PREFIX_IMMERSED, "cell_orientations_iset"]))
                 self.viewer.pushGroup(path)
                 cell_orientations_a_iset.load(self.viewer)
@@ -1373,7 +1373,7 @@ class CheckpointFile:
         plex.distributionSetName(distribution_name)
         sfXB = plex.topologyLoad(self.viewer)
         plex.coordinatesLoad(self.viewer, sfXB)
-        plex.distributionSetName(None)
+        plex.distributionSetName(None)  # type: ignore [arg-type]
         plex.labelsLoad(self.viewer, sfXB)
         self.viewer.popFormat()
         # These labels are distribution dependent.
@@ -1381,7 +1381,7 @@ class CheckpointFile:
         plex.removeLabel("firedrake_is_ghost")
         if load_distribution_permutation:
             chart_size = np.empty(1, dtype=utils.IntType)
-            chart_sizes_iset = PETSc.IS().createGeneral(chart_size, comm=self.comm)
+            chart_sizes_iset = PETSc.IS().createGeneral(chart_size, comm=self.comm)  # type: ignore [arg-type]
             chart_sizes_iset.setName("chart_sizes")
             path = self._path_to_distribution(tmesh_name, distribution_name)
             self.viewer.pushGroup(path)
@@ -1391,7 +1391,7 @@ class CheckpointFile:
             perm = np.empty(chart_size, dtype=utils.IntType)
             path = self._path_to_permutation(tmesh_name, distribution_name, permutation_name)
             self.viewer.pushGroup(path)
-            perm_is = PETSc.IS().createGeneral(perm, comm=self.comm)
+            perm_is = PETSc.IS().createGeneral(perm, comm=self.comm)  # type: ignore [arg-type]
             perm_is.setName("permutation")
             perm_is.load(self.viewer)
             perm_is.setName(None)

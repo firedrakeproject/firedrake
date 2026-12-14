@@ -121,17 +121,17 @@ class AffineSliceComponent(SliceComponent):
     # {{{ instance attrs
 
     _component: AxisComponentLabelT
-    start: numbers.Integral
-    stop: numbers.Integral | None
-    step: numbers.Integral
+    start: int
+    stop: int | None
+    step: int
     label: NodeComponentLabelT
 
     def __init__(
         self,
         component: AxisComponentLabelT,
-        start: numbers.Integral = 0,
-        stop: numbers.Integral | None = None,
-        step: numbers.Integral = 1,
+        start: int = 0,
+        stop: int | None = None,
+        step: int = 1,
         label: NodeComponentLabelT = DECIDE,
     ) -> None:
         object.__setattr__(self, "_component", component)

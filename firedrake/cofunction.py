@@ -407,7 +407,6 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
     @CofunctionMixin._ad_annotate_isub
     def __isub__(self, expr):
-
         if np.isscalar(expr):
             dat = self.dat
             dat -= expr

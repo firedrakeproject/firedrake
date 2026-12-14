@@ -257,7 +257,7 @@ class LabelledForm(object):
     """
     __slots__ = ["terms"]
 
-    def __init__(self, *terms: Sequence[Term]):
+    def __init__(self, *terms: Union[Term, "LabelledForm"]):
         """
         Parameters
         ----------

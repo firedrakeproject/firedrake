@@ -71,6 +71,8 @@ def index_axes(
             return orig_axes
         else:
             raise ValueError
+    else:
+        typing.cast(IndexTree, index_tree)
 
     # Determine the target axes addressed by the index tree. Since the index
     # tree defines the shape of the resulting indexed axis tree, each index
@@ -249,11 +251,11 @@ def compose_targets(orig_axes, orig_targets, indexed_axes, indexed_target, fullm
         # TODO: use merge_targets, but also need to do a subst
         # merged = merge_targets()
         # some of these cannot be combined, and others can!
-        AAA = []
+        component_targets = []
         indexed_axis_targets = indexed_target[path_]
         expr_replace_map = utils.merge_dicts(t.replace_map for t in indexed_axis_targets)
         for target_path in fullmap[path_]:
-            BBB = []  # cannot be mixed
+            target_combinations = []  # cannot be mixed
             for orig_axis_targets in orig_targets[target_path]:
                 composed_axis_targets = []
                 for orig_axis_target in orig_axis_targets:
@@ -262,12 +264,12 @@ def compose_targets(orig_axes, orig_targets, indexed_axes, indexed_target, fullm
                         orig_axis_target.axis, orig_axis_target.component, composed_expr
                     )
                     composed_axis_targets.append(composed_axis_target)
-                BBB.append(composed_axis_targets)
-            AAA.append(BBB)
+                target_combinations.append(composed_axis_targets)
+            component_targets.append(target_combinations)
 
         # also used in leaf_target_paths, generalise
         merged = []
-        for debug in itertools.product(*AAA):
+        for debug in itertools.product(*component_targets):
             merged.append(utils.reduce("+", debug, []))
 
         composed_target[path_] = utils.freeze(merged)

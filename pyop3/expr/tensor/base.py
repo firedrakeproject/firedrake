@@ -266,7 +266,7 @@ class Tensor(TerminalExpression, abc.ABC):
 
             return self._symbolic_assign(other, mode, **kwargs)
 
-    def _symbolic_assign(self, other, /, mode: Literal["write", "inc"], **kwargs) -> pyop3.insn.Assignment:
+    def _symbolic_assign(self, other, /, mode: Literal["write", "inc", "max", "min"], **kwargs) -> pyop3.insn.Assignment:
         import pyop3
         from pyop3.insn import Assignment
 
@@ -281,7 +281,7 @@ class Tensor(TerminalExpression, abc.ABC):
         self,
         other,
         /,
-        mode: Literal["write", "inc"],
+        mode: Literal["write", "inc", "max", "min"],
         _weakref: bool = True,
     ) -> pyop3.insn.Assignment:
         from pyop3.insn import Assignment

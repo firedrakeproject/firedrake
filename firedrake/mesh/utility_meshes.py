@@ -924,10 +924,10 @@ def PeriodicRectangleMesh(
                 f"Cannot have a periodic mesh with periodicity '{direction}'"
             )
 
-    plex = PETSc.DMPlex().createBoxMesh(
-        (nx, ny),
+    plex = PETSc.DMPlex().createBoxMesh(  # type: ignore [arg-type]
+        [nx, ny],
         lower=(0., 0.),
-        upper=(Lx, Ly),
+        upper=[Lx, Ly],
         simplex=False,
         periodic=periodic,
         interpolate=True,
@@ -936,6 +936,7 @@ def PeriodicRectangleMesh(
     )
     _mark_mesh_boundaries(plex)
     if not quadrilateral:
+        assert diagonal is not None
         plex = _refine_quads_to_triangles(plex, diagonal)
 
     return Mesh(

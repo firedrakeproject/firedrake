@@ -36,7 +36,7 @@ class Scalar(Tensor):
     # TODO: It would be nice to accept dtype here to alloc an empty thing
     def __init__(
         self,
-        value: numbers.Number | None = None,
+        value=None,
         comm: MPI.Comm | None = None,
         *,
         buffer: AbstractBuffer | None = None,

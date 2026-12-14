@@ -791,9 +791,6 @@ class LoopIndexVar(TerminalExpression):
         return f"{type(self).__name__}({self.loop_index!r}, {self.axis.label!r})"
 
 
-ExpressionT = Expression | numbers.Number
-
-
 @functools.singledispatch
 def as_str(expr):
     return expr._full_str

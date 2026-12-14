@@ -1195,7 +1195,7 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         # held in the first region (which is 'owned' + 'unconstrained').
         size = self.free.buffer_size(include_ghosts=False)
         block_size = np.prod(block_shape, dtype=int)
-        vec.setSizes((size, None), bsize=block_size)
+        vec.setSizes((size, None), bsize=block_size)  # type: ignore [arg-type]
         vec.setUp()
         return vec
 
@@ -1380,7 +1380,7 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
 
     def __init__(
         self,
-        node_map: Mapping[PathT, Axis] | None = None,
+        node_map: Axis | Mapping[ConcretePathT, Axis | None] | None = None,
         *,
         comm: MPI.Comm | None = None,
         _validate: bool = True,
@@ -1587,8 +1587,7 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
 
         return axis_tree
 
-    # NOTE: should default to appending (assuming linear)
-    def add_axis(self, path: PathT, axis: Axis) -> AxisTree:
+    def add_axis(self, path: PathT | None, axis: Axis) -> AxisTree:
         return super().add_node(path, axis)
 
     @property
@@ -2800,7 +2799,9 @@ def axis_tree_is_valid_subset(candidate, target) -> bool:
     return True
 
 
-def complete_axis_targets(targets: idict[ConcretePathT, tuple[tuple]]) -> idict:
+def complete_axis_targets(
+    targets: Mapping[ConcretePathT, tuple[tuple[AxisTarget, ...], ...]],
+) -> idict[ConcretePathT, tuple[tuple[AxisTarget, ...], ...]]:
     new_targets = dict(targets)
     if idict() not in targets:
         new_targets[idict()] = ((),)

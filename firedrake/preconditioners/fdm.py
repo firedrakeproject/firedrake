@@ -205,9 +205,9 @@ class FDMPC(PCBase):
         self.embedding_element = ebig
 
         if Vbig.block_size == 1:
-            self.fises = PETSc.IS().createGeneral(fdofs, comm=COMM_SELF)
+            self.fises = PETSc.IS().createGeneral(fdofs, comm=COMM_SELF)  # type: ignore [arg-type]
         else:
-            self.fises = PETSc.IS().createBlock(Vbig.block_size, fdofs, comm=COMM_SELF)
+            self.fises = PETSc.IS().createBlock(Vbig.block_size, fdofs, comm=COMM_SELF)  # type: ignore [arg-type]
 
         # Create data structures needed for assembly
         # FIXME: This won't work as there is not mat_spec
@@ -2090,7 +2090,7 @@ class PoissonFDMPC(FDMPC):
             for e in range(nel):
                 # Ae = Be kron Bq[e]
                 adata = numpy.sum(Bq.dat.data_ro[index_coef(e)], axis=0)
-                Ae = PETSc.Mat().createAIJWithArrays(bshape, (aptr, aidx, adata), comm=COMM_SELF)
+                Ae = PETSc.Mat().createAIJWithArrays(bshape, (aptr, aidx, adata), comm=COMM_SELF)  # type: ignore [arg-type]
                 Ae = Be.kron(Ae)
                 rindices = get_rindices(e, result=rindices)
                 update_A(A, Ae, rindices)

@@ -109,7 +109,8 @@ multiple devices.
     - This should not be imported to other modules - value accessed through getter
     - All modification should be controlled via the offloading function.
 """
-_current_device = contextvars.ContextVar("current_device", default=HOST_DEVICE)
+_current_device: contextvars.ContextVar[Device] = \
+    contextvars.ContextVar("current_device", default=HOST_DEVICE)
 
 
 @contextlib.contextmanager
