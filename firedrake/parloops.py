@@ -129,7 +129,7 @@ def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
         a loopy kernel. The domains and instructions should be specified
         in loopy kernel syntax. See the `loopy tutorial
         <https://documen.tician.de/loopy/tutorial.html>`_ for details.
-    measure : ufl.measure.Measure | firedrake.parloops._DirectLoop
+    measure : ufl.measure.Measure | :data:`~firedrake.parloops.direct`
         A UFL :class:`~ufl.measure.Measure` which determines the
         manner in which the iteration over the mesh is to occur.
         Alternatively, you can pass :data:`direct` to designate a direct loop.

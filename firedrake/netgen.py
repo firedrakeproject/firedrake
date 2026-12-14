@@ -139,12 +139,12 @@ def _snap_to_netgen(plex: PETSc.DMPlex, geometry: "ngm.Mesh") -> "ngm.Mesh":
     ----------
     plex : petsc4py.PETSc.DMPlex
         A DMPlex with linear coordinates. Its coordinates are modified in place.
-    geometry : netgen.meshing.Mesh
+    geometry : ``netgen.meshing.Mesh``
         The Netgen mesh of the coarse mesh.
 
     Returns
     -------
-    netgen.meshing.Mesh
+    ``netgen.meshing.Mesh``
         The Netgen mesh of the local part of ``plex``.
     """
     ngmesh = createNetgenMesh(plex, geometry)
@@ -215,7 +215,7 @@ class FiredrakeMesh:
 
     Parameters
     ----------
-    mesh : netgen.meshing.Mesh | ngsolve.comp.Mesh | petsc4py.PETSc.DMPlex
+    mesh : ``netgen.meshing.Mesh`` | ``ngsolve.comp.Mesh`` | petsc4py.PETSc.DMPlex
         The mesh object. It can be either a Netgen/NGSolve mesh or a PETSc DMPlex.
     netgen_flags : dict | None
         The dictionary of flags to be passed to ngsPETSc.

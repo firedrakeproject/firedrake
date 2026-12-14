@@ -159,7 +159,7 @@ class Matrix(MatrixBase):
     ----------
     a : ufl.BaseForm
         The bilinear form this :class:`Matrix` represents.
-    mat : pyop3.Mat | petsc4py.PETSc.Mat
+    mat : pyop3.expr.tensor.mat.Mat | petsc4py.PETSc.Mat
         The underlying matrix object. Either a PyOP2 Mat or a PETSc Mat.
     bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
         An iterable of boundary conditions to apply to this :class:`Matrix`.
