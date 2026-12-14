@@ -107,7 +107,7 @@ def dual_evaluation_kernel(operand, dual_arg, parameters=None,
     tsfc.kernel_interface.firedrake_loopy.Kernel
         The generated kernel.
     """
-    source_mesh = extract_unique_domain(operand)
+    source_mesh: ufl.AbstractDomain = extract_unique_domain(operand)
     target_space = dual_arg.arguments()[0].ufl_function_space()
 
     # Reconstruct the target space as a runtime Quadrature space

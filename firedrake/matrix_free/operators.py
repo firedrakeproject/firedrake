@@ -1,5 +1,6 @@
+from collections.abc import Sequence
 from collections import OrderedDict
-from typing import Any, Iterable
+from typing import Any
 import itertools
 
 from mpi4py import MPI
@@ -70,8 +71,8 @@ class ImplicitMatrixContext:
     def __init__(
         self,
         a: ufl.BaseForm,
-        row_bcs: Iterable[DirichletBC] = (),
-        col_bcs: Iterable[DirichletBC] = (),
+        row_bcs: Sequence[DirichletBC] = (),
+        col_bcs: Sequence[DirichletBC] = (),
         fc_params: dict[str, Any] | None = None,
         appctx: dict[str, Any] | None = None
     ):

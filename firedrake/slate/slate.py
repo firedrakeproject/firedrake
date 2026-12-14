@@ -1100,7 +1100,7 @@ class TensorOp(TensorBase):
         the tensor.
         """
         collected_domains = [op.ufl_domains() for op in self.operands]
-        return sort_domains(join_domains(chain(*collected_domains)))
+        return sort_domains(join_domains(list(chain(*collected_domains))))
 
     def subdomain_data(self):
         """Returns a mapping on the tensor:

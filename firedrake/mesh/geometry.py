@@ -1075,7 +1075,10 @@ def make_mesh_from_mesh_topology(topology, name, tolerance=0.5):
     return mesh
 
 
-def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl.FiniteElement) -> "CoordinatelessFunction":
+def coordinates_from_topology(
+    topology: AbstractMeshTopology,
+    element: finat.ufl.FiniteElementBase,
+) -> "CoordinatelessFunction":
     """Convert DMPlex coordinates into Firedrake coordinates.
 
     Parameters

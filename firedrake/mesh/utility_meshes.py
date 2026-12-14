@@ -578,6 +578,7 @@ def RectangleMesh(
     _mark_mesh_boundaries(plex)
 
     if not quadrilateral:
+        assert diagonal is not None
         plex = _refine_quads_to_triangles(plex, diagonal)
 
     return Mesh(
@@ -677,6 +678,7 @@ def TensorRectangleMesh(
     plex.removeLabel("boundary_faces")
 
     if not quadrilateral:
+        assert diagonal is not None
         plex = _refine_quads_to_triangles(plex, diagonal)
 
     return Mesh(
@@ -925,9 +927,9 @@ def PeriodicRectangleMesh(
             )
 
     plex = PETSc.DMPlex().createBoxMesh(  # type: ignore [arg-type]
-        [nx, ny],
+        [nx, ny],  # type: ignore [bad-argument-type]
         lower=(0., 0.),
-        upper=[Lx, Ly],
+        upper=[Lx, Ly],  # type: ignore [bad-argument-type]
         simplex=False,
         periodic=periodic,
         interpolate=True,

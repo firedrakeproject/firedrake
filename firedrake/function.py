@@ -14,7 +14,7 @@ from ctypes import POINTER, c_int, c_double, c_void_p
 from collections.abc import Collection
 from numbers import Number
 from functools import partial
-from typing import Tuple
+from typing import Any
 from mpi4py import MPI
 
 import pyop3 as op3
@@ -844,7 +844,7 @@ class PointEvaluator:
             redundant=self.redundant, tolerance=None
         )
 
-    def evaluate(self, function: Function) -> np.ndarray | Tuple[np.ndarray, ...]:
+    def evaluate(self, function: Function) -> np.ndarray | tuple[np.ndarray, ...]:
         r"""Evaluate the given :class:`Function`.
         Points that were not found in the mesh will be evaluated to np.nan.
 
@@ -855,7 +855,7 @@ class PointEvaluator:
 
         Returns
         -------
-        numpy.ndarray | Tuple[numpy.ndarray, ...]
+        numpy.ndarray | tuple[numpy.ndarray, ...]
             A Numpy array of values at the points. If the function is scalar-valued, the Numpy array
             has shape ``(len(points),)``. If the function is vector-valued with shape ``(n,)``, the Numpy array has shape
             ``(len(points), n)``. If the function is tensor-valued with shape ``(n, m)``, the Numpy array has shape

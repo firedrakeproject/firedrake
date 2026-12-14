@@ -4,7 +4,7 @@ import abc
 import functools
 import numbers
 from collections.abc import Hashable, Mapping
-from typing import Any, NoReturn, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
 import numpy as np
 from mpi4py import MPI
@@ -18,6 +18,9 @@ from pyop3 import utils
 from pyop3.axis_tree import UNIT_AXIS_TREE, AxisTree
 from pyop3.dtypes import IntType, RealType
 from pyop3.node import Node, Terminal
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 class Expression(Node, abc.ABC):

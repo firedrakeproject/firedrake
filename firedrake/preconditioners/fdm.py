@@ -636,7 +636,7 @@ class FDMPC(PCBase):
             ai *= shape[2]
             data = numpy.tile(numpy.eye(shape[2], dtype=data.dtype), shape[:1] + (1,)*(len(shape)-1))
         return PETSc.Mat().createAIJ(
-            (nrows, nrows), csr=(ai, aj, data),
+            (nrows, nrows), csr=(ai, aj, data),  # type: ignore [bad-argument-type]
             comm=COMM_SELF,  # type: ignore [bad-argument-type]
         )
 
@@ -2399,15 +2399,15 @@ def numpy_to_petsc(A_numpy, dense_indices, diag=True, block=False, comm=None):
     nnz[dense_indices] = len(dense_indices) if block else n
 
     imode = PETSc.InsertMode.INSERT
-    A_petsc = PETSc.Mat().createAIJ(A_numpy.shape, nnz=(nnz, 0), comm=comm)
+    A_petsc = PETSc.Mat().createAIJ(A_numpy.shape, nnz=(nnz, 0), comm=comm)  # type: ignore [bad-argument-type]
     idx = numpy.arange(n, dtype=PETSc.IntType)
     if block:
         values = A_numpy[dense_indices, :][:, dense_indices]
         A_petsc.setValues(dense_indices, dense_indices, values, imode)
     else:
         for j in dense_indices:
-            A_petsc.setValues(j, idx, A_numpy[j, :], imode)
-            A_petsc.setValues(idx, j, A_numpy[:, j], imode)
+            A_petsc.setValues(j, idx, A_numpy[j, :], imode)  # type: ignore [bad-argument-type]
+            A_petsc.setValues(idx, j, A_numpy[:, j], imode)  # type: ignore [bad-argument-type]
     if diag:
         idx = idx[:, None]
         values = A_numpy.diagonal()[:, None]

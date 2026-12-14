@@ -281,7 +281,7 @@ def create_matis(a, local_mat_type, cellwise=False, bcs=()):
     rmap = local_to_global_map(form.arguments()[0].function_space(), cellwise)
     cmap = local_to_global_map(form.arguments()[1].function_space(), cellwise)
 
-    Amatis = PETSc.Mat().createIS(sizes, comm=comm)
+    Amatis = PETSc.Mat().createIS(sizes, comm=comm)  # type: ignore [bad-argument-type]
     Amatis.setISAllowRepeated(cellwise)
     Amatis.setLGMap(rmap, cmap)
     Amatis.setISLocalMat(tensor.petscmat)

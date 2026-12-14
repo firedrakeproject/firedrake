@@ -135,7 +135,7 @@ class LoopyCodegenContext(CodegenContext):
                     indices.append(pym.var(iname))
                 index_tuple = tuple(indices)
                 ref = lp.symbolic.SubArrayRef(
-                    index_tuple, pym.Subscript(pym.Variable(name_in_kernel), index_tuple)
+                    index_tuple, pym.var(name_in_kernel)[index_tuple]
                 )
             else:
                 assert isinstance(loopy_arg, lp.ValueArg)

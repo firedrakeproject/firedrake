@@ -10,7 +10,6 @@ import itertools
 import os
 import pickle
 import re
-import typing
 import weakref
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Mapping, MutableMapping

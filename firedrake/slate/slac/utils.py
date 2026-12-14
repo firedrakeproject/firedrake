@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from typing import Any
 
 from ufl.corealg.multifunction import MultiFunction
 
@@ -372,7 +373,7 @@ def _match_caller_callee_argument_dimension_for_single_kernel(
                 callee_knl.arg_dict,
                 arg_id_to_shape)
 
-        new_callee_insns = []
+        new_callee_insns: list[Any] = []
         for callee_insn in callee_knl.instructions:
             if isinstance(callee_insn, MultiAssignmentBase):
                 new_callee_insns.append(callee_insn

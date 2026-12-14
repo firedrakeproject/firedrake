@@ -1379,7 +1379,7 @@ class MixedInterpolator(Interpolator):
         for indices, (interp, sub_bcs) in Isub.items():
             blocks[indices] = interp._get_callable(bcs=sub_bcs, mat_type=sub_mat_type)().petscmat
         isrows, iscols = (V.field_ises for V in spaces)
-        return PETSc.Mat().createNest(blocks, isrows=isrows, iscols=iscols, comm=self.target_space.comm)
+        return PETSc.Mat().createNest(blocks, isrows=isrows, iscols=iscols, comm=self.target_space.comm)  # type: ignore [bad-argument-type]
 
     def _build_aij(
             self,
