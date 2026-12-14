@@ -9,11 +9,13 @@ def annotate_assemble(assemble):
     @wraps(assemble)
     def wrapper(form, *args, **kwargs):
         """Annotate the assembly of a form.
-        
-        When a form is assembled, the information about its nonlinear dependencies is lost, and it is no longer easy to manipulate.
 
-        Therefore, we decorate :func:`.assemble` to *attach the form to the assembled object*. This lets the automatic annotation work,
-        even when the user calls the lower-level :py:data:`solve(A, x, b)`.
+        When a form is assembled, the information about its nonlinear
+        dependencies is lost, and it is no longer easy to manipulate.
+
+        Therefore, we decorate :func:`.assemble` to *attach the form to the
+        assembled object*. This lets the automatic annotation work, even when
+        the user calls the lower-level :py:data:`solve(A, x, b)`.
         """
         ad_block_tag = kwargs.pop("ad_block_tag", None)
         annotate = annotate_tape(kwargs)
