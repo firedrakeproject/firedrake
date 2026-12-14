@@ -71,7 +71,6 @@ class VertexBasedLimiter(Limiter):
         self._limit_kernel = (domain, instructions)
 
     def _construct_centroid_solver(self):
-        """
         """Construct a linear problem for computing the centroids.
 
         Returns
