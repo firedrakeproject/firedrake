@@ -2649,7 +2649,8 @@ def _axis_nest_from_constraints(axis_constraints: Sequence[AxisConstraint], visi
 
 def merge_axis_constraints(root_axis: op3.Axis, axis_constraintss: Sequence[Sequence[AxisConstraint]]) -> tuple[AxisConstraint]:
     # start by collecting like axes
-    axis_info: defaultdict[op3.Axis, dict[op3.ComponentLabelT, idict]] = defaultdict(dict)
+    axis_info: defaultdict[op3.Axis, dict[op3.types.AxisComponentLabelT, idict]] = \
+        defaultdict(dict)
     for root_component, constraints in zip(root_axis.components, axis_constraintss, strict=True):
         for constraint in constraints:
             axis_info[constraint.axis][root_component.label] = constraint.within_axes

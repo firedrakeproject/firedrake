@@ -255,7 +255,6 @@ disable_error_code = [
   "import-untyped",
   "list-item",
   "misc",
-  "name-defined",
   "no-any-return",
   "no-any-unimported",
   "no-redef",

@@ -300,7 +300,7 @@ def strict_cast(obj: Any, dtype: type | np.dtype) -> Any:
         return obj.astype(dtype, casting="same_kind")
 
 
-def strict_int(num: numbers.Number) -> npt.DtypeLike[IntType]:
+def strict_int(num: numbers.Number) -> npt.DTypeLike:
     return strict_cast(num, IntType)
 
 

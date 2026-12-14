@@ -3,7 +3,7 @@ from __future__ import annotations
 import abc
 import functools
 import types
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from functools import cached_property
 from itertools import chain
 from typing import TYPE_CHECKING, Any
@@ -162,10 +162,7 @@ class LabeledTree(AbstractLabeledTreeLike):
 
     @classmethod
     def _node_map_from_nest(
-        cls,
-        nest: Mapping[NodeLike, Sequence[Mapping | NodeLike]] | NodeLike,
-        *,
-        _path: ConcretePathT = idict(),
+        cls, nest, *, _path: ConcretePathT = idict()
     ) -> dict:
         def as_labeled_node(nodelike):
             node = cls._as_node(nodelike)
