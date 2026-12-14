@@ -18,7 +18,7 @@ class Limiter(object, metaclass=ABCMeta):
 
     @abstractmethod
     def apply(self, field):
-        """Re-computes centroids and applies limiter to given field."""
+        """Re-compute centroids and applies limiter to given field."""
         pass
 
     @abstractmethod

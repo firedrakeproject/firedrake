@@ -694,7 +694,7 @@ class _SNESContext:
 
     @staticmethod
     def form_objective(snes, X):
-        r"""Form the objective for this problem
+        r"""Form the objective for this problem.
 
         Parameters
         ----------
@@ -765,7 +765,7 @@ class _SNESContext:
 
     @staticmethod
     def form_jacobian(snes, X, J, P):
-        r"""Form the Jacobian for this problem
+        r"""Form the Jacobian for this problem.
 
         Parameters
         ----------

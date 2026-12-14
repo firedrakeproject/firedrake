@@ -21,7 +21,7 @@ class VertexBasedLimiter(Limiter):
     """
 
     def __init__(self, space):
-        """Initialise limiter
+        """Initialise limiter.
 
         Parameters
         ----------
@@ -72,7 +72,7 @@ class VertexBasedLimiter(Limiter):
 
     def _construct_centroid_solver(self):
         """
-        Constructs a linear problem for computing the centroids
+        """Construct a linear problem for computing the centroids.
 
         Returns
         -------

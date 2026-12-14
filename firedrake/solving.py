@@ -402,7 +402,7 @@ def _extract_args(*args, **kwargs):
 
 
 def _extract_bcs(bcs):
-    """Extract and check argument bcs"""
+    """Extract and check argument bcs."""
     from firedrake.bcs import BCBase, EquationBC
     if bcs is None:
         return ()
