@@ -39,7 +39,7 @@ shape : tuple
 vector : firedrake.slate.slate.AssembledVector
     The :class:`~.slate.AssembledVector` containing the relevant data to be placed into
     the temporary.
-local_temp : gem.Variable
+local_temp : gem.gem.Variable
     The local temporary for the coefficient vector.
 """
 

@@ -453,7 +453,7 @@ class SchurComplementBuilder(object):
         return self.inv(A, P, self.jacobi_A00, self.preonly_A00)
 
     def retrieve_user_S_approx(self, pc, usercode):
-        """Retrieve a user-defined :class:`firedrake.preconditioners.AuxiliaryOperator` from the PETSc Options,
+        """Retrieve a user-defined :class:`firedrake.preconditioners.assembled.AuxiliaryOperatorPC` from the PETSc Options,
         which is an approximation to the Schur complement and its inverse is used
         to precondition the local solve in the reconstruction calls (e.g.).
         """

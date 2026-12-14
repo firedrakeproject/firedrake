@@ -208,7 +208,7 @@ def gem_to_loopy(gem_expr, var2terminal, scalar_type):
 
     Returns
     -------
-    slate_loopy : tuple[loopy.TranslationUnit, loopy.GlobalArg]
+    slate_loopy : tuple[loopy.TranslationUnit, loopy.ArrayArg]
         2-tuple of loopy kernel for slate operations and loopy GlobalArg for the output
         variable.
     """
