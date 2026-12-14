@@ -228,6 +228,7 @@ exclude = ["firedrake/_check"]
 [[tool.mypy.overrides]]
 module = [
   "firedrake.*",
+  "firedrake.adjoint.*",
   "firedrake.fml.*",
   "firedrake.external_operators.*",
   "firedrake.mesh.*",
@@ -274,5 +275,5 @@ disable_error_code = [
 ]
 
 [[tool.mypy.overrides]]
-module =["tinyasm.*"]
+module = ["tinyasm.*"]
 disable_error_code = ["import-not-found"]

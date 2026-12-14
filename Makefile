@@ -59,7 +59,7 @@ dockerlint:
 
 .PHONY: typecheck
 typecheck:
-	@echo "    Running type checker"
+	@echo "    Type checking packages"
 	@python -m mypy -p firedrake -p pyop3 -p tsfc
 
 # NOTE: It is recommended to run this command from inside the 'firedrake'
