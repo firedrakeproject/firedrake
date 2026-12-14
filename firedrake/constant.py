@@ -69,7 +69,7 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
 
     Parameters
     ----------
-    value : numpy.typing.ArrayLike
+    value : :data:`numpy.typing.ArrayLike`
         The value of the constant.  May either be a scalar, an
         iterable of values (for a vector-valued constant), or an iterable
         of iterables (or numpy array with 2-dimensional shape) for a
@@ -121,7 +121,7 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
 
         Parameters
         ----------
-        x : numpy.typing.ArrayLike | None
+        x : :data:`numpy.typing.ArrayLike` | None
             The coordinate to evaluate at (ignored).
         mapping : collections.abc.Mapping | None
             A mapping (ignored).
@@ -155,7 +155,7 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
 
         Parameters
         ----------
-        value : numpy.typing.ArrayLike
+        value : :data:`numpy.typing.ArrayLike`
             The value to set. It must have the appropriate shape.
 
         Returns

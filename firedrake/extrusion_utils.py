@@ -28,7 +28,7 @@ def make_extruded_coords(extruded_topology, base_coords, ext_coords,
         A :class:`firedrake.function.Function` to read the base coordinates from.
     ext_coords : firedrake.function.CoordinatelessFunction | firedrake.function.Function
         A :class:`firedrake.function.Function` to write the extruded coordinates into.
-    layer_height : numpy.typing.ArrayLike
+    layer_height : :data:`numpy.typing.ArrayLike`
         The height for each layer. Either a scalar,
         where layers will be equi-spaced at the specified height, or a
         1D array of variable layer heights to use through the extrusion.

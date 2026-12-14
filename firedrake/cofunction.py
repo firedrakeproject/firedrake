@@ -53,12 +53,12 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
             If a :class:`Cofunction` is passed, its function space
             will be used to build this cofunction.  In this
             case, the function values are copied.
-        val : numpy.typing.ArrayLike | pyop3.expr.tensor.dat.Dat | firedrake.cofunction.Cofunction | None
+        val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.cofunction.Cofunction | None
             The initial values of this cofunction.
             If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`Cofunction`, then the data will be shared.
         name : str | None
             A user-defined name for this :class:`Cofunction`.
-        dtype : numpy.typing.DTypeLike
+        dtype : :data:`numpy.typing.DTypeLike`
             The data type of the values. The default is ``ScalarType``.
         count : int | None
             The :class:`ufl.Cofunction` count that gives the symbolic identity
