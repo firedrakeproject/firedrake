@@ -6,7 +6,7 @@ import ufl
 
 
 def annotate_solve(solve):
-    """This solve routine wraps the Firedrake :func:`.solve` call.
+    """Annotate the Firedrake :func:`.solve` call.
 
     Its purpose is to annotate the model, recording what solves occur and what forms are involved, so that
     the adjoint and tangent linear models may be constructed automatically by pyadjoint.
