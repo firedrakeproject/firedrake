@@ -209,3 +209,71 @@ max-line-length = 88 # default
 ignore = [
   "E501", # line too long
 ]
+
+[tool.mypy]
+# The following are the 'optimal' mypy settings that we would like the entire
+# repository to conform to. We selectively undo the tests that are yet to pass
+# for specific cases below.
+# Suggested at https://blog.wolt.com/engineering/2021/09/30/professional-grade-mypy-configuration/
+disallow_untyped_defs = true
+disallow_any_unimported = true
+no_implicit_optional = true
+check_untyped_defs = true
+warn_return_any = true
+warn_unused_ignores = true
+show_error_codes = true
+
+exclude = ["firedrake/_check"]
+
+[[tool.mypy.overrides]]
+module = [
+  "firedrake.*",
+  "firedrake.adjoint.*",
+  "firedrake.fml.*",
+  "firedrake.external_operators.*",
+  "firedrake.mesh.*",
+  "firedrake.ml.*",
+  "firedrake.ml.jax.*",
+  "firedrake.preconditioners.*",
+  "firedrake.pyplot.*",
+  "pyop3.*",
+  "pyop3.expr.tensor.*",
+  "pyop3.index_tree.*",
+  "tsfc.*",
+]
+disable_error_code = [
+  "abstract",
+  "arg-type",  # FIXME FIRST
+  "assignment",  # FIXME FIRST
+  "attr-defined",
+  "call-arg",
+  "call-overload",
+  "dict-item",
+  "func-returns-value",
+  "has-type",
+  "import-not-found",
+  "import-untyped",
+  "index",
+  "list-item",
+  "misc",
+  "name-defined",
+  "no-any-return",
+  "no-any-unimported",
+  "no-redef",
+  "no-untyped-def",
+  "nonetype-type",
+  "operator",
+  "override",
+  "return",
+  "return-value",
+  "truthy-function",
+  "type-arg",  # FIXME FIRST
+  "type-var",
+  "union-attr",
+  "valid-type",  # FIXME FIRST
+  "var-annotated",
+]
+
+[[tool.mypy.overrides]]
+module = ["tinyasm.*"]
+disable_error_code = ["import-not-found"]
