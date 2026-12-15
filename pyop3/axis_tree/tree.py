@@ -867,16 +867,6 @@ class AbstractAxisTree(LoopContextFreeAxisTreeLike):
                             region_labels.add(region.label)
         return tuple(region_labels)
 
-    def iter(self, *, eager=False) -> pyop3.LoopIndex:
-        import pyop3
-
-        if eager:
-            raise NotImplementedError
-        elif self.is_linear:
-            return pyop3.LoopContextFreeLoopIndex(self)
-        else:
-            return pyop3.LoopIndex(self)
-
 
 class AbstractUnitAxisTree(AbstractAxisTree):
     """Base class for 'unit' (1-sized) axis trees."""
@@ -1307,6 +1297,16 @@ class AbstractIndexedAxisTree(LoopContextFreeAxisTreeLike):
         return IndexedAxisTree(
             linearized_axis_tree, self.unindexed, targets=linearized_targets,
         )
+
+    def iter(self, *, eager=False) -> pyop3.LoopIndex:
+        import pyop3
+
+        if eager:
+            raise NotImplementedError
+        elif self.is_linear:
+            return pyop3.LoopContextFreeLoopIndex(self)
+        else:
+            return pyop3.LoopIndex(self)
 
 
 @pyop3.record.frozenrecord()
