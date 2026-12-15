@@ -91,7 +91,7 @@ class VertexBasedLimiter(Limiter):
 
     def compute_bounds(self, field):
         """
-        Only compute min and max bounds of neighbouring cells.
+        Compute min and max bounds of neighbouring cells.
         """
         self._update_centroids(field)
         self.max_field.assign(-1.0e10)  # small number
