@@ -11,33 +11,34 @@ from firedrake.external_operators import AbstractExternalOperator, assemble_meth
 
 class PointexprOperator(AbstractExternalOperator):
 
+    r"""An external operator representing UFL expressions.
+
+    Parameters
+    ----------
+    *operands : ufl.core.expr.Expr | ufl.form.BaseForm
+        Operands of the external operator.
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The function space the external operator is mapping to.
+    derivatives : tuple[int, ...] | None
+        Tuple specifying the derivative multi-index.
+    argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
+        Tuple containing the arguments of the linear form associated with the external operator,
+        i.e. the arguments with respect to which the external operator is linear. Those arguments
+        can be ufl.Argument objects, as a result of differentiation, or ufl.Coefficient objects,
+        as a result of taking the action on a given function.
+    operator_data : dict
+        Dictionary to stash external data specific to the :class:`~.PointexprOperator` class.
+        This dictionary must at least contain the following:
+
+        - 'func': The function implementing the pointwise expression.
+
+    Notes
+    -----
+    The :class:`~.PointexprOperator` class mimics the :class:`Interpolate <firedrake.Interpolate>` class and is mostly designed
+    for debugging purposes.
+    """
+
     def __init__(self, *operands, function_space, derivatives=None, argument_slots=(), operator_data):
-        """Initialise an external operator representing UFL expressions.
-
-        Parameters
-        ----------
-        *operands : ufl.core.expr.Expr | ufl.form.BaseForm
-            Operands of the external operator.
-        function_space : firedrake.functionspaceimpl.WithGeometryBase
-            The function space the external operator is mapping to.
-        derivatives : tuple[int, ...] | None
-            Tuple specifying the derivative multiindex.
-        argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
-            Tuple containing the arguments of the linear form associated with the external operator,
-            i.e. the arguments with respect to which the external operator is linear. Those arguments
-            can be ufl.Argument objects, as a result of differentiation, or ufl.Coefficient objects,
-            as a result of taking the action on a given function.
-        operator_data : dict
-            Dictionary to stash external data specific to the :class:`~.PointexprOperator` class.
-            This dictionary must at least contain the following:
-
-            - 'func': The function implementing the pointwise expression.
-
-        Notes
-        -----
-        The :class:`~.PointexprOperator` class mimics the :class:`Interpolate <firedrake.Interpolate>` class and is mostly designed
-        for debugging purposes.
-        """
         AbstractExternalOperator.__init__(self, *operands, function_space=function_space, derivatives=derivatives,
                                           argument_slots=argument_slots, operator_data=operator_data)
 
@@ -119,7 +120,7 @@ def point_expr(point_expr, function_space):
     Parameters
     ----------
     point_expr : collections.abc.Callable
-        A function expression (e.g. lambda expression)
+        A function expression (e.g. lambda expression).
     function_space : firedrake.functionspaceimpl.WithGeometryBase
         The function space into which the input expression needs to be interpolated.
 

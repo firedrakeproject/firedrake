@@ -23,12 +23,12 @@ def get_entity_renumbering(PETSc.DM plex, PETSc.Section numbering, entity_type):
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object
+        The DMPlex object.
     numbering : petsc4py.PETSc.Section
-        The renumbering
+        The renumbering.
     entity_type : str
         The type of entity (either ``"cell"`` or
-        ``"vertex"``)
+        ``"vertex"``).
     """
     cdef:
         PetscInt start, end, p, entity
@@ -334,9 +334,9 @@ def filter_labels(PETSc.DM dm, keep, *label_names):
     dm : petsc4py.PETSc.DM
         DM object with labels.
     keep : tuple[int, int]
-        subsection of the DMs chart on which to retain label values.
+        Subsection of the DMs chart on which to retain label values.
     *label_names : str
-        names of labels (strings) to clear.
+        Names of labels (strings) to clear.
 
     Notes
     -----

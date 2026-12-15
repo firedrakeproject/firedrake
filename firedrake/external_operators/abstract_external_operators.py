@@ -37,34 +37,35 @@ class AssemblyRegisterMetaClass(UFLType):
 
 class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaClass):
 
+    r"""A base class providing the interface to build new external operators.
+
+    The :class:`.AbstractExternalOperator` encapsulates the external operator abstraction and is compatible
+    with UFL symbolic operations, the Firedrake assembly, and the AD capabilities provided by :mod:`firedrake.adjoint`.
+    The :class:`.AbstractExternalOperator` class orchestrates the external operator assembly by linking the
+    finite element assembly to the assembly implementations specified by the external operator subclasses.
+
+    Parameters
+    ----------
+    *operands : ufl.core.expr.Expr | ufl.form.BaseForm
+        Operands of the external operator.
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The function space the external operator is mapping to.
+    derivatives : tuple[int, ...] | None
+        Tuple specifying the derivative multi-index.
+    argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
+        Tuple containing the arguments of the linear form associated with the external operator,
+        i.e. the arguments with respect to which the external operator is linear. Those arguments can
+        be ``ufl.argument.BaseArgument`` objects, as a result of differentiation, or both
+        ``ufl.coefficient.BaseCoefficient`` and ``ufl.argument.BaseArgument`` objects, as a result
+        of taking the action on a given function.
+    operator_data : dict | None
+        Dictionary containing the data of the external operator, i.e. the external data
+        specific to the external operator subclass considered. This dictionary will be passed on
+        over the UFL symbolic reconstructions making the operator data accessible to the external operators
+        arising from symbolic operations on the original operator, such as the Jacobian of the external operator.
+    """
+
     def __init__(self, *operands, function_space, derivatives=None, argument_slots=(), operator_data=None):
-        """Initialise the base class providing the interface to build new external operators.
-
-        The :class:`.AbstractExternalOperator` encapsulates the external operator abstraction and is compatible
-        with UFL symbolic operations, the Firedrake assembly, and the AD capabilities provided by :mod:`firedrake.adjoint`.
-        The :class:`.AbstractExternalOperator` class orchestrates the external operator assembly by linking the
-        finite element assembly to the assembly implementations specified by the external operator subclasses.
-
-        Parameters
-        ----------
-        *operands : ufl.core.expr.Expr | ufl.form.BaseForm
-            Operands of the external operator.
-        function_space : firedrake.functionspaceimpl.WithGeometryBase
-            The function space the external operator is mapping to.
-        derivatives : tuple[int, ...] | None
-            Tuple specifying the derivative multiindex.
-        argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
-            Tuple containing the arguments of the linear form associated with the external operator,
-            i.e. the arguments with respect to which the external operator is linear. Those arguments can
-            be ``ufl.argument.BaseArgument`` objects, as a result of differentiation, or both
-            ``ufl.coefficient.BaseCoefficient`` and ``ufl.argument.BaseArgument`` objects, as a result
-            of taking the action on a given function.
-        operator_data : dict | None
-            Dictionary containing the data of the external operator, i.e. the external data
-            specific to the external operator subclass considered. This dictionary will be passed on
-            over the UFL symbolic reconstructions making the operator data accessible to the external operators
-            arising from symbolic operations on the original operator, such as the Jacobian of the external operator.
-        """
         petsctools.cite("Bouziani2021")
         petsctools.cite("Bouziani2024")
 

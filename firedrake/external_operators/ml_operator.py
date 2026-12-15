@@ -4,39 +4,40 @@ from firedrake.matrix import Matrix
 
 class MLOperator(AbstractExternalOperator):
 
+    r"""An external operator representing machine learning models implemented in a given
+    machine learning framework.
+
+    The :class:`.MLOperator` allows users to embed machine learning models implemented in a given
+    machine learning framework into PDE systems implemented in Firedrake. The actual evaluation of
+    the :class:`.MLOperator` subclass is delegated to the specified ML model using the ML framework considered.
+
+    Parameters
+    ----------
+    *operands : ufl.core.expr.Expr | ufl.form.BaseForm
+        Operands of the ML operator.
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The function space the ML operator is mapping to.
+    derivatives : tuple[int, ...] | None
+        Tuple specifying the derivative multi-index.
+    argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
+        Tuple containing the arguments of the linear form associated with the ML operator,
+        i.e. the arguments with respect to which the ML operator is linear. Those arguments can
+        be ``ufl.argument.BaseArgument`` objects, as a result of differentiation, or both
+        ``ufl.coefficient.BaseCoefficient`` and ``ufl.argument.BaseArgument`` objects, as a result
+        of taking the action on a given function. If argument slots are not provided, then they will
+        be generated in the :class:`.AbstractExternalOperator` constructor.
+    operator_data : dict
+        Dictionary to stash external data specific to the ML operator. This dictionary must
+        at least contain the following:
+
+        (i) ``model``: The machine learning model implemented in the ML framework considered.
+        (ii) ``inputs_format``: The format of the inputs to the ML model: ``0`` for models acting globally
+             on the inputs, ``1`` when acting locally/pointwise on the inputs.
+
+        Other strategies can also be considered by subclassing the :class:`.MLOperator` class.
+    """
+
     def __init__(self, *operands, function_space, derivatives=None, argument_slots=(), operator_data):
-        """Initialise an external operator representing machine learning models implemented in a given
-        machine learning framework.
-
-        The :class:`.MLOperator` allows users to embed machine learning models implemented in a given
-        machine learning framework into PDE systems implemented in Firedrake. The actual evaluation of
-        the :class:`.MLOperator` subclass is delegated to the specified ML model using the ML framework considered.
-
-        Parameters
-        ----------
-        *operands : ufl.core.expr.Expr | ufl.form.BaseForm
-            Operands of the ML operator.
-        function_space : firedrake.functionspaceimpl.WithGeometryBase
-            The function space the ML operator is mapping to.
-        derivatives : tuple[int, ...] | None
-            Tuple specifying the derivative multiindex.
-        argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
-            Tuple containing the arguments of the linear form associated with the ML operator,
-            i.e. the arguments with respect to which the ML operator is linear. Those arguments can
-            be ``ufl.argument.BaseArgument`` objects, as a result of differentiation, or both
-            ``ufl.coefficient.BaseCoefficient`` and ``ufl.argument.BaseArgument`` objects, as a result
-            of taking the action on a given function. If argument slots are not provided, then they will
-            be generated in the :class:`.AbstractExternalOperator` constructor.
-        operator_data : dict
-            Dictionary to stash external data specific to the ML operator. This dictionary must
-            at least contain the following:
-
-            (i) ``model``: The machine learning model implemented in the ML framework considered.
-            (ii) ``inputs_format``: The format of the inputs to the ML model: ``0`` for models acting globally
-                 on the inputs, ``1`` when acting locally/pointwise on the inputs.
-
-            Other strategies can also be considered by subclassing the :class:`.MLOperator` class.
-        """
         AbstractExternalOperator.__init__(self, *operands, function_space=function_space, derivatives=derivatives,
                                           argument_slots=argument_slots, operator_data=operator_data)
 

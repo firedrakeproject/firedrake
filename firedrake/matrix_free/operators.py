@@ -76,6 +76,28 @@ def find_sub_block(iset, ises, comm):
 
 
 class ImplicitMatrixContext:
+    r"""The Python context for a PETSc Python matrix.
+
+    Parameters
+    ----------
+    a : ufl.form.BaseForm
+        The bilinear form defining the matrix.
+    row_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
+        An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are
+        imposed on the test space. We distinguish between row and
+        column boundary conditions in the case of submatrices off
+        of the diagonal. Empty tuple by default.
+    col_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
+        An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are imposed
+        on the trial space. Empty tuple by default.
+    fc_params : dict[str, typing.Any] | None
+        A dictionary of parameters to pass on to the form compiler.
+        By default None.
+    appctx : dict[str, typing.Any] | None
+        Any extra user-supplied context, available to preconditioners
+        and the like. By default None.
+    """
+
     @PETSc.Log.EventDecorator()
     def __init__(
         self,
@@ -85,27 +107,6 @@ class ImplicitMatrixContext:
         fc_params: dict[str, Any] | None = None,
         appctx: dict[str, Any] | None = None
     ):
-        """Provide the Python context for a PETSc Python matrix.
-
-        Parameters
-        ----------
-        a : ufl.form.BaseForm
-            The bilinear form defining the matrix.
-        row_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
-            An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are
-            imposed on the test space. We distinguish between row and
-            column boundary conditions in the case of submatrices off
-            of the diagonal. Empty tuple by default.
-        col_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
-            An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are imposed
-            on the trial space. Empty tuple by default.
-        fc_params : dict[str, typing.Any] | None
-            A dictionary of parameters to pass on to the form compiler.
-            By default None.
-        appctx : dict[str, typing.Any] | None
-            Any extra user-supplied context, available to preconditioners
-            and the like. By default None.
-        """
         from firedrake.assemble import get_assembler
 
         self.a = a

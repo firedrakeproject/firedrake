@@ -28,34 +28,35 @@ def _ensemble_mpi_dispatch(func):
 
 
 class Ensemble:
+    r"""A set of space and ensemble subcommunicators.
+
+    Wrapper methods around many MPI communication functions are
+    provided for sending :class:`firedrake.function.Function` and :class:`.Cofunction`
+    objects between spatial communicators.
+
+    For non-Firedrake objects these wrappers will dispatch to the
+    normal implementations on :class:`mpi4py.MPI.Comm`, which means
+    that the same call site can be used for both Firedrake and
+    non-Firedrake types.
+
+    Parameters
+    ----------
+    comm : mpi4py.MPI.Comm
+        The communicator to split.
+    M : int
+        The size of the communicators used for spatial parallelism.
+        Must be an integer divisor of the size of ``comm``.
+    **kwargs : typing.Any
+        Can include an ``ensemble_name`` string used as a communicator
+        name prefix, for debugging.
+
+    Raises
+    ------
+    ValueError
+        If ``M`` does not divide ``comm.size`` exactly.
+    """
+
     def __init__(self, comm: MPI.Comm, M: int, **kwargs):
-        """Create a set of space and ensemble subcommunicators.
-
-        Wrapper methods around many MPI communication functions are
-        provided for sending :class:`firedrake.function.Function` and :class:`.Cofunction`
-        objects between spatial communicators.
-
-        For non-Firedrake objects these wrappers will dispatch to the
-        normal implementations on :class:`mpi4py.MPI.Comm`, which means
-        that the same call site can be used for both Firedrake and
-        non-Firedrake types.
-
-        Parameters
-        ----------
-        comm : mpi4py.MPI.Comm
-            The communicator to split.
-        M : int
-            The size of the communicators used for spatial parallelism.
-            Must be an integer divisor of the size of ``comm``.
-        **kwargs : typing.Any
-            Can include an ``ensemble_name`` string used as a communicator
-            name prefix, for debugging.
-
-        Raises
-        ------
-        ValueError
-            If ``M`` does not divide ``comm.size`` exactly.
-        """
         size = comm.size
 
         if (size // M)*M != size:

@@ -86,13 +86,13 @@ cdef inline void get_height_stratum(PETSc.PetscDM dm, PetscInt stratum, PetscInt
     dm : ``PetscDM``
         The input ``PETSc.PetscDM`` - must be DMPlex or DMSwarm.
     stratum : int
-        The height to get
+        The height to get.
     start : ``PetscInt *``
         Output parameter for the first point at the requested
-        height
+        height.
     end : ``PetscInt *``
         Output parameter for one beyond the last point at the
-        requested height
+        requested height.
 
     Notes
     -----
@@ -130,13 +130,13 @@ cdef inline void get_depth_stratum(PETSc.PetscDM dm, PetscInt stratum, PetscInt 
     dm : ``PetscDM``
         The input ``PETSc.PetscDM`` - must be DMPlex or DMSwarm.
     stratum : int
-        The depth to get
+        The depth to get.
     start : ``PetscInt *``
         Output parameter for the first point at the requested
-        depth
+        depth.
     end : ``PetscInt *``
         Output parameter for one beyond the last point at the
-        requested depth
+        requested depth.
 
     Notes
     -----
@@ -270,7 +270,7 @@ cdef inline void get_chart(PETSc.PetscDM dm, PetscInt *pStart, PetscInt *pEnd):
         Output parameter for the first point in the mesh.
     pEnd : ``PetscInt *``
         Output parameter for one beyond the last point at the
-        requested depth
+        requested depth.
 
     Notes
     -----
@@ -470,7 +470,7 @@ def count_labelled_points(PETSc.DM dm, name,
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
-        The DM containing the label
+        The DM containing the label.
     name : str
         The label name.
     start : int
@@ -566,13 +566,13 @@ cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
-        The DMPlex object
+        The DMPlex object.
     p : int
-        The plex point
+        The plex point.
     plex_cone_old : ``const PetscInt *``
-        The original DMPlex cone
+        The original DMPlex cone.
     plex_cone_new : ``PetscInt *``
-        The reordered cone (output)
+        The reordered cone (output).
 
     Notes
     -----
@@ -1432,18 +1432,18 @@ cdef inline PetscInt _compute_orientation_interval_tensor_product(PetscInt *fiat
     Parameters
     ----------
     fiat_cone : ``PetscInt *``
-        The FIAT cone
+        The FIAT cone.
     plex_cone : ``const PetscInt *``
-        The plex cone (reordered)
+        The plex cone (reordered).
     plex_cone_copy : ``PetscInt *``
-        A work array
+        A work array.
     dim : int
-        The dimension
+        The dimension.
 
     Returns
     -------
     ``PetscInt``
-        The orientation
+        The orientation.
     """
     cdef:
         PetscInt i, j, k, eo = 0, io = 0, dim1
@@ -1507,24 +1507,24 @@ cdef inline PetscInt _compute_orientation(PETSc.DM dm,
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
-        The DMPlex object
+        The DMPlex object.
     cell_closure : numpy.ndarray
         The cell_closure array that defines a map
-        from FIAT entities to plex points for each cell
+        from FIAT entities to plex points for each cell.
     cell : int
-        The cell (Firedrake numbering)
+        The cell (Firedrake numbering).
     e : int
-        The entity (FIAT numbering)
+        The entity (FIAT numbering).
     fiat_cone : ``PetscInt *``
-        The work array to store a FIAT cone
+        The work array to store a FIAT cone.
     plex_cone : ``const PetscInt *``
-        The work array to store a plex cone
+        The work array to store a plex cone.
     plex_cone_copy : ``PetscInt *``
-        A work array
+        A work array.
     entity_cone_map : ``PetscInt *``
-        The concatenated array of entity cones in FIAT local entity numbers
+        The concatenated array of entity cones in FIAT local entity numbers.
     entity_cone_map_offset : ``PetscInt *``
-        The map from FIAT local entity numbers to offsets into entity_cone_map
+        The map from FIAT local entity numbers to offsets into entity_cone_map.
 
     Notes
     -----
@@ -1593,16 +1593,16 @@ def entity_orientations(mesh, np.ndarray cell_closure):
     Parameters
     ----------
     mesh : firedrake.mesh.topology.MeshTopology
-        The :class:`~firedrake.mesh.topology.MeshTopology` object encapsulating the mesh topology
+        The :class:`~firedrake.mesh.topology.MeshTopology` object encapsulating the mesh topology.
     cell_closure : numpy.ndarray
         The two-dimensional array, each row of which contains
-        the closure of the associated cell
+        the closure of the associated cell.
 
     Returns
     -------
     numpy.ndarray
         A 2D array of the same shape as cell_closure, each row of which
-        contains orientations of the entities in the closure of the associated cell
+        contains orientations of the entities in the closure of the associated cell.
 
     Notes
     -----
@@ -1815,15 +1815,15 @@ def facet_closure_nodes(V, sub_domain):
     Parameters
     ----------
     V : firedrake.functionspaceimpl.WithGeometry
-        the function space
+        The function space.
     sub_domain : tuple[int, ...] | str
-        a tuple of mesh markers selecting the facets, or
+        A tuple of mesh markers selecting the facets, or
         the magic string "on_boundary" indicating the entire boundary.
 
     Returns
     -------
     numpy.ndarray
-        a numpy array of unique nodes in the closure of facets
+        A numpy array of unique nodes in the closure of facets
         with the given marker.
     """
     cdef:
@@ -1934,7 +1934,7 @@ def cell_facet_labeling(PETSc.DM plex,
     plex : petsc4py.PETSc.DMPlex
         The DMPlex object representing the mesh topology.
     cell_numbering : petsc4py.PETSc.Section
-        PETSc.Section describing the global cell numbering
+        PETSc.Section describing the global cell numbering.
     cell_closures : numpy.ndarray
         2D array of ordered cell closures.
     """
@@ -2388,9 +2388,9 @@ def get_facet_ordering(PETSc.DM plex, PETSc.Section facet_numbering):
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     facet_numbering : petsc4py.PETSc.Section
-        A Section describing the global facet numbering
+        A Section describing the global facet numbering.
     """
     cdef:
         PetscInt fi, fStart, fEnd, offset
@@ -2601,7 +2601,7 @@ def get_cell_remote_ranks(PETSc.DM plex):
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     """
     cdef:
         PetscInt cStart, cEnd, ncells, i, p
@@ -2647,13 +2647,13 @@ cdef inline void get_edge_global_vertices(PETSc.DM plex,
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     vertex_numbering : petsc4py.PETSc.Section
-        Section describing the global vertex numbering
+        Section describing the global vertex numbering.
     facet : int
-        The edge
+        The edge.
     global_v : ``PetscInt *``
-        Return buffer, must have capacity for 2 values
+        Return buffer, must have capacity for 2 values.
     """
     cdef:
         PetscInt nvertices, ndofs
@@ -2685,11 +2685,11 @@ cdef inline np.int8_t get_global_edge_orientation(PETSc.DM plex,
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     vertex_numbering : petsc4py.PETSc.Section
-        Section describing the global vertex numbering
+        Section describing the global vertex numbering.
     facet : int
-        The edge
+        The edge.
     """
     cdef PetscInt v[2]
     get_edge_global_vertices(plex, vertex_numbering, facet, v)
@@ -2740,24 +2740,24 @@ cdef inline void get_communication_lists(
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     vertex_numbering : petsc4py.PETSc.Section
-        Section describing the universal vertex numbering
+        Section describing the universal vertex numbering.
     cell_ranks : numpy.ndarray
         MPI rank of the owner of each (visible) non-owned cell,
         or -1 for (locally) owned cell.
     nranks : ``PetscInt *``
-        Number of neighbouring MPI nodes (return value)
+        Number of neighbouring MPI nodes (return value).
     ranks : ``PetscInt **``
-        MPI ranks of neighbours (return value)
+        MPI ranks of neighbours (return value).
     offsets : ``PetscInt **``
-        Offset for each neighbour in the data buffer (return value)
+        Offset for each neighbour in the data buffer (return value).
     facets : ``PetscInt **``
         Array of local plex facet numbers of shared facets
-        (return value)
+        (return value).
     facet2index : ``PetscInt **``
         Maps local facet numbers to indices in the communication
-        buffer, inverse of 'facets' (return value)
+        buffer, inverse of 'facets' (return value).
     """
     cdef:
         int comm_size = plex.comm.size
@@ -2891,16 +2891,16 @@ cdef inline void plex_get_restricted_support(PETSc.DM plex,
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     cell_ranks : ``PetscInt *``
         MPI rank of the owner of each (visible) non-owned cell,
         or -1 for (locally) owned cell.
     f : int
-        Facet, whose owned support is the result
+        Facet, whose owned support is the result.
     size : ``PetscInt *``
-        Length of the result
+        Length of the result.
     outbuf : ``PetscInt *``
-        Preallocated output buffer
+        Preallocated output buffer.
     """
     cdef:
         PetscInt cStart, cEnd
@@ -2937,9 +2937,9 @@ cdef inline PetscInt traverse_cell_string(PETSc.DM plex,
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     first_facet : int
-        Facet to start traversal with
+        Facet to start traversal with.
     cell : int
         One of the cells incident to 'first_facet', determines
         the direction of traversal.
@@ -3050,9 +3050,9 @@ cdef locally_orient_quadrilateral_plex(PETSc.DM plex,
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     vertex_numbering : petsc4py.PETSc.Section
-        Array describing the global vertex numbering
+        Array describing the global vertex numbering.
     cell_ranks : ``PetscInt *``
         MPI rank of the owner of each (visible) non-owned cell,
         or -1 for (locally) owned cell.
@@ -3178,15 +3178,15 @@ cdef inline void exchange_edge_orientation_data(PetscInt nranks, PetscInt *ranks
     Parameters
     ----------
     nranks : int
-        Number of neighbouring MPI nodes
+        Number of neighbouring MPI nodes.
     ranks : ``PetscInt *``
-        MPI ranks of neighbours
+        MPI ranks of neighbours.
     offsets : ``PetscInt *``
-        Offset for each neighbour in the data buffer
+        Offset for each neighbour in the data buffer.
     ours : numpy.ndarray
-        Local data, to be sent to neigbours
+        Local data, to be sent to neigbours.
     theirs : numpy.ndarray
-        Remote data, to be received from neighbours (return value)
+        Remote data, to be received from neighbours (return value).
     comm : mpi4py.MPI.Comm
         MPI Communicator.
     """
@@ -3219,9 +3219,9 @@ def quadrilateral_facet_orientations(PETSc.DM plex, PETSc.Section vertex_numberi
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        The DMPlex object encapsulating the mesh topology
+        The DMPlex object encapsulating the mesh topology.
     vertex_numbering : petsc4py.PETSc.Section
-        Section describing the universal vertex numbering
+        Section describing the universal vertex numbering.
     cell_ranks : numpy.ndarray
         MPI rank of the owner of each (visible) non-owned cell,
         or -1 for (locally) owned cell.
@@ -3475,7 +3475,7 @@ def exchange_cell_orientations(mesh, PETSc.Section section, np.ndarray orientati
     mesh : firedrake.mesh.topology.MeshTopology
         The mesh topology.
     section : petsc4py.PETSc.Section
-        Section describing the cell numbering
+        Section describing the cell numbering.
     orientations : numpy.ndarray
         Cell orientations to exchange,
         values in the halo will be overwritten.
@@ -3747,7 +3747,7 @@ def clear_adjacency_callback(PETSc.DM dm not None):
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
-        The DMPlex object
+        The DMPlex object.
     """
     cdef:
         DMLabel label = NULL
@@ -3816,18 +3816,18 @@ def mark_points_with_function_array(PETSc.DM plex,
     Parameters
     ----------
     plex : petsc4py.PETSc.DMPlex
-        DMPlex representing the mesh topology
+        DMPlex representing the mesh topology.
     section : petsc4py.PETSc.Section
-        Section describing the function space DoF layout and order
+        Section describing the function space DoF layout and order.
     height : int
-        Height of marked points (0 for cells, 1 for facets)
+        Height of marked points (0 for cells, 1 for facets).
     array : numpy.ndarray
         Array representing the indicator function whose layout is
-        defined by plex, section, and height
+        defined by plex, section, and height.
     dmlabel : petsc4py.PETSc.DMLabel
-        DMLabel that records marked entities
+        DMLabel that records marked entities.
     label_value : int
-        Value used in dmlabel
+        Value used in dmlabel.
     """
     cdef:
         PetscInt pStart, pEnd, p, offset
@@ -3927,14 +3927,14 @@ def submesh_create(PETSc.DM dm,
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
-        DMPlex representing the mesh topology
+        DMPlex representing the mesh topology.
     subdim : int | None
         Topological dimension of the submesh, or None to be inferred from other kwargs.
         See :func:`~firedrake.mesh.submesh.Submesh`.
     label_name : str | None
-        Name of the label, or `None` to select every cell
+        Name of the label, or `None` to select every cell.
     subdomain_id : int | collections.abc.Sequence[int] | None
-        Values in the label, unused if ``label_name`` is `None`
+        Values in the label, unused if ``label_name`` is `None`.
     ignore_label_halo : bool
         If labeled points in the halo are ignored.
     comm : mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None

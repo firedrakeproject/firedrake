@@ -31,10 +31,10 @@ def _replace_dict(
     ----------
     old : firedrake.function.Function | firedrake.ufl_expr.Argument
         The old variable to be replaced.
-        (Function or TestFunction or TrialFunction)
+        (Function or TestFunction or TrialFunction).
     new : firedrake.function.Function | firedrake.ufl_expr.Argument
         The new variable to replace it with.
-        (Function or TestFunction or TrialFunction)
+        (Function or TestFunction or TrialFunction).
     old_idx : int | None
         The index of the old variable to be replaced. If the old variable is not
         indexable then this should be None.
@@ -157,7 +157,7 @@ def replace_test_function(
     collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term]
         A function that takes in t, a .Term, and returns a new
         .Term with form containing the ``new_test`` and
-        ``labels=t.labels``
+        ``labels=t.labels``.
     """
 
     def repl(t: Term) -> Term:
@@ -215,7 +215,7 @@ def replace_trial_function(
     collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term]
         A function that takes in t, a Term, and returns a new
         Term with form containing the ``new_trial`` and
-        ``labels=t.labels``
+        ``labels=t.labels``.
     """
 
     def repl(t: Term) -> Term:
@@ -279,7 +279,7 @@ def replace_subject(
     -------
     collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term]
         A function that takes in t, a Term, and returns a new Term with
-        form containing the ``new_subj`` and ``labels=t.labels``
+        form containing the ``new_subj`` and ``labels=t.labels``.
     """
     def repl(t: Term) -> Term:
         """Replace the subject in a term with a new expression.

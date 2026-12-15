@@ -85,21 +85,20 @@ def all_terms(t: "Term") -> bool:
 # Term class
 # ---------------------------------------------------------------------------- #
 class Term(object):
-    """A Term object contains a form and its labels."""
+    r"""A Term object contains a form and its labels.
+
+    Parameters
+    ----------
+    form : ufl.form.BaseForm
+        The form for this term.
+    label_dict : collections.abc.Mapping[str, typing.Any] | None
+        Dictionary of key-value pairs corresponding to current form labels.
+        Defaults to None.
+    """
 
     __slots__ = ["form", "labels"]
 
     def __init__(self, form: ufl.BaseForm, label_dict: Mapping = None):
-        """Initialise a term.
-
-        Parameters
-        ----------
-        form : ufl.form.BaseForm
-            The form for this term.
-        label_dict : collections.abc.Mapping[str, typing.Any] | None
-            Dictionary of key-value pairs corresponding to current form labels.
-            Defaults to None.
-        """
         self.form = form
         self.labels = label_dict or {}
 
@@ -236,29 +235,26 @@ NullTerm = Term(None)
 # Labelled form class
 # ---------------------------------------------------------------------------- #
 class LabelledForm(object):
-    """
-    A form, broken down into terms that pair individual forms with labels.
+    r"""A form, broken down into terms that pair individual forms with labels.
 
     The LabelledForm object holds a list of terms, which pair
     :class:`ufl.Form` objects with :class:`Label` objects. The label_map
     routine allows the terms to be manipulated or selected based on particular
     filters.
+
+    Parameters
+    ----------
+    *terms : firedrake.fml.form_manipulation_language.Term
+        Terms to combine to make the LabelledForm.
+
+    Raises
+    ------
+    TypeError
+        If any argument is not a term.
     """
     __slots__ = ["terms"]
 
     def __init__(self, *terms: Sequence[Term]):
-        """Combine terms into a labelled form.
-
-        Parameters
-        ----------
-        *terms : firedrake.fml.form_manipulation_language.Term
-            Terms to combine to make the LabelledForm.
-
-        Raises
-        ------
-        TypeError
-            If any argument is not a term.
-        """
         if len(terms) == 1 and isinstance(terms[0], LabelledForm):
             self.terms = terms[0].terms
         else:
@@ -443,7 +439,19 @@ class LabelledForm(object):
 
 
 class Label(object):
-    """Object for tagging forms, allowing them to be manipulated."""
+    r"""Object for tagging forms, allowing them to be manipulated.
+
+    Parameters
+    ----------
+    label : str
+        The name of the label.
+    value : typing.Any
+        The value for the label to take. Can be any type (subject to the
+        validator). Defaults to True.
+    validator : collections.abc.Callable | None
+        Function to check the validity of any value later passed to the
+        label. Defaults to None.
+    """
 
     __slots__ = ["label", "default_value", "value", "validator"]
 
@@ -454,19 +462,6 @@ class Label(object):
         value: Any = True,
         validator: Optional[Callable] = None
     ):
-        """Initialise a label.
-
-        Parameters
-        ----------
-        label : str
-            The name of the label.
-        value : typing.Any
-            The value for the label to take. Can be any type (subject to the
-            validator). Defaults to True.
-        validator : collections.abc.Callable | None
-            Function to check the validity of any value later passed to the
-            label. Defaults to None.
-        """
         self.label = label
         self.default_value = value
         self.validator = validator
