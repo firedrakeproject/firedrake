@@ -134,7 +134,7 @@ class LocalLoopyKernelBuilder:
                 return (create_element(element).space_dimension(),)
 
     def generate_lhs(self, tensor, temp):
-        """Generate an lhs for the loopy kernel,
+        """Generate a LHS for the loopy kernel,
             which contains the TSFC assembly of the tensor.
         """
         idx = self.bag.index_creator(self.shape(tensor))

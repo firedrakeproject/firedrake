@@ -7,7 +7,7 @@ from firedrake.slate.slate import Tensor
 
 
 class SCPC(SCBase):
-    r"""Implement a Slate-based Python preconditioner for
+    r"""Implements a Slate-based Python preconditioner for
     static condensation for problems with up to three fields.
     """
 

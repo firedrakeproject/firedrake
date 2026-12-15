@@ -53,7 +53,7 @@ __all__ = ['TensorBase', 'AssembledVector', 'Block', 'Factorization', 'Tensor',
 # BlockFunction description type
 BlockFunction = namedtuple('BlockFunction', ['split_function', 'indices', 'orig_function'])
 BlockFunction.__doc__ = """\
-Carry information for a block on an assembled vector.
+Context that carries information for a block on an assembled vector.
 
 Parameters
 ----------

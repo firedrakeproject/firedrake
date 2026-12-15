@@ -305,7 +305,7 @@ from loopy.translation_unit import TranslationUnit
 class DimChanger(IdentityMapper):
     r"""Mapper to change the dimensions of an argument.
 
-    Attributes
+    Parameters
     ----------
     callee_arg_dict : dict
         A mapping from the argument name (:class:`str`) to instances of
