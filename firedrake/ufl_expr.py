@@ -333,7 +333,7 @@ def action(form, coefficient, derivatives_expanded=None):
     Returns
     -------
     ufl.BaseForm | firedrake.slate.TensorBase
-        a symbolic expression for the action.
+        A symbolic expression for the action.
     """
     if isinstance(form, firedrake.slate.TensorBase):
         if form.rank == 0:
