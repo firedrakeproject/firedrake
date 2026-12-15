@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="Not complex differentiable")
+@pytest.mark.skipcomplex(reason="Not complex differentiable")
 def test_coefficient_derivatives():
     m = UnitSquareMesh(3, 3)
     x = SpatialCoordinate(m)

@@ -29,7 +29,7 @@ class TwoLevelPC(PCBase):
     @abc.abstractmethod
     def coarsen(self, pc):
         """Return a tuple with coarse bilinear form, coarse
-           boundary conditions, and coarse-to-fine interpolation matrix
+        boundary conditions, and coarse-to-fine interpolation matrix.
         """
         raise NotImplementedError
 

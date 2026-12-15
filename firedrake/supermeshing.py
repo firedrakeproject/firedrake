@@ -10,7 +10,7 @@ from firedrake.cython.supermeshimpl import assemble_mixed_mass_matrix as ammm, i
 from firedrake.mg.utils import get_level
 from firedrake.petsc import PETSc
 from firedrake.mg.kernels import to_reference_coordinates, dual_evaluation_kernel, _make_kernel_args
-from firedrake.utility_meshes import UnitTriangleMesh, UnitTetrahedronMesh
+from firedrake.mesh.utility_meshes import UnitTriangleMesh, UnitTetrahedronMesh
 from firedrake.functionspace import FunctionSpace
 from firedrake.assemble import assemble
 from firedrake.ufl_expr import TestFunction, TrialFunction
@@ -69,8 +69,7 @@ class BlockMatrix:
 
 @PETSc.Log.EventDecorator()
 def assemble_mixed_mass_matrix(V_A, V_B):
-    """
-    Construct the mixed mass matrix of two function spaces,
+    """Construct the mixed mass matrix of two function spaces,
     using the TrialFunction from V_A and the TestFunction
     from V_B.
     """

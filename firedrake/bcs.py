@@ -33,9 +33,13 @@ __all__ = ['DirichletBC', 'homogenize', 'EquationBC']
 class BCBase:
     r'''Implementation of a base class of Dirichlet-like boundary conditions.
 
-    :arg V: the :class:`.FunctionSpace` on which the boundary condition
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        The :class:`.FunctionSpace` on which the boundary condition
         should be applied.
-    :arg sub_domain: the integer id(s) of the boundary region over which the
+    sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
+        The integer id(s) of the boundary region over which the
         boundary condition should be applied. The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on
@@ -78,8 +82,9 @@ class BCBase:
         yield from itertools.chain(*self.bcs)
 
     def function_space(self):
-        '''The :class:`.FunctionSpace` on which this boundary condition should
-        be applied.'''
+        '''Return the :class:`.FunctionSpace` on which this boundary condition should
+        be applied.
+        '''
 
         return self._function_space
 
@@ -91,7 +96,7 @@ class BCBase:
 
     @property
     def parent_function_space(self):
-        """The top-level function space, walking up through indexed or component subspaces."""
+        """Return the top-level function space, walking up through indexed or component subspaces."""
         V = self._function_space
         while V.parent is not None:
             V = V.parent
@@ -120,14 +125,13 @@ class BCBase:
 
     @cached_property
     def nodes(self) -> np.ndarray:
-        """The unique nodes at which this boundary condition applies.
+        """Return the unique nodes at which this boundary condition applies.
 
         Notes
         -----
         For mixed spaces in parallel (and potentially other more funky layouts)
         we interleave the DoFs for performance reasons. This means that one
         cannot compute offsets as ``node*block_size``.
-
         """
         V = self._function_space
 
@@ -198,7 +202,7 @@ class BCBase:
 
     @cached_property
     def node_offsets(self) -> np.ndarray:
-        """The offset of each node addressed by this boundary condition."""
+        """Return the offset of each node addressed by this boundary condition."""
         return self.node_offsets_dat.data_ro
 
     @cached_property
@@ -215,8 +219,9 @@ class BCBase:
 
     @cached_property
     def node_set(self) -> op3.Slice:
-        '''The subset corresponding to the nodes at which this
-        boundary condition applies.'''
+        """Return the subset corresponding to the nodes at which this
+        boundary condition applies.
+        """
         subset_dat = op3.Dat.from_sequence(self.nodes, dtype=op3.dtypes.IntType)
         subset = op3.SubsetSliceComponent(None, subset_dat)
         return op3.Slice("nodes", [subset])
@@ -225,9 +230,11 @@ class BCBase:
     def zero(self, r):
         r"""Zero the boundary condition nodes on ``r``.
 
-        :arg r: a :class:`firedrake.function.Function` to which the
+        Parameters
+        ----------
+        r : firedrake.function.Function | firedrake.cofunction.Cofunction
+            A :class:`firedrake.function.Function` to which the
             boundary condition should be applied.
-
         """
         if not isinstance(r, Function | Cofunction):
             raise NotImplementedError(f"Zeroing bcs not supported for {type(r).__name__}")
@@ -244,8 +251,13 @@ class BCBase:
     @PETSc.Log.EventDecorator()
     def set(self, r, val):
         r"""Set the boundary nodes to a prescribed (external) value.
-        :arg r: the :class:`firedrake.function.Function` to which the value should be applied.
-        :arg val: the prescribed value.
+
+        Parameters
+        ----------
+        r : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The :class:`firedrake.function.Function` to which the value should be applied.
+        val : numbers.Number | firedrake.cofunction.Cofunction
+            The prescribed value.
         """
 
         for idx in self._indices:
@@ -299,27 +311,33 @@ class BCBase:
 
 
 class DirichletBC(BCBase, DirichletBCMixin):
-    r'''Implementation of a strong Dirichlet boundary condition.
+    r"""Implementation of a strong Dirichlet boundary condition.
 
-    .. note:
-
-       This uses facet markers in the domain, so may be used to
-       applied strong boundary conditions to interior facets (if they
-       have an appropriate mesh marker). The "on_boundary" string only
-       applies to the exterior boundaries of the domain.
-
-    :arg V: the :class:`.FunctionSpace` on which the boundary condition
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        The :class:`.FunctionSpace` on which the boundary condition
         should be applied.
-    :arg g: the boundary condition values. This can be a :class:`firedrake.function.Function` on
+    g : ufl.core.expr.Expr | numbers.Number | collections.abc.Sequence | numpy.ndarray
+        The boundary condition values. This can be a :class:`firedrake.function.Function` on
         ``V`` or a UFL expression that can be interpolated or projected into
         ``V``. Numeric literals and sequences are converted to UFL expressions.
-    :arg sub_domain: the integer id(s) of the boundary region over which the
+    sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
+        The integer id(s) of the boundary region over which the
         boundary condition should be applied. The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on
         the top and bottom boundaries of the extruded mesh respectively.
 
-    '''
+    Notes
+    -----
+    .. note::
+
+       This uses facet markers in the domain, so may be used to
+       apply strong boundary conditions to interior facets (if they
+       have an appropriate mesh marker). The "on_boundary" string only
+       applies to the exterior boundaries of the domain.
+    """
 
     @DirichletBCMixin._ad_annotate_init
     def __init__(self, V, g, sub_domain):
@@ -339,7 +357,7 @@ class DirichletBC(BCBase, DirichletBCMixin):
 
     @property
     def function_arg(self):
-        '''The value of this boundary condition.'''
+        '''Return the value of this boundary condition.'''
         if hasattr(self, "_function_arg_update"):
             self._function_arg_update()
         return self._function_arg
@@ -437,7 +455,10 @@ class DirichletBC(BCBase, DirichletBCMixin):
     def set_value(self, val):
         '''Set the value of this boundary condition.
 
-        :arg val: The boundary condition values.  See
+        Parameters
+        ----------
+        val : ufl.core.expr.Expr | numbers.Number | collections.abc.Sequence | numpy.ndarray
+            The boundary condition values.  See
             :class:`.DirichletBC` for valid values.
         '''
         self.function_arg = val
@@ -448,22 +469,25 @@ class DirichletBC(BCBase, DirichletBCMixin):
     def apply(self, r, u=None):
         r"""Apply this boundary condition to ``r``.
 
-        :arg r: a :class:`firedrake.function.Function` or :class:`.Matrix` to which the
+        Parameters
+        ----------
+        r : firedrake.function.Function | firedrake.matrix.MatrixBase
+            A :class:`firedrake.function.Function` or :class:`.Matrix` to which the
             boundary condition should be applied.
-
-        :arg u: an optional current state.  If ``u`` is supplied then
+        u : firedrake.function.Function | None
+            An optional current state.  If ``u`` is supplied then
             ``r`` is taken to be a residual and the boundary condition
             nodes are set to the value ``u-bc``.  Supplying ``u`` has
             no effect if ``r`` is a :class:`.Matrix` rather than a
-            :class:`firedrake.function.Function` . If ``u`` is absent, then the boundary
+            :class:`firedrake.function.Function`. If ``u`` is absent, then the boundary
             condition nodes of ``r`` are set to the boundary condition
             values.
 
-
-        If ``r`` is a :class:`.Matrix` , it will be assembled with a 1
+        Notes
+        -----
+        If ``r`` is a :class:`.Matrix`, it will be assembled with a 1
         on diagonals where the boundary condition applies and 0 in the
         corresponding rows and columns.
-
         """
         if isinstance(r, ufl.Matrix):
             raise NotImplementedError("Capability to delay bc application has been dropped. Use assemble(a, bcs=bcs, ...) to obtain a fully assembled matrix")
@@ -515,22 +539,33 @@ class DirichletBC(BCBase, DirichletBCMixin):
 
 
 class EquationBC:
-    r'''Construct and store EquationBCSplit objects (for `F`, `J`, and `Jp`).
+    r"""A container for EquationBCSplit objects (for `F`, `J`, and `Jp`).
 
-    :param eq: the linear/nonlinear form equation
-    :param u: the :class:`firedrake.function.Function` to solve for
-    :arg sub_domain: see :class:`.DirichletBC` .
-    :arg bcs: a list of :class:`.DirichletBC` s and/or :class:`.EquationBC` s
-        to be applied to this boundary condition equation (optional)
-    :param J: the Jacobian for this boundary equation (optional)
-    :param Jp: a form used for preconditioning the linear system,
+    Parameters
+    ----------
+    eq : ufl.equation.Equation
+        The linear/nonlinear form equation.
+    u : firedrake.function.Function
+        The :class:`firedrake.function.Function` to solve for.
+    sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
+        See :class:`.DirichletBC`.
+    bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC | firedrake.bcs.EquationBC] | None
+        A list of :class:`.DirichletBC` s and/or :class:`.EquationBC` s
+        to be applied to this boundary condition equation (optional).
+    J : ufl.BaseForm | None
+        The Jacobian for this boundary equation (optional).
+    Jp : ufl.BaseForm | None
+        A form used for preconditioning the linear system,
         optional, if not supplied then the Jacobian itself
         will be used.
-    :arg V: the :class:`.FunctionSpace` on which
-        the equation boundary condition is applied (optional)
-    :arg is_linear: this flag is used only with the `reconstruct` method
-    :arg Jp_eq_J: this flag is used only with the `reconstruct` method
-    '''
+    V : firedrake.functionspaceimpl.WithGeometry | None
+        The :class:`.FunctionSpace` on which
+        the equation boundary condition is applied (optional).
+    is_linear : bool
+        This flag is used only with the `reconstruct` method.
+    Jp_eq_J : bool
+        This flag is used only with the `reconstruct` method.
+    """
 
     @PETSc.Log.EventDecorator()
     def __init__(self, *args, bcs=None, J=None, Jp=None, V=None, is_linear=False, Jp_eq_J=False):
@@ -595,7 +630,10 @@ class EquationBC:
     def extract_form(self, form_type):
         r"""Return ``EquationBCSplit`` associated with the given 'form_type'.
 
-        :arg form_type: Form to extract; 'F', 'J', or 'Jp'.
+        Parameters
+        ----------
+        form_type : str
+            Form to extract; 'F', 'J', or 'Jp'.
         """
         if form_type not in {"F", "J", "Jp"}:
             raise ValueError("Unknown form_type: 'form_type' must be 'F', 'J', or 'Jp'.")
@@ -621,13 +659,20 @@ class EquationBC:
 class EquationBCSplit(BCBase):
     r'''Class for a BC tree that stores/manipulates either `F`, `J`, or `Jp`.
 
-    :param form: the linear/nonlinear form: `F`, `J`, or `Jp`.
-    :param u: the :class:`.Function` to solve for
-    :arg sub_domain: see :class:`.DirichletBC` .
-    :arg bcs: a list of :class:`.DirichletBC` s and/or :class:`.EquationBC` s
-        to be applied to this boundary condition equation (optional)
-    :arg V: the :class:`.FunctionSpace` on which
-        the equation boundary condition is applied (optional)
+    Parameters
+    ----------
+    form : ufl.BaseForm
+        The linear/nonlinear form: `F`, `J`, or `Jp`.
+    u : firedrake.function.Function
+        The :class:`firedrake.function.Function` to solve for.
+    sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
+        See :class:`.DirichletBC`.
+    bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC | firedrake.bcs.EquationBCSplit] | None
+        A list of :class:`.DirichletBC` s and/or :class:`.EquationBC` s
+        to be applied to this boundary condition equation (optional).
+    V : firedrake.functionspaceimpl.WithGeometry | None
+        The :class:`.FunctionSpace` on which
+        the equation boundary condition is applied (optional).
     '''
 
     def __init__(self, form, u, sub_domain, bcs=None, V=None):
@@ -680,7 +725,7 @@ class EquationBCSplit(BCBase):
 
         Parameters
         ----------
-        field : tuple[int] | None
+        field : tuple[int, ...] | None
             The indices of the fields of the original mixed space that ``V`` contains.
             If ``None``, keep the function space of this boundary condition.
         V : firedrake.functionspaceimpl.WithGeometry | None
@@ -690,9 +735,9 @@ class EquationBCSplit(BCBase):
         u : ufl.core.expr.Expr | None
             The expression that replaces ``self.u`` in the split form. It is used only
             when ``field`` is given.
-        row_field : tuple[int] | None
+        row_field : tuple[int, ...] | None
             The fields of the test function in the split form. If ``None``, use ``field``.
-        col_field : tuple[int] | None
+        col_field : tuple[int, ...] | None
             The fields of the trial function in the split form. If ``None``, use ``field``.
         action_x : firedrake.function.Function | None
             If given, replace a bilinear form with its action on ``action_x``.
@@ -707,7 +752,7 @@ class EquationBCSplit(BCBase):
 
         Returns
         -------
-        EquationBCSplit | None
+        firedrake.bcs.EquationBCSplit | None
             The new boundary condition, or ``None`` if this boundary condition is not on
             one of the fields in ``field``.
         """
@@ -768,7 +813,10 @@ def homogenize(bc):
     ``bc`` is an iterable containing one or more :class:`.DirichletBC` objects,
     then return a list of the homogeneous versions of those :class:`.DirichletBC` s.
 
-    :arg bc: a :class:`.DirichletBC` , or iterable object comprising :class:`.DirichletBC` (s).
+    Parameters
+    ----------
+    bc : firedrake.bcs.DirichletBC | list[firedrake.bcs.DirichletBC] | tuple[firedrake.bcs.DirichletBC, ...]
+        A :class:`.DirichletBC`, or iterable object comprising :class:`.DirichletBC` (s).
     """
     if isinstance(bc, (tuple, list)):
         lst = []
@@ -788,13 +836,13 @@ def extract_subdomain_ids(bcs):
 
     Parameters
     ----------
-    bcs :
+    bcs : firedrake.bcs.DirichletBC | collections.abc.Sequence[firedrake.bcs.DirichletBC]
         A list of boundary conditions.
 
     Returns
     -------
-    A tuple of subdomain ids for each component of a MixedFunctionSpace.
-
+    tuple[tuple[int | str, ...], ...] | None
+        A tuple of subdomain ids for each component of a MixedFunctionSpace.
     """
     if isinstance(bcs, DirichletBC):
         bcs = (bcs,)
@@ -819,15 +867,15 @@ def restricted_function_space(V, ids):
 
     Parameters
     ----------
-    V :
-        FunctionSpace object to restrict
-    ids :
+    V : firedrake.functionspaceimpl.WithGeometryBase
+        FunctionSpace object to restrict.
+    ids : tuple[tuple[int | str, ...], ...] | None
         A tuple of subdomain ids.
 
     Returns
     -------
-    The RestrictedFunctionSpace.
-
+    firedrake.functionspaceimpl.WithGeometryBase
+        The restricted function space.
     """
     if not ids:
         return V

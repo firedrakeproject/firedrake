@@ -39,7 +39,7 @@ def subspace(V, indices):
 
 class ExtractSubBlock(DAGTraverser):
 
-    """Extract a sub-block from a form."""
+    """A traverser for extracting a sub-block from a form."""
 
     def _subspace_argument(self, a, blocks):
         indices = self.select_block(blocks, a.number())
@@ -57,18 +57,18 @@ class ExtractSubBlock(DAGTraverser):
 
         Parameters
         ----------
-        form
+        form : ufl.BaseForm
             The form to split.
-        argument_indices
+        argument_indices : tuple[int | collections.abc.Iterable[int], ...]
             Indices of test and trial spaces to extract.
-            This should be 0-, 1-, or 2-tuple (whose length is the
-            same as the number of arguments as the ``form``) whose
+            This should be a 0-, 1-, or 2-tuple (whose length is the
+            same as the number of arguments of the ``form``) whose
             entries are either an integer index, or else an iterable
             of indices.
 
         Returns
         -------
-        ufl.classes.BaseForm
+        ufl.BaseForm
             Form on the selected subspaces.
         """
         args = form.arguments()
@@ -358,7 +358,7 @@ class ExtractSubBlock(DAGTraverser):
 
 class ExtractSubExpression(ExtractSubBlock):
 
-    """Extract a sub-block from an expression inside a form."""
+    """A traverser for extracting a sub-block from an expression inside a form."""
 
     @functools.singledispatchmethod
     def process(self, o, blocks):
@@ -390,7 +390,7 @@ def split_form(form, diagonal=False):
 
     Returns
     -------
-    tuple of SplitForm
+    tuple[firedrake.formmanipulation.SplitForm, ...]
         Each entry contains the component indices and the corresponding form
         on those component spaces.
 

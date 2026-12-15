@@ -5,6 +5,7 @@ import contextlib
 import math
 import numbers
 import typing
+import weakref
 from collections.abc import Iterable, Sequence
 from functools import cached_property
 from types import GeneratorType
@@ -300,8 +301,8 @@ class Dat(Tensor):
     def _full_str(self) -> str:
         try:
             return "\n".join(
-                f"{self.name}[{self.axes.layouts2[leaf_path]}]"
-                for leaf in self.axes.leaf_paths
+                f"{self.name}[{self.axes.layouts2[lp]}]"
+                for lp in self.axes.leaf_paths
             )
         # FIXME: lazy fallback because failures make debugging annoying
         except:  # noqa: E722

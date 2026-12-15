@@ -262,7 +262,7 @@ class L2TransformedFunctional(AbstractReducedFunctional):
             control.control.assign(control_t)
 
     @property
-    def controls(self) -> Enlist[Control]:
+    def controls(self) -> Enlist:
         return Enlist(self._controls.delist())
 
     def _dual_transform(self, u, u_D=None, *, apply_riesz=False):

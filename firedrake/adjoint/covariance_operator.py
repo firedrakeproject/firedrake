@@ -133,8 +133,8 @@ class NoiseBackendBase:
     @cached_property
     def riesz_map(self):
         r"""
-        Return a :class:`~firedrake.cofunction.RieszMap` to cache the solver
-        for :meth:`~firedrake.cofunction.Cofunction.riesz_representation`.
+        Return a :class:`firedrake.cofunction.RieszMap` to cache the solver
+        for :meth:`firedrake.cofunction.Cofunction.riesz_representation`.
         """
         return RieszMap(self.function_space, "L2", constant_jacobian=True)
 
@@ -624,7 +624,7 @@ class CovarianceOperatorBase:
         Return the weighted norm :math:`\|x\|_{B^{-1}} = x^{T}B^{-1}x`.
 
         Default implementation uses ``apply_inverse`` to first calculate
-        the :class:`~firedrake.cofunction.Cofunction` :math:`y = B^{-1}x`,
+        the :class:`firedrake.cofunction.Cofunction` :math:`y = B^{-1}x`,
         then returns :math:`y(x)`.
 
         Inheriting classes may provide more efficient specialisations.
@@ -632,7 +632,7 @@ class CovarianceOperatorBase:
         Parameters
         ----------
         x : firedrake.function.Function
-            The :class:`~firedrake.function.Function` to take the norm of.
+            The :class:`firedrake.function.Function` to take the norm of.
 
         Returns
         -------
@@ -650,7 +650,7 @@ class CovarianceOperatorBase:
         Parameters
         ----------
         x : firedrake.function.Function
-            The :class:`~firedrake.function.Function` to apply the inverse to.
+            The :class:`firedrake.function.Function` to apply the inverse to.
         tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Optional location to place the result into.
 
@@ -671,8 +671,8 @@ class CovarianceOperatorBase:
 
         Parameters
         ----------
-        x : firedrake.function.Function
-            The :class:`~firedrake.cofunction.Cofunction` to apply
+        x : firedrake.cofunction.Cofunction
+            The :class:`firedrake.cofunction.Cofunction` to apply
             the action to.
         tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Optional location to place the result into.
