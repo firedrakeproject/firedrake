@@ -7,7 +7,7 @@ from firedrake.cofunction import Cofunction
 
 
 class EnsembleReducedFunctional(AbstractReducedFunctional):
-    """Enable solving simultaneously reduced functionals in parallel.
+    r"""Enable solving simultaneously reduced functionals in parallel.
 
     Consider a functional :math:`J` and its gradient :math:`\dfrac{dJ}{dm}`,
     where :math:`m` is the control parameter. Let us assume that :math:`J` is the sum of
