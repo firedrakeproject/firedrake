@@ -96,20 +96,21 @@ class InterpolateOptions:
 
 class Interpolate(UFLInterpolate):
 
-    def __init__(self, expr: Expr, V: WithGeometry | BaseForm, **kwargs):
-        """Represent the interpolation operator symbolically.
+    r"""A symbolic representation of the interpolation operator.
 
-        Parameters
-        ----------
-        expr : ufl.core.expr.Expr
-            The UFL expression to interpolate.
-        V : firedrake.functionspaceimpl.WithGeometry | ufl.BaseForm
-            The function space to interpolate into or the coargument defined
-            on the dual of the function space to interpolate into.
-        **kwargs
-            Additional interpolation options. See :class:`InterpolateOptions`
-            for available parameters and their descriptions.
-        """
+    Parameters
+    ----------
+    expr : ufl.core.expr.Expr
+        The UFL expression to interpolate.
+    V : firedrake.functionspaceimpl.WithGeometry | ufl.BaseForm
+        The function space to interpolate into or the coargument defined
+        on the dual of the function space to interpolate into.
+    **kwargs
+        Additional interpolation options. See :class:`InterpolateOptions`
+        for available parameters and their descriptions.
+    """
+
+    def __init__(self, expr: Expr, V: WithGeometry | BaseForm, **kwargs):
         expr = as_ufl(expr)
         expr_args = expr.arguments()[1:] if isinstance(expr, BaseForm) else extract_arguments(expr)
         expr_arg_numbers = {arg.number() for arg in expr_args}
@@ -448,7 +449,7 @@ def get_interpolator(expr: Interpolate) -> Interpolator:
 
 class CrossMeshInterpolator(Interpolator):
     """
-    Interpolate a function from one mesh and function space to another.
+    An interpolator from one mesh and function space to another.
 
     For arguments, see :class:`.Interpolator`.
     """

@@ -210,7 +210,7 @@ def _num_entity_dofs(element):
 
 
 class WithGeometryBase:
-    r"""Attach geometric information to a :class:`~.FunctionSpace`.
+    r"""Geometric information attached to a :class:`~.FunctionSpace`.
 
     Function spaces on meshes with different geometry but the same
     topology can share data, except for their UFL cell.  This class
@@ -223,7 +223,7 @@ class WithGeometryBase:
     mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
         Mesh with geometric information to use.
     parent : firedrake.functionspaceimpl.WithGeometryBase | None
-        Parent geometric function space if exists.
+        Parent geometric function space, if one exists.
     """
     node_label = "nodes"
 
@@ -268,7 +268,7 @@ class WithGeometryBase:
         mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
             Mesh with geometric information to use.
         parent : firedrake.functionspaceimpl.WithGeometryBase | None
-            Parent geometric function space if exists.
+            Parent geometric function space, if one exists.
         """
         warnings.warn(
             "'WithGeometry.create' is deprecated, instantiate them directly instead",
@@ -879,7 +879,7 @@ class AbstractFunctionSpace:
     @property
     @abc.abstractmethod
     def section(self) -> PETSc.Section:
-        """Deprecated, prefer local section"""
+        """Return the section (deprecated; prefer the local section)."""
 
     @property
     def local_section(self):
@@ -1662,7 +1662,7 @@ class FunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     @utils.deprecated_rename("field_ises")
     def _ises(self):
-        """Return a list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
         Used when extracting blocks from matrices for solvers.
@@ -1673,7 +1673,7 @@ class FunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def field_ises(self) -> tuple[PETSc.IS]:
-        """Return a list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
         Used when extracting blocks from matrices for solvers.
@@ -2239,7 +2239,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def field_ises(self) -> tuple[PETSc.IS, ...]:
-        """Return a list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
         Used when extracting blocks from matrices for solvers.
@@ -2259,7 +2259,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     @property
     @utils.deprecated_rename("field_ises")
     def _ises(self):
-        """Return a list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
         Used when extracting blocks from matrices for solvers.
@@ -2269,7 +2269,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def local_ises(self) -> tuple[PETSc.IS, ...]:
-        """Return a list of PETSc ISes defining the local indices for each set in
+        """Return a tuple of PETSc ISes defining the local indices for each set in
         the DataSet.
 
         Used when extracting blocks from matrices for solvers.

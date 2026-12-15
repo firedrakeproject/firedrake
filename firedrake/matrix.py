@@ -45,7 +45,7 @@ def _get_mat_type(petscmat: PETSc.Mat) -> str:
 
 
 class MatrixBase(ufl.Matrix):
-    """A representation of the linear operator associated with a bilinear form and bcs.
+    r"""A representation of the linear operator associated with a bilinear form and bcs.
 
     Explicitly assembled matrices and matrix-free .matrix classes will derive from this.
 
@@ -67,7 +67,6 @@ class MatrixBase(ufl.Matrix):
         bcs: Iterable[DirichletBC] = (),
         fc_params: dict[str, Any] | None = None,
     ):
-        """Initialise a :class:`MatrixBase`."""
         if isinstance(a, tuple):
             self.a = None
             test, trial = a
@@ -153,7 +152,7 @@ class MatrixBase(ufl.Matrix):
 
 
 class Matrix(MatrixBase):
-    """A representation of an assembled bilinear form.
+    r"""A representation of an assembled bilinear form.
 
     Parameters
     ----------
@@ -178,7 +177,6 @@ class Matrix(MatrixBase):
         fc_params: dict[str, Any] | None = None,
         options_prefix: str | None = None,
     ):
-        """Initialise a :class:`Matrix`."""
         super().__init__(a, bcs=bcs, fc_params=fc_params)
         if isinstance(mat, op3.Mat):
             self.M = mat
@@ -193,7 +191,7 @@ class Matrix(MatrixBase):
 
 
 class ImplicitMatrix(MatrixBase):
-    """A representation of the action of bilinear form operating without
+    r"""A representation of the action of bilinear form operating without
     explicitly assembling the associated matrix. This class wraps the
     relevant information for Python PETSc matrix.
 
@@ -222,7 +220,6 @@ class ImplicitMatrix(MatrixBase):
         fc_params: dict[str, Any] | None = None,
         options_prefix: str | None = None,
     ):
-        """Initialise a :class:`ImplicitMatrix`."""
         super().__init__(a, bcs=bcs, fc_params=fc_params)
 
         self.petscmat = PETSc.Mat().create(comm=self.comm)
@@ -244,7 +241,7 @@ class ImplicitMatrix(MatrixBase):
 
 
 class AssembledMatrix(MatrixBase):
-    """A representation of a matrix that doesn't require knowing the underlying form.
+    r"""A representation of a matrix that doesn't require knowing the underlying form.
 
     Parameters
     ----------
@@ -267,7 +264,6 @@ class AssembledMatrix(MatrixBase):
         bcs: Iterable[DirichletBC] = (),
         options_prefix: str | None = None,
     ):
-        """Initialise an :class:`AssembledMatrix`."""
         super().__init__(args, bcs=bcs)
 
         self.petscmat = petscmat

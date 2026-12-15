@@ -8,46 +8,47 @@ __all__ = ["LinearSolver"]
 
 class LinearSolver(LinearVariationalSolver):
 
+    r"""A linear solver for assembled systems (Ax = b) with constant A.
+
+    Parameters
+    ----------
+    A : firedrake.matrix.MatrixBase
+        A :class:`MatrixBase <firedrake.MatrixBase>` (the operator).
+    P : firedrake.matrix.MatrixBase | None
+        An optional :class:`MatrixBase <firedrake.MatrixBase>` to construct any
+        preconditioner from. If none is supplied, ``A`` is
+        used to construct the preconditioner.
+    solver_parameters : dict | None
+        (Optional) dict of solver parameters.
+    nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        An optional :class:`~.VectorSpaceBasis` (or
+        :class:`~.MixedVectorSpaceBasis`) spanning the null space
+        of the operator.
+    transpose_nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        As for the nullspace, but used to make the right hand side consistent.
+    near_nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        As for the nullspace, but used to set the near nullspace.
+    options_prefix : str | None
+        An optional prefix used to distinguish PETSc options.
+        If not provided, a unique prefix will be created.
+        Use this option if you want to pass options to the solver from the
+        command line in addition to through the ``solver_parameters`` dict.
+    pre_apply_bcs : bool
+        If ``True``, the bcs are applied before the solve.
+        Otherwise, the bcs are included as part of the linear system.
+    **kwargs
+        Additional keyword arguments passed to :class:`~firedrake.variational_solver.LinearVariationalSolver`.
+
+    Notes
+    -----
+    .. note::
+
+        Any boundary conditions for this solve *must* have been
+        applied when assembling the operator.
+    """
+
     @PETSc.Log.EventDecorator()
     def __init__(self, A, *, P=None, **kwargs):
-        """Initialise a linear solver for assembled systems (Ax = b) with constant A.
-
-        Parameters
-        ----------
-        A : firedrake.matrix.MatrixBase
-            A :class:`MatrixBase <firedrake.MatrixBase>` (the operator).
-        P : firedrake.matrix.MatrixBase | None
-            An optional :class:`MatrixBase <firedrake.MatrixBase>` to construct any
-            preconditioner from. If none is supplied, ``A`` is
-            used to construct the preconditioner.
-        solver_parameters : dict | None
-            (Optional) dict of solver parameters.
-        nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
-            An optional :class:`~.VectorSpaceBasis` (or
-            :class:`~.MixedVectorSpaceBasis`) spanning the null space
-            of the operator.
-        transpose_nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
-            As for the nullspace, but used to make the right hand side consistent.
-        near_nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
-            As for the nullspace, but used to set the near nullspace.
-        options_prefix : str | None
-            An optional prefix used to distinguish PETSc options.
-            If not provided, a unique prefix will be created.
-            Use this option if you want to pass options to the solver from the
-            command line in addition to through the ``solver_parameters`` dict.
-        pre_apply_bcs : bool
-            If ``True``, the bcs are applied before the solve.
-            Otherwise, the bcs are included as part of the linear system.
-        **kwargs
-            Additional keyword arguments passed to :class:`~firedrake.variational_solver.LinearVariationalSolver`.
-
-        Notes
-        -----
-        .. note::
-
-            Any boundary conditions for this solve *must* have been
-            applied when assembling the operator.
-        """
         from firedrake.matrix import MatrixBase
         if not isinstance(A, MatrixBase):
             raise TypeError(f"Provided operator is a '{type(A).__name__}', not a MatrixBase")

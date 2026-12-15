@@ -15,7 +15,7 @@ __all__ = ['VectorSpaceBasis', 'MixedVectorSpaceBasis']
 
 
 class VectorSpaceBasis:
-    r"""Build a basis for a vector space.
+    r"""A basis for a vector space.
 
     You can use this basis to express the null space of a singular operator.
 
@@ -36,7 +36,7 @@ class VectorSpaceBasis:
 
        Before using this object in a solver, you must ensure that the
        basis is orthonormal.  You can do this by calling
-       :meth:`orthonormalize`, this modifies the provided vectors *in
+       :meth:`orthonormalize`. This modifies the provided vectors *in
        place*.
 
     .. warning::
@@ -207,7 +207,7 @@ class VectorSpaceBasis:
         transpose : bool
             Should this be set as the transpose
             nullspace instead?  Used to orthogonalize the right hand
-            side wrt the provided nullspace.
+            side with respect to the provided nullspace.
         near : bool
             Should this be set as the near nullspace instead?
             Incompatible with ``transpose=True``.
@@ -251,7 +251,7 @@ class MixedVectorSpaceBasis:
 
     Examples
     --------
-    For example, consider a mixed poisson discretisation with pure
+    For example, consider a mixed Poisson discretisation with pure
     Neumann boundary conditions::
 
         V = FunctionSpace(mesh, "BDM", 1)
@@ -360,7 +360,7 @@ class MixedVectorSpaceBasis:
         transpose : bool
             Should this be set as the transpose
             nullspace instead?  Used to orthogonalize the right hand
-            side wrt the provided nullspace.
+            side with respect to the provided nullspace.
         near : bool
             Should this be set as the near nullspace instead?
             Incompatible with ``transpose=True``.
@@ -397,7 +397,7 @@ class MixedVectorSpaceBasis:
         transpose : bool
             Should this be set as the transpose
             nullspace instead?  Used to orthogonalize the right hand
-            side wrt the provided nullspace.
+            side with respect to the provided nullspace.
         near : bool
             Should this be set as the near nullspace instead?
             Incompatible with ``transpose=True``.

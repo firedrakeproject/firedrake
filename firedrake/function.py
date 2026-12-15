@@ -39,7 +39,7 @@ __all__ = ['Function', 'CoordinatelessFunction', 'PointEvaluator']
 
 
 class _CFunction(ctypes.Structure):
-    r"""C struct collecting data from a :class:`Function`"""
+    r"""C struct collecting data from a :class:`Function`."""
     _fields_ = [("coords", c_void_p),
                 ("coords_map", POINTER(as_ctypes(IntType))),
                 ("f", c_void_p),
@@ -51,31 +51,27 @@ _with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_t
 
 
 class CoordinatelessFunction(ufl.Coefficient):
-    r"""A function on a mesh topology."""
+    r"""A function on a mesh topology.
+
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.FunctionSpace | firedrake.functionspaceimpl.MixedFunctionSpace
+        The primal space on which to build this :class:`CoordinatelessFunction`.
+    val : numpy.typing.ArrayLike | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | None
+        The initial values of this coordinateless function.
+        If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
+    name : str | None
+        A user-defined name for this :class:`CoordinatelessFunction`.
+    dtype : numpy.typing.DTypeLike
+        The data type of the values. The default is ``ScalarType``.
+    parent : firedrake.function.CoordinatelessFunction | None
+        The :class:`CoordinatelessFunction` whose data this coordinateless function views. If ``parent`` is
+        given, this function views the parent data. This argument is used to make subfunctions
+        and components of a :class:`CoordinatelessFunction`.
+    """
 
     def __init__(self, function_space, val=None, name=None, dtype=ScalarType,
                  parent: "CoordinatelessFunction | None" = None):
-        r"""Initialise a coordinateless function.
-
-        Parameters
-        ----------
-        function_space : firedrake.functionspaceimpl.FunctionSpace | firedrake.functionspaceimpl.MixedFunctionSpace
-            The primal space on which to build this :class:`CoordinatelessFunction`.
-            If another :class:`firedrake.function.Function` is passed here, its
-            function space will be used to build this :class:`CoordinatelessFunction`.
-        val : numpy.typing.ArrayLike | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | None
-            The initial values of this coordinateless function.
-            If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
-        name : str | None
-            A user-defined name for this :class:`CoordinatelessFunction`.
-        dtype : numpy.typing.DTypeLike
-            The data type of the values. The default is ``ScalarType``.
-        parent : firedrake.function.CoordinatelessFunction | None
-            The :class:`CoordinatelessFunction` whose data this coordinateless function views. If ``parent`` is
-            given, the data comes from ``parent.dat[parent_index]`` and
-            ``val`` is ignored. This argument is used to make subfunctions
-            and components of a :class:`CoordinatelessFunction`.
-        """
         assert isinstance(function_space, (functionspaceimpl.FunctionSpace,
                                            functionspaceimpl.MixedFunctionSpace)), \
             "Can't make a CoordinatelessFunction defined on a " + str(type(function_space))
@@ -302,6 +298,26 @@ class Function(ufl.Coefficient, FunctionMixin):
     Note that the coefficients are always scalars: if the
     :class:`Function` is vector-valued then this is specified in
     the :class:`.FunctionSpace`.
+
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometry | firedrake.function.Function
+        The :class:`.FunctionSpace`,
+        or :class:`.MixedFunctionSpace` on which to build this :class:`Function`.
+        Alternatively, another :class:`Function` may be passed here and its function space
+        will be used to build this :class:`Function`.  In this
+        case, the function values are copied.
+    val : numpy.typing.ArrayLike | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | firedrake.function.Function | None
+        NumPy array-like (or :class:`pyop3.expr.tensor.dat.Dat`) providing initial values (optional).
+        If val is an existing :class:`Function`, then the data will be shared.
+    name : str | None
+        User-defined name for this :class:`Function` (optional).
+    dtype : numpy.typing.DTypeLike
+        Optional data type for this :class:`Function`
+        (defaults to ``ScalarType``).
+    count : int | None
+        The :class:`ufl.Coefficient` count which creates the
+        symbolic identity of this :class:`Function`.
     """
 
     def __new__(cls, *args, **kwargs):
@@ -313,28 +329,6 @@ class Function(ufl.Coefficient, FunctionMixin):
     @FunctionMixin._ad_annotate_init
     def __init__(self, function_space, val=None, name=None, dtype=ScalarType,
                  count=None):
-        r"""Initialise a :class:`Function`.
-
-        Parameters
-        ----------
-        function_space : firedrake.functionspaceimpl.WithGeometry | firedrake.function.Function
-            The :class:`.FunctionSpace`,
-            or :class:`.MixedFunctionSpace` on which to build this :class:`Function`.
-            Alternatively, another :class:`Function` may be passed here and its function space
-            will be used to build this :class:`Function`.  In this
-            case, the function values are copied.
-        val : numpy.typing.ArrayLike | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | firedrake.function.Function | None
-            NumPy array-like (or :class:`pyop3.expr.tensor.dat.Dat`) providing initial values (optional).
-            If val is an existing :class:`Function`, then the data will be shared.
-        name : str | None
-            User-defined name for this :class:`Function` (optional).
-        dtype : numpy.typing.DTypeLike
-            Optional data type for this :class:`Function`
-            (defaults to ``ScalarType``).
-        count : int | None
-            The :class:`ufl.Coefficient` count which creates the
-            symbolic identity of this :class:`Function`.
-        """
         V = function_space
         if isinstance(V, Function):
             V = V.function_space()
@@ -823,31 +817,30 @@ class Function(ufl.Coefficient, FunctionMixin):
 
 
 class PointEvaluator:
-    r"""Convenience class for evaluating a :class:`Function` at a set of points."""
+    r"""Convenience class for evaluating a :class:`Function` at a set of points.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        The mesh on which to embed the points.
+    points : numpy.ndarray | list
+        Array or list of points to evaluate at.
+    tolerance : float | None
+        Tolerance to use when checking if a point is in a cell.
+        If ``None`` (the default), the ``tolerance`` of the ``mesh`` is used.
+    missing_points_behaviour : str
+        Behaviour when a point is not found in the mesh. Options are:
+        "error": raise a :class:`~.VertexOnlyMeshMissingPointsError` if a point is not found in the mesh.
+        "warn": warn if a point is not found in the mesh, but continue.
+        "ignore": ignore points not found in the mesh.
+    redundant : bool
+        If True, only the points given to the constructor on rank 0 are evaluated, and the result is broadcast to all ranks.
+        If False, each rank evaluates the points it has been given. False is useful if you are inputting
+        external data that is already distributed across ranks. Default is True.
+    """
 
     def __init__(self, mesh: MeshGeometry, points: np.ndarray | list, tolerance: float | None = None,
                  missing_points_behaviour: str = "error", redundant: bool = True) -> None:
-        r"""Initialise a point evaluator.
-
-        Parameters
-        ----------
-        mesh : firedrake.mesh.geometry.MeshGeometry
-            The mesh on which to embed the points.
-        points : numpy.ndarray | list
-            Array or list of points to evaluate at.
-        tolerance : float | None
-            Tolerance to use when checking if a point is in a cell.
-            If ``None`` (the default), the ``tolerance`` of the ``mesh`` is used.
-        missing_points_behaviour : str
-            Behaviour when a point is not found in the mesh. Options are:
-            "error": raise a :class:`~.VertexOnlyMeshMissingPointsError` if a point is not found in the mesh.
-            "warn": warn if a point is not found in the mesh, but continue.
-            "ignore": ignore points not found in the mesh.
-        redundant : bool
-            If True, only the points given to the constructor on rank 0 are evaluated, and the result is broadcast to all ranks.
-            If False, each rank evaluates the points it has been given. False is useful if you are inputting
-            external data that is already distributed across ranks. Default is True.
-        """
         self.points = np.asarray(points, dtype=ScalarType)
         if not self.points.shape:
             self.points = self.points.reshape(-1)

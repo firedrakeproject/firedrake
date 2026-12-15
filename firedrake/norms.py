@@ -52,7 +52,7 @@ def norm(v, norm_type="L2", mesh=None):
     Parameters
     ----------
     v : ufl.core.expr.Expr
-        A ufl expression (:class:`~.ufl.classes.Expr`) to compute the norm of.
+        A UFL expression (:class:`ufl.core.expr.Expr`) to compute the norm of.
     norm_type : str
         The type of norm to compute. See below for
         options.
