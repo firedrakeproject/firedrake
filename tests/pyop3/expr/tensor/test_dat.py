@@ -406,7 +406,7 @@ def sf():
         return op3.StarForest.from_graph(size, ilocal, iremote, comm)
     else:
         assert comm.size == 1
-        return op3.sf.LocalStarForest(5, comm=comm)
+        return op3.LocalStarForest(5, comm=comm)
 
 
 @pytest.mark.parallel([1, 2])

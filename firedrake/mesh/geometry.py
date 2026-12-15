@@ -60,25 +60,30 @@ _supported_embedded_cell_types_and_gdims = [('interval', 2),
 def _generate_default_mesh_coordinates_name(name):
     """Generate the default mesh coordinates name from the mesh name.
 
-    :arg name: the mesh name.
-    :returns: the default mesh coordinates name.
+    Parameters
+    ----------
+    name : str
+        The mesh name.
+
+    Returns
+    -------
+    str
+        The default mesh coordinates name.
     """
     return "_".join([name, "coordinates"])
 
 
 class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
-    """A representation of mesh topology and geometry."""
+    r"""A representation of mesh topology and geometry.
+
+    Parameters
+    ----------
+    coordinates : firedrake.function.CoordinatelessFunction
+        The `CoordinatelessFunction` containing the coordinates.
+    """
 
     @MeshGeometryMixin._ad_annotate_init
     def __init__(self, coordinates):
-        """Initialise a mesh geometry from coordinates.
-
-        Parameters
-        ----------
-        coordinates : CoordinatelessFunction
-            The `CoordinatelessFunction` containing the coordinates.
-
-        """
         import firedrake.functionspaceimpl as functionspaceimpl
         import firedrake.function as function
 
@@ -131,14 +136,15 @@ class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
 
     @property
     def topological(self):
-        """Alias of topology.
+        """Return the topology. Alias of topology.
 
-        This is to ensure consistent naming for some multigrid codes."""
+        This is to ensure consistent naming for some multigrid codes.
+        """
         return self.topology
 
     @property
     def coordinates(self) -> "Function":
-        """The coordinates of the mesh."""
+        """Return the coordinates of the mesh."""
         return self._coordinates_function
 
     @coordinates.setter
@@ -156,9 +162,10 @@ values from f.)"""
 
     @cached_property
     def cell_sizes(self):
-        """A :class:`firedrake.function.Function` in the :math:`P^1` space containing the local mesh size.
+        """Return a :class:`firedrake.function.Function` in the :math:`P^1` space containing the local mesh size.
 
-        This is computed by the :math:`L^2` projection of the local mesh element size."""
+        This is computed by the :math:`L^2` projection of the local mesh element size.
+        """
         from firedrake.ufl_expr import CellSize
         from firedrake.functionspace import FunctionSpace
         from firedrake.projection import project
@@ -177,7 +184,7 @@ values from f.)"""
 
     @property
     def tolerance(self):
-        """The relative tolerance (i.e. as defined on the reference cell) for
+        """Return the relative tolerance (i.e. as defined on the reference cell) for
         the distance a point can be from a cell and still be considered to be
         in the cell.
 
@@ -224,12 +231,13 @@ values from f.)"""
     @cached_property_until(lambda self: self.coordinates.dat.dat_version)
     @PETSc.Log.EventDecorator()
     def bounding_box_coords(self) -> tuple:
-        """Calculates bounding boxes of owned cells for the mesh rtree.
+        """Calculate bounding boxes of owned cells for the mesh rtree.
 
         Returns
         -------
-        Tuple of arrays of shape (num_cells, gdim) containing
-        the minimum and maximum coordinates of each cell's bounding box.
+        tuple[numpy.ndarray, numpy.ndarray]
+            Tuple of arrays of shape (num_cells, gdim) containing
+            the minimum and maximum coordinates of each cell's bounding box.
 
         Notes
         -----
@@ -276,10 +284,10 @@ values from f.)"""
     @cached_property_until(lambda self: (self.coordinates.dat.dat_version, self.tolerance))
     @PETSc.Log.EventDecorator()
     def rtree(self):
-        """Builds an rtree from bounding box coordinates, expanding
+        """Build an rtree from bounding box coordinates, expanding
         the bounding boxes by the mesh tolerance.
 
-        The Rtree is build from bounding boxes of owned cells only.
+        The Rtree is built from bounding boxes of owned cells only.
 
         Returns
         -------
@@ -344,7 +352,7 @@ values from f.)"""
         Returns
         -------
         numpy.ndarray
-            Array of shape `(n_boxes, 2, gdim)` containing bounding boxes
+            Array of shape `(n_boxes, 2, gdim)` containing bounding boxes.
         """
         tree_depth = rtree.tree_depth(self.rtree)
         if tree_depth == 0:
@@ -410,29 +418,48 @@ values from f.)"""
     def locate_cell(self, x, tolerance=None, cell_ignore=None):
         """Locate cell containing a given point.
 
-        :arg x: point coordinates
-        :kwarg tolerance: Tolerance for checking if a point is in a cell.
+        Parameters
+        ----------
+        x : :data:`numpy.typing.ArrayLike`
+            Point coordinates.
+        tolerance : float | None
+            Tolerance for checking if a point is in a cell.
             Default is this mesh's :attr:`tolerance` property. Changing
             this from default will cause the rtree to be rebuilt which
             can take some time.
-        :kwarg cell_ignore: Cell number to ignore in the search.
-        :returns: cell number (int), or None (if the point is not
-            in the domain)
+        cell_ignore : int | None
+            Cell number to ignore in the search.
+
+        Returns
+        -------
+        int | None
+            Cell number (int), or None (if the point is not
+            in the domain).
         """
         return self.locate_cell_and_reference_coordinate(x, tolerance=tolerance, cell_ignore=cell_ignore)[0]
 
     def locate_reference_coordinate(self, x, tolerance=None, cell_ignore=None):
-        """Get reference coordinates of a given point in its cell. Which
-        cell the point is in can be queried with the locate_cell method.
+        """Get reference coordinates of a given point in its cell.
 
-        :arg x: point coordinates
-        :kwarg tolerance: Tolerance for checking if a point is in a cell.
+        The cell the point is in can be queried with the locate_cell method.
+
+        Parameters
+        ----------
+        x : :data:`numpy.typing.ArrayLike`
+            Point coordinates.
+        tolerance : float | None
+            Tolerance for checking if a point is in a cell.
             Default is this mesh's :attr:`tolerance` property. Changing
             this from default will cause the rtree to be rebuilt which
             can take some time.
-        :kwarg cell_ignore: Cell number to ignore in the search.
-        :returns: reference coordinates within cell (numpy array) or
-            None (if the point is not in the domain)
+        cell_ignore : int | None
+            Cell number to ignore in the search.
+
+        Returns
+        -------
+        numpy.ndarray | None
+            Reference coordinates within cell (numpy array) or
+            None (if the point is not in the domain).
         """
         return self.locate_cell_and_reference_coordinate(x, tolerance=tolerance, cell_ignore=cell_ignore)[1]
 
@@ -440,13 +467,22 @@ values from f.)"""
         """Locate cell containing a given point and the reference
         coordinates of the point within the cell.
 
-        :arg x: point coordinates
-        :kwarg tolerance: Tolerance for checking if a point is in a cell.
+        Parameters
+        ----------
+        x : :data:`numpy.typing.ArrayLike`
+            Point coordinates.
+        tolerance : float | None
+            Tolerance for checking if a point is in a cell.
             Default is this mesh's :attr:`tolerance` property. Changing
             this from default will cause the rtree to be rebuilt which
             can take some time.
-        :kwarg cell_ignore: Cell number to ignore in the search.
-        :returns: tuple either
+        cell_ignore : int | None
+            Cell number to ignore in the search.
+
+        Returns
+        -------
+        tuple[int, numpy.ndarray] | tuple[None, None]
+            Tuple either
             (cell number, reference coordinates) of type (int, numpy array),
             or, when point is not in the domain, (None, None).
         """
@@ -461,13 +497,13 @@ values from f.)"""
 
     @PETSc.Log.EventDecorator()
     def locate_cells_ref_coords_and_dists(self, xs, tolerance=None, cells_ignore=None):
-        """Locate cell containing a given a point, the reference coordinates w.r.t this cell,
+        """Locate cell containing a given point, the reference coordinates w.r.t this cell,
         and the L^1 distance of the point to this cell. Searches through owned cells only.
 
         Parameters
         ----------
         xs : numpy.ndarray
-            Array of points to locate, of shape (npoints, gdim)
+            Array of points to locate, of shape (npoints, gdim).
         tolerance : float
             Tolerance for determining if a point is in a cell. By default this is the
             mesh's :attr:`tolerance` property.
@@ -525,7 +561,7 @@ values from f.)"""
 
     @PETSc.Log.EventDecorator()
     def _c_locator(self, tolerance=None):
-        """Generates C code to compute containing cells and reference coordinates for a set of points.
+        """Generate C code to compute containing cells and reference coordinates for a set of points.
 
         First, the rtree is queried to find candidate cells for each point. Then, for each point, we locate
         the cell which is closest to the point in the L1 norm in reference coordinates.
@@ -675,7 +711,7 @@ values from f.)"""
 
     @PETSc.Log.EventDecorator()
     def init_cell_orientations(self, expr):
-        """Compute and initialise meth:`cell_orientations` relative to a specified orientation.
+        """Compute and initialise :meth:`cell_orientations` relative to a specified orientation.
 
         Parameters
         ----------
@@ -727,16 +763,23 @@ values from f.)"""
     def mark_entities(self, f, label_value, label_name=None):
         """Mark selected entities.
 
-        :arg f: The :class:`firedrake.function.Function` object that marks
+        Parameters
+        ----------
+        f : firedrake.function.Function
+            The :class:`firedrake.function.Function` object that marks
             selected entities as 1. f.function_space().ufl_element()
             must be "DP" or "DQ" (degree 0) to mark cell entities and
             "P" (degree 1) in 1D or "HDiv Trace" (degree 0) in 2D or 3D
             to mark facet entities.
             Can use "Q" (degree 2) functions for 3D hex meshes until
             we support "HDiv Trace" elements on hex.
-        :arg lable_value: The value used in the label.
-        :arg label_name: The name of the label to store entity selections.
+        label_value : int
+            The value used in the label.
+        label_name : str | None
+            The name of the label to store entity selections.
 
+        Notes
+        -----
         All entities must live on the same topological dimension. Currently,
         one can only mark cell or facet entities.
         """
@@ -754,7 +797,7 @@ values from f.)"""
 
         Parameters
         ----------
-        mark
+        mark : firedrake.function.Function
             A DG0 `~firedrake.function.Function` on this mesh: cells
             with a positive value ``n`` are refined ``n`` times.
 
@@ -776,11 +819,15 @@ values from f.)"""
         This method requires that the mesh has been constructed from a
         netgen mesh.
 
-        :arg order: the order of the curved mesh.
-        :arg permutation_tol: ignored.
-        :arg cg_field: return a CG function field representing the mesh, as opposed to a DG field.
+        Parameters
+        ----------
+        order : int
+            The order of the curved mesh.
+        permutation_tol : float | None
+            Ignored.
+        cg_field : bool | None
+            Return a CG function field representing the mesh, as opposed to a DG field.
             Defaults to the continuity of the coordinates of the original mesh.
-
         '''
         utils.check_netgen_installed()
         from firedrake.netgen import find_permutation, netgen_distribute
@@ -883,7 +930,7 @@ values from f.)"""
         following a change in the point set and/or a redistribution of points across ranks.
 
         Rebuilding the topology of a VOM is done via the following steps:
-            1. Updating the underlying DMSwam
+            1. Updating the underlying DMSwarm
                 - Removing the points listed in ``absorbed`` (if any).
                 - Migrating the DMSwarm i.e., sending each remaining point to its new destination rank.
             2. Recomputing the point numbering at the level of the `MeshTopology`.
@@ -899,7 +946,7 @@ values from f.)"""
 
         Parameters
         ----------
-        absorbed
+        absorbed : :data:`numpy.typing.ArrayLike` | None
             The local indices of the points to remove, in the current point ordering.
 
         Raises
@@ -935,18 +982,16 @@ class _MultiCellTypeDummyCoordinates:
 
 @PETSc.Log.EventDecorator()
 def make_mesh_from_coordinates(coordinates, name, tolerance=0.5):
-    """Given a coordinate field build a new mesh, using said coordinate field.
+    """Build a new mesh from a given coordinate field.
 
     Parameters
     ----------
-    coordinates : CoordinatelessFunction
+    coordinates : firedrake.function.CoordinatelessFunction
         The `CoordinatelessFunction` from which mesh is made.
     name : str
         The name of the mesh.
     tolerance : numbers.Number
         The tolerance; see `Mesh`.
-    comm: mpi4py.MPI.Intracomm
-        Communicator.
 
     Returns
     -------
@@ -1039,7 +1084,7 @@ def make_mesh_from_mesh_topology(topology, name, tolerance=0.5):
 
     Parameters
     ----------
-    topology : MeshTopology
+    topology : firedrake.mesh.topology.MeshTopology
         The `MeshTopology` from which mesh is made.
     name : str
         The name of the mesh.
@@ -1080,17 +1125,16 @@ def coordinates_from_topology(topology: AbstractMeshTopology, element: finat.ufl
 
     Parameters
     ----------
-    topology :
+    topology : firedrake.mesh.topology.AbstractMeshTopology
         The mesh topology.
-    element :
+    element : finat.ufl.finiteelement.FiniteElement
         The finite element defining the coordinate function space.
 
     Returns
     -------
-    CoordinatelessFunction :
+    firedrake.function.CoordinatelessFunction
         The coordinates of the DMPlex reordered to agree with Firedrake's
         element numbering.
-
     """
     import firedrake.functionspace as functionspace
     import firedrake.function as function
@@ -1160,10 +1204,10 @@ def Mesh(
           :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` instance, and the
           second the number of levels of overlap.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing.
+        The name of the parallel distribution used when checkpointing.
         If not given, the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing.
+        The name of the entity permutation (reordering) used when checkpointing.
         If not given, the name is automatically generated.
     comm : mpi4py.MPI.Comm
         The communicator to use when creating the mesh.  If
@@ -1183,7 +1227,7 @@ def Mesh(
         The dictionary of flags to be passed to ngsPETSc. If not given,
         ``{"quad": False, "transform": None, "purify_to_tets": False}``
         is used.
-    submesh_parent : MeshGeometry | None
+    submesh_parent : firedrake.mesh.geometry.MeshGeometry | None
         The mesh that this mesh is a submesh of. :func:`.Submesh` sets it.
 
     Returns

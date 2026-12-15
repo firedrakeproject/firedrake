@@ -38,6 +38,17 @@ def solve(*args, **kwargs):
     systems or variational problems. The following list explains the
     various ways in which the solve() function can be used.
 
+    Returns
+    -------
+    firedrake.function.Function | None
+        For a variational problem (cases 2 and 3 above), the (possibly
+        adapted) solution :class:`firedrake.function.Function`. This may differ from the
+        ``u`` that was passed in if the solver performed mesh adaptation
+        during the solve. `None` is returned when solving a pre-assembled
+        linear system (case 1 above).
+
+    Examples
+    --------
     *1. Solving linear systems*
 
     A linear system Ax = b may be solved by calling
@@ -150,15 +161,6 @@ def solve(*args, **kwargs):
 
     To linearise around the initial guess before imposing boundary
     conditions, set the ``pre_apply_bcs`` keyword argument to be False.
-
-    Returns
-    -------
-    firedrake.function.Function or None
-        For a variational problem (cases 2 and 3 above), the (possibly
-        adapted) solution :class:`firedrake.function.Function`. This may differ from the
-        ``u`` that was passed in if the solver performed mesh adaptation
-        during the solve. `None` is returned when solving a pre-assembled
-        linear system (case 1 above).
     """
 
     assert len(args) > 0
@@ -270,11 +272,14 @@ def _la_solve(A, x, b, **kwargs):
            A = assemble(a, bcs=[bc1])
            solve(A, x, b)
 
+    Examples
+    --------
     Example usage:
 
     .. code-block:: python
 
-        _la_solve(A, x, b, solver_parameters=parameters_dict)."""
+        _la_solve(A, x, b, solver_parameters=parameters_dict).
+    """
 
     (P, bcs, solver_parameters, nullspace, nullspace_T, near_nullspace,
      options_prefix, appctx, pre_apply_bcs,
@@ -339,7 +344,7 @@ def _extract_linear_solver_args(*args, **kwargs):
 
 
 def _extract_args(*args, **kwargs):
-    "Extraction of arguments for _solve_varproblem"
+    "Extract arguments for _solve_varproblem."
 
     # Check for use of valid kwargs
     valid_kwargs = ["bcs", "J", "Jp", "objective",
@@ -397,7 +402,7 @@ def _extract_args(*args, **kwargs):
 
 
 def _extract_bcs(bcs):
-    "Extract and check argument bcs"
+    """Extract and check argument bcs."""
     from firedrake.bcs import BCBase, EquationBC
     if bcs is None:
         return ()

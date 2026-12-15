@@ -503,8 +503,8 @@ def _(mul: pyop3.expr.Mul, /, *args, **kwargs) -> pym.Expression:
     return _lower_expr(mul.a, *args, **kwargs) * _lower_expr(mul.b, *args, **kwargs)
 
 
-@_lower_expr.register(pyop3.expr.Modulo)
-def _(mod: pyop3.expr.Mod, /, *args, **kwargs) -> pym.Expression:
+@_lower_expr.register
+def _(mod: pyop3.expr.Modulo, /, *args, **kwargs):
     return _lower_expr(mod.a, *args, **kwargs) % _lower_expr(mod.b, *args, **kwargs)
 
 

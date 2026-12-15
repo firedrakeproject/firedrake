@@ -250,7 +250,7 @@ class AxisComponentRegion(pyop3.obj.Object):
 
 
 @functools.singledispatch
-def _parse_regions(obj: Any) -> AxisComponentSize:
+def _parse_regions(obj: Any) -> tuple[AxisComponentRegion, ...]:
     from pyop3 import Dat, Scalar
     from pyop3.expr.buffer import LinearDatBufferExpression, ScalarBufferExpression
 
@@ -261,7 +261,7 @@ def _parse_regions(obj: Any) -> AxisComponentSize:
 
 
 @_parse_regions.register(Sequence)
-def _(regions: Sequence[AxisComponentRegion]) -> AxisComponentSize:
+def _(regions: Sequence[AxisComponentRegion]) -> tuple[AxisComponentRegion, ...]:
     regions = tuple(regions)
 
     if len(regions) > 1:
@@ -274,7 +274,7 @@ def _(regions: Sequence[AxisComponentRegion]) -> AxisComponentSize:
 
 
 @_parse_regions.register(numbers.Integral)
-def _(num: numbers.Integral) -> FixedAxisComponentSize:
+def _(num: numbers.Integral, /) -> tuple[AxisComponentRegion, ...]:
     return (AxisComponentRegion(num),)
 
 
@@ -994,11 +994,8 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         return self._getitem_uncached(indices, strict=strict)
 
     def _getitem_uncached(
-        self,
-        indices,
-        *,
-        strict,
-    ) -> AbstractNonUnitAxisTree | AxisForest | ContextSensitiveAxisTree:
+        self, indices, *, strict: bool
+    ) -> LoopContextAwareAxisTreeLike:
         from pyop3.axis_tree.context_sensitive import LoopContextSensitiveAxisTreeLike
         from pyop3.index_tree import index_axes
         from pyop3.index_tree.parse import as_index_forests
@@ -1084,7 +1081,7 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         return idict({leaf_path: self.layouts2[leaf_path] for leaf_path in self.leaf_paths})
 
     @deprecated("iter")
-    def index(self) -> LoopIndex:
+    def index(self) -> pyop3.LoopIndex:
         return self.iter()
 
     def iter(self, *, eager=False) -> pyop3.LoopIndex:
@@ -1600,13 +1597,6 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
     # NOTE: should default to appending (assuming linear)
     def add_axis(self, path: PathT, axis: Axis) -> AxisTree:
         return super().add_node(path, axis)
-
-    def append_axis(self, axis: Axis) -> AxisTree:
-        if len(self.leaf_paths) > 1:
-            raise ExpectedLinearAxisTreeException(
-                "Can only append axes to trees with one leaf."
-            )
-        return self.add_axis(self.leaf_path, axis)
 
     @property
     def layout_axes(self):

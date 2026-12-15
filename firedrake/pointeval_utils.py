@@ -20,12 +20,21 @@ from firedrake.petsc import PETSc
 
 @PETSc.Log.EventDecorator()
 def compile_element(expression, coordinates, parameters=None):
-    """Generates C code for point evaluations.
+    """Generate C code for point evaluations.
 
-    :arg expression: UFL expression
-    :arg coordinates: coordinate field
-    :arg parameters: form compiler parameters
-    :returns: C code as string
+    Parameters
+    ----------
+    expression : ufl.core.expr.Expr
+        UFL expression.
+    coordinates : firedrake.function.Function
+        Coordinate field.
+    parameters : dict | None
+        Form compiler parameters.
+
+    Returns
+    -------
+    str
+        C code as string.
     """
     if parameters is None:
         parameters = default_parameters()
