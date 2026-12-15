@@ -423,3 +423,17 @@ def test_inc_assign_does_not_double_count_ghosts(sf, method):
     else:
         f.assign(g, "inc", eager=True, eager_strategy=method)
     parallel_assert((f.data_ro == 2).all())
+
+
+@pytest.mark.parametrize("index", [
+    pytest.param((3, 1), id="unit_indexed_axis_tree"),
+    pytest.param((slice(None, None, 2), 1), id="indexed_axis_tree"),
+    pytest.param(Ellipsis, id="axis_tree")
+])
+def test_indexed_dat_data_matches_numpy_indexing(index):
+    axes = op3.AxisTree.from_iterable([5, 3])
+    data = np.arange(axes.size, dtype=np.float64)
+    dat = op3.Dat(axes, data=data)
+
+    expected = data.reshape((5, 3))[index]
+    assert np.allclose(dat[index].data_ro.ravel(), expected.ravel())
