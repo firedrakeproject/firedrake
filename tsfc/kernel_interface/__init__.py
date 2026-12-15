@@ -1,6 +1,25 @@
 from abc import ABCMeta, abstractmethod, abstractproperty
 
-from gem.utils import make_proxy_class
+
+def make_proxy_class(name, cls):
+    """Constructs a proxy class for a given class.
+
+    :arg name: name of the new proxy class
+    :arg cls: the wrapee class to create a proxy for
+    """
+    def __init__(self, wrapee):
+        self._wrapee = wrapee
+
+    def make_proxy_property(name):
+        def getter(self):
+            return getattr(self._wrapee, name)
+        return property(getter)
+
+    dct = {'__init__': __init__}
+    for attr in dir(cls):
+        if not attr.startswith('_'):
+            dct[attr] = make_proxy_property(attr)
+    return type(name, (), dct)
 
 
 class KernelInterface(metaclass=ABCMeta):
@@ -9,12 +28,12 @@ class KernelInterface(metaclass=ABCMeta):
 
     @abstractmethod
     def coordinate(self, ufl_domain):
-        """A function that maps :class:`ufl.Domain`s to coordinate
-        :class:`ufl.Coefficient`s."""
+        """A function that maps :class:`ufl.Domain` to coordinate
+        :class:`ufl.Coefficient`."""
 
     @abstractmethod
     def coefficient(self, ufl_coefficient, restriction):
-        """A function that maps :class:`ufl.Coefficient`s to GEM
+        """A function that maps :class:`ufl.Coefficient` to GEM
         expressions."""
 
     @abstractmethod

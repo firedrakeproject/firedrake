@@ -167,6 +167,8 @@ runs:
           --extra-index-url https://download.pytorch.org/whl/cpu \
           "./firedrake-repo[${{ inputs.deps }}]"
 
+        pip install --force-reinstall --no-deps git+https://github.com/firedrakeproject/fiat.git@connorjward/gem-utils-cleanup
+
         firedrake-clean
         pip list
 
