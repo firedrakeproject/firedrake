@@ -219,9 +219,9 @@ class BCBase:
 
     @cached_property
     def node_set(self) -> op3.Slice:
-        '''Return the subset corresponding to the nodes at which this
+        """Return the subset corresponding to the nodes at which this
         boundary condition applies.
-        '''
+        """
         subset_dat = op3.Dat.from_sequence(self.nodes, dtype=op3.dtypes.IntType)
         subset = op3.SubsetSliceComponent(None, subset_dat)
         return op3.Slice("nodes", [subset])
@@ -311,7 +311,7 @@ class BCBase:
 
 
 class DirichletBC(BCBase, DirichletBCMixin):
-    r'''Implementation of a strong Dirichlet boundary condition.
+    r"""Implementation of a strong Dirichlet boundary condition.
 
     Parameters
     ----------
@@ -337,7 +337,7 @@ class DirichletBC(BCBase, DirichletBCMixin):
        apply strong boundary conditions to interior facets (if they
        have an appropriate mesh marker). The "on_boundary" string only
        applies to the exterior boundaries of the domain.
-    '''
+    """
 
     @DirichletBCMixin._ad_annotate_init
     def __init__(self, V, g, sub_domain):
@@ -539,7 +539,7 @@ class DirichletBC(BCBase, DirichletBCMixin):
 
 
 class EquationBC:
-    r'''A container for EquationBCSplit objects (for `F`, `J`, and `Jp`).
+    r"""A container for EquationBCSplit objects (for `F`, `J`, and `Jp`).
 
     Parameters
     ----------
@@ -565,7 +565,7 @@ class EquationBC:
         This flag is used only with the `reconstruct` method.
     Jp_eq_J : bool
         This flag is used only with the `reconstruct` method.
-    '''
+    """
 
     @PETSc.Log.EventDecorator()
     def __init__(self, *args, bcs=None, J=None, Jp=None, V=None, is_linear=False, Jp_eq_J=False):

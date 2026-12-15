@@ -56,7 +56,7 @@ def assemble(expr, *args, **kwargs):
         ``quadrature_degree`` of 4 is specified in this argument, but a degree of
         3 is requested in the measure, the latter will be used.
     pyop3_compiler_parameters : dict | None
-        Parameters to pass to the PyOP3 compiler.
+        Parameters to pass to the pyop3 compiler.
     mat_type : str | None
         String indicating how a 2-form (matrix) should be
         assembled -- either as a monolithic matrix (``"aij"`` or ``"baij"``),
@@ -1916,7 +1916,7 @@ class ParloopBuilder:
 
     @functools.singledispatchmethod
     def _as_parloop_arg(self, tsfc_arg, index):
-        """Return the PyOP3 argument corresponding to the provided
+        """Return the pyop3 argument corresponding to the provided
         :class:`tsfc.kernel_args.KernelArg`.
         """
         raise TypeError(f"No handler provided for {type(tsfc_arg).__name__}")

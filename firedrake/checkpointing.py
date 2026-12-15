@@ -793,7 +793,6 @@ class CheckpointFile:
         self.viewer = ViewerHDF5()
         self.filename = filename
         self.comm = comm
-        r"""The name of the checkpoint file."""
         self.viewer.create(filename, mode=mode, comm=self.comm)
         self.commkey = self.comm.py2f()
         assert self.commkey != MPI.COMM_NULL.py2f()
