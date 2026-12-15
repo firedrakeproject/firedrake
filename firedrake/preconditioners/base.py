@@ -9,7 +9,7 @@ import ufl
 
 
 class PCSNESBase(object, metaclass=abc.ABCMeta):
-    """Create a PC or SNES python context suitable for PETSc.
+    """A PC or SNES Python context suitable for PETSc.
 
     Both Python PC and SNES classes should inherit from this class and implement:
 
@@ -160,7 +160,7 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
 
 
 class PCBase(PCSNESBase):
-    """Create a PC python context suitable for PETSc.
+    """A PC Python context suitable for PETSc.
 
     Matrix free preconditioners should inherit from this class and
     implement:
@@ -215,7 +215,7 @@ class PCBase(PCSNESBase):
 
 
 class SNESBase(PCSNESBase):
-    """Create SNES python context suitable for PETSc.
+    """A SNES Python context suitable for PETSc.
 
     Python SNES classes should inherit from this class and implement:
 

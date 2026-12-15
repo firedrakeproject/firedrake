@@ -99,7 +99,7 @@ def device_matrix_type(*, warn: bool = True) -> str | None:
 
     .. code-block:: python
 
-        mat_type = device_matrix_type(pc.comm.rank == 0)
+        mat_type = device_matrix_type(warn=pc.comm.rank == 0)
     """
     _device_mat_type_map = {"HOST": None, "CUDA": "aijcusparse", "HIP": "aijhipsparse"}
     dev_type = get_device_type()
@@ -135,7 +135,7 @@ def _new_uid(comm):
 
 
 def unique(iterable):
-    """Return tuple of unique items in iterable, items must be hashable"""
+    """Return a tuple of unique items in iterable. Items must be hashable."""
     # Use dict to preserve order and compare by hash
     unique_dict = {}
     for item in iterable:

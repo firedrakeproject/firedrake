@@ -81,6 +81,30 @@ tsfc_compile_form = memory_and_disk_cache(
 
 
 class TSFCKernel:
+    r"""A wrapper for one or more TSFC kernels compiled from a given :class:`~ufl.classes.Form`.
+
+    Parameters
+    ----------
+    form : ufl.classes.Form
+        The :class:`~ufl.classes.Form` from which to compile the kernels.
+    name : str
+        A prefix to be applied to the compiled kernel names. This is primarily useful for debugging.
+    parameters : dict
+        A dict of parameters to pass to the form compiler.
+    domain_number_map : dict
+        Map from domain numbers in the provided (split) form to domain numbers in the original form.
+    coefficient_numbers : dict
+        Map from coefficient numbers in the provided (split) form to coefficient numbers in the original form.
+    constant_numbers : dict
+        Map from local constant numbers in the provided (split) form to constant numbers in the original form.
+    dont_split_numbers : tuple
+        Block-local coefficient numbers of coefficients that are not to be split into components by form compiler.
+    access : pyop3.constants.Intent
+        The access descriptor of the output tensor.
+    diagonal : bool
+        If assembling a matrix is it diagonal?
+    """
+
     def __init__(
         self,
         form,
@@ -93,30 +117,6 @@ class TSFCKernel:
         access=op3.INC,
         diagonal=False
     ):
-        """A wrapper object for one or more TSFC kernels compiled from a given :class:`~ufl.classes.Form`.
-
-        Parameters
-        ----------
-        form : ufl.classes.Form
-            The :class:`~ufl.classes.Form` from which to compile the kernels.
-        name : str
-            A prefix to be applied to the compiled kernel names. This is primarily useful for debugging.
-        parameters : dict
-            A dict of parameters to pass to the form compiler.
-        domain_number_map : dict
-            Map from domain numbers in the provided (split) form to domain numbers in the original form.
-        coefficient_numbers : dict
-            Map from coefficient numbers in the provided (split) form to coefficient numbers in the original form.
-        constant_numbers : dict
-            Map from local constant numbers in the provided (split) form to constant numbers in the original form.
-        dont_split_numbers : tuple
-            Block-local coefficient numbers of coefficients that are not to be split into components by form compiler.
-        access : pyop3.constants.Intent
-            The access descriptor of the output tensor.
-        diagonal : bool
-            If assembling a matrix is it diagonal?
-
-        """
         tree = tsfc_compile_form(form, prefix=name, parameters=parameters,
                                  dont_split_numbers=dont_split_numbers,
                                  diagonal=diagonal,

@@ -1503,22 +1503,21 @@ PetscErrorCode {self.name}(const KSP ksp,
 
 
 class PythonMatrixContext:
-    """Python matrix context that handles boundary conditions."""
+    r"""Python matrix context that handles boundary conditions.
+
+    Parameters
+    ----------
+    mult_callable : collections.abc.Callable
+        The callable performing the matrix-vector product.
+    x : firedrake.function.Function
+        The tensor holding the input to the matrix-vector product.
+    y : firedrake.function.Function
+        The tensor holding the output to the matrix-vector product.
+    bcs : collections.abc.Iterable[firedrake.bcs.BCBase] | None
+        An iterable of boundary conditions to apply on ``x`` and ``y``.
+    """
 
     def __init__(self, mult_callable, x, y, bcs=None):
-        """Initialize the matrix context.
-
-        Parameters
-        ----------
-        mult_callable : collections.abc.Callable
-            The callable performing the matrix-vector product.
-        x : firedrake.function.Function
-            The tensor holding the input to the matrix-vector product.
-        y : firedrake.function.Function
-            The tensor holding the output to the matrix-vector product.
-        bcs : collections.abc.Iterable[firedrake.bcs.BCBase] | None
-            An iterable of boundary conditions to apply on ``x`` and ``y``.
-        """
         self._mult_callable = mult_callable
         self._x = x
         self._y = y

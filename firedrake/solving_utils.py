@@ -493,7 +493,7 @@ class _SNESContext:
 
     @property
     def transfer_manager(self):
-        """This allows the transfer manager to be set from options, e.g.
+        """Return the transfer manager, which can be set from options, e.g.
 
         .. code-block:: python
 

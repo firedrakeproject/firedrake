@@ -344,7 +344,7 @@ def _extract_linear_solver_args(*args, **kwargs):
 
 
 def _extract_args(*args, **kwargs):
-    "Extraction of arguments for _solve_varproblem"
+    "Extract arguments for _solve_varproblem."
 
     # Check for use of valid kwargs
     valid_kwargs = ["bcs", "J", "Jp", "objective",

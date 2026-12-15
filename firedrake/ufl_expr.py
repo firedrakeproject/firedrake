@@ -24,15 +24,15 @@ class Argument(ufl.argument.Argument):
     Parameters
     ----------
     function_space : firedrake.functionspaceimpl.WithGeometryBase
-        the :class:`.FunctionSpace` the argument corresponds to.
+        The :class:`.FunctionSpace` the argument corresponds to.
     number : int
-        the number of the argument being constructed.
+        The number of the argument being constructed.
     part : int | None
-        optional index (mostly ignored).
+        Optional index (mostly ignored).
 
     Notes
     -----
-    an :class:`Argument` with a number of ``0`` is used as a
+    An :class:`Argument` with a number of ``0`` is used as a
     :func:`TestFunction`, with a number of ``1`` it is used as
     a :func:`TrialFunction`.
     """
@@ -95,11 +95,11 @@ class Coargument(ufl.argument.Coargument):
     Parameters
     ----------
     function_space : firedrake.functionspaceimpl.WithGeometryBase
-        the :class:`.FunctionSpace` the argument corresponds to.
+        The :class:`.FunctionSpace` the argument corresponds to.
     number : int
-        the number of the argument being constructed.
+        The number of the argument being constructed.
     part : int | None
-        optional index (mostly ignored).
+        Optional index (mostly ignored).
     """
 
     def __init__(self, function_space, number, part=None):
@@ -165,9 +165,9 @@ def TestFunction(function_space, part=None):
     Parameters
     ----------
     function_space : firedrake.functionspaceimpl.WithGeometryBase
-        the :class:`.FunctionSpace` to build the test function on.
+        The :class:`.FunctionSpace` to build the test function on.
     part : int | None
-        optional index (mostly ignored).
+        Optional index (mostly ignored).
     """
     return Argument(function_space, 0, part=part)
 
@@ -179,9 +179,9 @@ def TrialFunction(function_space, part=None):
     Parameters
     ----------
     function_space : firedrake.functionspaceimpl.WithGeometryBase
-        the :class:`.FunctionSpace` to build the trial function on.
+        The :class:`.FunctionSpace` to build the trial function on.
     part : int | None
-        optional index (mostly ignored).
+        Optional index (mostly ignored).
     """
     return Argument(function_space, 1, part=None)
 
@@ -192,7 +192,7 @@ def TestFunctions(function_space):
     Parameters
     ----------
     function_space : firedrake.functionspaceimpl.WithGeometryBase
-        the :class:`.FunctionSpace` to build the test functions on.
+        The :class:`.FunctionSpace` to build the test functions on.
 
     Notes
     -----
@@ -209,7 +209,7 @@ def TrialFunctions(function_space):
     Parameters
     ----------
     function_space : firedrake.functionspaceimpl.WithGeometryBase
-        the :class:`.FunctionSpace` to build the trial functions on.
+        The :class:`.FunctionSpace` to build the trial functions on.
 
     Notes
     -----
@@ -232,15 +232,15 @@ def derivative(form, u, du=None, coefficient_derivatives=None):
     Parameters
     ----------
     form : ufl.BaseForm
-        a :class:`~ufl.classes.Form` to compute the derivative of.
+        A :class:`~ufl.classes.Form` to compute the derivative of.
     u : firedrake.function.Function | firedrake.constant.Constant
-        a :class:`firedrake.function.Function` to compute the derivative with respect
+        A :class:`firedrake.function.Function` to compute the derivative with respect
         to.
     du : ufl.argument.BaseArgument | None
-        an optional :class:`Argument` to use as the replacement in the new form
+        An optional :class:`Argument` to use as the replacement in the new form
         (constructed automatically if not provided).
     coefficient_derivatives : dict | None
-        an optional :class:`dict` to provide the derivative of a coefficient function.
+        An optional :class:`dict` to provide the derivative of a coefficient function.
 
     Raises
     ------
@@ -352,7 +352,7 @@ def adjoint(form, reordered_arguments=None, derivatives_expanded=None):
     form : ufl.BaseForm | firedrake.slate.TensorBase
         A UFL form, or a Slate tensor.
     reordered_arguments : tuple[ufl.argument.BaseArgument, ufl.argument.BaseArgument] | None
-        arguments to use when creating the adjoint.  Ignored if form is a Slate tensor.
+        Arguments to use when creating the adjoint.  Ignored if form is a Slate tensor.
 
     Notes
     -----
@@ -386,24 +386,24 @@ def adjoint(form, reordered_arguments=None, derivatives_expanded=None):
 
 @PETSc.Log.EventDecorator()
 def CellSize(mesh):
-    """A symbolic representation of the cell size of a mesh.
+    """Return a symbolic representation of the cell size of a mesh.
 
     Parameters
     ----------
     mesh : firedrake.mesh.geometry.MeshGeometry
-        the mesh for which to calculate the cell size.
+        The mesh for which to calculate the cell size.
     """
     return ufl.CellDiameter(mesh)
 
 
 @PETSc.Log.EventDecorator()
 def FacetNormal(mesh):
-    """A symbolic representation of the facet normal on a cell in a mesh.
+    """Return a symbolic representation of the facet normal on a cell in a mesh.
 
     Parameters
     ----------
     mesh : firedrake.mesh.geometry.MeshGeometry
-        the mesh over which the normal should be represented.
+        The mesh over which the normal should be represented.
     """
     return ufl.FacetNormal(mesh)
 

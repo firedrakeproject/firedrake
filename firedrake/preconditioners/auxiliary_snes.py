@@ -9,7 +9,7 @@ from firedrake.dmhooks import get_function_space, get_appctx as get_dm_appctx
 
 class AuxiliaryOperatorSNES(SNESBase):
     """
-    Solve a residual form :math:`F(u) = 0` using a nonlinear Richardson
+    A solver for a residual form :math:`F(u) = 0` using a nonlinear Richardson
     iteration preconditioned with an auxiliary form :math:`G`.
     This may be used to create nonlinear preconditioners for
     iterative methods such as Anderson acceleration or NGMRES.

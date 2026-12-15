@@ -724,13 +724,14 @@ class Reason(enum.IntEnum):
 
 
 class Streamplotter(object):
+    r"""A generator of a dense set of streamlines of a vector field.
+
+    This class is a utility for the :func:`~firedrake.plot.streamplot`
+    function.
+    """
+
     def __init__(self, function, resolution, min_length, max_time, tolerance,
                  loc_tolerance, *, complex_component="real"):
-        r"""Generate a dense set of streamlines of a vector field.
-
-        This class is a utility for the :func:`~firedrake.plot.streamplot`
-        function.
-        """
         self.function = function
         self.resolution = resolution
         self.min_length = min_length
