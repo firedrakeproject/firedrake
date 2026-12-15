@@ -11,10 +11,9 @@ from pyop3.mpi import MPI, internal_comm
 
 
 def _ensemble_mpi_dispatch(func):
-    """
-    This wrapper checks if any arg or kwarg of the wrapped
+    """Check if any arg or kwarg of the wrapped
     ensemble method is a Function or Cofunction, and if so
-    it calls the specialised Firedrake implementation.
+    call the specialised Firedrake implementation.
     Otherwise the standard mpi4py implementation is called.
     """
     @wraps(func)
@@ -30,8 +29,7 @@ def _ensemble_mpi_dispatch(func):
 
 class Ensemble:
     def __init__(self, comm: MPI.Comm, M: int, **kwargs):
-        """
-        Create a set of space and ensemble subcommunicators.
+        """Create a set of space and ensemble subcommunicators.
 
         Wrapper methods around many MPI communication functions are
         provided for sending :class:`firedrake.function.Function` and :class:`.Cofunction`
@@ -44,12 +42,12 @@ class Ensemble:
 
         Parameters
         ----------
-        comm :
+        comm : mpi4py.MPI.Comm
             The communicator to split.
-        M :
+        M : int
             The size of the communicators used for spatial parallelism.
             Must be an integer divisor of the size of ``comm``.
-        kwargs :
+        **kwargs : typing.Any
             Can include an ``ensemble_name`` string used as a communicator
             name prefix, for debugging.
 
@@ -91,34 +89,31 @@ class Ensemble:
 
     @property
     def ensemble_size(self) -> int:
-        """The number of ensemble members.
-        """
+        """Return the number of ensemble members."""
         return self.ensemble_comm.size
 
     @property
     def ensemble_rank(self) -> int:
-        """The rank of the local ensemble member.
-        """
+        """Return the rank of the local ensemble member."""
         return self.ensemble_comm.rank
 
     def _check_function(self, f: Function | Cofunction,
                         g: Function | Cofunction | None = None):
-        """
-        Check if :class:`firedrake.function.Function` ``f`` (and possibly a second
-        :class:`firedrake.function.Function` ``g``) is a valid argument for ensemble MPI routines
+        """Check if :class:`firedrake.function.Function` ``f`` (and possibly a second
+        :class:`firedrake.function.Function` ``g``) is a valid argument for ensemble MPI routines.
 
         Parameters
         ----------
-        f :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The :class:`firedrake.function.Function` to check.
-        g :
+        g : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Second :class:`firedrake.function.Function` to check.
 
         Raises
         ------
         CommMismatchError
             If ``Function`` communicators mismatch each other or the ensemble
-            spatial communicator, or is the functions are in different spaces
+            spatial communicator, or if the functions are in different spaces
         """
         if MPI.Comm.Compare(f.comm, self.comm) not in {MPI.CONGRUENT, MPI.IDENT}:
             raise CommMismatchError("Function communicator does not match space communicator")
@@ -135,22 +130,21 @@ class Ensemble:
                   f_reduced: Function | Cofunction | None = None,
                   op: MPI.Op = MPI.SUM
                   ) -> Function | Cofunction:
-        """
-        Allreduce a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
+        """Allreduce a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
 
         Parameters
         ----------
-        f :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The :class:`firedrake.function.Function` to allreduce.
-        f_reduced :
+        f_reduced : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             The result of the reduction. Must be in the same
             :func:`~firedrake.functionspace.FunctionSpace` as ``f``.
-        op :
+        op : mpi4py.MPI.Op
             MPI reduction operator. Defaults to MPI.SUM.
 
         Returns
         -------
-        firedrake.function.Function | Cofunction :
+        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
             The result of the reduction.
 
         Raises
@@ -172,22 +166,21 @@ class Ensemble:
                    f_reduced: Function | Cofunction | None = None,
                    op: MPI.Op = MPI.SUM
                    ) -> MPI.Request:
-        """
-        Allreduce (non-blocking) a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
+        """Allreduce (non-blocking) a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
 
         Parameters
         ----------
-        f :
-            The a :class:`firedrake.function.Function` to allreduce.
-        f_reduced :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The :class:`firedrake.function.Function` to allreduce.
+        f_reduced : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             The result of the reduction. Must be in the same
             :func:`~firedrake.functionspace.FunctionSpace` as ``f``.
-        op :
+        op : mpi4py.MPI.Op
             MPI reduction operator. Defaults to MPI.SUM.
 
         Returns
         -------
-        mpi4py.MPI.Request :
+        mpi4py.MPI.Request
             MPI request.
 
         Raises
@@ -207,24 +200,23 @@ class Ensemble:
                f_reduced: Function | Cofunction | None = None,
                op: MPI.Op = MPI.SUM, root: int = 0
                ) -> Function | Cofunction:
-        """
-        Reduce a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
+        """Reduce a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
 
         Parameters
         ----------
-        f :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The :class:`firedrake.function.Function` to reduce.
-        f_reduced :
+        f_reduced : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             The result of the reduction. Must be in the same
             :func:`~firedrake.functionspace.FunctionSpace` as ``f``.
-        op :
+        op : mpi4py.MPI.Op
             MPI reduction operator. Defaults to MPI.SUM.
-        root :
+        root : int
             The ensemble rank to reduce to.
 
         Returns
         -------
-        firedrake.function.Function | Cofunction :
+        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
             The result of the reduction.
 
         Raises
@@ -251,19 +243,18 @@ class Ensemble:
                 f_reduced: Function | Cofunction | None = None,
                 op: MPI.Op = MPI.SUM, root: int = 0
                 ) -> MPI.Request:
-        """
-        Reduce (non-blocking) a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
+        """Reduce (non-blocking) a :class:`firedrake.function.Function` ``f`` into ``f_reduced``.
 
         Parameters
         ----------
-        f :
-            The a :class:`firedrake.function.Function` to reduce.
-        f_reduced :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The :class:`firedrake.function.Function` to reduce.
+        f_reduced : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             The result of the reduction. Must be in the same
             :func:`~firedrake.functionspace.FunctionSpace` as ``f``.
-        op :
+        op : mpi4py.MPI.Op
             MPI reduction operator. Defaults to MPI.SUM.
-        root :
+        root : int
             The ensemble rank to reduce to.
 
         Returns
@@ -286,20 +277,19 @@ class Ensemble:
     @_ensemble_mpi_dispatch
     def bcast(self, f: Function | Cofunction, root: int = 0
               ) -> Function | Cofunction:
-        """
-        Broadcast a :class:`firedrake.function.Function` ``f`` over ``ensemble_comm``
+        """Broadcast a :class:`firedrake.function.Function` ``f`` over ``ensemble_comm``
         from :attr:`~.Ensemble.ensemble_rank` ``root``.
 
         Parameters
         ----------
-        f :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The :class:`firedrake.function.Function` to broadcast.
-        root :
+        root : int
             The rank to broadcast from.
 
         Returns
         -------
-        firedrake.function.Function | Cofunction :
+        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
             The result of the broadcast.
 
         Raises
@@ -317,15 +307,14 @@ class Ensemble:
     @_ensemble_mpi_dispatch
     def ibcast(self, f: Function | Cofunction, root: int = 0
                ) -> MPI.Request:
-        """
-        Broadcast (non-blocking) a :class:`firedrake.function.Function` ``f`` over
+        """Broadcast (non-blocking) a :class:`firedrake.function.Function` ``f`` over
         ``ensemble_comm`` :attr:`~.Ensemble.ensemble_rank` ``root``.
 
         Parameters
         ----------
-        f :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The :class:`firedrake.function.Function` to broadcast.
-        root :
+        root : int
             The rank to broadcast from.
 
         Returns
@@ -344,17 +333,16 @@ class Ensemble:
     @PETSc.Log.EventDecorator()
     @_ensemble_mpi_dispatch
     def send(self, f: Function | Cofunction, dest: int, tag: int = 0):
-        """
-        Send (blocking) a :class:`firedrake.function.Function` ``f`` over ``ensemble_comm``
+        """Send (blocking) a :class:`firedrake.function.Function` ``f`` over ``ensemble_comm``
         to another :attr:`~.Ensemble.ensemble_rank`.
 
         Parameters
         ----------
-        f :
-            The a :class:`firedrake.function.Function` to send.
-        dest :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The :class:`firedrake.function.Function` to send.
+        dest : int
             The :attr:`~.Ensemble.ensemble_rank` to send ``f`` to.
-        tag :
+        tag : int
             The tag of the message.
 
         Raises
@@ -370,33 +358,29 @@ class Ensemble:
     def recv(self, f: Function | Cofunction, source: int = MPI.ANY_SOURCE,
              tag: int = MPI.ANY_TAG, status: MPI.Status = None,
              ) -> Function | Cofunction:
-        """
-        Receive (blocking) a :class:`firedrake.function.Function` ``f`` over
+        """Receive (blocking) a :class:`firedrake.function.Function` ``f`` over
         ``ensemble_comm`` from another :attr:`~.Ensemble.ensemble_rank`.
 
         Parameters
         ----------
-        f :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The :class:`firedrake.function.Function` to receive into.
-        source :
+        source : int
             The :attr:`~.Ensemble.ensemble_rank` to receive ``f`` from.
-        tag :
+        tag : int
             The tag of the message.
-        status :
+        status : mpi4py.MPI.Status | None
             The :class:`mpi4py.MPI.Status` of the internal recv call.
 
         Returns
         -------
-        firedrake.function.Function | Cofunction :
+        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
             ``f`` with the received data.
 
         Raises
         ------
         ValueError
             If the Function communicator mismatches the ``ensemble.comm``.
-        ValueError
-            If the number of ``statuses`` provided is not the number of
-            subfunctions of ``f``.
         """
         self._check_function(f)
         self._ensemble_comm.Recv(f.dat.data_wo, source=source, tag=tag, status=status)
@@ -406,17 +390,16 @@ class Ensemble:
     @_ensemble_mpi_dispatch
     def isend(self, f: Function | Cofunction, dest: int, tag: int = 0
               ) -> MPI.Request:
-        """
-        Send (non-blocking) a :class:`firedrake.function.Function` ``f`` over ``ensemble_comm``
+        """Send (non-blocking) a :class:`firedrake.function.Function` ``f`` over ``ensemble_comm``
         to another :attr:`~.Ensemble.ensemble_rank`.
 
         Parameters
         ----------
-        f :
-            The a :class:`firedrake.function.Function` to send.
-        dest :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The :class:`firedrake.function.Function` to send.
+        dest : int
             The :attr:`~.Ensemble.ensemble_rank` to send ``f`` to.
-        tag :
+        tag : int
             The tag of the message.
 
         Returns
@@ -438,17 +421,16 @@ class Ensemble:
               source: int = MPI.ANY_SOURCE,
               tag: int = MPI.ANY_TAG
               ) -> MPI.Request:
-        """
-        Receive (non-blocking) a :class:`firedrake.function.Function` ``f`` over
+        """Receive (non-blocking) a :class:`firedrake.function.Function` ``f`` over
         ``ensemble_comm`` from another :attr:`~.Ensemble.ensemble_rank`.
 
         Parameters
         ----------
-        f :
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The :class:`firedrake.function.Function` to receive into.
-        source :
+        source : int
             The :attr:`~.Ensemble.ensemble_rank` to receive ``f`` from.
-        tag :
+        tag : int
             The tag of the message.
 
         Returns
@@ -470,8 +452,7 @@ class Ensemble:
                  frecv: Function | Cofunction | None = None, source: int = MPI.ANY_SOURCE,
                  recvtag: int = MPI.ANY_TAG, statuses: list[MPI.Status] | MPI.Status = None
                  ) -> Function | Cofunction:
-        """
-        Send (blocking) a :class:`firedrake.function.Function` ``fsend`` and receive a
+        """Send (blocking) a :class:`firedrake.function.Function` ``fsend`` and receive a
         :class:`firedrake.function.Function` ``frecv`` over ``ensemble_comm`` to/from other
         :attr:`~.Ensemble.ensemble_rank`.
 
@@ -480,35 +461,35 @@ class Ensemble:
 
         Parameters
         ----------
-        fsend :
-            The a :class:`firedrake.function.Function` to send.
-        dest :
+        fsend : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The :class:`firedrake.function.Function` to send.
+        dest : int
             The :attr:`~.Ensemble.ensemble_rank` to send ``fsend`` to.
-        sendtag :
+        sendtag : int
             The tag of the send message.
-        frecv :
+        frecv : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             The :class:`firedrake.function.Function` to receive into.
-        source :
+        source : int
             The :attr:`~.Ensemble.ensemble_rank` to receive ``frecv`` from.
-        recvtag :
+        recvtag : int
             The tag of the receive message.
-        statuses :
+        statuses : list[mpi4py.MPI.Status] | mpi4py.MPI.Status | None
             The :class:`mpi4py.MPI.Status` of the internal recv calls
             (one for each of the ``subfunctions`` of ``frecv``).
 
         Returns
         -------
-        firedrake.function.Function | Cofunction
+        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
             ``frecv`` with the received data.
 
         Raises
         ------
         ValueError
-            If the Function communicators mismatches each other or the
+            If the Function communicators mismatch each other or the
             ``ensemble.comm``.
-        ValueError
+
             If the number of ``statuses`` provided is not the number of
-            subfunctions of ``f``.
+            subfunctions of ``frecv``.
         """
         frecv = frecv or Function(fsend.function_space())
         # functions don't necessarily have to match
@@ -530,8 +511,7 @@ class Ensemble:
                   frecv: Function | Cofunction | None = None,
                   source: int = MPI.ANY_SOURCE, recvtag: int = MPI.ANY_TAG
                   ) -> list[MPI.Request]:
-        """
-        Send (non-blocking) a :class:`firedrake.function.Function` ``fsend`` and receive a
+        """Send (non-blocking) a :class:`firedrake.function.Function` ``fsend`` and receive a
         :class:`firedrake.function.Function` ``frecv`` over ``ensemble_comm`` to/from other
         :attr:`~.Ensemble.ensemble_rank`.
 
@@ -539,17 +519,17 @@ class Ensemble:
 
         Parameters
         ----------
-        fsend :
-            The a :class:`firedrake.function.Function` to send.
-        dest :
+        fsend : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The :class:`firedrake.function.Function` to send.
+        dest : int
             The :attr:`~.Ensemble.ensemble_rank` to send ``fsend`` to.
-        sendtag :
+        sendtag : int
             The tag of the send message.
-        frecv :
+        frecv : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             The :class:`firedrake.function.Function` to receive into.
-        source :
+        source : int
             The :attr:`~.Ensemble.ensemble_rank` to receive ``frecv`` from.
-        recvtag :
+        recvtag : int
             The tag of the receive message.
 
         Returns
@@ -560,7 +540,7 @@ class Ensemble:
         Raises
         ------
         ValueError
-            If the Function communicators mismatches each other or the
+            If the Function communicators mismatch each other or the
             ``ensemble.comm``.
         """
         frecv = frecv or Function(fsend.function_space())
@@ -574,9 +554,7 @@ class Ensemble:
 
     @contextmanager
     def sequential(self, *, synchronise: bool = False, reverse: bool = False, **kwargs):
-        """
-        Context manager for executing code on each ensemble
-        member consecutively (ordered by increasing
+        """Execute code on each ensemble member consecutively (ordered by increasing
         :attr:`~.Ensemble.ensemble_rank`).
 
         Any data in ``kwargs`` will be made available in the returned
@@ -584,6 +562,31 @@ class Ensemble:
         member exits. :class:`firedrake.function.Function` or :class:`.Cofunction`
         ``kwargs`` will be sent with the corresponding Ensemble methods.
 
+        If ``reverse is True`` then the ensemble ranks will be looped through
+        in decreasing order i.e. ``ensemble_rank == (ensemble_size - 1)`` will
+        run first, then ``ensemble_rank == (ensemble_size - 2)`` etc.
+
+        Parameters
+        ----------
+        synchronise : bool
+            If True then MPI_Barrier will be called on the ``global_comm``
+            at the beginning and end of this method.
+
+        reverse : bool
+            If True then will iterate through spatial comms in order of
+            decreasing ``ensemble_rank``.
+
+        **kwargs : typing.Any
+            Data to be passed forward by each rank and made available
+            in the returned ``ctx``.
+
+        Yields
+        ------
+        types.SimpleNamespace
+            The context containing the data passed forward by each rank.
+
+        Examples
+        --------
         For example:
 
         .. code-block:: python
@@ -601,24 +604,6 @@ class Ensemble:
             2 4
             3 6
             ...
-
-        If ``reverse is True`` then the ensemble ranks will be looped through
-        in decreasing order i.e. ``ensemble_rank == (ensemble_size - 1)`` will
-        run first, then ``ensemble_rank == (ensemble_size - 2)`` etc.
-
-        Parameters
-        ----------
-        synchronise :
-            If True then MPI_Barrier will be called on the ``global_comm``
-            at the beginning and end of this method.
-
-        reverse :
-            If True then will iterate through spatial comms in order of
-            decreasing ``ensemble_rank``.
-
-        kwargs :
-            Data to be passed forward by each rank and made available
-            in the returned ``ctx``.
         """
         rank = self.ensemble_rank
         if reverse:  # send backwards
