@@ -401,9 +401,9 @@ class Dat(Tensor):
         """
         return self.as_array("wo", include_ghosts=True)
 
-    @Tensor.data_wo.setter
-    def data_wo(self, value: np.ndarray | numbers.Number):
-        self.data_wo[...] = value
+    @data_wo_with_halos.setter
+    def data_wo_with_halos(self, value: np.ndarray | numbers.Number):
+        self.data_wo_with_halos[...] = value
 
     @property
     def data_rw_with_halos(self) -> np.ndarray:
@@ -413,6 +413,10 @@ class Dat(Tensor):
 
         """
         return self.as_array("rw", include_ghosts=True)
+
+    @data_rw_with_halos.setter
+    def data_rw_with_halos(self, value: np.ndarray | numbers.Number):
+        self.data_rw_with_halos[...] = value
 
     # TODO: eventually deprecate this
     @property
