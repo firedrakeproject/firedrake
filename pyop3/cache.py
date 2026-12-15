@@ -237,7 +237,7 @@ def cache_filter(
     return list(caches)
 
 
-def get_comm_caches(comm: MPI.Comm) -> dict[Hashable, Mapping]:
+def get_comm_caches(comm: MPI.Comm) -> dict[Hashable, MutableMapping]:
     """Return the collection of caches that are stored on a comm.
 
     If a cache stash has not already been created then a new `dict` is
@@ -358,7 +358,7 @@ class _InstrumentedCache:
         self,
         comm: MPI.Comm,
         func: Callable,
-        cache: Mapping,
+        cache: MutableMapping,
         singleton: bool,
     ):
         if singleton:
