@@ -726,7 +726,7 @@ class Reason(enum.IntEnum):
 class Streamplotter(object):
     r"""A generator of a dense set of streamlines of a vector field.
 
-    This class is a utility for the :func:`~firedrake.plot.streamplot`
+    This class is a utility for the :func:`~firedrake.pyplot.mpl.streamplot`
     function.
     """
 

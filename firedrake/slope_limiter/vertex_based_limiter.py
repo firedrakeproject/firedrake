@@ -20,7 +20,7 @@ class VertexBasedLimiter(Limiter):
 
     Parameters
     ----------
-    space : firedrake.functionspace.FunctionSpace
+    space : firedrake.functionspaceimpl.WithGeometry
         FunctionSpace instance.
     """
 

@@ -9,7 +9,7 @@ class Limiter(object, metaclass=ABCMeta):
 
     Parameters
     ----------
-    space : firedrake.functionspace.FunctionSpace
+    space : firedrake.functionspaceimpl.WithGeometry
         FunctionSpace instance.
     """
 
