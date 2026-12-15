@@ -106,11 +106,20 @@ def _skip_test_dependency(dependency):
     elif dependency in ("mumps", "hypre"):
         return dependency not in get_external_packages()
 
+    elif dependency == "irksome":
+        try:
+            import irksome  # noqa: F401
+        except ImportError:
+            return skip
+        else:
+            return not skip
+
     else:
         raise ValueError("Unrecognised dependency to check: {dependency = }")
 
 
 dependency_skip_markers_and_reasons = (
+    ("irksome", "skipnoirksome", "irksome is not installed"),
     ("mumps", "skipmumps", "MUMPS not installed with PETSc"),
     ("hypre", "skiphypre", "hypre not installed with PETSc"),
     ("slepc", "skipslepc", "SLEPc is not installed"),
@@ -146,6 +155,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "skipreal: mark as skipped unless in complex mode"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skipnoirksome: mark as skipped unless irksome is installed"
     )
     config.addinivalue_line(
         "markers",
