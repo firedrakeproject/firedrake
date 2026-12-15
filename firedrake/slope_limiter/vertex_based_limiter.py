@@ -105,7 +105,7 @@ class VertexBasedLimiter(Limiter):
 
     def apply_limiter(self, field):
         """
-        Only apply the limiting loop on the given field.
+        Apply the limiting loop on the given field.
         """
         par_loop(self._limit_kernel, dx,
                  {"qbar": (self.centroids, READ),
