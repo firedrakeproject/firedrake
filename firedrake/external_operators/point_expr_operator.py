@@ -12,29 +12,30 @@ from firedrake.external_operators import AbstractExternalOperator, assemble_meth
 class PointexprOperator(AbstractExternalOperator):
 
     def __init__(self, *operands, function_space, derivatives=None, argument_slots=(), operator_data):
-        """External operator representing UFL expressions.
+        """Initialise an external operator representing UFL expressions.
 
         Parameters
         ----------
-        *operands : ufl.core.expr.Expr or ufl.form.BaseForm
-                    Operands of the external operator.
+        *operands : ufl.core.expr.Expr | ufl.form.BaseForm
+            Operands of the external operator.
         function_space : firedrake.functionspaceimpl.WithGeometryBase
-                         The function space the external operator is mapping to.
-        derivatives : tuple
-                      Tuple specifiying the derivative multiindex.
-        *argument_slots : ufl.coefficient.BaseCoefficient or ufl.argument.BaseArgument
-                          Tuple containing the arguments of the linear form associated with the external operator,
-                          i.e. the arguments with respect to which the external operator is linear. Those arguments
-                          can be ufl.Argument objects, as a result of differentiation, or ufl.Coefficient objects,
-                          as a result of taking the action on a given function.
+            The function space the external operator is mapping to.
+        derivatives : tuple[int, ...] | None
+            Tuple specifying the derivative multiindex.
+        argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
+            Tuple containing the arguments of the linear form associated with the external operator,
+            i.e. the arguments with respect to which the external operator is linear. Those arguments
+            can be ufl.Argument objects, as a result of differentiation, or ufl.Coefficient objects,
+            as a result of taking the action on a given function.
         operator_data : dict
-                        Dictionary to stash external data specific to the :class:`~.PointexprOperator` class.
-                        This dictionary must at least contain the following:
-                        - 'func': The function implementing the pointwise expression.
+            Dictionary to stash external data specific to the :class:`~.PointexprOperator` class.
+            This dictionary must at least contain the following:
+
+            - 'func': The function implementing the pointwise expression.
 
         Notes
         -----
-        The :class:`~.PointexprOperator` class mimics the :class:`Interpolate <firedrake.Interpolate>` class and is mostly design
+        The :class:`~.PointexprOperator` class mimics the :class:`Interpolate <firedrake.Interpolate>` class and is mostly designed
         for debugging purposes.
         """
         AbstractExternalOperator.__init__(self, *operands, function_space=function_space, derivatives=derivatives,
@@ -109,32 +110,31 @@ class PointexprOperator(AbstractExternalOperator):
 
 # Helper function #
 def point_expr(point_expr, function_space):
-    """Helper function for instantiating the :class:`~.PointexprOperator` class.
+    """Partially initialise the :class:`~.PointexprOperator` class.
 
     This function facilitates having a two-stage instantiation which dissociates between class arguments
     that are fixed, such as the function space and the input function, and the operands of the operator,
     which may change, e.g. when the operator is used in a time-loop.
 
-    Example
-    -------
+    Parameters
+    ----------
+    point_expr : collections.abc.Callable
+        A function expression (e.g. lambda expression)
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The function space into which the input expression needs to be interpolated.
 
+    Returns
+    -------
+    collections.abc.Callable
+        The partially initialised :class:`~.PointexprOperator` class.
+
+    Examples
+    --------
     .. code-block:: python
 
         # Stage 1: Partially initialise the operator.
         N = point_expr(lambda x, y: x - y, function_space=V)
         # Stage 2: Define the operands and use the operator in a UFL expression.
         F = (inner(grad(u), grad(v)) + inner(N(u, f), v)) * dx
-
-    Parameters
-    ----------
-    point_expr: collections.abc.Callable
-                A function expression (e.g. lambda expression)
-    function_space: firedrake.functionspaceimpl.WithGeometryBase
-                    The function space into which the input expression needs to be interpolated.
-
-    Returns
-    -------
-    collections.abc.Callable
-        The partially initialised :class:`~.PointexprOperator` class.
     """
     return partial(PointexprOperator, operator_data={"func": point_expr}, function_space=function_space)
