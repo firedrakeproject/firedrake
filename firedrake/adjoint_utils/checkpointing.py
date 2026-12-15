@@ -56,7 +56,8 @@ def enable_disk_checkpointing(dirname=None, comm=COMM_WORLD, cleanup=True,
 
     Disk checkpointing is fully enabled by calling::
 
-        enable_disk_checkpointing() tape = get_working_tape()
+        enable_disk_checkpointing()
+        tape = get_working_tape()
         tape.enable_checkpointing(schedule)
 
     Here, ``schedule`` is a checkpointing schedule from the
@@ -64,8 +65,8 @@ def enable_disk_checkpointing(dirname=None, comm=COMM_WORLD, cleanup=True,
     <https://www.firedrakeproject.org/checkpoint_schedules/>`_. For example, to
     checkpoint every timestep on disk, use::
 
-        from checkpoint_schedules import SingleDiskStorageSchedule schedule =
-        SingleDiskStorageSchedule()
+        from checkpoint_schedules import SingleDiskStorageSchedule
+        schedule = SingleDiskStorageSchedule()
 
     ``checkpoint_schedules`` provides other schedules for checkpointing to
     memory, disk, or a combination of both.
