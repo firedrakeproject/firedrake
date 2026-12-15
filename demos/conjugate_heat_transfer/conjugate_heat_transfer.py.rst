@@ -99,7 +99,7 @@ Conjugate heat transfer
         DirichletBC(Z.sub(2), T_bottom, 3),
     ]
 
-    butcher_tableau = RadauIIA(1)
+    method = BDF(2)
 
     solver_parameters = {
         "snes_monitor": None,
@@ -108,15 +108,24 @@ Conjugate heat transfer
         "ksp_monitor": None,
     }
 
+    startup_parameters = {
+        "tableau": RadauIIA(1),
+        "num_startup_steps": 1,
+        "stepper_kwargs": {
+            "stage_type": "deriv",
+            "solver_parameters": solver_parameters,
+        },
+    }
+    
     stepper = TimeStepper(
         F,
-        butcher_tableau,
+        method,
         t,
         dt,
         z,
-        stage_type="deriv",
         bcs=bcs,
         solver_parameters=solver_parameters,
+        startup_parameters=startup_parameters,
     )
 
     file = VTKFile("output/conjugate_heat_transfer.pvd")
@@ -128,7 +137,13 @@ Conjugate heat transfer
 
     step = 0
 
-    while (float(t) < T_end):
+    stepper.startup()
+    t.assign(stepper.startup_t)
+    
+    print(f"time = {float(t)}")
+    file.write(Th, time=float(t))
+    
+    for step in range(1, round(T_end / float(dt))):
         stepper.advance()
         t.assign(t + dt)
         print(f"time = {float(t)}")
