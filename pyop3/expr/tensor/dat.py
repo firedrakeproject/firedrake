@@ -401,12 +401,6 @@ class Dat(Tensor):
         """
         return self.as_array("wo", include_ghosts=True)
 
-    @Tensor.data_wo.setter
-    def data_wo(self, value: np.ndarray | numbers.Number) -> None:
-        # Write in-place through the view.
-        # "value" is broadcast to the shape of the view.
-        self.data_wo[...] = value
-
     @property
     def data_rw_with_halos(self) -> np.ndarray:
         """Return a modifiable view of the data stored by the dat.
