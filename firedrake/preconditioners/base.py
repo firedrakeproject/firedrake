@@ -42,7 +42,7 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
         pass
 
     def setUp(self, pc):
-        """Perform the setup called by PETSc.
+        """Perform the setup. Called by PETSc.
 
         Subclasses should probably not override this and instead
         implement :meth:`~.PCSNESBase.update` and :meth:`~.PCSNESBase.initialize`.
