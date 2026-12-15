@@ -1,5 +1,6 @@
 import numpy
 from collections import namedtuple, OrderedDict
+from typing import Any
 
 from ufl import Coefficient, FunctionSpace
 from ufl.domain import MeshSequence
@@ -254,7 +255,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_numbers = {}
+        self._entity_numbers: dict[Any, dict[str | None, Any]] = {}
         self._entity_ids = {}
         for i, domain in enumerate(domains):
             fiat_cell = as_fiat_cell(domain.ufl_cell())
@@ -288,7 +289,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_orientations = {}
+        self._entity_orientations: dict[Any, dict[str | None, Any]] = {}
         for i, domain in enumerate(domains):
             integral_type = self.integral_data_info.domain_integral_type_map[domain]
             variable_name = f"entity_orientations_{i}"

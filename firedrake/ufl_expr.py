@@ -15,7 +15,11 @@ from functools import cached_property
 __all__ = ['Argument', 'Coargument', 'TestFunction', 'TrialFunction',
            'TestFunctions', 'TrialFunctions',
            'derivative', 'adjoint',
-           'action', 'CellSize', 'FacetNormal']
+           'action', 'CellSize', 'FacetNormal', 'ds_tb']
+
+
+ds_tb = ufl.ds_b + ufl.ds_t
+"""Measure over the bottom and top exterior facets of an extruded mesh."""
 
 
 class Argument(ufl.argument.Argument):
@@ -366,7 +370,7 @@ def extract_domains(f):
 
     Returns
     -------
-    list of firedrake.mesh.MeshGeometry
+    list of firedrake.mesh.geometry.MeshGeometry
         Extracted domains.
     """
     from firedrake import Cofunction
@@ -402,7 +406,7 @@ def extract_unique_domain(func):
 
     Returns
     -------
-    list of firedrake.mesh.MeshGeometry
+    list of firedrake.mesh.geometry.MeshGeometry
         Extracted domains.
     """
     from firedrake import Function, Cofunction

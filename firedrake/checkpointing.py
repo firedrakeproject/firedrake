@@ -962,7 +962,7 @@ class CheckpointFile:
 
         Parameters
         ----------
-        mesh : firedrake.mesh.MeshGeometry
+        mesh : firedrake.mesh.geometry.MeshGeometry
             The mesh containing the function to be queried.
         name : str
             The name of the function whose timestepping history is to be retrieved.
@@ -1238,12 +1238,12 @@ class CheckpointFile:
             whether to reorder the mesh; see `firedrake.Mesh`.
         distribution_parameters : dict
             the `distribution_parameters` used for distributing the mesh; see `firedrake.Mesh`.
-        topology : firedrake.mesh.MeshTopology
+        topology : firedrake.mesh.topology.MeshTopology
             the underlying mesh topology if already known.
 
         Returns
         -------
-        firedrake.mesh.MeshGeometry
+        firedrake.mesh.geometry.MeshGeometry
             the loaded mesh.
 
         """

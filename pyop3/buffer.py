@@ -23,7 +23,7 @@ from pyop3.cache import cached_method
 from pyop3.collections import OrderedFrozenSet
 from pyop3.device import Device, get_current_device, on_host
 from pyop3.dtypes import IntType, ScalarType
-from pyop3.sf import NullStarForest, StarForest
+from pyop3.sf import LocalStarForest, StarForest
 from pyop3.utils import (
     readonly,
 )
@@ -334,7 +334,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         device_arrays = {get_current_device(): data}
 
         if sf is None:
-            sf = NullStarForest(data.size)
+            sf = LocalStarForest(data.size, comm=MPI.COMM_SELF)
         name = utils.maybe_generate_name(name, prefix, self.DEFAULT_PREFIX)
 
         if rank_equal and not constant:
@@ -629,6 +629,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     def sync_roots_begin(self) -> None:
         """Start updating roots."""
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_begin(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
             self._leaves_valid = False
         self._finalizer = self.sync_roots_end
@@ -639,6 +640,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         """Finish updating roots."""
         self._unlock_semaphores()
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_end(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
         self._pending_reduction = None
         self._finalizer = None
@@ -1270,7 +1272,7 @@ class PetscMatBuffer(ConcreteBuffer):
                     ctx.buffer.reduce_leaves_to_roots_end(reduction)
 
                     if zero_ghosts:
-                        ctx.buffer[ctx.buffer.sf.ileaf] = 0
+                        ctx.buffer.data_wo[ctx.buffer.sf.ileaf] = 0
                     else:
                         ctx.buffer.broadcast_roots_to_leaves_begin()
                 else:  # "end"

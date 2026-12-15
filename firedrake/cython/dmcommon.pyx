@@ -1056,7 +1056,7 @@ def cell_closures_and_perms_quad(mesh, const PetscInt[::1] cell_orientations):
 
     Parameters
     ----------
-    mesh : firedrake.mesh.MeshTopology
+    mesh : firedrake.mesh.topology.MeshTopology
         The mesh topology.
     cell_orientations : numpy.ndarray
         Cell orientation array that specifies the starting vertex for each cell,
@@ -1514,7 +1514,7 @@ def make_node_to_node_map(
 def entity_orientations(mesh, np.ndarray cell_closure):
     """Compute entity orientations.
 
-    :arg mesh: The :class:`firedrake.mesh.MeshTopology` object encapsulating the mesh topology
+    :arg mesh: The :class:`~firedrake.mesh.topology.MeshTopology` object encapsulating the mesh topology
     :arg cell_closure: The two-dimensional array, each row of which contains
         the closure of the associated cell
     :returns: A 2D array of the same shape as cell_closure, each row of which
@@ -3716,7 +3716,7 @@ def submesh_create(PETSc.DM dm,
         DMPlex representing the mesh topology
     subdim : int | None
         Topological dimension of the submesh, or None to be inferred from other kwargs.
-        See :func:`~.mesh.Submesh`.
+        See :func:`~firedrake.mesh.submesh.Submesh`.
     label_name : str | None
         Name of the label, or `None` to select every cell
     subdomain_id : int | Sequence | None

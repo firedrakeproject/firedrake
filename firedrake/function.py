@@ -961,7 +961,7 @@ def make_c_evaluate(function, c_name="evaluate", ldargs=None, tolerance=None):
     dll = op3.cc.load(
         src, "c",
         cppargs=(
-            f"-I{path.dirname(__file__)}",
+            f"-I{path.join(path.dirname(__file__), 'mesh')}",
             f"-I{sys.prefix}/include",
             f"-I{firedrake_rtree.get_include()}",
             *petsctools.get_petsc_dirs(prefix="-I", subdir="include"),
