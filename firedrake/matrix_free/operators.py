@@ -260,13 +260,13 @@ class ImplicitMatrixContext:
         self._mult_adjoint(Y, X, conjugate=False)
 
     def _mult_adjoint(self, Y: PETSc.Vec, X: PETSc.Vec, *, conjugate: bool) -> None:
-        r"""Apply the adjoint form, which represents the Hermitian transpose.
+        """Apply the adjoint form, which represents the Hermitian transpose.
 
         Conjugate its input and output to obtain the algebraic transpose.
 
-        .. math::
+        .. code-block:: text
 
-            A^H x = y \quad\Longleftrightarrow\quad A^T \overline{x} = \overline{y}.
+            M^H x = y  -> M^T  conj(x) = conj(y).
 
         The example below uses real entries.
 
