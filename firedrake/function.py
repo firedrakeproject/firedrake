@@ -57,12 +57,12 @@ class CoordinatelessFunction(ufl.Coefficient):
     ----------
     function_space : firedrake.functionspaceimpl.FunctionSpace | firedrake.functionspaceimpl.MixedFunctionSpace
         The primal space on which to build this :class:`CoordinatelessFunction`.
-    val : numpy.typing.ArrayLike | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | None
+    val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | None
         The initial values of this coordinateless function.
         If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
     name : str | None
         A user-defined name for this :class:`CoordinatelessFunction`.
-    dtype : numpy.typing.DTypeLike
+    dtype : :data:`numpy.typing.DTypeLike`
         The data type of the values. The default is ``ScalarType``.
     parent : firedrake.function.CoordinatelessFunction | None
         The :class:`CoordinatelessFunction` whose data this coordinateless function views. If ``parent`` is
@@ -307,12 +307,12 @@ class Function(ufl.Coefficient, FunctionMixin):
         Alternatively, another :class:`Function` may be passed here and its function space
         will be used to build this :class:`Function`.  In this
         case, the function values are copied.
-    val : numpy.typing.ArrayLike | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | firedrake.function.Function | None
+    val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | firedrake.function.Function | None
         NumPy array-like (or :class:`pyop3.expr.tensor.dat.Dat`) providing initial values (optional).
         If val is an existing :class:`Function`, then the data will be shared.
     name : str | None
         User-defined name for this :class:`Function` (optional).
-    dtype : numpy.typing.DTypeLike
+    dtype : :data:`numpy.typing.DTypeLike`
         Optional data type for this :class:`Function`
         (defaults to ``ScalarType``).
     count : int | None
@@ -689,9 +689,9 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Parameters
         ----------
-        arg : numpy.typing.ArrayLike
+        arg : :data:`numpy.typing.ArrayLike`
             The point to locate.
-        *args : numpy.typing.ArrayLike
+        *args : :data:`numpy.typing.ArrayLike`
             Additional points.
         dont_raise : bool
             Do not raise an error if a point is not found.
