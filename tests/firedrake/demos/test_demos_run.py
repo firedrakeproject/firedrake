@@ -203,15 +203,6 @@ def test_no_missing_demos():
     assert not all_demo_locs, "Unrecognised demos listed"
 
 
-def _maybe_skip_demo(demo, skip_dependency):
-    skip_dep, dependency_skip_markers_and_reasons = skip_dependency
-
-    # Add pytest skips for missing imports or packages
-    for dep, _, reason in dependency_skip_markers_and_reasons:
-        if dep in demo.requirements and skip_dep(dep):
-            pytest.skip(reason)
-
-
 def _prepare_demo(demo, monkeypatch, tmpdir):
     # Change to the temporary directory (monkeypatch ensures that this
     # is undone when the fixture usage disappears)
@@ -252,10 +243,10 @@ def _exec_file(py_file):
 @pytest.mark.parametrize(
     "demo", DEMO_PARAMS, ids=["/".join(d.loc) for d in DEMOS]
 )
-def test_serial_demo(demo, env, monkeypatch, tmpdir, skip_dependency):
-    _maybe_skip_demo(demo, skip_dependency)
+def test_demo(demo, env, monkeypatch, tmpdir):
     py_file = _prepare_demo(demo, monkeypatch, tmpdir)
     _exec_file(py_file)
 
     pyadjoint.pause_annotation()
-    pyadjoint.get_working_tape().clear_tape()
+    if tape := pyadjoint.get_working_tape():
+        tape.clear_tape()
