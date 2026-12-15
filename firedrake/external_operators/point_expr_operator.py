@@ -34,7 +34,7 @@ class PointexprOperator(AbstractExternalOperator):
 
     Notes
     -----
-    The :class:`~.PointexprOperator` class mimics the :class:`Interpolate <firedrake.Interpolate>` class and is mostly designed
+    The :class:`~.PointexprOperator` class mimics the :class:`Interpolate <firedrake.interpolation.Interpolate>` class and is mostly designed
     for debugging purposes.
     """
 

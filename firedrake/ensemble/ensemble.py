@@ -145,7 +145,7 @@ class Ensemble:
 
         Returns
         -------
-        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
+        firedrake.function.Function | firedrake.cofunction.Cofunction
             The result of the reduction.
 
         Raises
@@ -217,7 +217,7 @@ class Ensemble:
 
         Returns
         -------
-        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
+        firedrake.function.Function | firedrake.cofunction.Cofunction
             The result of the reduction.
 
         Raises
@@ -290,7 +290,7 @@ class Ensemble:
 
         Returns
         -------
-        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
+        firedrake.function.Function | firedrake.cofunction.Cofunction
             The result of the broadcast.
 
         Raises
@@ -375,7 +375,7 @@ class Ensemble:
 
         Returns
         -------
-        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
+        firedrake.function.Function | firedrake.cofunction.Cofunction
             ``f`` with the received data.
 
         Raises
@@ -480,7 +480,7 @@ class Ensemble:
 
         Returns
         -------
-        firedrake.function.firedrake.function.Function | firedrake.cofunction.Cofunction
+        firedrake.function.Function | firedrake.cofunction.Cofunction
             ``frecv`` with the received data.
 
         Raises
