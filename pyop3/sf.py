@@ -124,7 +124,7 @@ class StarForest(AbstractStarForest):
     # {{{ factory methods
 
     @classmethod
-    def from_graph(cls, size: IntType, ilocal, iremote, comm):
+    def from_graph(cls, size: np.DTypeLike[IntType], ilocal, iremote, comm):
         size = utils.strict_int(size)
         ilocal = ilocal.astype(IntType, casting="safe")
         iremote = iremote.astype(IntType, casting="safe")
@@ -387,7 +387,7 @@ class LocalStarForest(AbstractStarForest):
         pass
 
 
-def single_star_sf(comm: MPI.Comm, size: IntType = IntType.type(1), root: int = 0):
+def single_star_sf(comm: MPI.Comm, size: np.DTypeLike[IntType] = IntType.type(1), root: int = 0):
     """Construct a star forest containing a single star.
 
     The single star has leaves on all ranks apart from the "root" rank that

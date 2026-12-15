@@ -1,4 +1,5 @@
 import abc
+from collections.abc import Sequence
 
 import petsctools
 from firedrake.petsc import PETSc
@@ -117,7 +118,7 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
     def new_snes_ctx(
             pc: PETSc.PC,
             Jp: ufl.BaseForm,
-            bcs: [BCBase],
+            bcs: Sequence[BCBase],
             mat_type: str,
             fcp: dict | None = None,
             **kwargs):

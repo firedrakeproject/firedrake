@@ -629,6 +629,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     def sync_roots_begin(self) -> None:
         """Start updating roots."""
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_begin(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
             self._leaves_valid = False
         self._finalizer = self.sync_roots_end
@@ -639,6 +640,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         """Finish updating roots."""
         self._unlock_semaphores()
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_end(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
         self._pending_reduction = None
         self._finalizer = None
@@ -1270,7 +1272,7 @@ class PetscMatBuffer(ConcreteBuffer):
                     ctx.buffer.reduce_leaves_to_roots_end(reduction)
 
                     if zero_ghosts:
-                        ctx.buffer[ctx.buffer.sf.ileaf] = 0
+                        ctx.buffer.data_wo[ctx.buffer.sf.ileaf] = 0
                     else:
                         ctx.buffer.broadcast_roots_to_leaves_begin()
                 else:  # "end"

@@ -89,7 +89,7 @@ class InterpolateOptions:
         Ignored if interpolating within the same mesh or onto a :func:`.VertexOnlyMesh`.
     """
     subdomain_id: int | tuple[int, ...] | Literal["everywhere", "otherwise"] = "everywhere"
-    access: Literal[op3.WRITE, op3.MIN_WRITE, op3.MAX_WRITE, op3.INC] | None = None
+    access: op3.Intent | None = None
     allow_missing_dofs: bool = False
     default_missing_val: float | None = None
 

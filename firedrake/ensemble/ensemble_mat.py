@@ -1,4 +1,5 @@
-from typing import Iterable
+from collections.abc import Sequence
+
 from firedrake.petsc import PETSc
 from firedrake.ensemble.ensemble_function import EnsembleFunction, EnsembleFunctionBase
 from firedrake.ensemble.ensemble_functionspace import EnsembleFunctionSpaceBase
@@ -109,7 +110,7 @@ class EnsembleBlockDiagonalMatCtx(EnsembleMatCtxBase):
 
     Parameters
     ----------
-    block_mats : collections.abc.Iterable[petsc4py.PETSc.Mat]
+    block_mats : collections.abc.Sequence[petsc4py.PETSc.Mat]
         The PETSc Mats for each block. On each ensemble rank there must be as many
         Mats as there are local subspaces of ``row_space`` and ``col_space``, and
         the Mat sizes must match the sizes of the corresponding subspaces.
@@ -130,7 +131,7 @@ class EnsembleBlockDiagonalMatCtx(EnsembleMatCtxBase):
     firedrake.ensemble.ensemble_mat.EnsembleBlockDiagonalMat
     firedrake.ensemble.ensemble_pc.EnsembleBJacobiPC
     """
-    def __init__(self, block_mats: Iterable,
+    def __init__(self, block_mats: Sequence[PETSc.Mat],
                  row_space: EnsembleFunctionSpaceBase,
                  col_space: EnsembleFunctionSpaceBase):
         super().__init__(row_space, col_space)
@@ -215,7 +216,7 @@ class EnsembleBlockDiagonalMatCtx(EnsembleMatCtxBase):
             viewer.popASCIISynchronized()
 
 
-def EnsembleBlockDiagonalMat(block_mats: Iterable,
+def EnsembleBlockDiagonalMat(block_mats: Sequence[PETSc.Mat],
                              row_space: EnsembleFunctionSpaceBase,
                              col_space: EnsembleFunctionSpaceBase):
     """Create a Mat for a block diagonal matrix defined over an :class:`~.ensemble.Ensemble`.
@@ -224,7 +225,7 @@ def EnsembleBlockDiagonalMat(block_mats: Iterable,
 
     Parameters
     ----------
-    block_mats : collections.abc.Iterable[petsc4py.PETSc.Mat]
+    block_mats : collections.abc.Sequence[petsc4py.PETSc.Mat]
         The PETSc Mats for each block. On each ensemble rank there must be as many
         Mats as there are local subspaces of ``row_space`` and ``col_space``, and
         the Mat sizes must match the sizes of the corresponding subspaces.
