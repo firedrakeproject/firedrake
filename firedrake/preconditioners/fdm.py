@@ -1006,7 +1006,7 @@ class SchurComplementPattern(SchurComplementKernel):
         """)
 
     def condense(self, result=None):
-        """Pad with zeros the statically condensed pattern."""
+        """Pad the statically condensed pattern with zeros."""
         if result is None:
             _, A10, A01, A00 = self.submats
             result = A10.matMatMult(A00, A01, result=result)
