@@ -265,15 +265,6 @@ def deprecated_rename(prefer: str, internal: bool = False) -> Callable:
     return deprecated(message, internal=internal)
 
 
-def safe_is(is_: PETSc.IS, *, comm=MPI.COMM_SELF) -> PETSc.IS:
-    """Return a non-null index set.
-
-    This function is useful because sometimes petsc4py returns index sets that
-    are not correctly initialised.
-    """
-    return is_ if is_ else PETSc.IS().createStride(0, comm=comm).toGeneral()
-
-
 def check_netgen_installed() -> None:
     """Check that netgen and ngsPETSc are available.
 
