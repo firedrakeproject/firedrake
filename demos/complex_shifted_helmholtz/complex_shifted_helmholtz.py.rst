@@ -83,7 +83,7 @@ The complex-shifted Laplacian preconditioner is robust when :math:`\epsilon_s=\m
 but standard multigrid methods are only robust for an :math:`\mathcal{O}(k^2)` shifted operator. 
 We initialise :math:`\epsilon_s=0` and use :func:`ufl.replace` to obtain
 ``aP`` from ``a`` by replacing the damping coefficient ``eps`` with the shift
-``eps_s``. We pass both forms to :class:`~firedrake.LinearVariationalProblem`.
+``eps_s``. We pass both forms to :class:`~.LinearVariationalProblem`.
 
 .. code-block:: python
 
