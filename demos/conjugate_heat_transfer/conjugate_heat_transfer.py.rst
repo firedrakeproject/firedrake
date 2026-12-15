@@ -51,7 +51,7 @@ Conjugate heat transfer
     k_s = Constant(5.0)
     C_s = Constant(2.0)
 
-    T_bottom = Constant(1.0)
+    T_bottom = 1 + 0.01*(x-0.5)
 
     F_momentum = (
         inner(Dt(u), v)
@@ -74,11 +74,24 @@ Conjugate heat transfer
         + k_s * inner(grad(T), grad(S))
     ) * dxs
 
+    T_end = 0.1
+    t = Constant(0.0)
+    dt = Constant(1.0e-3)
+
+    #h = CellDiameter(fluid)
+    #tau = 1 / sqrt((2 / dt)**2 + 4 * inner(u, u) / h**2 + (4 / h**2)**2)
+    #F_SUPG = tau * dot(u, grad(S)) * (Dt(T) + dot(u, grad(T)) - div(grad(T))) * dxf
+
+    #tau_m = 1 / sqrt((2 / dt)**2 + 4 * inner(u, u) / h**2 + (4 * Pr / h**2)**2)
+    #F_SUPG_momentum = tau_m * inner(dot(grad(v), u), Dt(u) + dot(grad(u), u) - Pr * div(grad(u)) + grad(p) - Ra * Pr * T * Constant([0,1])) * dxf
+
     F = (
         F_momentum
         + F_continuity
         + F_fluid_temperature
         + F_solid_temperature
+        #+ F_SUPG
+        #+ F_SUPG_momentum
     )
 
     bcs = [
@@ -86,15 +99,12 @@ Conjugate heat transfer
         DirichletBC(Z.sub(2), T_bottom, 3),
     ]
 
-    t = Constant(0.0)
-    dt = Constant(1.0e-3)
-
-    T_end = 0.1
-
     butcher_tableau = RadauIIA(1)
 
     solver_parameters = {
         "snes_monitor": None,
+        "snes_atol": 1e-7,
+        "snes_linesearch_type": "bt",
         "ksp_monitor": None,
     }
 
