@@ -173,7 +173,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
         Defaults to ``'Cell Sets'`` or ``'Face Sets'`` depending on ``subdim``.
     name : str |  None
         Name of the submesh.
-        Defaults to ``mesh.name + "_submesh"``·.
+        Defaults to ``mesh.name + "_submesh"``.
     ignore_halo : bool
         Whether to exclude the halo from the submesh.
     reorder : bool | None

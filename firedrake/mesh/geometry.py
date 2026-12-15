@@ -136,7 +136,7 @@ class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
 
     @property
     def topological(self):
-        """Return an alias of topology.
+        """Return the topology. Alias of topology.
 
         This is to ensure consistent naming for some multigrid codes.
         """
