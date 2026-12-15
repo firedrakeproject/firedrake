@@ -39,7 +39,7 @@ def subspace(V, indices):
 
 class ExtractSubBlock(DAGTraverser):
 
-    """Extract a sub-block from a form."""
+    """A traverser for extracting a sub-block from a form."""
 
     def _subspace_argument(self, a, blocks):
         indices = self.select_block(blocks, a.number())
@@ -358,7 +358,7 @@ class ExtractSubBlock(DAGTraverser):
 
 class ExtractSubExpression(ExtractSubBlock):
 
-    """Extract a sub-block from an expression inside a form."""
+    """A traverser for extracting a sub-block from an expression inside a form."""
 
     @functools.singledispatchmethod
     def process(self, o, blocks):

@@ -219,7 +219,7 @@ class add_hooks(object):
     dm : petsc4py.PETSc.DM
         The DM to remember setup/teardown for.
     obj : object
-        The object that we're going to setup, typically a solver
+        The object that we're going to set up, typically a solver
         of some kind: this is where the hooks are saved.
     save : bool
         Save this round of setup? Set this to False if all

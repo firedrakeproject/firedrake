@@ -80,7 +80,7 @@ class DumbCheckpoint:
         The access mode (one of :data:`~.FILE_READ`,
         :data:`~.FILE_CREATE`, or :data:`~.FILE_UPDATE`).
     comm : mpi4py.MPI.Comm | None
-        (optional) communicator the writes should be collective
+        An optional communicator the writes should be collective
         over.
 
     Notes
@@ -756,7 +756,7 @@ class TemporaryFunctionCheckpointFile:
 
 class CheckpointFile:
 
-    r"""Checkpointing meshes and :class:`firedrake.function.Function` s in an HDF5 file.
+    r"""An HDF5 file for checkpointing meshes and :class:`firedrake.function.Function`\s.
 
     Parameters
     ----------
@@ -770,9 +770,9 @@ class CheckpointFile:
     Notes
     -----
     This object allows for a scalable and flexible checkpointing of states.
-    One can save and load meshes and :class:`firedrake.function.Function` s entirely in parallel
+    One can save and load meshes and :class:`firedrake.function.Function`\s entirely in parallel
     without needing to gather them to or scatter them from a single process.
-    One can also use different number of processes for saving and for loading.
+    One can also use different numbers of processes for saving and for loading.
     """
 
     latest_version = '3.0.0'
@@ -793,7 +793,7 @@ class CheckpointFile:
         self.viewer = ViewerHDF5()
         self.filename = filename
         self.comm = comm
-        r"""The neme of the checkpoint file."""
+        r"""The name of the checkpoint file."""
         self.viewer.create(filename, mode=mode, comm=self.comm)
         self.commkey = self.comm.py2f()
         assert self.commkey != MPI.COMM_NULL.py2f()
@@ -1798,7 +1798,7 @@ class CheckpointFile:
         return pickle.loads(obj.tobytes())
 
     def _write_pickled_dict(self, path, name, the_dict):
-        """Pickle a dict and write it as attribute.
+        """Pickle a dict and write it as an attribute.
 
         Parameters
         ----------
@@ -1813,7 +1813,7 @@ class CheckpointFile:
         self.set_attr(path, name, self._pickle(the_dict))
 
     def _read_pickled_dict(self, path, name):
-        """Read attribute and unpickle it to get a dict.
+        """Read an attribute and unpickle it to get a dict.
 
         Parameters
         ----------
@@ -1915,7 +1915,7 @@ class CheckpointFile:
         return self._h5pyfile
 
     def set_attr(self, path, key, val):
-        r"""Set an HDF5 attribute at specified path.
+        r"""Set an HDF5 attribute at the specified path.
 
         Parameters
         ----------
@@ -1929,7 +1929,7 @@ class CheckpointFile:
         self.h5pyfile[path].attrs[key] = val
 
     def get_attr(self, path, key):
-        r"""Get an HDF5 attribute at specified path.
+        r"""Get an HDF5 attribute at the specified path.
 
         Parameters
         ----------
@@ -1946,7 +1946,7 @@ class CheckpointFile:
         return self.h5pyfile[path].attrs[key]
 
     def has_attr(self, path, key):
-        r"""Check if an HDF5 attribute exists at specified path.
+        r"""Check if an HDF5 attribute exists at the specified path.
 
         Parameters
         ----------
@@ -1963,7 +1963,7 @@ class CheckpointFile:
         return key in self.h5pyfile[path].attrs
 
     def set_attr_byte_string(self, path, key, string):
-        """Store string as byte string.
+        """Store a string as a byte string.
 
         Parameters
         ----------
@@ -1984,7 +1984,7 @@ class CheckpointFile:
         aid.write(np.array(string.encode()))
 
     def get_attr_byte_string(self, path, key):
-        """Return string stored as byte string.
+        """Return a string stored as a byte string.
 
         Parameters
         ----------

@@ -38,39 +38,37 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
     Note that the coefficients are always scalars: if the
     :class:`Cofunction` is vector-valued then this is specified in
     the :class:`.FunctionSpace`.
+
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.FiredrakeDualSpace | firedrake.cofunction.Cofunction
+        The dual space on which to build this :class:`Cofunction`.
+        If a :class:`Cofunction` is passed, its function space
+        will be used to build this cofunction.  In this
+        case, the function values are copied.
+    val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.cofunction.Cofunction | None
+        The initial values of this cofunction.
+        If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`Cofunction`, then the data will be shared.
+    name : str | None
+        A user-defined name for this :class:`Cofunction`.
+    dtype : :data:`numpy.typing.DTypeLike`
+        The data type of the values. The default is ``ScalarType``.
+    count : int | None
+        The :class:`ufl.Cofunction` count that gives the symbolic identity
+        of this :class:`Cofunction`.
+    parent : firedrake.cofunction.Cofunction | None
+        The :class:`Cofunction` whose data this cofunction views. If ``parent`` is
+        given, the data comes from ``parent.dat[self._parent_index]`` and
+        ``val`` is ignored. This argument is used to make subfunctions
+        and components of a :class:`Cofunction`.
+    parent_index : object
+        Unused. The parent index is determined from the function space.
     """
 
     @PETSc.Log.EventDecorator()
     @CofunctionMixin._ad_annotate_init
     def __init__(self, function_space, val=None, name=None, dtype=ScalarType,
                  count=None, parent: "Cofunction | None" = None, parent_index=None):
-        r"""Initialise a cofunction.
-
-        Parameters
-        ----------
-        function_space : firedrake.functionspaceimpl.FiredrakeDualSpace | firedrake.cofunction.Cofunction
-            The dual space on which to build this :class:`Cofunction`.
-            If a :class:`Cofunction` is passed, its function space
-            will be used to build this cofunction.  In this
-            case, the function values are copied.
-        val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.cofunction.Cofunction | None
-            The initial values of this cofunction.
-            If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`Cofunction`, then the data will be shared.
-        name : str | None
-            A user-defined name for this :class:`Cofunction`.
-        dtype : :data:`numpy.typing.DTypeLike`
-            The data type of the values. The default is ``ScalarType``.
-        count : int | None
-            The :class:`ufl.Cofunction` count that gives the symbolic identity
-            of this :class:`Cofunction`.
-        parent : firedrake.cofunction.Cofunction | None
-            The :class:`Cofunction` whose data this cofunction views. If ``parent`` is
-            given, the data comes from ``parent.dat[self._parent_index]`` and
-            ``val`` is ignored. This argument is used to make subfunctions
-            and components of a :class:`Cofunction`.
-        parent_index : object
-            Unused. The parent index is determined from the function space.
-        """
 
         V = function_space
         if isinstance(V, Cofunction):
@@ -521,7 +519,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
 
 class RieszMap:
-    """Return a map between dual and primal function spaces.
+    """A map between dual and primal function spaces.
 
     A `RieszMap` can be called on a `Cofunction` in the appropriate space to
     yield the `Function` which is the Riesz representer under the given inner

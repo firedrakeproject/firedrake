@@ -334,7 +334,7 @@ class GoalEstimate:
 
 
 class GoalOrientedMarker:
-    """Mark cells for goal-oriented adaptive refinement.
+    """A cell marker for goal-oriented adaptive refinement.
 
     The marker estimates the error ``J(u) - J(u_h)`` in a scalar goal
     functional ``J`` with the dual-weighted residual method. The estimate

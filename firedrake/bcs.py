@@ -539,7 +539,7 @@ class DirichletBC(BCBase, DirichletBCMixin):
 
 
 class EquationBC:
-    r'''Construct and store EquationBCSplit objects (for `F`, `J`, and `Jp`).
+    r'''A container for EquationBCSplit objects (for `F`, `J`, and `Jp`).
 
     Parameters
     ----------

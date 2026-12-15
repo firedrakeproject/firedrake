@@ -97,7 +97,7 @@ class LinearEigenproblem:
 
 
 class LinearEigensolver(OptionsManager):
-    r"""Solve a LinearEigenproblem.
+    r"""A solver for a LinearEigenproblem.
 
     Parameters
     ----------
