@@ -18,8 +18,8 @@ __all__ = ['Argument', 'Coargument', 'TestFunction', 'TrialFunction',
            'action', 'CellSize', 'FacetNormal', 'ds_tb']
 
 
-# Measure over the bottom and top exterior facets of an extruded mesh
 ds_tb = ufl.ds_b + ufl.ds_t
+"""Measure over the bottom and top exterior facets of an extruded mesh."""
 
 
 class Argument(ufl.argument.Argument):
