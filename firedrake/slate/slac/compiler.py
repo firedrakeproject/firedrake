@@ -73,15 +73,15 @@ def _compile_expression_comm(*args, **kwargs):
 )
 @PETSc.Log.EventDecorator()
 def compile_expression(slate_expr, compiler_parameters=None):
-    """Takes a Slate expression `slate_expr` and returns the appropriate
+    """Take a Slate expression `slate_expr` and return the appropriate
     `pyop3.insn.base.Function` object representing the Slate expression.
 
     Parameters
     ----------
-    slate_expr
+    slate_expr : firedrake.slate.slate.TensorBase
         A :class:`firedrake.slate.slate.Tensor` expression.
-    tsfc_parameters
-        an optional `dict` of form compiler parameters to
+    compiler_parameters : dict | None
+        An optional `dict` of form compiler parameters to
         be passed to TSFC during the compilation of ufl forms.
 
     Returns
@@ -107,7 +107,7 @@ def compile_expression(slate_expr, compiler_parameters=None):
 def get_temp_info(loopy_kernel):
     """Get information about temporaries in loopy kernel.
 
-    Returns memory in bytes and number of temporaries.
+    Return memory in bytes and number of temporaries.
     """
     mems = [temp.nbytes for temp in loopy_kernel.temporary_variables.values()]
     mem_total = sum(mems)
@@ -202,13 +202,15 @@ def generate_loopy_kernel(slate_expr, compiler_parameters=None):
 
 
 def gem_to_loopy(gem_expr, var2terminal, scalar_type):
-    """ Method encapsulating stage 2.
+    """Encapsulate stage 2.
 
-    Converts the gem expression dag into imperoc first, and then further into loopy.
+    Convert the gem expression dag into imperoc first, and then further into loopy.
 
-    :return slate_loopy: 2-tuple of loopy kernel for slate operations
-       and loopy GlobalArg for the output variable.
-
+    Returns
+    -------
+    slate_loopy : tuple[loopy.TranslationUnit, loopy.ArrayArg]
+        2-tuple of loopy kernel for slate operations and loopy GlobalArg for the output
+        variable.
     """
     # Creation of return variables for outer loopy
     shape = gem_expr.shape if len(gem_expr.shape) != 0 else (1,)
