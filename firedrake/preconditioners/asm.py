@@ -107,7 +107,7 @@ class ASMPatchPC(PCBase):
 
     @abc.abstractmethod
     def get_patches(self, V, *, columns: bool):
-        '''Get the patches used for PETSc PCASM.
+        """Get the patches used for PETSc PCASM.
 
         Parameters
         ----------
@@ -119,7 +119,7 @@ class ASMPatchPC(PCBase):
         list[PETSc.IS]
             A list of index sets defining the ASM patches in local
             numbering (before lgmap.apply has been called).
-        '''
+        """
         pass
 
     def view(self, pc, viewer=None):
