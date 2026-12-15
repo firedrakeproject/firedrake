@@ -59,7 +59,8 @@ every line of a pull request, so each change should be easy to follow and easy t
 * Add type hint annotations to new signatures outside tests.
 * Write comments and documentation in ASD-STE100: complete sentences, explicit `that` and `which`,
   no stacked nouns, and no dangling modifiers.
-* Use the imperative only for comments and function docstring summaries ("Return the mesh").
+* Use the imperative for comments and function docstring summaries ("Return the mesh", not
+  "Returns the mesh").
 * Describe parameters and return values with noun phrases ("The mesh to refine").
 * Use `can` or `will` for what has not happened yet: "Whether `expr` can be assembled in one
   kernel", not "Whether one kernel assembles `expr`".
