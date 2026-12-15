@@ -313,11 +313,11 @@ class PMGBase(PCSNESBase):
             A copy of `metadata` with the coarsened ``quadrature_degree``, or `metadata`
             unchanged if it does not specify a quadrature degree.
         """
-        try:
+        if metadata is not None and "quadrature_degree" in metadata:
             qdeg = metadata["quadrature_degree"]
             coarse_qdeg = max(2*cdeg+1, ((qdeg+1)*(cdeg+1)+fdeg)//(fdeg+1)-1)
             return dict(metadata, quadrature_degree=coarse_qdeg)
-        except (KeyError, TypeError):
+        else:
             return metadata
 
     def create_transfer(self, mat_type, cctx, fctx, cbcs, fbcs):

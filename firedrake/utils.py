@@ -4,6 +4,7 @@ import functools
 import warnings
 from typing import Callable
 
+import numpy as np
 from petsc4py import PETSc
 
 from pyop3.collections import OrderedSet, StrictlyUniqueDict, StrictlyUniqueDefaultDict, as_tuple  # noqa: F401
@@ -238,6 +239,11 @@ def deprecated(message: str = "", internal: bool = False) -> Callable:
             return fn(*args, **kwargs)
         return wrapper
     return decorator
+
+
+def safe_is_indices(is_: PETSc.IS) -> np.ndarray:
+    """Return the indices from an index set without erroring at an empty set."""
+    return is_.indices if is_ else np.empty(0, dtype=IntType)
 
 
 def deprecated_rename(prefer: str, internal: bool = False) -> Callable:

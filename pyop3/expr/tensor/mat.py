@@ -341,7 +341,7 @@ class Mat(Tensor):
                     raise pyop3.exceptions.InvalidArrayAccessException
                 row_indices = row_axes.buffer_slice(include_ghosts=True)
                 column_indices = column_axes.buffer_slice(include_ghosts=True)
-                return mat[row_indices, column_indices]
+                return mat[row_indices, column_indices]  # type: ignore [index]
 
         elif isinstance(self.buffer, pyop3.buffer.ArrayBuffer):
             match mode:
@@ -488,7 +488,7 @@ def make_full_mat_buffer_spec(
                 sub_column_axes = column_axes
 
             sub_spec = make_full_mat_buffer_spec(sub_partial_spec, sub_row_axes, sub_column_axes)
-            full_spec[i] = sub_spec
+            full_spec[i] = sub_spec  # type: ignore [index]
         full_spec = pyop3.buffer.NestedPetscMatBufferSpec(full_spec)
 
     return full_spec

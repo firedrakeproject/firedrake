@@ -22,7 +22,6 @@ import pyop3.visitors
 from pyop3 import utils
 from pyop3.axis_tree.tree import (
     UNIT_AXIS_TREE,
-    Axis,
     AxisTree,
     merge_axis_trees,
 )
@@ -35,10 +34,7 @@ from pyop3.expr.tensor.base import (
     OutOfPlaceCallableTensorTransform,
     ReshapeTensorTransform,
 )
-from pyop3.index_tree.tree import (
-    LoopIndex,
-    Slice,
-)
+from pyop3.index_tree.tree import Slice
 from pyop3.insn.base import ArrayAccessType, loop_
 
 # TODO: just namespace these
@@ -568,14 +564,13 @@ def _(obj: Any, /) -> tuple[AxisTree, ...]:
     return (UNIT_AXIS_TREE,)
 
 
-# NOTE: Bit of a strange return type...
 @functools.singledispatch
-def get_loop_axes(obj: Any) -> idict[LoopIndex: tuple[Axis, ...]]:
+def get_loop_axes(obj: Any) -> idict:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_loop_axes.register(pyop3.expr.Operator)
-def _(op: pyop3.expr.Operator, /) -> tuple[AxisTree, ...]:
+def _(op: pyop3.expr.Operator, /) -> idict:
     # NOTE: could be cleaned up
     a_loop_axes = get_loop_axes(op.a)
     axes = collections.defaultdict(tuple, a_loop_axes)

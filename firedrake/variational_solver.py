@@ -4,6 +4,7 @@ import ufl
 from contextlib import ExitStack
 from types import MappingProxyType
 from petsctools import OptionsManager, flatten_parameters
+from typing import Literal
 
 import pyop3 as op3
 from pyop3.cache import with_heavy_caches
@@ -315,7 +316,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
     @staticmethod
     def compute_bc_lifting(J: ufl.BaseForm | slate.TensorBase,
                            u: Function,
-                           L: ufl.BaseForm | slate.TensorBase | 0 = 0):
+                           L: ufl.BaseForm | slate.TensorBase | Literal[0] = 0):
         """Compute the residual after lifting DirichletBCs.
 
         Parameters

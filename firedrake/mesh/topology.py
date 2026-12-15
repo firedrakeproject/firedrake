@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import abc
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 import functools
 from functools import cached_property
 import itertools
 import numbers
-from typing import Iterable, Literal, TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING
 import weakref
 
 import FIAT
@@ -16,6 +16,7 @@ from finat.element_factory import as_fiat_cell
 import gem
 from immutabledict import immutabledict as idict
 import numpy as np
+import numpy.typing as npt
 import petsctools
 from petsctools import get_external_packages
 import pyop3 as op3
@@ -573,9 +574,9 @@ class AbstractMeshTopology(abc.ABC):
                 # The vertical exterior facets are simply given by all the points coming
                 # from exterior facets in the base mesh.
                 assert self.extruded
-                dm_idxs = utils.safe_is(
+                dm_idxs = utils.safe_is_indices(
                     self.topology_dm.getLabel("base_exterior_facets").getStratumIS(1)
-                ).indices
+                )
 
                 # Drop non-facet indices (i.e. the extruded vertices)
                 f_start, f_end = self.topology_dm.getDepthStratum(self.dimension-1)
@@ -600,9 +601,9 @@ class AbstractMeshTopology(abc.ABC):
                 #
                 # The vertical interior facets are simply given by all the points coming
                 # from interior facets in the base mesh.
-                dm_idxs = utils.safe_is(
+                dm_idxs = utils.safe_is_indices(
                     self.topology_dm.getLabel("base_interior_facets").getStratumIS(1)
-                ).indices
+                )
 
                 # Drop non-facet indices (i.e. the extruded vertices)
                 f_start, f_end = self.topology_dm.getDepthStratum(self.dimension-1)
@@ -722,9 +723,9 @@ class AbstractMeshTopology(abc.ABC):
         # vertical) are not natively distinguished.
 
         # Get all points that were originally a vertex, say
-        dm_idxs = utils.safe_is(
+        dm_idxs = utils.safe_is_indices(
             self.topology_dm.getLabel("base_dim").getStratumIS(base_dim)
-        ).indices
+        )
 
         # Filter out the extruded dimension that we don't want
         return dm_idxs[np.logical_and(p_start <= dm_idxs, dm_idxs < p_end)]
@@ -770,7 +771,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(renumbering)
 
     @property
-    def _new_to_old_interior_facet_numbering(self) -> np.ndarray[IntType]:
+    def _new_to_old_interior_facet_numbering(self) -> npt.Array1D[IntType]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("interior_facet"),
             self._entity_dm_indices("interior_facet"),
@@ -778,7 +779,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(old_to_new_numbering)
 
     @property
-    def _new_to_old_exterior_facet_numbering(self) -> np.ndarray[IntType]:
+    def _new_to_old_exterior_facet_numbering(self) -> npt.Array1D[IntType]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("exterior_facet"),
             self._entity_dm_indices("exterior_facet"),
@@ -962,7 +963,7 @@ class AbstractMeshTopology(abc.ABC):
         integral_type: str,
         subdomain_id: Literal["everywhere", "otherwise"] | int | tuple[int, ...] = "everywhere",
         *,
-        all_integer_subdomain_ids: Iterable[int] | None = None,
+        all_integer_subdomain_ids: Mapping[str, Sequence[int]] | None = None,
         intersect_meshes=None,
         include_ghosts: bool = False,
     ) -> MeshLoopIndex:
@@ -1103,13 +1104,15 @@ class AbstractMeshTopology(abc.ABC):
                     for subdomain_id_ in all_dm_subdomain_ids:
                         dm_idxs_to_exclude = np.union1d(
                             dm_idxs_to_exclude,
-                            utils.safe_is(self.topology_dm.getStratumIS(dmlabel_name, subdomain_id_)).indices,
+                            utils.safe_is_indices(
+                                self.topology_dm.getStratumIS(dmlabel_name, subdomain_id_)
+                            )
                         )
                     matching_indices = np.setdiff1d(iterset_dm_idxs, dm_idxs_to_exclude, assume_unique=True)
                 else:
-                    matching_indices = utils.safe_is(
+                    matching_indices = utils.safe_is_indices(
                         self.topology_dm.getStratumIS(dmlabel_name, subdomain_id)
-                    ).indices
+                    )
                 dm_idxs = np.union1d(dm_idxs, matching_indices)
 
             # Restrict to indices that exist within the iterset (e.g. drop exterior facets
@@ -1145,9 +1148,9 @@ class AbstractMeshTopology(abc.ABC):
             iterset = iterset[subset]
 
         # drop ghost points
-        ghost_idxs = utils.safe_is(
+        ghost_idxs = utils.safe_is_indices(
             self.topology_dm.getLabel("firedrake_is_ghost").getStratumIS(1)
-        ).indices
+        )
         dm_idxs = np.setdiff1d(dm_idxs, ghost_idxs)
 
         # Use a weakref for the mesh here because otherwise we would store a
@@ -2578,11 +2581,11 @@ class MeshTopology(AbstractMeshTopology):
         return op3.ScalarMap(connectivity)
 
     @cached_property
-    def _submesh_to_parent_plex_index_map(self) -> np.ndarray[IntType]:
+    def _submesh_to_parent_plex_index_map(self) -> npt.Array1D[IntType]:
         return self.topology_dm.getSubpointIS().indices
 
     @cached_property
-    def _parent_to_submesh_plex_index_map(self) -> np.ndarray[IntType]:
+    def _parent_to_submesh_plex_index_map(self) -> npt.Array1D[IntType]:
         """
 
         Points that are not present in ``self`` are given as '-1's.
