@@ -38,7 +38,20 @@ native_elements_for_checkpointing = {"Lagrange", "Discontinuous Lagrange", "Q", 
 
 
 def get_embedding_element_for_checkpointing(element, value_shape):
-    """Convert the given UFL element to an element that :class:`.CheckpointFile` can handle."""
+    """Convert the given UFL element to an element that :class:`.CheckpointFile` can handle.
+
+    Parameters
+    ----------
+    element : finat.ufl.finiteelementbase.FiniteElementBase
+        The UFL element to convert.
+    value_shape : tuple[int, ...]
+        The shape of the element's values.
+
+    Returns
+    -------
+    finat.ufl.finiteelementbase.FiniteElementBase
+        The element to use for checkpointing.
+    """
     if element.family() in native_elements_for_checkpointing:
         return element
     else:
@@ -46,7 +59,18 @@ def get_embedding_element_for_checkpointing(element, value_shape):
 
 
 def get_embedding_method_for_checkpointing(element):
-    """Return the method used to embed element in dg space."""
+    """Return the method used to embed the element in DG space.
+
+    Parameters
+    ----------
+    element : finat.ufl.finiteelementbase.FiniteElementBase
+        The UFL element to embed.
+
+    Returns
+    -------
+    str
+        Either ``"interpolate"`` or ``"project"``.
+    """
     if isinstance(element, (finat.ufl.HDivElement, finat.ufl.HCurlElement, finat.ufl.WithMapping)):
         return "project"
     elif isinstance(element, (finat.ufl.VectorElement, finat.ufl.TensorElement)):

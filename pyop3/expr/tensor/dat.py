@@ -635,7 +635,7 @@ class Dat(Tensor):
 
             if contiguous:
                 vec = PETSc.Vec().createWithArray(
-                    array, array.size, block_size, self.comm
+                    array, (array.size, None), block_size, self.comm
                 )
             else:
                 raise NotImplementedError

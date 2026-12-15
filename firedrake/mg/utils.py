@@ -186,13 +186,12 @@ def split_unrefined_nodes(
 
     Returns
     -------
-    refined : pyop3.index_tree.tree.Slice or Ellipsis
+    refined : pyop3.index_tree.tree.Slice | types.EllipsisType
         The owned, unconstrained fine nodes on points that were split by refinement.
-    unrefined : pyop3.index_tree.tree.Slice or None
+    unrefined : pyop3.index_tree.tree.Slice | None
         The owned, unconstrained fine nodes on points that were not split by refinement.
-    coarse_node : pyop3.index_tree.tree.ScalarMap or None
+    coarse_node : pyop3.index_tree.tree.ScalarMap | None
         The map from the unrefined fine nodes to their coarse nodes.
-
     """
     all_refined = (Ellipsis, None, None)
     if Vc.ufl_element() != Vf.ufl_element() or Vc.boundary_set != Vf.boundary_set:
@@ -330,7 +329,7 @@ def get_level(obj):
 
 
 def has_level(obj):
-    """Does the provided object have level info?"""
+    """Return whether the provided object has level info."""
     return hasattr(obj.topological, "__level_info__")
 
 

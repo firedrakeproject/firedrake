@@ -4,6 +4,7 @@ import functools
 import warnings
 from typing import Callable
 
+import numpy as np
 from petsc4py import PETSc
 
 from pyop3.collections import OrderedSet, StrictlyUniqueDict, StrictlyUniqueDefaultDict, as_tuple  # noqa: F401
@@ -230,6 +231,11 @@ def deprecated(message: str = "", internal: bool = False) -> Callable:
     return decorator
 
 
+def safe_is_indices(is_: PETSc.IS) -> np.ndarray:
+    """Return the indices from an index set without erroring at an empty set."""
+    return is_.indices if is_ else np.empty(0, dtype=IntType)
+
+
 def deprecated_rename(prefer: str, internal: bool = False) -> Callable:
     """Emit a warning that directs callers to a replacement API.
 
@@ -247,16 +253,6 @@ def deprecated_rename(prefer: str, internal: bool = False) -> Callable:
     """
     message = f"Please use {prefer} instead."
     return deprecated(message, internal=internal)
-
-
-def safe_is(is_: PETSc.IS, *, comm=MPI.COMM_SELF) -> PETSc.IS:
-    """Return a non-null index set.
-
-    This function is useful because sometimes petsc4py returns index sets that
-    are not correctly initialised.
-
-    """
-    return is_ if is_ else PETSc.IS().createStride(0, comm=comm).toGeneral()  # type: ignore [bad-argument-type]
 
 
 def check_netgen_installed() -> None:

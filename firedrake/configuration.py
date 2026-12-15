@@ -1,4 +1,4 @@
-"""Replaces functionality from the removed `firedrake_configuration` module."""
+"""Replaces functionality from the removed ``firedrake_configuration`` module."""
 
 import os
 import sys

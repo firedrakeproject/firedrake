@@ -239,7 +239,7 @@ class WithGeometryBase:
         self.parent = parent
         self.component = function_space.component
         self.comm = mesh.comm
-        self._mesh = mesh
+        super().__init__(mesh, element, label=function_space._label or "")
 
     @classmethod
     def create(cls, function_space, mesh, parent=None):
@@ -279,6 +279,8 @@ class WithGeometryBase:
         else:
             return (self, )
 
+    mesh = ufl.FunctionSpace.ufl_domain
+
     @property
     def _ad_parent_space(self):
         return self.parent
@@ -305,9 +307,6 @@ class WithGeometryBase:
         else:
             indices = parse_component_indices(indices, self.shape)
             return self._components[indices]
-
-    def mesh(self) -> MeshGeometry:
-        return self._mesh
 
     @cached_property_until_mesh_topology_changes
     def dm(self):

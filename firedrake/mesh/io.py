@@ -12,8 +12,18 @@ from firedrake.mesh.topology import plex_from_cell_list
 def _from_gmsh(filename, comm=None):
     """Read a Gmsh .msh file from `filename`.
 
-    :kwarg comm: Optional communicator to build the mesh on (defaults to
+    Parameters
+    ----------
+    filename : str
+        The mesh filename.
+    comm : mpi4py.MPI.Comm | None
+        Optional communicator to build the mesh on (defaults to
         COMM_WORLD).
+
+    Returns
+    -------
+    petsc4py.PETSc.DMPlex
+        The mesh topology.
     """
     comm = comm or COMM_WORLD
     gmsh_plex = PETSc.DMPlex().createFromFile(filename, comm=comm)  # type: ignore [bad-argument-type]
@@ -25,7 +35,17 @@ def _from_gmsh(filename, comm=None):
 def _from_exodus(filename, comm):
     """Read an Exodus .e or .exo file from `filename`.
 
-    :arg comm: communicator to build the mesh on.
+    Parameters
+    ----------
+    filename : str
+        The mesh filename.
+    comm : mpi4py.MPI.Comm | None
+        Communicator to build the mesh on.
+
+    Returns
+    -------
+    petsc4py.PETSc.DMPlex
+        The mesh topology.
     """
     plex = PETSc.DMPlex().createExodusFromFile(filename, comm=comm)
 
@@ -36,7 +56,17 @@ def _from_exodus(filename, comm):
 def _from_cgns(filename, comm):
     """Read a CGNS .cgns file from `filename`.
 
-    :arg comm: communicator to build the mesh on.
+    Parameters
+    ----------
+    filename : str
+        The mesh filename.
+    comm : mpi4py.MPI.Comm | None
+        Communicator to build the mesh on.
+
+    Returns
+    -------
+    petsc4py.PETSc.DMPlex
+        The mesh topology.
     """
     plex = PETSc.DMPlex().createCGNSFromFile(filename, comm=comm)
     return plex
@@ -46,8 +76,19 @@ def _from_cgns(filename, comm):
 def _from_triangle(filename, dim, comm):
     """Read a set of triangle mesh files from `filename`.
 
-    :arg dim: The embedding dimension.
-    :arg comm: communicator to build the mesh on.
+    Parameters
+    ----------
+    filename : str
+        The mesh filename.
+    dim : int
+        The embedding dimension.
+    comm : mpi4py.MPI.Comm
+        Communicator to build the mesh on.
+
+    Returns
+    -------
+    petsc4py.PETSc.DMPlex
+        The mesh topology.
     """
     basename, ext = os.path.splitext(filename)
 
