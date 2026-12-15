@@ -233,7 +233,7 @@ class ExtrudedMeshTopology(MeshTopology):
         base_dim, extr_dim = dim
 
         # Get all points that were originally a vertex, say
-        dm_idxs = utils.safe_is(base_dim_label.getStratumIS(base_dim)).indices
+        dm_idxs = utils.safe_is_indices(base_dim_label.getStratumIS(base_dim))
 
         # Filter out the extruded dimension that we don't want
         p_start, p_end = self.topology_dm.getDepthStratum(base_dim+extr_dim)
