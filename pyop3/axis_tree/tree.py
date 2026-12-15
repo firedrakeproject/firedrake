@@ -1251,11 +1251,12 @@ class AbstractIndexedAxisTree(LoopContextFreeAxisTreeLike):
         mask_dat = pyop3.Dat(self, data=np.zeros(self.unindexed.local_size, dtype=np.uint8))
         for leaf_path in self.leaf_paths:
             iterset = self.linearize(leaf_path)
-            if iterset.size != 0:
-                if iterset.size == 1:
-                    mask_dat.assign(1, _weakref=False)
-                else:
-                    pyop3.loop(p := iterset.iter(), mask_dat[p].assign(1, _weakref=False), eager=True)
+            if iterset.size == 0:
+                continue
+            elif iterset.size == 1:
+                mask_dat.assign(1, eager=True, eager_strategy="compile")
+            else:
+                pyop3.loop(p := iterset.iter(), mask_dat[p].assign(1, _weakref=False), eager=True)
         indices = np.flatnonzero(mask_dat.buffer.data_ro).astype(IntType, copy=False)
 
         if not include_ghosts:
