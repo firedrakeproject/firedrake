@@ -15,7 +15,14 @@ from functools import cached_property
 __all__ = ['Argument', 'Coargument', 'TestFunction', 'TrialFunction',
            'TestFunctions', 'TrialFunctions',
            'derivative', 'adjoint',
-           'action', 'CellSize', 'FacetNormal']
+           'action', 'CellSize', 'FacetNormal', 'ds_tb']
+
+
+# UFL defines the measures ``ds_b`` and ``ds_t`` over the bottom and top
+# exterior facets of an extruded mesh, but not a measure over both. Firedrake
+# adds ``ds_tb`` so that a form can integrate over the top and bottom facets
+# with one measure, for example ``inner(f, v)*ds_tb``.
+ds_tb = ufl.ds_b + ufl.ds_t
 
 
 class Argument(ufl.argument.Argument):
