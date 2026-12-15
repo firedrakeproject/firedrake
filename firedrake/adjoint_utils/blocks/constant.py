@@ -6,7 +6,7 @@ from .block_utils import isconstant
 
 
 def constant_from_values(constant, values=None):
-    """Returns a new Constant with `constant.values()`.
+    """Return a new Constant with `constant.values()`.
 
     If the optional argument `values` is provided, then `values` will be the
     values of the new Constant instead, while still preserving the ufl_shape of
@@ -14,16 +14,15 @@ def constant_from_values(constant, values=None):
 
     Parameters
     ----------
-    constant : firedrake.Constant
+    constant : firedrake.constant.Constant
         A constant with the ufl_shape to preserve.
-    values : numpy.ndarray, optional
+    values : numpy.ndarray | None
         An optional argument to use instead of constant.values().
 
     Returns
     -------
-    firedrake.Constant
+    firedrake.constant.Constant
         The created Constant of the same type as `constant`.
-
     """
     values = constant.values() if values is None else values
     return type(constant)(numpy.reshape(values, constant.ufl_shape))

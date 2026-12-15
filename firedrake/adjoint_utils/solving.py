@@ -21,26 +21,25 @@ def annotate_solve(solve):
 
     Parameters
     ----------
-    solve : callable
+    solve : collections.abc.Callable
         The Firedrake solve routine to wrap.
 
     Other Parameters
     ----------------
-    adj_cb : callable, optional
-        callback function supplying the adjoint solution in the interior. The boundary values are zero.
-    adj_bdy_cb : callable, optional
-        callback function supplying the adjoint solution on the boundary.
+    adj_cb : collections.abc.Callable | None
+        Callback function supplying the adjoint solution in the interior. The boundary values are zero.
+    adj_bdy_cb : collections.abc.Callable | None
+        Callback function supplying the adjoint solution on the boundary.
         The interior values are not guaranteed to be zero.
-    adj2_cb : callable, optional
-        callback function supplying the second-order adjoint solution in the interior.
+    adj2_cb : collections.abc.Callable | None
+        Callback function supplying the second-order adjoint solution in the interior.
         The boundary values are zero.
-    adj2_bdy_cb : callable, optional
-        callback function supplying the second-order adjoint solution on
+    adj2_bdy_cb : collections.abc.Callable | None
+        Callback function supplying the second-order adjoint solution on
         the boundary. The interior values are not guaranteed to be zero.
-    ad_block_tag : str, optional
-        tag used to label the resulting block on the Pyadjoint tape. This
+    ad_block_tag : str | None
+        Tag used to label the resulting block on the Pyadjoint tape. This
         is useful for identifying which block is associated with which equation in the forward model.
-
     """
 
     @wraps(solve)
@@ -76,8 +75,7 @@ def annotate_solve(solve):
 
 
 def get_solve_blocks():
-    """Extract all blocks of the tape which correspond to PDE solves, except for those which correspond to calls of the ``project`` operator.
-    """
+    """Extract all blocks of the tape which correspond to PDE solves, except for those which correspond to calls of the ``project`` operator."""
     return [
         block
         for block in get_working_tape().get_blocks()

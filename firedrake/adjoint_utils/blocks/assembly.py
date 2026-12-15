@@ -41,22 +41,22 @@ class AssembleBlock(Block):
 
         Parameters
         ----------
-        adj_input : float or firedrake.Cofunction
+        adj_input : float | firedrake.cofunction.Cofunction
             Adjoint input to apply.
         arity_form : int
             Number of arguments in `form`.
-        form : ufl.Form, optional
+        form : ufl.Form | None
             Form to differentiate.
-        c_rep : ufl.core.expr.Expr, optional
+        c_rep : ufl.core.expr.Expr | None
             Coefficient or spatial-coordinate expression with respect to which the derivative is taken.
-        space : firedrake.FunctionSpace, optional
+        space : firedrake.functionspaceimpl.WithGeometryBase | None
             Function space used to construct the test or trial function for the derivative.
-        dform : ufl.Form, optional
+        dform : ufl.Form | None
             Derivative form to use; computed from `form`, `c_rep`, and `space` when omitted.
 
         Returns
         -------
-        adj_output : firedrake.Cofunction or pyadjoint.AdjFloat
+        adj_output : firedrake.cofunction.Cofunction | pyadjoint.adjfloat.AdjFloat
             The adjoint action of the form derivative.
         dform : ufl.Form
             The derivative form.

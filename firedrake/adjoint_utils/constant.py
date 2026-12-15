@@ -140,14 +140,13 @@ class ConstantMixin(OverloadedType):
 
         Parameters
         ----------
-        values : numpy.ndarray, optional
+        values : numpy.ndarray | None
             An optional argument to use instead of ``self.dat.data_ro.reshape(-1)``.
 
         Returns
         -------
-        firedrake.Constant
+        firedrake.constant.Constant
             The created Constant
-
         """
         values = self.dat.data_ro.reshape(-1) if values is None else values
         return type(self)(numpy.reshape(values, self.ufl_shape))
