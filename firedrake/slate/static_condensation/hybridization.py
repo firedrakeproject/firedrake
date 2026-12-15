@@ -13,7 +13,7 @@ from firedrake.ufl_expr import adjoint
 
 
 class HybridizationPC(SCBase):
-    """Solve a mixed H(div)-conforming problem using a Slate-based Python
+    r"""Solve a mixed H(div)-conforming problem using a Slate-based Python
     preconditioner that uses hybridization.
     Currently, this preconditioner supports the hybridization
     of the RT and BDM mixed methods of arbitrary degree.
@@ -89,7 +89,7 @@ class HybridizationPC(SCBase):
         V_d = V.broken_space()
 
         # Set up the functions for the original, hybridized
-        # and schur complement systems
+        # and Schur complement systems
         self.broken_solution = Function(V_d)
         self.broken_residual = Cofunction(V_d.dual())
         self.trace_solution = Function(TraceSpace)
@@ -197,7 +197,7 @@ class HybridizationPC(SCBase):
         K = Tensor(Kform)
         KT = Tensor(adjoint(Kform))
 
-        # Build schur complement operator and right hand side
+        # Build Schur complement operator and right hand side
         self.schur_builder = SchurComplementBuilder(prefix, Atilde, K, KT, pc, self.vidx, self.pidx)
         schur_rhs, schur_comp = self.schur_builder.build_schur(AssembledVector(self.broken_residual))
 

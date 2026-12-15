@@ -26,7 +26,7 @@ CoefficientInfo = namedtuple("CoefficientInfo",
                               "vector",
                               "local_temp"])
 CoefficientInfo.__doc__ = """\
-Provide context information for creating coefficient temporaries.
+Context information for creating coefficient temporaries.
 
 Parameters
 ----------
@@ -58,6 +58,17 @@ class CellFacetKernelArg(kernel_args.KernelArg):
 
 class LocalLoopyKernelBuilder:
 
+    r"""A builder for local loopy kernels.
+
+    Parameters
+    ----------
+    expression : firedrake.slate.slate.TensorBase
+        A :class:`~.firedrake.slate.TensorBase` object.
+    tsfc_parameters : dict | None
+        An optional `dict` of parameters to provide to TSFC when constructing
+        subkernels associated with the expression.
+    """
+
     coordinates_arg_name = "coords"
     cell_facets_arg_name = "cell_facets"
     local_facet_array_arg_name = "facet_array"
@@ -86,16 +97,6 @@ class LocalLoopyKernelBuilder:
                                  "subdomains_interior_facet"]
 
     def __init__(self, expression, tsfc_parameters=None):
-        """Construct an instance of the LocalGEMKernelBuilder class.
-
-        Parameters
-        ----------
-        expression : firedrake.slate.slate.TensorBase
-            A :class:`~.firedrake.slate.TensorBase` object.
-        tsfc_parameters : dict | None
-            An optional `dict` of parameters to provide to TSFC when constructing
-            subkernels associated with the expression.
-        """
 
         assert isinstance(expression, slate.TensorBase)
 
@@ -142,7 +143,7 @@ class LocalLoopyKernelBuilder:
 
     def collect_tsfc_kernel_data(self, mesh, tsfc_coefficients, tsfc_constants, wrapper_coefficients, wrapper_constants, kinfo):
         """Collect the kernel data aka the parameters fed into the subkernel,
-            that are coordinates, orientations, cell sizes and cofficients.
+            that are coordinates, orientations, cell sizes and coefficients.
         """
 
         kernel_data = []
@@ -276,7 +277,7 @@ class LocalLoopyKernelBuilder:
         return coeff_dict
 
     def collect_constants(self):
-        """Return all constants of self.expression as a list."""
+        """Return all constants of self.expression as a tuple."""
         return tuple(
             (constant, f"c_{i}")
             for i, constant in enumerate(self.expression.constants())

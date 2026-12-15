@@ -5,7 +5,7 @@ from firedrake.petsc import PETSc
 
 
 class SCBase(PCBase):
-    """Provide a general-purpose base class for static condensation
+    r"""A general-purpose base class for static condensation
     interfaces.
     """
 

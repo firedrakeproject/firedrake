@@ -67,7 +67,7 @@ orig_function : firedrake.function.Function
 
 
 class RemoveNegativeRestrictions(MultiFunction):
-    """Remove any negative restrictions
+    r"""UFL MultiFunction which removes any negative restrictions
     in a form.
     """
     ufl_type = MultiFunction.reuse_if_untouched
@@ -77,7 +77,7 @@ class RemoveNegativeRestrictions(MultiFunction):
 
 
 class BlockIndexer(object):
-    """Enable smart indexing of :class:`Tensor`
+    r"""Container class which only exists to enable smart indexing of :class:`Tensor`
 
     .. warning::
 
@@ -116,13 +116,15 @@ class BlockIndexer(object):
 
 
 class TensorBase(BaseForm):
-    """Represent an abstract Slate node.
+    r"""An abstract Slate node class.
 
     .. warning::
 
        Do not instantiate this class on its own. This is an abstract
-       node class; is not meant to be worked with directly. Only use
+       node class; it is not meant to be worked with directly. Only use
        the appropriate subclasses.
+
+    The cache for stashing results mirrors :class:`~ufl.form.Form`.
     """
 
     terminal = False
@@ -132,10 +134,6 @@ class TensorBase(BaseForm):
     _id = count()
 
     def __init__(self, *_):
-        """Initialise a cache for stashing results.
-
-        Mirrors :class:`~ufl.form.Form`.
-        """
         super().__init__()
         self._hash = None
         self._cache = {}
@@ -249,7 +247,7 @@ class TensorBase(BaseForm):
         return tuple((k, tuple(sorted(v)))for k, v in coeff_map.items())
 
     def ufl_domain(self):
-        """Return a single domain of integration occuring
+        """Return a single domain of integration occurring
         in the tensor.
 
         The function will fail if multiple domains are found.
@@ -445,7 +443,7 @@ class TensorBase(BaseForm):
 
 
 class AssembledVector(TensorBase):
-    """Symbolically represent an assembled
+    r"""This class is a symbolic representation of an assembled
     vector of data contained in a :class:`firedrake.function.Function`.
 
     Parameters
@@ -542,7 +540,7 @@ class AssembledVector(TensorBase):
 
 
 class BlockAssembledVector(AssembledVector):
-    """Symbolically represent an assembled
+    r"""This class is a symbolic representation of an assembled
     vector of data contained in a set of :class:`firedrake.function.Function` s
     defined on pieces of a split mixed function space.
 
@@ -619,8 +617,8 @@ class BlockAssembledVector(AssembledVector):
 
 
 class Block(TensorBase):
-    r"""Represent a tensor corresponding
-    to a particular block of a mixed tensor. Depending on
+    r"""This class represents a tensor corresponding
+    to particular block of a mixed tensor. Depending on
     the indices provided, the subblocks can span multiple
     test/trial spaces.
 
@@ -670,7 +668,7 @@ class Block(TensorBase):
        \end{bmatrix}
 
     More generally, argument indices of the form `(idr, idc)`
-    produces a tensor of block-size `len(idr)` x `len(idc)`
+    produce a tensor of block-size `len(idr)` x `len(idc)`
     spanning the specified test/trial spaces.
     """
 
@@ -701,7 +699,6 @@ class Block(TensorBase):
         return super().__new__(cls)
 
     def __init__(self, tensor, indices):
-        """Construct an instance of the Block class."""
         if self._initialised:
             # __new__ may have returned an already-initialised Block.
             return
@@ -839,7 +836,7 @@ class Block(TensorBase):
 
 
 class Factorization(TensorBase):
-    """Represent the factorization of matrices. The
+    r"""An abstract Slate class for the factorization of matrices. The
     factorizations available are the following:
 
         (1) LU with full or partial pivoting ('FullPivLU' and 'PartialPivLU');
@@ -851,12 +848,11 @@ class Factorization(TensorBase):
         (4) a rank-revealing complete orthogonal decomposition using
             Householder transformations ('CompleteOrthogonalDecomposition');
             and
-        (5) singular-valued decompositions ('JacobiSVD' and 'BDCSVD'). For
+        (5) singular value decompositions ('JacobiSVD' and 'BDCSVD'). For
             larger matrices, 'BDCSVD' is recommended.
     """
 
     def __init__(self, tensor, decomposition=None):
-        """Construct an instance of the Factorization class."""
 
         decomposition = decomposition or "PartialPivLU"
 
@@ -939,7 +935,7 @@ class Factorization(TensorBase):
 
 
 class Tensor(TensorBase):
-    """Symbolically represent a finite element tensor
+    r"""This class is a symbolic representation of a finite element tensor
     derived from a bilinear or linear form. This class implements all
     supported ranks of general tensor (rank-0, rank-1 and rank-2 tensor
     objects). This class is the primary user-facing class that the Slate
@@ -970,7 +966,6 @@ class Tensor(TensorBase):
     terminal = True
 
     def __init__(self, form, diagonal=False):
-        """Construct an instance of the Tensor class."""
         if not isinstance(form, (Form, ZeroBaseForm)):
             if isinstance(form, (Function, Cofunction)):
                 raise TypeError("Use AssembledVector instead of Tensor.")
@@ -1070,7 +1065,7 @@ class Tensor(TensorBase):
 
 
 class TensorOp(TensorBase):
-    """Represent general operations on
+    r"""An abstract Slate class representing general operations on
     existing Slate tensors.
 
     Parameters
@@ -1082,7 +1077,6 @@ class TensorOp(TensorBase):
     _initialised = False
 
     def __init__(self, *operands):
-        """Construct an instance of the TensorOp class."""
         if self._initialised:
             # __new__ can shortcut and return an existing operand of this
             # same type (e.g. Add(A, B) returning B when A == 0); Python then
@@ -1145,7 +1139,7 @@ class TensorOp(TensorBase):
 
 
 class UnaryOp(TensorOp):
-    """Represent unary operations on a
+    r"""An abstract Slate class for representing unary operations on a
     Tensor object.
 
     Parameters
@@ -1169,11 +1163,9 @@ class UnaryOp(TensorOp):
 
 
 class Reciprocal(UnaryOp):
-    """Represent the reciprocal of a vector.
-    """
+    """An abstract Slate class representing the reciprocal of a vector."""
 
     def __init__(self, A):
-        """Construct an instance of the Inverse class."""
         assert A.rank == 1, "The tensor must be rank 1."
 
         super(Reciprocal, self).__init__(A)
@@ -1200,7 +1192,7 @@ class Reciprocal(UnaryOp):
 
 
 class Inverse(UnaryOp):
-    """Represent the inverse of a tensor.
+    r"""An abstract Slate class representing the inverse of a tensor.
 
     .. warning::
 
@@ -1208,7 +1200,6 @@ class Inverse(UnaryOp):
     """
 
     def __init__(self, A):
-        """Construct an instance of the Inverse class."""
         assert A.rank == 2, "The tensor must be rank 2."
         assert A.shape[0] == A.shape[1], (
             "The inverse can only be computed on square tensors."
@@ -1242,7 +1233,7 @@ class Inverse(UnaryOp):
 
 
 class Transpose(UnaryOp):
-    """Represent the transpose of a tensor."""
+    """An abstract Slate class representing the transpose of a tensor."""
     def __new__(cls, A):
         if A == 0:
             return Tensor(ZeroBaseForm(A.arguments()[::-1]))
@@ -1273,7 +1264,7 @@ class Transpose(UnaryOp):
 
 
 class ScalarMul(UnaryOp):
-    """Represent multiplication of a Slate tensor by a scalar.
+    r"""Represent multiplication of a Slate tensor by a scalar.
 
     Parameters
     ----------
@@ -1296,7 +1287,6 @@ class ScalarMul(UnaryOp):
         return UnaryOp.__new__(cls)
 
     def __init__(self, scalar, tensor):
-        """Initialise the scalar multiplication node."""
         if self._initialised:
             return
         scalar = self._scalar_value(scalar)
@@ -1349,7 +1339,7 @@ class ScalarMul(UnaryOp):
 
 
 class BinaryOp(TensorOp):
-    """Represent binary operations on tensors.
+    r"""An abstract Slate class representing binary operations on tensors.
     Such operations take two operands and returns a tensor-valued expression.
 
     Parameters
@@ -1396,7 +1386,7 @@ class BinaryOp(TensorOp):
 
 
 class Add(BinaryOp):
-    """Represent matrix-matrix, vector-vector
+    r"""Abstract Slate class representing matrix-matrix, vector-vector
      or scalar-scalar addition.
 
     Parameters
@@ -1414,7 +1404,6 @@ class Add(BinaryOp):
         return BinaryOp.__new__(cls)
 
     def __init__(self, A, B):
-        """Construct an instance of the Add class."""
         if self._initialised:
             # See TensorOp.__init__: __new__ may have shortcut and returned
             # a pre-existing, already-initialised operand (B or A) unchanged.
@@ -1448,7 +1437,7 @@ class Add(BinaryOp):
 
 
 class Mul(BinaryOp):
-    """Represent the interior product of two tensors.
+    r"""Abstract Slate class representing the interior product or two tensors.
     By interior product, we mean an operation that results in a tensor of
     equal or lower rank via performing a contraction on arguments. This
     includes Matrix-Matrix and Matrix-Vector multiplication.
@@ -1466,7 +1455,6 @@ class Mul(BinaryOp):
         return BinaryOp.__new__(cls)
 
     def __init__(self, A, B):
-        """Construct an instance of the Mul class."""
         if self._initialised:
             return
         if A.shape[-1] != B.shape[0]:
@@ -1502,7 +1490,7 @@ class Mul(BinaryOp):
 
 
 class Solve(BinaryOp):
-    """Describe a local linear system of equations.
+    r"""Abstract Slate class describing a local linear system of equations.
     This object is a direct solver, utilizing the application of the inverse
     of matrix in a decomposed form.
 
@@ -1543,7 +1531,6 @@ class Solve(BinaryOp):
         return super().__new__(cls)
 
     def __init__(self, A, B, decomposition=None):
-        """Construct an instance of the Solve class."""
 
         # LU with partial pivoting is a stable default.
         decomposition = decomposition or "PartialPivLU"
@@ -1572,7 +1559,7 @@ class Solve(BinaryOp):
 
 
 class DiagonalTensor(UnaryOp):
-    """Represent the diagonal of a tensor.
+    r"""An abstract Slate class representing the diagonal of a tensor.
 
     .. warning::
 
@@ -1586,7 +1573,6 @@ class DiagonalTensor(UnaryOp):
         return BinaryOp.__new__(cls)
 
     def __init__(self, A):
-        """Construct an instance of the Diagonal class."""
         assert A.rank == 2, "The tensor must be rank 2."
         assert A.shape[0] == A.shape[1], (
             "The diagonal can only be computed on square tensors."

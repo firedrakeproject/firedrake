@@ -19,7 +19,7 @@ from petsc4py import PETSc
 
 
 class RemoveRestrictions(MultiFunction):
-    """Remove any restrictions on the
+    r"""UFL MultiFunction for removing any restrictions on the
     integrals of forms.
     """
     expr = MultiFunction.reuse_if_untouched
@@ -303,7 +303,7 @@ from loopy.translation_unit import TranslationUnit
 # to support Firedrake.)
 
 class DimChanger(IdentityMapper):
-    """Change the dimensions of an argument.
+    r"""Mapper to change the dimensions of an argument.
 
     Attributes
     ----------

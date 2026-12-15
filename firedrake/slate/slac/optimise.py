@@ -8,7 +8,7 @@ from firedrake.ufl_expr import adjoint
 
 ActionBag = namedtuple("ActionBag", ["coeff", "pick_op"])
 ActionBag.__doc__ = """\
-Store the arguments of an action.
+Arguments of an action.
 
 Parameters
 ----------
@@ -76,7 +76,7 @@ def push_diag(expression):
     -------
     firedrake.slate.slate.TensorBase
         An optimised Slate expression, where DiagonalTensors are sitting on terminal
-        tensors whereever possible.
+        tensors wherever possible.
     """
     mapper = MemoizerArg(_push_diag)
     return mapper(expression, False)
@@ -153,7 +153,7 @@ def push_mul(tensor, options):
     -------
     firedrake.slate.slate.TensorBase
         An optimised Slate expression, where only matrix-vector products are executed
-        whereever possible.
+        wherever possible.
     """
 
     from gem.node import MemoizerArg

@@ -18,7 +18,7 @@ ContextKernel = collections.namedtuple("ContextKernel",
                                         "original_integral_type",
                                         "tsfc_kernels"])
 ContextKernel.__doc__ = """\
-Bundle TSFC subkernels corresponding to a
+A bundled object containing TSFC subkernels corresponding to a
 particular integral type.
 
 Parameters

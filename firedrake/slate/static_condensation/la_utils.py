@@ -10,7 +10,7 @@ from firedrake.petsc import PETSc
 LAContext = namedtuple("LAContext",
                        ["lhs", "rhs", "field_idx"])
 LAContext.__doc__ = """\
-Provide context information for systems of equations after
+Context information for systems of equations after
 applying algebraic transformation via Slate-supported
 operations. This object provides the symbolic expressions
 for the transformed linear system of equations.
@@ -227,10 +227,10 @@ def backward_solve(A, b, x, schur_builder, reconstruct_fields):
 
 class SchurComplementBuilder(object):
 
-    """Build a Slate-based Schur complement expression. The expression is
+    r"""A Slate-based Schur complement expression builder. The expression is
     used in the trace system solve and parts of it in the reconstruction
     calls of the other two variables of the hybridised system.
-    How the Schur complement if constructed, and in particular how the local inverse of the
+    How the Schur complement is constructed, and in particular how the local inverse of the
     mixed matrix is built, is controlled with PETSc options. All corresponding PETSc options
     start with ``hybridization_localsolve``.
     The following option sets are valid together with the usual set of hybridisation options:
@@ -300,7 +300,7 @@ class SchurComplementBuilder(object):
     All the options for ``fieldsplit_`` are still valid if ``'pc_fieldsplit_type': 'None'.`` In this case
     the mixed matrix inverse which appears inside the Schur complement of the trace system solve
     is calculated explicitly, but the local inverses of :math:`A_{00}` and the Schur complement
-    in the reconstructions calls are still treated according to the options in ``fieldsplit_``.
+    in the reconstruction calls are still treated according to the options in ``fieldsplit_``.
     """
 
     def __init__(self, prefix, Atilde, K, KT, pc, vidx, pidx, non_zero_saddle_mat=None):
@@ -411,14 +411,14 @@ class SchurComplementBuilder(object):
         which is potentially preconditioned with the preconditioner P
         if prec is True.
         The inverse of A may be just approximated with the inverse of P
-        if prec and replace.
+        if prec and preonly are True.
         """
         return (P if prec and preonly else
                 (P*A).inv * P if prec else
                 A.inv)
 
     def build_inner_S_inv(self):
-        """Calculate the inverse of the schur complement.
+        """Calculate the inverse of the Schur complement.
 
         The inverse is potentially approximated through a solve
         which is potentially preconditioned with the preconditioner P.
@@ -429,12 +429,11 @@ class SchurComplementBuilder(object):
         return self.inv(A, P, prec, self.preonly_S)
 
     def build_Sapprox_inv(self):
-        """Calculate the inverse of preconditioner to the Schur complement,
-
-        which can be either the schur complement approximation provided by the user
-        or jacobi.
+        """Calculate the inverse of the preconditioner to the Schur complement,
+        which can be either the Schur complement approximation provided by the user
+        or Jacobi.
         The inverse is potentially approximated through a solve
-        which is potentially preconditioned with jacobi.
+        which is potentially preconditioned with Jacobi.
         """
         prec = (bool(self.schur_approx) and self.jacobi_Shat) or self.jacobi_S
         A = self.schur_approx if self.schur_approx else self.inner_S
@@ -446,7 +445,7 @@ class SchurComplementBuilder(object):
         """Calculate the inverse of :math:`A_{00}`, the (0,0)-block of the mixed matrix Atilde.
 
         The inverse is potentially approximated through a solve
-        which is potentially preconditioned with jacobi.
+        which is potentially preconditioned with Jacobi.
         """
         A, _, _, _ = self.list_split_mixed_ops
         P = DiagonalTensor(A).inv
@@ -475,7 +474,7 @@ class SchurComplementBuilder(object):
         with another Schur complement.
 
         Let the mixed matrix Atilde be called A here.
-        Then, if a nested schur complement is requested, the inverse of Atilde
+        Then, if a nested Schur complement is requested, the inverse of Atilde
         is rewritten with help of a a Schur decomposition as follows.
 
         .. code-block:: text
@@ -484,7 +483,7 @@ class SchurComplementBuilder(object):
                       [0,  I             ]]  [0,        S.inv]]  [-A10* A00.inv, I]]
                       --------------------   -----------------   ------------------
                              block1                block2              block3
-                with the (inner) schur complement S = A11 - A10 * A00.inv * A01
+                with the (inner) Schur complement S = A11 - A10 * A00.inv * A01
         """
 
         if self.nested:
