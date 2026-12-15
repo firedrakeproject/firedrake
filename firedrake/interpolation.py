@@ -324,7 +324,7 @@ class Interpolator(abc.ABC):
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
         pyop3_compiler_parameters : dict | None
-            PyOP3 compiler parameters for interpolators that use them.
+            pyop3 compiler parameters for interpolators that use them.
         """
         pass
 
@@ -375,7 +375,7 @@ class Interpolator(abc.ABC):
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
         pyop3_compiler_parameters : dict | None
-            PyOP3 compiler parameters for interpolators that use them.
+            pyop3 compiler parameters for interpolators that use them.
 
         Returns
         -------
@@ -1329,7 +1329,7 @@ class MixedInterpolator(Interpolator):
     def _get_sub_interpolators(
             self, bcs: Iterable[DirichletBC] | None = None
     ) -> dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[DirichletBC]]]:
-        """Get `Interpolator`s and boundary conditions for each sub-Interpolate
+        """Return `Interpolator`s and boundary conditions for each sub-Interpolate
         in the mixed expression.
 
         Parameters
