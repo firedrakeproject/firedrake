@@ -57,13 +57,13 @@ class InterpolateOptions:
 
     Parameters
     ----------
-    subdomain_id : int, tuple of int, or str
+    subdomain_id : int | tuple[int, ...] | str
         The subdomain IDs of the target cells over which to interpolate.
         Strings must be ``"everywhere"`` or ``"otherwise"``.
         The default is ``"everywhere"``, which selects all target cells.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
-    access : pyop3.constants.Intent or None
+    access : pyop3.constants.Intent | None
         The pyop3 access descriptor for combining updates to shared
         DoFs. Possible values include ``WRITE``, ``MIN``, ``MAX``, and ``INC``.
         ``WRITE``, ``MIN``, and ``MAX`` are supported when interpolating across
@@ -81,7 +81,7 @@ class InterpolateOptions:
         This does not affect adjoint interpolation. Ignored if interpolating within
         the same mesh or onto a :func:`.VertexOnlyMesh` (the behaviour of a
         :func:`.VertexOnlyMesh` in this scenario is, at present, set when it is created).
-    default_missing_val : float or None
+    default_missing_val : float | None
         For interpolation across meshes: the optional value to assign to DoFs
         in the target mesh that are outside the source mesh. If this is not set
         then the values are either (a) unchanged if some ``output`` is given to
@@ -96,20 +96,21 @@ class InterpolateOptions:
 
 class Interpolate(UFLInterpolate):
 
-    def __init__(self, expr: Expr, V: WithGeometry | BaseForm, **kwargs):
-        """Symbolic representation of the interpolation operator.
+    r"""A symbolic representation of the interpolation operator.
 
-        Parameters
-        ----------
-        expr : ufl.core.expr.Expr
-               The UFL expression to interpolate.
-        V : firedrake.functionspaceimpl.WithGeometry or ufl.BaseForm
-            The function space to interpolate into or the coargument defined
-            on the dual of the function space to interpolate into.
-        **kwargs
-            Additional interpolation options. See :class:`InterpolateOptions`
-            for available parameters and their descriptions.
-        """
+    Parameters
+    ----------
+    expr : ufl.core.expr.Expr
+        The UFL expression to interpolate.
+    V : firedrake.functionspaceimpl.WithGeometry | ufl.BaseForm
+        The function space to interpolate into or the coargument defined
+        on the dual of the function space to interpolate into.
+    **kwargs
+        Additional interpolation options. See :class:`InterpolateOptions`
+        for available parameters and their descriptions.
+    """
+
+    def __init__(self, expr: Expr, V: WithGeometry | BaseForm, **kwargs):
         expr = as_ufl(expr)
         expr_args = expr.arguments()[1:] if isinstance(expr, BaseForm) else extract_arguments(expr)
         expr_arg_numbers = {arg.number() for arg in expr_args}
@@ -224,13 +225,13 @@ class Interpolate(UFLInterpolate):
 @PETSc.Log.EventDecorator()
 @with_heavy_caches(lambda expr, *a, **kw: get_mesh_topologies(expr))
 def interpolate(expr: Expr, V: WithGeometry | BaseForm, **kwargs) -> Interpolate:
-    """Returns a UFL expression for the interpolation operation of ``expr`` into ``V``.
+    """Return a UFL expression for the interpolation operation of ``expr`` into ``V``.
 
     Parameters
     ----------
     expr : ufl.core.expr.Expr
         The UFL expression to interpolate.
-    V : firedrake.functionspaceimpl.WithGeometry or ufl.BaseForm
+    V : firedrake.functionspaceimpl.WithGeometry | ufl.BaseForm
         The function space to interpolate into or the coargument defined
         on the dual of the function space to interpolate into.
     **kwargs
@@ -304,32 +305,33 @@ class Interpolator(abc.ABC):
 
         Parameters
         ----------
-        tensor
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.matrix.MatrixBase | None
             Optional tensor to store the result in, by default None.
-        bcs
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
             An optional list of boundary conditions to zero-out in the
             output function space. Interpolator rows or columns which are
             associated with boundary condition nodes are zeroed out when this is
             specified. By default None.
-        mat_type
+        mat_type : str | None
             The PETSc matrix type to use when assembling a rank 2 interpolation.
             For cross-mesh interpolation, only ``"aij"`` is supported. For same-mesh
             interpolation, ``"aij"`` and ``"baij"`` are supported. For same/cross mesh interpolation
             between :func:`.MixedFunctionSpace`, ``"aij"`` and ``"nest"`` are supported.
             For interpolation between input-ordering linked :func:`.VertexOnlyMesh`,
             ``"aij"``, ``"baij"``, and ``"matfree"`` are supported.
-        sub_mat_type
+        sub_mat_type : str | None
             The PETSc sub-matrix type to use when assembling a rank 2 interpolation between
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
+        pyop3_compiler_parameters : dict | None
+            pyop3 compiler parameters for interpolators that use them.
         """
         pass
 
     @property
     @abc.abstractmethod
     def _allowed_mat_types(self) -> set[Literal["aij", "baij", "nest", "matfree"]]:
-        """Returns a set of valid matrix types for assembly of two-forms.
-        """
+        """Return a set of valid matrix types for assembly of two-forms."""
         pass
 
     # TODO: compiler params not universally handled
@@ -350,31 +352,34 @@ class Interpolator(abc.ABC):
 
         Parameters
         ----------
-        tensor
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.matrix.MatrixBase | None
             Optional tensor to store the interpolated result. For rank 2
             expressions this is expected to be a subclass of
             :class:`~firedrake.matrix.MatrixBase`. For rank 1 expressions
             this is a :class:`firedrake.function.Function` or :class:`firedrake.cofunction.Cofunction`,
             for forward and adjoint interpolation respectively.
-        bcs
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
             An optional list of boundary conditions to zero-out in the
             output function space. Interpolator rows or columns which are
             associated with boundary condition nodes are zeroed out when this is
             specified. By default None.
-        mat_type
+        mat_type : str | None
             The PETSc matrix type to use when assembling a rank 2 interpolation.
             For cross-mesh interpolation, ``"aij"`` and ``"matfree"`` are supported. For same-mesh
             interpolation, ``"aij"``, ``"baij"``, and ``"matfree"`` are supported. For same/cross mesh interpolation
             between :func:`.MixedFunctionSpace`, ``"aij"`` and ``"nest"`` are supported.
             For interpolation between input-ordering linked :func:`.VertexOnlyMesh`,
             ``"aij"``, ``"baij"``, and ``"matfree"`` are supported.
-        sub_mat_type
+        sub_mat_type : str | None
             The PETSc sub-matrix type to use when assembling a rank 2 interpolation between
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
+        pyop3_compiler_parameters : dict | None
+            pyop3 compiler parameters for interpolators that use them.
+
         Returns
         -------
-        firedrake.function.Function | Cofunction | MatrixBase | numbers.Number
+        firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.matrix.MatrixBase | numbers.Number
             The function, cofunction, matrix, or scalar resulting from the
             interpolation.
         """
@@ -413,7 +418,7 @@ class Interpolator(abc.ABC):
 
         Parameters
         ----------
-        mat_type
+        mat_type : str | None
             The PETSc matrix type to check.
 
         Raises
@@ -444,7 +449,7 @@ def get_interpolator(expr: Interpolate) -> Interpolator:
 
 class CrossMeshInterpolator(Interpolator):
     """
-    Interpolate a function from one mesh and function space to another.
+    An interpolator from one mesh and function space to another.
 
     For arguments, see :class:`.Interpolator`.
     """
@@ -481,12 +486,12 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _target_space_element(self) -> FiniteElementBase:
-        """The element of `self.target_space`. If `self.target_space` is tensor/vector valued,
+        """Return the element of `self.target_space`. If `self.target_space` is tensor/vector valued,
         the base scalar element.
 
         Returns
         -------
-        FiniteElementBase
+        finat.ufl.finiteelementbase.FiniteElementBase
             The base element of `self.target_space`.
         """
         dest_element = self.target_space.ufl_element()
@@ -502,11 +507,11 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _target_space_type(self) -> Callable[..., WithGeometry]:
-        """Returns a callable which returns a function space matching the type of `self.target_space`.
+        """Return a callable which returns a function space matching the type of `self.target_space`.
 
         Returns
         -------
-        Callable
+        collections.abc.Callable[..., firedrake.functionspaceimpl.WithGeometry]
             A callable which returns a :class:`.WithGeometry` matching the type of `self.target_space`.
         """
         # Get the correct type of function space
@@ -521,7 +526,7 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _symbolic_expressions(self) -> tuple[Interpolate, Interpolate]:
-        """The symbolic ``Interpolate`` expressions for point evaluation of `self.target_space`s
+        """Return the symbolic ``Interpolate`` expressions for point evaluation of the target space's
         dofs in the source mesh, and the corresponding input-ordering interpolation.
 
         Returns
@@ -532,9 +537,9 @@ class CrossMeshInterpolator(Interpolator):
 
         Raises
         ------
-        DoFNotDefinedError
-            If any of the target spaces dofs cannot be defined in the source mesh.
-        DoFTypeError
+        firedrake.exceptions.DofNotDefinedError
+            If any of the target space's dofs cannot be defined in the source mesh.
+        firedrake.exceptions.DofTypeError
             If the target space does not have point-evaluation dofs.
         """
         from firedrake.assemble import assemble
@@ -575,7 +580,7 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _interpolate_from_quadrature(self) -> Interpolate:
-        """Returns symbolic expression for interpolation from the intermediate quadrature
+        """Return symbolic expression for interpolation from the intermediate quadrature
         space into the user-provided target space. Only relevant if `self.into_quadrature_space` is True.
 
         Returns
@@ -733,7 +738,7 @@ class SameMeshInterpolator(Interpolator):
 
     @cached_property
     def _loop_index(self) -> MeshLoopIndex:
-        """The loop over the target cells that the interpolation reaches."""
+        """Return the loop over the target cells that the interpolation reaches."""
         target_mesh = self.target_mesh.unique()
         source_mesh = self.source_mesh.unique()
         if source_mesh is not target_mesh and source_mesh.submesh_youngest_common_ancestor(target_mesh):
@@ -744,7 +749,7 @@ class SameMeshInterpolator(Interpolator):
 
     @cached_property
     def covers_target(self) -> bool:
-        """Whether the interpolation reaches every target cell.
+        """Return whether the interpolation reaches every target cell.
 
         An interpolation from a submesh that is not an ancestor of the target
         mesh can miss some target cells. This check does not count the cells,
@@ -762,11 +767,11 @@ class SameMeshInterpolator(Interpolator):
 
         Parameters
         ----------
-        f
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
             The function or cofunction on the target space to update.
-        value
+        value : float
             The value to combine with the nodes.
-        mode
+        mode : str
             How ``value`` is combined with the current node values.
         """
         target_mesh = self.target_mesh.unique()
@@ -803,7 +808,7 @@ class SameMeshInterpolator(Interpolator):
         get_key=lambda self: (self.dual_arg.function_space(), self.subdomain_id),
     )
     def _adjoint_weight(self) -> op3.Dat:
-        """The reciprocal of the number of cells in the iteration set whose closure contains each node of the dual argument."""
+        """Return the reciprocal of the number of cells in the iteration set whose closure contains each node of the dual argument."""
         weight = Function(self.dual_arg.function_space())
         self._loop_target_nodes(weight, 1.0, "inc")
         with weight.dat.vec_rw as weight_vec:
@@ -812,7 +817,7 @@ class SameMeshInterpolator(Interpolator):
 
     @cached_property
     def _interpolate_to_assemble(self):
-        """The interpolation that is handed to the assembler.
+        """Return the interpolation that is handed to the assembler.
 
         This is the user's `Interpolate` carrying the assembly options, and the
         weighted copy of the dual argument when the adjoint needs one.
@@ -971,10 +976,15 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
         """Create the PETSc matrix that represents the interpolation operator from a vertex-only mesh to
         its input ordering vertex-only mesh.
 
+        Parameters
+        ----------
+        mat_type : str
+            The PETSc matrix type to create.
+
         Returns
         -------
-        PETSc.Mat
-            PETSc seqaij matrix
+        petsc4py.PETSc.Mat
+            PETSc seqaij matrix.
         """
         # Get correct local and global sizes for the matrix
         source_size, target_size, nleaves, local_sizes = self._get_mat_sizes()
@@ -1035,9 +1045,9 @@ def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
 
     Parameters
     ----------
-    arg
+    arg : tsfc.kernel_args.TabulationKernelArg
         The kernel argument that receives the runtime points.
-    mesh
+    mesh : firedrake.mesh.geometry.MeshGeometry
         The mesh that the kernel iterates over.
 
     Returns
@@ -1052,7 +1062,6 @@ def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
         If ``arg`` is not the runtime tabulation argument.
     TypeError
         If ``mesh`` is not a :func:`~firedrake.mesh.vertexonly.VertexOnlyMesh`.
-
     """
     # FIXME: name-matching is a stopgap; get this from a coefficient map handed
     # down by compile_expression_dual_evaluation, or a Cofunction/Coargument target.
@@ -1077,16 +1086,16 @@ def expr_as_coeff(
 
     Parameters
     ----------
-    target_space : WithGeometry
+    target_space : firedrake.functionspaceimpl.WithGeometry
         The function space on the target mesh which the expression is being
         interpolated into.
     operand : ufl.core.expr.Expr
         The expression being interpolated.
     is_adjoint : bool
         Whether the interpolation is an adjoint interpolation.
-    source_mesh : MeshGeometry
+    source_mesh : firedrake.mesh.geometry.MeshGeometry
         The source vertex-only mesh on which the expression should be evaluated.
-    source_vec : PETSc.Vec | None
+    source_vec : petsc4py.PETSc.Vec | None
         Optional vector used to replace arguments in the expression.
         By default None.
 
@@ -1131,13 +1140,13 @@ class VomOntoVomMatContext:
 
     Parameters
     ----------
-    sf : PETSc.SF
+    sf : petsc4py.PETSc.SF
         The PETSc Star Forest representing the permutation between the VOMs.
     forward_reduce : bool
         True if the forward interpolation is a reduction, False if it is a broadcast.
-    target_space : WithGeometry
+    target_space : firedrake.functionspaceimpl.WithGeometry
         The FunctionSpace being interpolated into.
-    source_vom : MeshGeometry
+    source_vom : firedrake.mesh.geometry.MeshGeometry
         The VOM being interpolated from.
     operand : ufl.core.expr.Expr
         The expression being interpolated.
@@ -1168,8 +1177,7 @@ class VomOntoVomMatContext:
 
     @property
     def mpi_type(self):
-        """
-        The MPI type to use for the PETSc SF.
+        """Return the MPI type to use for the PETSc SF.
 
         Should correspond to the underlying data type of the PETSc Vec.
         """
@@ -1184,9 +1192,9 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to reduce.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         source_arr = source_vec.getArray(readonly=True)
@@ -1210,9 +1218,9 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to broadcast.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         source_arr = source_vec.getArray(readonly=True)
@@ -1236,11 +1244,11 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat
+        mat : petsc4py.PETSc.Mat
             Required by petsc4py but unused.
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to interpolate.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         # Need to convert the expression into a coefficient
@@ -1259,26 +1267,26 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat
+        mat : petsc4py.PETSc.Mat
             Required by petsc4py but unused.
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to adjoint interpolate.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         self.multTranspose(mat, source_vec, target_vec)
 
     def multTranspose(self, mat: PETSc.Mat, source_vec: PETSc.Vec, target_vec: PETSc.Vec) -> None:
-        """Apply the tranpose of the interpolation operator to source_vec, storing the
+        """Apply the transpose of the interpolation operator to source_vec, storing the
         result in target_vec. Called by `self.multHermitian`.
 
         Parameters
         ----------
-        mat : PETSc.Mat
+        mat : petsc4py.PETSc.Mat
             Required by petsc4py but unused.
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to transpose interpolate.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
 
         """
@@ -1302,14 +1310,14 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat | None
-            Unused, by default None
-        op : PETSc.Mat.DuplicateOption | None
-            Unused, by default None
+        mat : petsc4py.PETSc.Mat | None
+            Unused, by default None.
+        op : petsc4py.PETSc.Mat.DuplicateOption | None
+            Unused, by default None.
 
         Returns
         -------
-        PETSc.Mat
+        petsc4py.PETSc.Mat
             VomOntoVomMatContext wrapped as a PETSc Mat of type python.
         """
         return self
@@ -1321,12 +1329,17 @@ class MixedInterpolator(Interpolator):
     def _get_sub_interpolators(
             self, bcs: Iterable[DirichletBC] | None = None
     ) -> dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[DirichletBC]]]:
-        """Gets `Interpolator`s and boundary conditions for each sub-Interpolate
+        """Return `Interpolator`s and boundary conditions for each sub-Interpolate
         in the mixed expression.
+
+        Parameters
+        ----------
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
+            Boundary conditions to distribute to the sub-interpolators.
 
         Returns
         -------
-        dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[DirichletBC]]]
+        dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[firedrake.bcs.DirichletBC]]]
             A map from block index tuples to `Interpolator`s and bcs.
         """
         # Get the primal spaces

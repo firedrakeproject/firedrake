@@ -114,7 +114,6 @@ def _get_src_path(
     only-owned and all points. The maps are capable of taking both as
     inputs, and so the resulting indexed object is actually an axis forest,
     which we don't want during packing.
-
     """
     # We assume that we are iterating over only-owned entities only when
     # loop_index is still a MeshLoopIndex (i.e. it hasn't gone through a
@@ -320,24 +319,26 @@ def _orient_dat_dofs(
     *,
     depth: int,
 ) -> op3.IndexedAxisTree:
-    """
+    """Orient the packed DoFs.
 
+    Examples
+    --------
     As an example, consider the edge DoFs of a Q3 function space in 2D. The
     DoFs have two possible permutations depending on the cell orientation.
 
-    We realise this by taking the initial indexing:
+    We realise this by taking the initial indexing::
 
         t0[i_edge, i_dof] = dat[map[i_cell, i_edge], i_dof]
 
     where 'i_cell' is the current cell (outer loop), 'i_edge' (<4) is the edge index,
     and 'i_dof' (<2) is the DoF index.
 
-    To permute the DoFs we have to transform this expression to:
+    To permute the DoFs we have to transform this expression to::
 
         t0[i_edge, i_dof] = dat[map[i_cell, i_edge], perm[ort[i_cell, i_edge], i_dof]]
 
     This can be achieved using indexing, but it is much easier to apply the
-    transformation
+    transformation::
 
         i_dof -> perm[ort[i_cell, i_edge], i_dof]
 
@@ -573,7 +574,7 @@ def _requires_orientation(space: WithGeometry) -> bool:
 
 
 def iter_space(space: WithGeometry):
-    """Index-friendly iterator for function spaces."""
+    """Yield function spaces in an index-friendly way."""
     if is_mixed(space):
         yield from (
             (label, subspace)
