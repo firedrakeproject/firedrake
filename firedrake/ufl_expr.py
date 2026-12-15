@@ -19,9 +19,7 @@ __all__ = ['Argument', 'Coargument', 'TestFunction', 'TrialFunction',
 
 
 # UFL defines the measures ``ds_b`` and ``ds_t`` over the bottom and top
-# exterior facets of an extruded mesh, but not a measure over both. Firedrake
-# adds ``ds_tb`` so that a form can integrate over the top and bottom facets
-# with one measure, for example ``inner(f, v)*ds_tb``.
+# exterior facets of an extruded mesh, ``ds_tb`` is their combintaion.
 ds_tb = ufl.ds_b + ufl.ds_t
 
 
