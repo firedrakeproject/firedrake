@@ -7,8 +7,8 @@ import functools
 from functools import cached_property
 import itertools
 import numbers
-from typing import Literal, TYPE_CHECKING
 import weakref
+from typing import Any, Literal, TYPE_CHECKING
 
 import FIAT
 import finat.ufl
@@ -812,7 +812,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(renumbering)
 
     @property
-    def _new_to_old_interior_facet_numbering(self) -> npt.Array1D[IntType]:
+    def _new_to_old_interior_facet_numbering(self) -> npt.NDArray[np.integer[Any]]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("interior_facet"),
             self._entity_dm_indices("interior_facet"),
@@ -820,7 +820,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(old_to_new_numbering)
 
     @property
-    def _new_to_old_exterior_facet_numbering(self) -> npt.Array1D[IntType]:
+    def _new_to_old_exterior_facet_numbering(self) -> npt.NDArray[np.integer[Any]]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("exterior_facet"),
             self._entity_dm_indices("exterior_facet"),
@@ -2633,11 +2633,11 @@ class MeshTopology(AbstractMeshTopology):
         return op3.ScalarMap(connectivity)
 
     @cached_property
-    def _submesh_to_parent_plex_index_map(self) -> npt.Array1D[IntType]:
+    def _submesh_to_parent_plex_index_map(self) -> npt.NDArray[np.integer[Any]]:
         return self.topology_dm.getSubpointIS().indices
 
     @cached_property
-    def _parent_to_submesh_plex_index_map(self) -> npt.Array1D[IntType]:
+    def _parent_to_submesh_plex_index_map(self) -> npt.NDArray[np.integer[Any]]:
         """
 
         Return the map from parent to submesh plex indices.

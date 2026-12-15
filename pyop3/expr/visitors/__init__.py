@@ -844,7 +844,11 @@ def _(tensor, /, access_type):
         return _expand_transforms_tensor(bare_tensor, tensor.transform, access_type)
 
 
-def _expand_transforms_tensor(tensor: pyop3.expr.Tensor, transform: pyop3.expr.TensorTransform | None, access_type: ArrayAccessType):
+def _expand_transforms_tensor(
+    tensor: pyop3.expr.Tensor,
+    transform: pyop3.expr.tensor.base.TensorTransform | None,
+    access_type: ArrayAccessType,
+):
     # For more exposition on this function refer to pyop3/insn/visitors.py::expand_transforms
     assert not tensor.transform, "Tensor transforms should already have been extracted"
 

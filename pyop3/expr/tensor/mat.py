@@ -268,7 +268,7 @@ class Mat(Tensor):
         buffer = sparsity.buffer.materialize()
         return cls(sparsity.row_axes, sparsity.column_axes, buffer, **kwargs)
 
-    def _array_assign(self, other: ExpressionT, /, mode: Literal[write, inc]) -> None:
+    def _array_assign(self, other: ExpressionT, /, mode: Literal["write", "inc"]) -> None:
         try:
             # In some cases mat.data_XX is allowed. For example for read-only access
             # or if the mat is a MATPYTHON and thus holds a buffer

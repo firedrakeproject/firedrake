@@ -14,6 +14,7 @@ from mpi4py import MPI
 from petsc4py import PETSc
 
 import pyop3.config
+import pyop3.constants
 import pyop3.device
 import pyop3.obj
 import pyop3.record
@@ -488,11 +489,11 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         self._leaves_valid_private = value
 
     @property
-    def _pending_reduction(self) -> pyop3.constant.Intent | None:
+    def _pending_reduction(self) -> pyop3.constants.Intent | None:
         return self._pending_reduction_private
 
     @_pending_reduction.setter
-    def _pending_reduction(self, value: pyop3.constant.Intent | None) -> None:
+    def _pending_reduction(self, value: pyop3.constants.Intent | None) -> None:
         assert self._semaphores_unlocked
         self._pending_reduction_private = value
 
