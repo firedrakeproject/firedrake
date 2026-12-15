@@ -17,14 +17,17 @@ include "petschdr.pxi"
 @cython.boundscheck(False)
 @cython.wraparound(False)
 def get_entity_renumbering(PETSc.DM plex, PETSc.Section numbering, entity_type):
-    """
-    Given a section numbering a type of topological entity, return the
-    renumberings from original plex numbers to new firedrake numbers
-    (and vice versa)
+    """Return the renumberings from original plex numbers to new Firedrake numbers
+    (and vice versa), given a section numbering a type of topological entity.
 
-    :arg plex: The DMPlex object
-    :arg numbering: The renumbering
-    :arg entity_type: The type of entity (either ``"cell"`` or
+    Parameters
+    ----------
+    plex : petsc4py.PETSc.DMPlex
+        The DMPlex object
+    numbering : petsc4py.PETSc.Section
+        The renumbering
+    entity_type : str
+        The type of entity (either ``"cell"`` or
         ``"vertex"``)
     """
     cdef:
@@ -124,9 +127,16 @@ def fine_to_coarse_nodes(Vf, Vc, const PetscInt[:, ::1] fine_to_coarse_cells):
 def create_lgmap(PETSc.DM dm):
     """Create a local to global map for all points in the given DM.
 
-    :arg dm: The DM to create the map for.
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM to create the map for.
 
-    Returns a petsc4py LGMap."""
+    Returns
+    -------
+    petsc4py.PETSc.LGMap | None
+        A petsc4py LGMap.
+    """
     cdef:
         PETSc.IS iset = PETSc.IS()
         PETSc.LGMap lgmap = PETSc.LGMap()
@@ -156,7 +166,7 @@ def transform_source_points(PETSc.DM dm):
 
     Parameters
     ----------
-    dm : PETSc.DM
+    dm : petsc4py.PETSc.DM
         A DMPlex made by a transform, such as a refinement, of a DMPlex on
         which ``setSaveTransform`` was called first.
 
@@ -165,7 +175,6 @@ def transform_source_points(PETSc.DM dm):
     numpy.ndarray
         For each point of ``dm``, the point of the original DMPlex that
         produced it.
-
     """
     cdef:
         PETSc.PetscDMPlexTransform transform = NULL
@@ -221,7 +230,7 @@ def overlapped_fine_to_coarse_points(coarse_mesh, fine_mesh, fine_to_coarse_poin
 
     Parameters
     ----------
-    coarse_mesh, fine_mesh : MeshGeometry
+    coarse_mesh, fine_mesh : firedrake.mesh.geometry.MeshGeometry
         The coarse mesh, and the mesh built from the refinement of its
         unoverlapped DMPlex.
     fine_to_coarse_points : numpy.ndarray
@@ -229,7 +238,7 @@ def overlapped_fine_to_coarse_points(coarse_mesh, fine_mesh, fine_to_coarse_poin
         unoverlapped coarse DMPlex that produced it, as given by
         `transform_source_points`. This is a DMPlex point map; it does not use
         Firedrake cell numbering.
-    coarse_lgmap, fine_lgmap : PETSc.LGMap or None
+    coarse_lgmap, fine_lgmap : petsc4py.PETSc.LGMap | None
         The point local-to-global maps of the unoverlapped coarse and fine
         DMPlexes, as given by `create_lgmap`. These maps are ``None`` when
         the hierarchy has no overlap or when it is serial.
@@ -243,7 +252,6 @@ def overlapped_fine_to_coarse_points(coarse_mesh, fine_mesh, fine_to_coarse_poin
         The result remains in DMPlex point numbering; `coarse_to_fine_cells`
         composes it with the Firedrake cell numberings when it builds cell
         maps.
-
     """
     if coarse_lgmap is None and fine_lgmap is None:
         # Without overlap, the refined and final DMPlexes retain the same
@@ -263,7 +271,7 @@ def coarse_to_fine_cells(coarse_mesh, fine_mesh, fine_to_coarse_points):
 
     Parameters
     ----------
-    coarse_mesh, fine_mesh : MeshGeometry
+    coarse_mesh, fine_mesh : firedrake.mesh.geometry.MeshGeometry
         The coarse and fine meshes.
     fine_to_coarse_points : numpy.ndarray
         For each point of ``fine_mesh.topology_dm``, the point of
@@ -286,7 +294,6 @@ def coarse_to_fine_cells(coarse_mesh, fine_mesh, fine_to_coarse_points):
         `SubmeshHierarchy` that contains interior facets. A fine facet inside
         a coarse cell comes from that volume cell, which is not a cell of the
         coarse submesh.
-
     """
     ncoarse = coarse_mesh.cells.owned.local_size
     nfine = fine_mesh.cells.owned.local_size
@@ -321,9 +328,18 @@ def coarse_to_fine_cells(coarse_mesh, fine_mesh, fine_to_coarse_points):
 @cython.wraparound(False)
 def filter_labels(PETSc.DM dm, keep, *label_names):
     """Remove labels from points that are not in keep.
-    :arg dm: DM object with labels.
-    :arg keep: subsection of the DMs chart on which to retain label values.
-    :arg label_names: names of labels (strings) to clear.
+
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        DM object with labels.
+    keep : tuple[int, int]
+        subsection of the DMs chart on which to retain label values.
+    *label_names : str
+        names of labels (strings) to clear.
+
+    Notes
+    -----
     When refining, every point "underneath" the refined entity
     receives its label. But we typically have labels applied only to
     entities of a given stratum height (and rely on that elsewhere),
