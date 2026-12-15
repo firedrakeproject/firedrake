@@ -735,6 +735,48 @@ class EquivalentAxisTargetSet(tuple):
 class AbstractAxisTree(LoopContextFreeAxisTreeLike):
     """Base class for non-forest axis tree types."""
 
+    # {{{ caching
+
+    # Useful cached properties to facilitate fast cache accesses.
+
+    @cached_property
+    def _canonical_cache_key_and_relabel_map(self):
+        import pyop3.visitors
+
+        visitor = pyop3.visitors.MemoryCacheKeyGetter()
+        cache_key = visitor(weakref.ref(self))
+        return (cache_key, visitor.renamer.type_store)
+
+    @cached_property
+    def _canonical_cache_key(self) -> Hashable:
+        key, _ = self._canonical_cache_key_and_relabel_map
+        return key
+
+    @cached_property
+    def _canonical_relabel_map(self) -> pyop3.visitors.Relabeler:
+        _, relabel_map = self._canonical_cache_key_and_relabel_map
+        return relabel_map
+
+    @cached_property
+    def _canonical_relabeler(self) -> pyop3.visitors.Relabeler:
+        import pyop3.visitors
+
+        return pyop3.visitors.Relabeler(self._canonical_relabel_map)
+
+    @cached_property
+    def _canonical_unrelabeler(self) -> pyop3.visitors.Relabeler:
+        import pyop3.visitors
+
+        return pyop3.visitors.Relabeler(
+            self._canonical_relabeler.inverse_relabel_map,
+        )
+
+    @cached_property
+    def _canonicalized(self):
+        return self._canonical_relabeler(weakref.ref(self))
+
+    # }}}
+
     @property
     def trees(self) -> tuple[AbstractAxisTree, ...]:
         return (self,)
@@ -871,48 +913,6 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
     @abc.abstractmethod
     def blocked(self, block_shape: Sequence[int, ...]) -> AbstractNonUnitAxisTree:
         pass
-
-    # }}}
-
-    # {{{ caching
-
-    # Useful cached properties to facilitate fast cache accesses.
-
-    @cached_property
-    def _canonical_cache_key_and_relabel_map(self):
-        import pyop3.visitors
-
-        visitor = pyop3.visitors.MemoryCacheKeyGetter()
-        cache_key = visitor(weakref.ref(self))
-        return (cache_key, visitor.renamer.type_store)
-
-    @cached_property
-    def _canonical_cache_key(self) -> Hashable:
-        key, _ = self._canonical_cache_key_and_relabel_map
-        return key
-
-    @cached_property
-    def _canonical_relabel_map(self) -> pyop3.visitors.Relabeler:
-        _, relabel_map = self._canonical_cache_key_and_relabel_map
-        return relabel_map
-
-    @cached_property
-    def _canonical_relabeler(self) -> pyop3.visitors.Relabeler:
-        import pyop3.visitors
-
-        return pyop3.visitors.Relabeler(self._canonical_relabel_map)
-
-    @cached_property
-    def _canonical_unrelabeler(self) -> pyop3.visitors.Relabeler:
-        import pyop3.visitors
-
-        return pyop3.visitors.Relabeler(
-            self._canonical_relabeler.inverse_relabel_map,
-        )
-
-    @cached_property
-    def _canonicalized(self):
-        return self._canonical_relabeler(weakref.ref(self))
 
     # }}}
 
@@ -1087,16 +1087,6 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
     def index(self) -> LoopIndex:
         return self.iter()
 
-    def iter(self, *, eager=False) -> pyop3.LoopIndex:
-        import pyop3
-
-        if eager:
-            raise NotImplementedError
-        elif self.is_linear:
-            return pyop3.LoopContextFreeLoopIndex(self)
-        else:
-            return pyop3.LoopIndex(self)
-
     def as_tree(self) -> Self:
         return self
 
@@ -1244,6 +1234,80 @@ class AbstractIndexedAxisTree(LoopContextFreeAxisTreeLike):
     def sf(self) -> StarForest | LocalStarForest:
         return self.unindexed.sf.filter(self._buffer_indices(include_ghosts=True))
 
+    @staticmethod
+    def _buffer_indices_hashkey(self, *, include_ghosts: bool) -> Hashable:
+        return (self._canonical_cache_key, include_ghosts)
+
+    # TODO: on_host decorator only required while `compile` strategy does not work for device offloading
+    @cached_method()
+    @on_host
+    @pyop3.cache.memory_cache(
+        heavy=True,
+        hashkey=_buffer_indices_hashkey,
+        make_cache=lambda: pyop3.cache.LRUCache(10),
+        get_comm=lambda s, **kw: s.comm,
+    )
+    def _buffer_indices(self, *, include_ghosts: bool) -> np.ndarray:
+        mask_dat = pyop3.Dat(self, data=np.zeros(self.unindexed.local_size, dtype=np.uint8))
+        for leaf_path in self.leaf_paths:
+            iterset = self.linearize(leaf_path)
+            if iterset.size != 0:
+                if iterset.size == 1:
+                    mask_dat.assign(1, _weakref=False)
+                else:
+                    pyop3.loop(p := iterset.iter(), mask_dat[p].assign(1, _weakref=False), eager=True)
+        indices = np.flatnonzero(mask_dat.buffer.data_ro).astype(IntType, copy=False)
+
+        if not include_ghosts:
+            owned_mask = indices < self.unindexed.buffer_size(include_ghosts=False)
+            indices = indices[owned_mask]
+
+        return indices
+
+    @cached_method()
+    def buffer_slice(self, *, include_ghosts: bool) -> slice | np.ndarray:
+        # Attempt to convert the indices into a slice if possible
+        indices = self._buffer_indices(include_ghosts=include_ghosts)
+        maybe_slice = utils.try_cast_slice(indices)
+
+        # The above operation is rank-local - some ranks may have no indices
+        # and hence think that they can use a slice. Allreduce here for
+        # consistency.
+        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
+            only_slices = icomm.allreduce(type(maybe_slice) is slice, MPI.LAND)
+
+        return maybe_slice if only_slices else indices
+
+    def linearize(self, path: PathT, *, partial: bool = False) -> IndexedAxisTree:
+        """Return the axis tree dropping all components not specified in the path."""
+        path = as_path(path)
+
+        linearized_axis_tree = self.materialize().linearize(path, partial=partial)
+
+        if linearized_axis_tree == self.materialize():
+            return self
+
+        linearized_targets = {}
+        for partial_path in accumulate_path(path):
+            linearized_targets[partial_path] = self.targets[partial_path]
+        for path_, target in self.targets.items():
+            if path.items() < path_.items():
+                linearized_targets[path_] = target
+
+        return IndexedAxisTree(
+            linearized_axis_tree, self.unindexed, targets=linearized_targets,
+        )
+
+    def iter(self, *, eager=False) -> pyop3.LoopIndex:
+        import pyop3
+
+        if eager:
+            raise NotImplementedError
+        elif self.is_linear:
+            return pyop3.LoopContextFreeLoopIndex(self)
+        else:
+            return pyop3.LoopIndex(self)
+
 
 @pyop3.record.frozenrecord()
 class _UnitAxisTree(AbstractUnindexedAxisTree, AbstractUnitAxisTree):
@@ -1323,7 +1387,7 @@ class _UnitAxisTree(AbstractUnindexedAxisTree, AbstractUnitAxisTree):
     def materialize(self):
         return self
 
-    def linearize(self, path):
+    def linearize(self, path: PathT, *, partial: bool = False) -> Self:
         assert not path
         return self
 
@@ -1885,70 +1949,9 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
         assert False, "don't do this, plan is to replace this API"
         return self.unindexed.layouts
 
-    def linearize(self, path: PathT, *, partial: bool = False) -> IndexedAxisTree:
-        """Return the axis tree dropping all components not specified in the path."""
-        path = as_path(path)
-
-        linearized_axis_tree = self.materialize().linearize(path, partial=partial)
-
-        if linearized_axis_tree == self.materialize():
-            return self
-
-        linearized_targets = {}
-        for partial_path in accumulate_path(path):
-            linearized_targets[partial_path] = self.targets[partial_path]
-        for path_, target in self.targets.items():
-            if path.items() < path_.items():
-                linearized_targets[path_] = target
-
-        return IndexedAxisTree(
-            linearized_axis_tree, self.unindexed, targets=linearized_targets,
-        )
-
     def materialize(self):
         """Return a new "unindexed" axis tree with the same shape."""
         return AxisTree(self.node_map, _validate=False)
-
-    @staticmethod
-    def _buffer_indices_hashkey(self, *, include_ghosts: bool) -> Hashable:
-        return (self._canonical_cache_key, include_ghosts)
-
-    # TODO: on_host decorator only required while `compile` strategy does not work for device offloading
-    @cached_method()
-    @on_host
-    @pyop3.cache.memory_cache(
-        heavy=True,
-        hashkey=_buffer_indices_hashkey,
-        make_cache=lambda: pyop3.cache.LRUCache(10),
-        get_comm=lambda s, **kw: s.comm,
-    )
-    def _buffer_indices(self, *, include_ghosts: bool) -> np.ndarray:
-        mask_dat = pyop3.Dat(self, data=np.zeros(self.unindexed.local_size, dtype=np.uint8))
-        for leaf_path in self.leaf_paths:
-            iterset = self.linearize(leaf_path)
-            if iterset.size != 0:
-                pyop3.loop(p := iterset.iter(), mask_dat[p].assign(1, _weakref=False), eager=True)
-        indices = np.flatnonzero(mask_dat.buffer.data_ro).astype(IntType, copy=False)
-
-        if not include_ghosts:
-            owned_mask = indices < self.unindexed.buffer_size(include_ghosts=False)
-            indices = indices[owned_mask]
-
-        return indices
-
-    @cached_method()
-    def buffer_slice(self, *, include_ghosts: bool) -> slice | np.ndarray:
-        # Attempt to convert the indices into a slice if possible
-        indices = self._buffer_indices(include_ghosts=include_ghosts)
-        maybe_slice = utils.try_cast_slice(indices)
-
-        # The above operation is rank-local - some ranks may have no indices
-        # and hence think that they can use a slice. Allreduce here for
-        # consistency.
-        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
-            only_slices = icomm.allreduce(type(maybe_slice) is slice, MPI.LAND)
-
-        return maybe_slice if only_slices else indices
 
     def buffer_size(self, *, include_ghosts: bool) -> int:
         return self._buffer_indices(include_ghosts=include_ghosts).size
@@ -2015,9 +2018,6 @@ class UnitIndexedAxisTree(AbstractUnitAxisTree, AbstractIndexedAxisTree):
     # {{{ interface impls
 
     unindexed = pyop3.record.attr("_unindexed")
-
-    def buffer_slice(self, **kwargs):
-        raise NotImplementedError
 
     # }}}
 
