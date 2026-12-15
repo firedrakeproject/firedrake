@@ -47,7 +47,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         swarm : ``FiredrakeDMSwarm``
             DMSwarm representing particle-in-cell vertices immersed within a
             PETSc DM stored in ``parentmesh``.
-        parentmesh : AbstractMeshTopology
+        parentmesh : firedrake.mesh.topology.AbstractMeshTopology
             Mesh topology within which the vertex-only mesh topology is immersed.
         name : str
             Name of the mesh topology.
@@ -55,7 +55,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
             Whether to reorder the mesh entities.
         input_ordering_swarm : ``FiredrakeDMSwarm``
             The swarm from which the input-ordering vertex-only mesh is constructed.
-        perm_is : PETSc.IS
+        perm_is : petsc4py.PETSc.IS
             `PETSc.IS` that is used as ``_dm_renumbering``; only
             makes sense if we know the exact parallel distribution of ``plex``
             at the time of mesh topology construction like when we load mesh
@@ -141,14 +141,14 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
     @property
     def dm_cell_types(self):
-        """All DM.PolytopeTypes of cells in the mesh."""
+        """Return all DM.PolytopeTypes of cells in the mesh."""
         return (PETSc.DM.PolytopeType.POINT,)
 
     entity_orientations = None
 
     @cached_property  # TODO: Recalculate if mesh moves
     def cell_closure(self):
-        """2D array of ordered cell closures
+        """Return a 2D array of ordered cell closures
 
         Each row contains ordered cell entities for a cell, one row per cell.
         """
@@ -176,11 +176,11 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
     @property
     def local_cell_orientation_dat(self):
-        """Local cell orientation dat."""
+        """Return the local cell orientation dat."""
         raise NotImplementedError("Not implemented for VertexOnlyMeshTopology")
 
     def _facets(self, kind):
-        """Raises an AttributeError since cells in a
+        """Raise an AttributeError since cells in a
         `VertexOnlyMeshTopology` have no facets.
         """
         if kind not in ["interior", "exterior"]:
@@ -264,7 +264,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
     @cached_property_until_topology_changes
     def cell_parent_cell_dat(self):
-        """The Dat that stores the parent cell numbers behind ``cell_parent_cell_map``."""
+        """Return the Dat that stores the parent cell numbers behind ``cell_parent_cell_map``."""
         with self.topology_dm.field("parentcellnum") as parentcellnum_field:
             swarm_parent_cells = parentcellnum_field.ravel().copy()
         parent_cells = swarm_parent_cells[utils.invert(self._old_to_new_cell_numbering)]
@@ -272,7 +272,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
     @cached_property_until_topology_changes
     def cell_parent_cell_list(self):
-        """The parent-mesh cell number of each point, in the point ordering of this mesh."""
+        """Return the parent-mesh cell number of each point, in the point ordering of this mesh."""
         return self.cell_parent_cell_dat.data_ro
 
     @cached_property_until_topology_changes
@@ -381,7 +381,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
         self._live_functions[function.uid] = function
 
     def _check_mutation_support(self) -> None:
-        """Raises an error if the vertex-only mesh cannot be mutated in-place.
+        """Raise an error if the vertex-only mesh cannot be mutated in-place.
 
         Raises
         ------
@@ -399,7 +399,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
         Parameters
         ----------
-        source_version
+        source_version : int
             The topology version on which the data is stored.
 
         Raises
@@ -469,7 +469,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
         Parameters
         ----------
-        parent_cells
+        parent_cells : numpy.ndarray
             The parent-mesh cell number of each locally owned point, in the
             current VOM ordering. The shape is expected to be ``(n_owned,)``.
         """
@@ -486,13 +486,13 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
         Parameters
         ----------
-        coordinates
+        coordinates : numpy.ndarray
             The new physical coordinates of the locally owned points, provided in the current VOM ordering.
 
-        reference_coordinates
+        reference_coordinates : numpy.ndarray
             The new reference coordinates of the locally owned points, provided in the current VOM ordering.
 
-        absorbed_vom_indices : array_like of int, optional
+        absorbed : :data:`numpy.typing.ArrayLike` | None
             Local VOM indices of the particles to remove. By default, no particles are removed.
         """
         swarm = self.topology_dm
@@ -598,7 +598,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
         Parameters
         ----------
-        old_local_size
+        old_local_size : int
             Number of VOM cells on this rank before swarm migration.
 
         Returns
@@ -627,13 +627,13 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
 
         Parameters
         ----------
-        coordinates
+        coordinates : numpy.ndarray
             The new physical coordinates of the locally owned points, provided in the current VOM ordering.
 
-        reference_coordinates
+        reference_coordinates : numpy.ndarray
             The new reference coordinates of the locally owned points, provided in the current VOM ordering.
 
-        absorbed : array_like, optional
+        absorbed : :data:`numpy.typing.ArrayLike` | None
             1D array containing the local indices of VOM points to remove.
             Indices are assumed to be in the current (pre-rebuild) VOM ordering.
             By default, no particles are removed.
@@ -657,18 +657,25 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
     Create a vertex only mesh, immersed in a given mesh, with vertices defined
     by a list of coordinates.
 
-    :arg mesh: The unstructured mesh in which to immerse the vertex only mesh.
-    :arg vertexcoords: A list of coordinate tuples which defines the vertices.
-    :kwarg reorder: optional flag indicating whether to reorder
-           meshes for better cache locality.  If not supplied the
-           default value in ``parameters["reorder_meshes"]``
-           is used.
-    :kwarg missing_points_behaviour: optional string argument for what to do
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        The unstructured mesh in which to immerse the vertex only mesh.
+    vertexcoords : :data:`numpy.typing.ArrayLike`
+        A list of coordinate tuples which defines the vertices.
+    reorder : bool | None
+        optional flag indicating whether to reorder
+        meshes for better cache locality.  If not supplied the
+        default value in ``parameters["reorder_meshes"]``
+        is used.
+    missing_points_behaviour : str
+        optional string argument for what to do
         when vertices which are outside of the mesh are discarded. If
         ``'warn'``, will print a warning. If ``'error'`` will raise a
         :class:`~.VertexOnlyMeshMissingPointsError`. If ``'ignore'``, will do
         nothing. Default is ``'error'``.
-    :kwarg tolerance: The relative tolerance (i.e. as defined on the reference
+    tolerance : float | None
+        The relative tolerance (i.e. as defined on the reference
         cell) for the distance a point can be from a mesh cell and still be
         considered to be in the cell. Note that this tolerance uses an L1
         distance (aka 'manhattan', 'taxicab' or rectilinear distance) so
@@ -676,13 +683,17 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
         mesh's ``tolerance`` property. Changing this from default will
         cause the parent mesh's rtree to be rebuilt which can take some
         time.
-    :kwarg redundant: If True, the mesh will be built using just the vertices
+    redundant : bool
+        If True, the mesh will be built using just the vertices
         which are specified on rank 0. If False, the mesh will be built using
         the vertices specified by each rank. Care must be taken when using
         ``redundant = False``: see the note below for more information.
-    :kwarg name: Optional name for the new ``VertexOnlyMesh``. If none is
+    name : str | None
+        Optional name for the new ``VertexOnlyMesh``. If none is
         specified a name will be generated from the parent mesh name.
 
+    Notes
+    -----
     .. note::
 
         The vertex only mesh uses the same communicator as the input ``mesh``.
@@ -697,7 +708,6 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
     .. note::
         If the same coordinates are supplied more than once, they are always
         assumed to be a new vertex.
-
     """
     petsctools.cite("nixonhill2023consistent")
 
@@ -770,7 +780,7 @@ class VertexOnlyMeshSF:
 
     @cached_property
     def graph(self) -> tuple[int, np.ndarray, np.ndarray]:
-        """The graph defining the star forest."""
+        """Return the graph defining the star forest."""
         nroots, ilocal, iremote = self.sf.getGraph()
         ilocal.setflags(write=False)
         iremote.setflags(write=False)
@@ -778,40 +788,39 @@ class VertexOnlyMeshSF:
 
     @property
     def nroots(self) -> int:
-        """Number of root vertices on this rank."""
+        """Return the number of root vertices on this rank."""
         return self.graph[0]
 
     @property
     def leaf_indices(self) -> np.ndarray:
-        """Local indices into the leafdata buffer."""
+        """Return local indices into the leafdata buffer."""
         return self.graph[1]
 
     @property
     def remote(self) -> np.ndarray:
-        """The remote array defining the connectivity of the star forest.
+        """Return the remote array defining the connectivity of the star forest.
         These are (rank, index) pairs determining the root associated with each leaf.
         """
         return self.graph[2]
 
     @property
     def nleaves(self) -> int:
-        """Number of leaves, equal to len(self.leaf_indices)."""
+        """Return the number of leaves, equal to len(self.leaf_indices)."""
         return len(self.leaf_indices)
 
     @property
     def input_ranks(self) -> np.ndarray:
-        """MPI ranks owning the corresponding roots."""
+        """Return MPI ranks owning the corresponding roots."""
         return self.remote[:, 0]
 
     @property
     def input_indices(self) -> np.ndarray:
-        """Indices of the input roots, local to `self.input_ranks`."""
+        """Return indices of the input roots, local to `self.input_ranks`."""
         return self.remote[:, 1]
 
     @cached_property
     def leaf_buffer_size(self) -> int:
-        """Length required for a buffer for broadcasting to leaves.
-        """
+        """Return the length required for a buffer for broadcasting to leaves."""
         # implemented here since petsc4py doesn't expose `PetscSFGetLeafRange`.
         return 0 if self.nleaves == 0 else int(self.leaf_indices.max()) + 1
 
@@ -824,7 +833,7 @@ class VertexOnlyMeshSF:
 
         Parameters
         ----------
-        parent_mesh : MeshGeometry
+        parent_mesh : firedrake.mesh.geometry.MeshGeometry
             The parent mesh of the VertexOnlyMesh.
         root_coordinates : numpy.ndarray
             The coordinates of the input points.
@@ -941,7 +950,7 @@ class FiredrakeDMSwarm(PETSc.DMSwarm):
 
         Parameters
         ----------
-        cell_dm : PETSc.DM
+        cell_dm : petsc4py.PETSc.DM
             The PETSc DM containing the cells in which the swarm is embedded.
         gdim : int
             The geometric dimension of the embedding mesh.
@@ -1006,7 +1015,7 @@ class FiredrakeDMSwarm(PETSc.DMSwarm):
 
     @contextmanager
     def field(self, name: str) -> Generator[np.ndarray]:
-        """Context manager to access a field on the DMSwarm.
+        """Yield a field on the DMSwarm.
 
         Parameters
         ----------
@@ -1066,14 +1075,14 @@ def _pic_swarm_in_mesh(
 
     Parameters
     ----------
-    parent_mesh : MeshGeometry
+    parent_mesh : firedrake.mesh.geometry.MeshGeometry
         The mesh in which to immerse the points.
     coords : numpy.ndarray
         Point coordinates with shape ``(npoints, gdim)``.
-    fields : sequence of tuple, optional
+    fields : collections.abc.Sequence[tuple]
         Additional ``(name, block_size, dtype)`` fields to register on the
         distributed swarm.
-    tolerance : float, optional
+    tolerance : float | None
         Reference-cell tolerance used when locating points.
     redundant : bool
         If true, use only the coordinates supplied on MPI rank zero.
@@ -1201,9 +1210,9 @@ def _parent_mesh_embedding(
 
     Parameters
     ----------
-    parent_mesh : Mesh
+    parent_mesh : firedrake.mesh.geometry.MeshGeometry
         The parent mesh to embed in.
-    coords : np.ndarray
+    coords : numpy.ndarray
         The coordinates to embed, of shape `(npoints, dim)`.
     tolerance : float
         The relative tolerance (i.e. as defined on the reference cell) for the
@@ -1217,23 +1226,23 @@ def _parent_mesh_embedding(
 
     Returns
     -------
-    winner_sf : VertexOnlyMeshSF
+    winner_sf : firedrake.mesh.vertexonly.VertexOnlyMeshSF
         The star forest connecting each located root point to its unique winning
         leaf on the rank owning the selected parent cell.
-    winner_cells : np.ndarray
+    winner_cells : numpy.ndarray
         An array of shape `(nroots,)` containing the Firedrake cell number on
         the winner rank for each root point. -1 for missing points.
-    winner_ref_coords : np.ndarray
+    winner_ref_coords : numpy.ndarray
         An array of shape `(nroots, ref_dim)`, containing the reference
         coordinates inside the winner cell of each point. NaN for missing points.
-    winner_ranks : np.ndarray
+    winner_ranks : numpy.ndarray
         An array of shape `(nroots,)` containing the MPI ranks that own the winning
         cells for each point. -1 for missing points.
-    parent_cell_nums : np.ndarray
+    parent_cell_nums : numpy.ndarray
         Firedrake parent cell numbers for the embedded leaves.
-    reference_coords : np.ndarray
+    reference_coords : numpy.ndarray
         Reference coordinates for the embedded leaves.
-    physical_coords : np.ndarray
+    physical_coords : numpy.ndarray
         Physical coordinates for the winning leaves.
     """
     # `candidate_sf` is a star forest where each root is an input point,
@@ -1300,7 +1309,7 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
 
     Parameters
     ----------
-    topology : VertexOnlyMeshTopology
+    topology : firedrake.mesh.vertexonly.VertexOnlyMeshTopology
         The `VertexOnlyMeshTopology`.
     name : str
         The name of the mesh.
@@ -1346,7 +1355,14 @@ def make_vom_from_vom_topology(topology, name, tolerance=0.5):
 def _generate_default_mesh_reference_coordinates_name(name):
     """Generate the default mesh reference coordinates name from the mesh name.
 
-    :arg name: the mesh name.
-    :returns: the default mesh reference coordinates name.
+    Parameters
+    ----------
+    name : str
+        the mesh name.
+
+    Returns
+    -------
+    str
+        the default mesh reference coordinates name.
     """
     return "_".join([name, "reference_coordinates"])

@@ -18,19 +18,25 @@ from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
 def RelabeledMesh(mesh, indicator_functions, subdomain_ids, **kwargs):
     """Construct a new mesh that has new subdomain ids.
 
-    :arg mesh: base :class:`~.MeshGeometry` object using which the
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        base :class:`~.MeshGeometry` object using which the
         new one is constructed.
-    :arg indicator_functions: list of indicator functions that mark
+    indicator_functions : collections.abc.Sequence[firedrake.function.Function]
+        list of indicator functions that mark
         selected entities (cells or facets) as 1; must use
         "DP"/"DQ" (degree 0) functions to mark cell entities and
         "P" (degree 1) functions in 1D or "HDiv Trace" (degree 0) functions
         in 2D or 3D to mark facet entities.
         Can use "Q" (degree 2) functions for 3D hex meshes until
         we support "HDiv Trace" elements on hex.
-    :arg subdomain_ids: list of subdomain ids associated with
+    subdomain_ids : collections.abc.Sequence[int]
+        list of subdomain ids associated with
         the indicator functions in indicator_functions; thus,
         must have the same length as indicator_functions.
-    :kwarg name: optional name of the output mesh object.
+    name : str | None
+        optional name of the output mesh object.
     """
     import firedrake.function as function
 
@@ -117,7 +123,7 @@ def RelabeledMesh(mesh, indicator_functions, subdomain_ids, **kwargs):
 
 @PETSc.Log.EventDecorator()
 def SubDomainData(geometric_expr):
-    """Creates a subdomain data object from a boolean-valued UFL expression.
+    """Create a subdomain data object from a boolean-valued UFL expression.
 
     The result can be attached as the subdomain_data field of a
     :class:`ufl.Measure`. For example:
@@ -151,7 +157,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
 
     Parameters
     ----------
-    mesh : MeshGeometry
+    mesh : firedrake.mesh.geometry.MeshGeometry
         Parent mesh (`MeshGeometry`).
     subdim : int | None
         Topological dimension of the submesh.
@@ -173,7 +179,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     reorder : bool | None
         Whether to reorder the mesh entities. By default,
         the submesh will be reordered if the parent mesh was reordered.
-    comm : PETSc.Comm | None
+    comm : mpi4py.MPI.Comm | None
         An optional sub-communicator to define the submesh.
         By default, the submesh is defined on `mesh.comm`.
 

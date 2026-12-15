@@ -42,7 +42,7 @@ class MeshSequenceGeometry(ufl.MeshSequence):
 
         Parameters
         ----------
-        meshes : tuple or list
+        meshes : collections.abc.Sequence[firedrake.mesh.geometry.MeshGeometry]
             `MeshGeometry`s to make `MeshSequenceGeometry` with.
         set_hierarchy : bool
             Flag for making hierarchy.
@@ -60,9 +60,10 @@ class MeshSequenceGeometry(ufl.MeshSequence):
 
     @property
     def topological(self):
-        """Alias of topology.
+        """Return an alias of topology.
 
-        This is to ensure consistent naming for some multigrid codes."""
+        This is to ensure consistent naming for some multigrid codes.
+        """
         return self.topology
 
     def __eq__(self, other):
@@ -140,7 +141,7 @@ class MeshSequenceTopology:
 
         Parameters
         ----------
-        meshes : tuple or list
+        meshes : collections.abc.Sequence[firedrake.mesh.topology.AbstractMeshTopology]
             `MeshTopology`s to make `MeshSequenceTopology` with.
 
         """
@@ -152,19 +153,20 @@ class MeshSequenceTopology:
 
     @property
     def topology(self):
-        """The underlying mesh topology object."""
+        """Return the underlying mesh topology object."""
         return self
 
     @property
     def _topology_version(self):
-        """The sum of the topology versions of the component meshes."""
+        """Return the sum of the topology versions of the component meshes."""
         return sum(mesh._topology_version for mesh in self._meshes)
 
     @property
     def topological(self):
-        """Alias of topology.
+        """Return an alias of topology.
 
-        This is to ensure consistent naming for some multigrid codes."""
+        This is to ensure consistent naming for some multigrid codes.
+        """
         return self
 
     def ufl_cell(self):
@@ -221,7 +223,7 @@ class MeshSequenceTopology:
 
         Parameters
         ----------
-        function
+        function : firedrake.function.CoordinatelessFunction | firedrake.cofunction.Cofunction
             The function to record.
         """
 

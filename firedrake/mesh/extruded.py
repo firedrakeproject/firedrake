@@ -30,12 +30,18 @@ class ExtrudedMeshTopology(MeshTopology):
 
     @PETSc.Log.EventDecorator()
     def __init__(self, mesh, layers, periodic=False, name=None):
-        """Build an extruded mesh topology from an input mesh topology
+        """Build an extruded mesh topology from an input mesh topology.
 
-        :arg mesh:           the unstructured base mesh topology
-        :arg layers:         number of occurence of base layer in the "vertical" direction.
-        :arg periodic:       the flag for periodic extrusion; if True, only constant layer extrusion is allowed.
-        :arg name:           optional name of the extruded mesh topology.
+        Parameters
+        ----------
+        mesh : firedrake.mesh.topology.MeshTopology
+            the unstructured base mesh topology
+        layers : int | numpy.ndarray
+            number of occurrences of base layer in the "vertical" direction.
+        periodic : bool
+            the flag for periodic extrusion; if True, only constant layer extrusion is allowed.
+        name : str | None
+            optional name of the extruded mesh topology.
         """
 
         # TODO: refactor to call super().__init__
@@ -116,7 +122,7 @@ class ExtrudedMeshTopology(MeshTopology):
 
     @property
     def dm_cell_types(self):
-        """All DM.PolytopeTypes of cells in the mesh."""
+        """Return all DM.PolytopeTypes of cells in the mesh."""
         raise NotImplementedError("'dm_cell_types' is not implemented for ExtrudedMeshTopology")
 
     @cached_property
@@ -185,13 +191,17 @@ class ExtrudedMeshTopology(MeshTopology):
     @cached_property
     def _old_to_new_point_numbering(self) -> np.ndarray:
         """
-        Consider
+        Return the mapping from DMPlex to extruded point numbers.
+
+        Examples
+        --------
+        Consider::
 
               x-----x-----x
               2  0  3  1  4
              (1  0  2  3  4)   going to
 
-        When we extrude it will have the following numbering:
+        When we extrude it will have the following numbering::
 
               5--2--8-11-14
               |     |     |
@@ -199,7 +209,7 @@ class ExtrudedMeshTopology(MeshTopology):
               |     |     |
               3--0--6--9-12
 
-        whilst the DMPlex will think it is:
+        whilst the DMPlex will think it is::
 
               3--9--5-11--7
               |     |     |
@@ -354,13 +364,16 @@ class ExtrudedMeshTopology(MeshTopology):
         return op3.Map(connectivity)
 
     def make_dofs_per_plex_entity(self, entity_dofs):
-        """Returns the number of DoFs per plex entity for each stratum,
+        """Return the number of DoFs per plex entity for each stratum,
         i.e. [#dofs / plex vertices, #dofs / plex edges, ...].
 
         each entry is a 2-tuple giving the number of dofs on, and
         above the given plex entity.
 
-        :arg entity_dofs: FInAT element entity DoFs
+        Parameters
+        ----------
+        entity_dofs : dict
+            FInAT element entity DoFs
 
         """
         dofs_per_entity = np.zeros((1 + self._base_mesh.cell_dimension(), 2), dtype=IntType)
@@ -377,23 +390,23 @@ class ExtrudedMeshTopology(MeshTopology):
 
     @cached_property
     def num_cells_per_column(self) -> op3.Scalar:
-        """The number of cells in each column."""
+        """Return the number of cells in each column."""
         return op3.Scalar(self.layers-1, self.comm, constant=True)
 
     @cached_property
     def cell_column_nums(self) -> op3.Dat:
-        """The number of each cell up the column."""
+        """Return the number of each cell up the column."""
         column_nums = np.concatenate(
             [np.arange(self.layers-1, dtype=np.int32)]*self._base_mesh.num_cells(),
         )
         return op3.Dat(self.cells.materialize(), data=column_nums, constant=True)
 
     def cell_dimension(self):
-        """Returns the cell dimension."""
+        """Return the cell dimension."""
         return (self._base_mesh.cell_dimension(), 1)
 
     def facet_dimension(self):
-        """Returns the facet dimension.
+        """Return the facet dimension.
 
         .. note::
 
