@@ -18,8 +18,7 @@ __all__ = ['Argument', 'Coargument', 'TestFunction', 'TrialFunction',
            'action', 'CellSize', 'FacetNormal', 'ds_tb']
 
 
-# UFL defines the measures ``ds_b`` and ``ds_t`` over the bottom and top
-# exterior facets of an extruded mesh, ``ds_tb`` is their combintaion.
+# Measure over the bottom and top exterior facets of an extruded mesh
 ds_tb = ufl.ds_b + ufl.ds_t
 
 
