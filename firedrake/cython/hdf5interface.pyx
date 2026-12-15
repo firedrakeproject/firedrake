@@ -14,14 +14,25 @@ cdef extern from "petscviewerhdf5.h":
 def get_h5py_file(PETSc.Viewer vwr not None):
     """Attempt to convert PETSc viewer file handle to h5py File.
 
-    :arg vwr: The PETSc Viewer (must have type HDF5).
+    Parameters
+    ----------
+    vwr : petsc4py.PETSc.Viewer
+        The PETSc Viewer (must have type HDF5).
 
+    Returns
+    -------
+    h5py.File
+        The file associated with the PETSc viewer.
+
+    Warnings
+    --------
     .. warning::
 
        For this to work, h5py and PETSc must both have been compiled
        against *the same* HDF5 library (otherwise the file handles are
        not interchangeable).  This is the likeliest reason for failure
-       when attempting the conversion."""
+       when attempting the conversion.
+    """
     cdef hid_t fid = 0
     cdef int ierr = 0
 
