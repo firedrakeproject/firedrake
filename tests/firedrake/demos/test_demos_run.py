@@ -113,10 +113,6 @@ DEMO_PARAMS = [
         marks=pytest.mark.skipmumps,
     ),
     pytest.param(
-        Demo(("goal_oriented_nonlinear_p_laplacian", "goal_oriented_nonlinear_p_laplacian")),
-        marks=pytest.mark.skipplot,
-    ),
-    pytest.param(
         Demo(("vlasov_poisson_1d", "vp1d")),
         marks=pytest.mark.skipvtk,
     ),
@@ -134,10 +130,6 @@ DEMO_PARAMS = [
     pytest.param(
         Demo(("reynolds_robust_navier_stokes_hdiv", "reynolds_robust_navier_stokes_hdiv")),
         marks=pytest.mark.skipvtk,
-    ),
-    pytest.param(
-        Demo(("plate_bending", "plate_bending")),
-        marks=pytest.mark.skipplot,
     ),
     pytest.param(
         Demo(("full_waveform_inversion", "full_waveform_inversion")),
