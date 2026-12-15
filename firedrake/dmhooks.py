@@ -4,7 +4,7 @@ interaction is carried out through DM objects.  These carry around any
 user-defined application context and can be used to inform the solvers
 how to create field decompositions (for fieldsplit preconditioning) as
 well as creating sub-DMs (which only contain some fields), along with
-multilevel information (for geometric multigrid)
+multilevel information (for geometric multigrid).
 
 The way Firedrake interacts with these DMs is, broadly, as follows:
 
@@ -50,8 +50,15 @@ from firedrake.mesh import MeshSequenceGeometry
 def get_function_space(dm):
     """Get the :class:`.FunctionSpace` attached to this DM.
 
-    :arg dm: The DM to get the function space from.
-    :raises RuntimeError: if no function space was found.
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM to get the function space from.
+
+    Raises
+    ------
+    RuntimeError
+        If no function space was found.
     """
     info = dm.getAttr("__fs_info__")
     meshref_tuple, element, indices, (name, names), boundary_sets, labels = info
@@ -76,13 +83,18 @@ def get_function_space(dm):
 def set_function_space(dm, V):
     """Set the :class:`.FunctionSpace` on this DM.
 
-    :arg dm: The DM
-    :arg V: The function space.
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM.
+    V : firedrake.functionspaceimpl.WithGeometryBase
+        The function space.
 
+    Notes
+    -----
     .. note::
 
        This stores the information necessary to make a function space given a DM.
-
     """
     indices = []
     names = []
@@ -166,17 +178,25 @@ def add_hook(dm, setup=None, teardown=None, call_setup=False, call_teardown=Fals
     """Add a hook to a DM to be called for setup/teardown of
     subproblems.
 
-    :arg dm: The DM to save the hooks on. This is normally the DM
-         associated with the Firedrake solver.
-    :arg setup: function of no arguments to call to set up subproblem
-         data.
-    :arg teardown: function of no arguments to call to remove
-         subproblem data.
-    :arg call_setup: Should the setup function be called now?
-    :arg call_teardown: Should the teardown function be called now?
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM to save the hooks on. This is normally the DM
+        associated with the Firedrake solver.
+    setup : collections.abc.Callable[[], None] | None
+        Function of no arguments to call to set up subproblem data.
+    teardown : collections.abc.Callable[[], None] | None
+        Function of no arguments to call to remove subproblem data.
+    call_setup : bool
+        Should the setup function be called now?
+    call_teardown : bool
+        Should the teardown function be called now?
 
+    Notes
+    -----
     See also :class:`add_hooks` which provides a context manager which
-    manages everything."""
+    manages everything.
+    """
     stack = dm.getAttr("__setup_hooks__")
     if not stack:
         raise ValueError("Expecting non-empty stack")
@@ -194,14 +214,22 @@ def add_hook(dm, setup=None, teardown=None, call_setup=False, call_teardown=Fals
 class add_hooks(object):
     """Context manager for adding subproblem setup hooks to a DM.
 
-    :arg DM: The DM to remember setup/teardown for.
-    :arg obj: The object that we're going to setup, typically a solver
-       of some kind: this is where the hooks are saved.
-    :arg save: Save this round of setup? Set this to False if all
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM to remember setup/teardown for.
+    obj : object
+        The object that we're going to set up, typically a solver
+        of some kind: this is where the hooks are saved.
+    save : bool
+        Save this round of setup? Set this to False if all
         you're going to do is setFromOptions.
-    :arg appctx: An application context to attach to the top-level DM
+    appctx : firedrake.solving_utils._SNESContext | None
+        An application context to attach to the top-level DM
         that describes the problem-specific data.
 
+    Examples
+    --------
     This is your normal entry-point for setting up problem specific
     data on subdms. You would likely do something like, for a Python PC.
 
@@ -308,11 +336,15 @@ class ctx_coarsener(object):
 
 
 def create_matrix(dm):
-    """
-    Callback to create a matrix from this DM.
+    """Create a matrix from this DM.
 
-    :arg DM: The DM.
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM.
 
+    Notes
+    -----
     .. note::
 
        This only works if an application context is set, in which case
@@ -330,15 +362,22 @@ def create_matrix(dm):
 
 @PETSc.Log.EventDecorator()
 def create_field_decomposition(dm, *args, **kwargs):
-    """Callback to decompose a DM.
-
-    :arg DM: The DM.
+    """Decompose a DM.
 
     This grabs the function space in the DM, splits it apart (only
     makes sense for mixed function spaces) and returns the DMs on each
     of the subspaces.  If an application context is present on the
     input DM, it is split into individual field contexts and set on
     the appropriate subdms as well.
+
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM.
+    *args
+        Unused positional arguments.
+    **kwargs
+        Unused keyword arguments.
     """
     W = get_function_space(dm)
     # Don't pass split number if name is None (this way the
@@ -363,10 +402,18 @@ def create_field_decomposition(dm, *args, **kwargs):
 
 @PETSc.Log.EventDecorator()
 def create_subdm(dm, fields, *args, **kwargs):
-    """Callback to create a sub-DM describing the specified fields.
+    """Create a sub-DM describing the specified fields.
 
-    :arg DM: The DM.
-    :arg fields: The fields in the new sub-DM.
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM.
+    fields : collections.abc.Sequence[int] | numpy.ndarray
+        The fields in the new sub-DM.
+    *args
+        Unused positional arguments.
+    **kwargs
+        Unused keyword arguments.
     """
     W = get_function_space(dm)
     ctx = get_appctx(dm)
@@ -414,7 +461,7 @@ def set_ksp_operators(dm: PETSc.DM) -> None:
 
     Parameters
     ----------
-    dm
+    dm : petsc4py.PETSc.DM
         The DM that receives the operator callbacks of :class:`~firedrake.solving_utils._SNESContext`.
     """
     dm.setKSPCreateOperators(firedrake.solving_utils._SNESContext.create_operators)
@@ -423,13 +470,17 @@ def set_ksp_operators(dm: PETSc.DM) -> None:
 
 @PETSc.Log.EventDecorator()
 def coarsen(dm, comm):
-    """Callback to coarsen a DM.
-
-    :arg DM: The DM to coarsen.
-    :arg comm: The communicator for the new DM (ignored)
+    """Coarsen a DM.
 
     This transfers a coarse application context over to the coarsened
     DM (if found on the input DM).
+
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM to coarsen.
+    comm : petsc4py.PETSc.Comm
+        The communicator for the new DM (ignored).
     """
     from firedrake.mg.utils import get_level
     V = get_function_space(dm)
@@ -556,10 +607,14 @@ def _refine_from_hierarchy(dm):
 
 @PETSc.Log.EventDecorator()
 def refine(dm, comm):
-    """Callback to refine a DM.
+    """Refine a DM.
 
-    :arg DM: The DM to refine.
-    :arg comm: The communicator for the new DM (ignored)
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM to refine.
+    comm : petsc4py.PETSc.Comm
+        The communicator for the new DM (ignored).
     """
     from firedrake.mg.utils import get_level
     hierarchy, level = get_level(get_function_space(dm).mesh())
@@ -572,10 +627,16 @@ def refine(dm, comm):
 def attach_hooks(dm, level=None, sf=None, section=None):
     """Attach callback hooks to a DM.
 
-    :arg DM: The DM to attach callbacks to.
-    :arg level: Optional refinement level.
-    :arg sf: Optional PETSc SF object describing the DM's ``points``.
-    :arg section: Optional (local) PETSc Section object describing the DM's
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM to attach callbacks to.
+    level : int | None
+        Optional refinement level.
+    sf : petsc4py.PETSc.SF | None
+        Optional PETSc SF object describing the DM's ``points``.
+    section : petsc4py.PETSc.Section | None
+        Optional (local) PETSc Section object describing the DM's
         data layout.
     """
     from firedrake.mg.ufl_utils import create_interpolation, create_injection
