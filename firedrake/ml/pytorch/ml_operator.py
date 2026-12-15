@@ -30,7 +30,7 @@ from firedrake.petsc import PETSc
 class PytorchOperator(MLOperator):
 
     def __init__(self, *operands, function_space, derivatives=None, argument_slots=(), operator_data):
-        """External operator class representing machine learning models implemented in PyTorch.
+        """Initialise an external operator representing machine learning models implemented in PyTorch.
 
         The :class:`.PytorchOperator` allows users to embed machine learning models implemented in PyTorch
         into PDE systems implemented in Firedrake. The actual evaluation of the :class:`.PytorchOperator` is
@@ -40,13 +40,13 @@ class PytorchOperator(MLOperator):
 
         Parameters
         ----------
-        *operands : ufl.core.expr.Expr or ufl.form.BaseForm
+        *operands : ufl.core.expr.Expr | ufl.form.BaseForm
             Operands of the :class:`.PytorchOperator`.
         function_space : firedrake.functionspaceimpl.WithGeometryBase
             The function space the ML operator is mapping to.
-        derivatives : tuple
-            Tuple specifiying the derivative multiindex.
-        *argument_slots : ufl.coefficient.BaseCoefficient or ufl.argument.BaseArgument
+        derivatives : tuple[int, ...] | None
+            Tuple specifying the derivative multi-index.
+        argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
             Tuple containing the arguments of the linear form associated with the ML operator, i.e. the
             arguments with respect to which the ML operator is linear. Those arguments can be
             ``ufl.argument.BaseArgument`` objects, as a result of differentiation, or both
@@ -90,7 +90,7 @@ class PytorchOperator(MLOperator):
     # --- Callbacks --- #
 
     def _pre_forward_callback(self, *operands, unsqueeze=False):
-        """Callback function to convert the Firedrake operand(s) to form the PyTorch input of the ML model."""
+        """Convert the Firedrake operand(s) to form the PyTorch input of the ML model."""
         # Default: concatenate the operands to form the model inputs
         # -> For more complex cases, the user needs to overwrite this function
         #    to state how the operands can be used to form the inputs.
@@ -100,7 +100,7 @@ class PytorchOperator(MLOperator):
         return inputs
 
     def _post_forward_callback(self, y_P):
-        """Callback function to convert the PyTorch output of the ML model to a Firedrake function."""
+        """Convert the PyTorch output of the ML model to a Firedrake function."""
         return from_torch(y_P, self.ufl_function_space())
 
     # -- PyTorch routines for computing AD based quantities via `torch.autograd.functional` -- #
@@ -172,36 +172,35 @@ class PytorchOperator(MLOperator):
 
 # Helper functions #
 def ml_operator(model, function_space, inputs_format=0):
-    """Helper function for instantiating the :class:`~.PytorchOperator` class.
+    """Instantiate the :class:`~.PytorchOperator` class.
 
     This function facilitates having a two-stage instantiation which dissociates between class arguments
     that are fixed, such as the function space or the ML model, and the operands of the operator,
     which may change, e.g. when the operator is used in a time-loop.
 
-    Example
-    -------
+    Parameters
+    ----------
+    model : collections.abc.Callable
+        The PyTorch model to embed in Firedrake.
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The function space into which the machine learning model is mapping.
+    inputs_format : int
+        The format of the input data of the ML model: `0` for models acting globally on the inputs, `1` when acting locally/pointwise on the inputs.
+        Other strategies can also be considered by subclassing the :class:`.PytorchOperator` class.
 
+    Returns
+    -------
+    collections.abc.Callable
+        The partially initialised :class:`~.PytorchOperator` class.
+
+    Examples
+    --------
     .. code-block:: python
 
         # Stage 1: Partially initialise the operator.
         N = ml_operator(model, function_space=V)
         # Stage 2: Define the operands and use the operator in a UFL expression.
         F = (inner(grad(u), grad(v)) + inner(N(u), v) - inner(f, v)) * dx
-
-    Parameters
-    ----------
-    model: collections.abc.Callable
-           The PyTorch model to embed in Firedrake.
-    function_space: firedrake.functionspaceimpl.WithGeometryBase
-                    The function space into which the machine learning model is mapping.
-    inputs_format: int
-                   The format of the input data of the ML model: `0` for models acting globally on the inputs, `1` when acting locally/pointwise on the inputs.
-                   Other strategies can also be considered by subclassing the :class:`.PytorchOperator` class.
-
-    Returns
-    -------
-    collections.abc.Callable
-        The partially initialised :class:`~.PytorchOperator` class.
     """
     petsctools.cite("Bouziani2021")
     petsctools.cite("Bouziani2024")

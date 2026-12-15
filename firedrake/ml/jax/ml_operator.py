@@ -43,8 +43,7 @@ class JaxOperator(MLOperator):
             argument_slots: tuple[Union[ufl.coefficient.BaseCoefficient, ufl.argument.BaseArgument]] = (),
             operator_data: Optional[dict] = {}
     ):
-        """
-        External operator class representing machine learning models implemented in JAX.
+        """Initialise an external operator representing machine learning models implemented in JAX.
 
         The :class:`.JaxOperator` allows users to embed machine learning models implemented in JAX
         into PDE systems implemented in Firedrake. The actual evaluation of the :class:`.JaxOperator`
@@ -53,23 +52,23 @@ class JaxOperator(MLOperator):
 
         Parameters
         ----------
-        *operands
+        *operands : ufl.core.expr.Expr | ufl.form.BaseForm
             Operands of the :class:`.JaxOperator`.
-        function_space
+        function_space : firedrake.functionspaceimpl.WithGeometryBase
             The function space the ML operator is mapping to.
-        derivatives
+        derivatives : tuple[int, ...] | None
             Tuple specifying the derivative multi-index.
-        argument_slots
+        argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
             Tuple containing the arguments of the linear form associated with the ML operator,
             i.e., the arguments with respect to which the ML operator is linear. These arguments
             can be ``ufl.argument.BaseArgument`` objects, as a result of differentiation,
             or both ``ufl.coefficient.BaseCoefficient`` and ``ufl.argument.BaseArgument`` objects,
             as a result of taking the action on a given function.
-        operator_data
+        operator_data : dict | None
             Dictionary to stash external data specific to the ML operator. This dictionary must
             contain the following:
-            (i) ``'model'`` : The machine learning model implemented in JaX.
-            (ii) ``'model'`` : The format of the inputs to the ML model: ``0`` for models acting
+            (i) ``'model'`` : The machine learning model implemented in JAX.
+            (ii) ``'inputs_format'``: The format of the inputs to the ML model: ``0`` for models acting
             globally on the inputs. ``1`` for models acting locally/pointwise on the inputs.
             Other strategies can also be considered by subclassing the :class:`.JaxOperator` class.
         """
@@ -84,7 +83,7 @@ class JaxOperator(MLOperator):
     # --- Callbacks --- #
 
     def _pre_forward_callback(self, *operands: Union[Function, Cofunction], unsqueeze: Optional[bool] = False) -> "jax.Array":
-        """Callback function to convert the Firedrake operand(s) to form the JAX input of the ML model."""
+        """Convert the Firedrake operand(s) to form the JAX input of the ML model."""
         # Default: concatenate the operands to form the model inputs
         # -> For more complex cases, the user needs to overwrite this function
         #    to state how the operands can be used to form the inputs.
@@ -94,7 +93,7 @@ class JaxOperator(MLOperator):
         return inputs
 
     def _post_forward_callback(self, y_P: "jax.Array") -> Union[Function, Cofunction]:
-        """Callback function to convert the JAX output of the ML model to a Firedrake function."""
+        """Convert the JAX output of the ML model to a Firedrake function."""
         return from_jax(y_P, self.ufl_function_space())
 
     # -- JAX routines for computing AD-based quantities -- #
@@ -159,36 +158,35 @@ class JaxOperator(MLOperator):
 
 # Helper function #
 def ml_operator(model: Callable, function_space: WithGeometryBase, inputs_format: Optional[int] = 0) -> Callable:
-    """Helper function for instantiating the :class:`~.JaxOperator` class.
+    """Instantiate the :class:`~.JaxOperator` class.
 
     This function facilitates having a two-stage instantiation which dissociates between class arguments
     that are fixed, such as the function space or the ML model, and the operands of the operator,
     which may change, e.g. when the operator is used in a time-loop.
 
-    Example
-    -------
+    Parameters
+    ----------
+    model : collections.abc.Callable
+        The JAX model to embed in Firedrake.
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The function space into which the machine learning model is mapping.
+    inputs_format : int
+        The format of the input data of the ML model: `0` for models acting globally on the inputs, `1` when acting locally/pointwise on the inputs.
+        Other strategies can also be considered by subclassing the :class:`.JaxOperator` class.
 
+    Returns
+    -------
+    collections.abc.Callable
+        The partially initialised :class:`~.JaxOperator` class.
+
+    Examples
+    --------
     .. code-block:: python
 
         # Stage 1: Partially initialise the operator.
         N = ml_operator(model, function_space=V)
         # Stage 2: Define the operands and use the operator in a UFL expression.
         F = (inner(grad(u), grad(v)) + inner(N(u), v) - inner(f, v)) * dx
-
-    Parameters
-    ----------
-    model
-           The JAX model to embed in Firedrake.
-    function_space
-                    The function space into which the machine learning model is mapping.
-    inputs_format
-                   The format of the input data of the ML model: `0` for models acting globally on the inputs, `1` when acting locally/pointwise on the inputs.
-                   Other strategies can also be considered by subclassing the :class:`.JaxOperator` class.
-
-    Returns
-    -------
-    typing.Callable
-        The partially initialised :class:`~.JaxOperator` class.
     """
     petsctools.cite("Bouziani2024")
 

@@ -21,7 +21,13 @@ class TransferManager(object):
     class Cache(object):
         """A caching object for work vectors and matrices.
 
-        :arg element: The element to use for the caching."""
+        Parameters
+        ----------
+        ufl_element : finat.ufl.finiteelementbase.FiniteElementBase
+            The element to use for the caching.
+        value_shape : tuple[int, ...]
+            The value shape of the element.
+        """
         def __init__(self, ufl_element, value_shape):
             self.embedding_element = get_embedding_dg_element(ufl_element, value_shape)
             self._dat_versions = {}
@@ -38,7 +44,7 @@ class TransferManager(object):
 
         Parameters
         ----------
-        native_transfers : dict
+        native_transfers : dict | None
             A mapping from UFL elements to natively supported transfer
             operators. Each value must be a three-tuple containing the
             prolong, restrict, and inject operators.
@@ -104,10 +110,17 @@ class TransferManager(object):
         return (V.dim(),)
 
     def V_dof_weights(self, V):
-        """Dof weights for averaging projection.
+        """Return DoF weights for averaging projection.
 
-        :arg V: function space to compute weights for.
-        :returns: A PETSc Vec.
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            Function space to compute weights for.
+
+        Returns
+        -------
+        petsc4py.PETSc.Vec
+            A PETSc Vec.
         """
         cache = self.cache(V)
         key = self.cache_key(V)
@@ -128,11 +141,19 @@ class TransferManager(object):
                 return cache._V_dof_weights.setdefault(key, fv.copy())
 
     def V_DG_mass(self, V, DG):
-        """
-        Mass matrix from between V and DG spaces.
-        :arg V: a function space
-        :arg DG: the DG space
-        :returns: A PETSc Mat mapping from V -> DG
+        """Return the mass matrix between V and DG spaces.
+
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            A function space.
+        DG : firedrake.functionspaceimpl.WithGeometry
+            The DG space.
+
+        Returns
+        -------
+        petsc4py.PETSc.Mat
+            A PETSc Mat mapping from V to DG.
         """
         cache = self.cache(V)
         key = self.cache_key(V)
@@ -144,10 +165,17 @@ class TransferManager(object):
             return cache._V_DG_mass.setdefault(key, M.petscmat)
 
     def DG_inv_mass(self, DG):
-        """
-        Inverse DG mass matrix
-        :arg DG: the DG space
-        :returns: A PETSc Mat.
+        """Return the inverse DG mass matrix.
+
+        Parameters
+        ----------
+        DG : firedrake.functionspaceimpl.WithGeometry
+            The DG space.
+
+        Returns
+        -------
+        petsc4py.PETSc.Mat
+            A PETSc Mat.
         """
         cache = self.cache(DG)
         key = DG.dim()
@@ -159,11 +187,19 @@ class TransferManager(object):
             return cache._DG_inv_mass.setdefault(key, M.petscmat)
 
     def V_approx_inv_mass(self, V, DG):
-        """
-        Approximate inverse mass.  Computes (cellwise) (V, V)^{-1} (V, DG).
-        :arg V: a function space
-        :arg DG: the DG space
-        :returns: A PETSc Mat mapping from V -> DG.
+        """Return the approximate inverse mass.  Computes (cellwise) (V, V)^{-1} (V, DG).
+
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            A function space.
+        DG : firedrake.functionspaceimpl.WithGeometry
+            The DG space.
+
+        Returns
+        -------
+        petsc4py.PETSc.Mat
+            A PETSc Mat mapping from DG to V.
         """
         cache = self.cache(V)
         key = self.cache_key(V)
@@ -178,10 +214,17 @@ class TransferManager(object):
             return cache._V_approx_inv_mass.setdefault(key, M.petscmat)
 
     def V_inv_mass_ksp(self, V):
-        """
-        A KSP inverting a mass matrix
-        :arg V: a function space.
-        :returns: A PETSc KSP for inverting (V, V).
+        """Return a KSP inverting a mass matrix.
+
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            A function space.
+
+        Returns
+        -------
+        petsc4py.PETSc.KSP
+            A PETSc KSP for inverting (V, V).
         """
         cache = self.cache(V)
         key = self.cache_key(V)
@@ -200,9 +243,17 @@ class TransferManager(object):
             return cache._V_inv_mass_ksp.setdefault(key, ksp)
 
     def DG_work(self, V):
-        """A DG work Function matching V
-        :arg V: a function space.
-        :returns: A Function in the embedding DG space.
+        """Return a DG work Function matching V.
+
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometryBase
+            A function space.
+
+        Returns
+        -------
+        firedrake.function.Function | firedrake.cofunction.Cofunction
+            A Function or Cofunction in the embedding DG space.
         """
         needs_dual = ufl.duals.is_dual(V)
         cache = self.cache(V)
@@ -218,9 +269,17 @@ class TransferManager(object):
             return cache._DG_work.setdefault(key, firedrake.Function(DG))
 
     def work_vec(self, V):
-        """A work Vec for V
-        :arg V: a function space.
-        :returns: A PETSc Vec for V.
+        """Return a work Vec for V.
+
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometryBase
+            A function space.
+
+        Returns
+        -------
+        petsc4py.PETSc.Vec
+            A PETSc Vec for V.
         """
         cache = self.cache(V)
         key = self.cache_key(V)
@@ -247,11 +306,16 @@ class TransferManager(object):
 
     @PETSc.Log.EventDecorator()
     def op(self, source, target, transfer_op):
-        """Primal transfer (either prolongation or injection).
+        """Perform a primal transfer (either prolongation or injection).
 
-        :arg source: The source :class:`firedrake.function.Function`.
-        :arg target: The target :class:`firedrake.function.Function`.
-        :arg transfer_op: The transfer operation for the DG space.
+        Parameters
+        ----------
+        source : firedrake.function.Function
+            The source :class:`firedrake.function.Function`.
+        target : firedrake.function.Function
+            The target :class:`firedrake.function.Function`.
+        transfer_op : collections.abc.Callable
+            The transfer operation for the DG space.
         """
         Vs = source.function_space()
         Vt = target.function_space()
@@ -306,8 +370,12 @@ class TransferManager(object):
     def transfer(self, x, y):
         """Transfer a function/cofunction.
 
-        :arg x: The source (co)function.
-        :arg y: The target (co)function.
+        Parameters
+        ----------
+        x : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The source (co)function.
+        y : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The target (co)function.
         """
         _, xlevel = get_level(x.function_space().mesh())
         _, ylevel = get_level(y.function_space().mesh())
@@ -324,24 +392,36 @@ class TransferManager(object):
     def prolong(self, uc, uf):
         """Prolong a function.
 
-        :arg uc: The source (coarse grid) function.
-        :arg uf: The target (fine grid) function.
+        Parameters
+        ----------
+        uc : firedrake.function.Function
+            The source (coarse grid) function.
+        uf : firedrake.function.Function
+            The target (fine grid) function.
         """
         self.op(uc, uf, transfer_op=Op.PROLONG)
 
     def inject(self, uf, uc):
-        """Inject a function (primal restriction)
+        """Inject a function (primal restriction).
 
-        :arg uf: The source (fine grid) function.
-        :arg uc: The target (coarse grid) function.
+        Parameters
+        ----------
+        uf : firedrake.function.Function
+            The source (fine grid) function.
+        uc : firedrake.function.Function
+            The target (coarse grid) function.
         """
         self.op(uf, uc, transfer_op=Op.INJECT)
 
     def restrict(self, source, target):
         """Restrict a cofunction.
 
-        :arg source: The source (fine grid) :class:`.Cofunction`.
-        :arg target: The target (coarse grid) :class:`.Cofunction`.
+        Parameters
+        ----------
+        source : firedrake.cofunction.Cofunction
+            The source (fine grid) :class:`.Cofunction`.
+        target : firedrake.cofunction.Cofunction
+            The target (coarse grid) :class:`.Cofunction`.
         """
         Vs_star = source.function_space()
         Vt_star = target.function_space()
@@ -397,16 +477,15 @@ class TransferManager(object):
 
         Parameters
         ----------
-        Vc : WithGeometry
+        Vc : firedrake.functionspaceimpl.WithGeometry
             The source (coarse grid) function space.
-        Vf : WithGeometry
+        Vf : firedrake.functionspaceimpl.WithGeometry
             The target (fine grid) function space.
 
         Returns
         -------
-        AssembledMatrix
+        firedrake.matrix.AssembledMatrix
             The cached prolongation matrix mapping Vc to Vf.
-
         """
         key = (Vc, Vf)
         try:
@@ -437,11 +516,10 @@ class TransferManager(object):
 
         Parameters
         ----------
-        rf : Cofunction
+        rf : firedrake.cofunction.Cofunction
             The source (fine grid) cofunction.
-        rc : Cofunction
+        rc : firedrake.cofunction.Cofunction
             The target (coarse grid) cofunction.
-
         """
         Vc = rc.function_space().dual()
         Vf = rf.function_space().dual()
