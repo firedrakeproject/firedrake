@@ -512,20 +512,19 @@ def inject_kernel(Vf, Vc):
 
 
 class MacroKernelBuilder(firedrake_interface.KernelBuilderBase):
-    """Kernel builder for integration on a macro-cell."""
+    r"""Kernel builder for integration on a macro-cell.
+
+    Parameters
+    ----------
+    scalar_type : :data:`numpy.typing.DTypeLike`
+        The scalar data type.
+    num_entities : int
+        The number of micro-entities to integrate over.
+    """
 
     oriented = False
 
     def __init__(self, scalar_type, num_entities):
-        """Initialise the macro-cell kernel builder.
-
-        Parameters
-        ----------
-        scalar_type : :data:`numpy.typing.DTypeLike`
-            The scalar data type.
-        num_entities : int
-            The number of micro-entities to integrate over.
-        """
         super().__init__(scalar_type)
         self.indices = (gem.Index("entity", extent=num_entities), )
         self.shape = tuple(i.extent for i in self.indices)

@@ -167,7 +167,7 @@ def to_torch(x, gather=False, batched=True, **kwargs):
 
         - device: device on which the tensor is allocated (default: "cpu")
         - dtype: the desired data type of returned tensor (default: type of `x.dat.data`)
-        - requires_grad: if the tensor should be annotated (default: False)
+        - requires_grad: if the tensor should be annotated (default: False).
 
     Returns
     -------

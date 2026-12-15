@@ -32,7 +32,7 @@ def make_unoverlapped_dm(dm):
 
 
 class HierarchyBase(object):
-    """Create an encapsulation of a hierarchy of meshes.
+    """An encapsulation of a hierarchy of meshes.
 
     Parameters
     ----------

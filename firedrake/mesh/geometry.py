@@ -63,29 +63,27 @@ def _generate_default_mesh_coordinates_name(name):
     Parameters
     ----------
     name : str
-        the mesh name.
+        The mesh name.
 
     Returns
     -------
     str
-        the default mesh coordinates name.
+        The default mesh coordinates name.
     """
     return "_".join([name, "coordinates"])
 
 
 class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
-    """A representation of mesh topology and geometry."""
+    r"""A representation of mesh topology and geometry.
+
+    Parameters
+    ----------
+    coordinates : firedrake.function.CoordinatelessFunction
+        The `CoordinatelessFunction` containing the coordinates.
+    """
 
     @MeshGeometryMixin._ad_annotate_init
     def __init__(self, coordinates):
-        """Initialise a mesh geometry from coordinates.
-
-        Parameters
-        ----------
-        coordinates : firedrake.function.CoordinatelessFunction
-            The `CoordinatelessFunction` containing the coordinates.
-
-        """
         import firedrake.functionspaceimpl as functionspaceimpl
         import firedrake.function as function
 
@@ -354,7 +352,7 @@ values from f.)"""
         Returns
         -------
         numpy.ndarray
-            Array of shape `(n_boxes, 2, gdim)` containing bounding boxes
+            Array of shape `(n_boxes, 2, gdim)` containing bounding boxes.
         """
         tree_depth = rtree.tree_depth(self.rtree)
         if tree_depth == 0:
@@ -423,7 +421,7 @@ values from f.)"""
         Parameters
         ----------
         x : :data:`numpy.typing.ArrayLike`
-            point coordinates
+            Point coordinates.
         tolerance : float | None
             Tolerance for checking if a point is in a cell.
             Default is this mesh's :attr:`tolerance` property. Changing
@@ -435,21 +433,20 @@ values from f.)"""
         Returns
         -------
         int | None
-            cell number (int), or None (if the point is not
-            in the domain)
+            Cell number (int), or None (if the point is not
+            in the domain).
         """
         return self.locate_cell_and_reference_coordinate(x, tolerance=tolerance, cell_ignore=cell_ignore)[0]
 
     def locate_reference_coordinate(self, x, tolerance=None, cell_ignore=None):
         """Get reference coordinates of a given point in its cell.
 
-        Which
-        cell the point is in can be queried with the locate_cell method.
+        The cell the point is in can be queried with the locate_cell method.
 
         Parameters
         ----------
         x : :data:`numpy.typing.ArrayLike`
-            point coordinates
+            Point coordinates.
         tolerance : float | None
             Tolerance for checking if a point is in a cell.
             Default is this mesh's :attr:`tolerance` property. Changing
@@ -461,8 +458,8 @@ values from f.)"""
         Returns
         -------
         numpy.ndarray | None
-            reference coordinates within cell (numpy array) or
-            None (if the point is not in the domain)
+            Reference coordinates within cell (numpy array) or
+            None (if the point is not in the domain).
         """
         return self.locate_cell_and_reference_coordinate(x, tolerance=tolerance, cell_ignore=cell_ignore)[1]
 
@@ -473,7 +470,7 @@ values from f.)"""
         Parameters
         ----------
         x : :data:`numpy.typing.ArrayLike`
-            point coordinates
+            Point coordinates.
         tolerance : float | None
             Tolerance for checking if a point is in a cell.
             Default is this mesh's :attr:`tolerance` property. Changing
@@ -485,7 +482,7 @@ values from f.)"""
         Returns
         -------
         tuple[int, numpy.ndarray] | tuple[None, None]
-            tuple either
+            Tuple either
             (cell number, reference coordinates) of type (int, numpy array),
             or, when point is not in the domain, (None, None).
         """
@@ -506,7 +503,7 @@ values from f.)"""
         Parameters
         ----------
         xs : numpy.ndarray
-            Array of points to locate, of shape (npoints, gdim)
+            Array of points to locate, of shape (npoints, gdim).
         tolerance : float
             Tolerance for determining if a point is in a cell. By default this is the
             mesh's :attr:`tolerance` property.
@@ -825,11 +822,11 @@ values from f.)"""
         Parameters
         ----------
         order : int
-            the order of the curved mesh.
+            The order of the curved mesh.
         permutation_tol : float | None
-            ignored.
+            Ignored.
         cg_field : bool | None
-            return a CG function field representing the mesh, as opposed to a DG field.
+            Return a CG function field representing the mesh, as opposed to a DG field.
             Defaults to the continuity of the coordinates of the original mesh.
         '''
         utils.check_netgen_installed()
@@ -1207,10 +1204,10 @@ def Mesh(
           :class:`firedrake.cython.dmcommon.DistributedMeshOverlapType` instance, and the
           second the number of levels of overlap.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing.
+        The name of the parallel distribution used when checkpointing.
         If not given, the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing.
+        The name of the entity permutation (reordering) used when checkpointing.
         If not given, the name is automatically generated.
     comm : mpi4py.MPI.Comm
         The communicator to use when creating the mesh.  If

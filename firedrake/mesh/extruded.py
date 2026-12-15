@@ -24,25 +24,24 @@ from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
 
 
 class ExtrudedMeshTopology(MeshTopology):
-    """Representation of an extruded mesh topology."""
+    r"""Representation of an extruded mesh topology.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.MeshTopology
+        The unstructured base mesh topology.
+    layers : int | numpy.ndarray
+        Number of occurrences of the base layer in the "vertical" direction.
+    periodic : bool
+        The flag for periodic extrusion; if True, only constant layer extrusion is allowed.
+    name : str | None
+        Optional name of the extruded mesh topology.
+    """
 
     extruded = True
 
     @PETSc.Log.EventDecorator()
     def __init__(self, mesh, layers, periodic=False, name=None):
-        """Build an extruded mesh topology from an input mesh topology.
-
-        Parameters
-        ----------
-        mesh : firedrake.mesh.topology.MeshTopology
-            the unstructured base mesh topology
-        layers : int | numpy.ndarray
-            number of occurrences of base layer in the "vertical" direction.
-        periodic : bool
-            the flag for periodic extrusion; if True, only constant layer extrusion is allowed.
-        name : str | None
-            optional name of the extruded mesh topology.
-        """
 
         # TODO: refactor to call super().__init__
 
@@ -367,13 +366,13 @@ class ExtrudedMeshTopology(MeshTopology):
         """Return the number of DoFs per plex entity for each stratum,
         i.e. [#dofs / plex vertices, #dofs / plex edges, ...].
 
-        each entry is a 2-tuple giving the number of dofs on, and
+        Each entry is a 2-tuple giving the number of dofs on, and
         above the given plex entity.
 
         Parameters
         ----------
         entity_dofs : dict
-            FInAT element entity DoFs
+            FInAT element entity DoFs.
 
         """
         dofs_per_entity = np.zeros((1 + self._base_mesh.cell_dimension(), 2), dtype=IntType)
@@ -487,7 +486,7 @@ def ExtrudedMesh(
             available in the ``radial_coordinates`` attribute.
 
         ``"custom"``
-            use a custom kernel to generate the extruded coordinates
+            use a custom kernel to generate the extruded coordinates.
     periodic : bool
         The flag for periodic extrusion. Can be used with any ``extrusion_type``
         to make annulus, torus, etc.

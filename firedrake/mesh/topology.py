@@ -69,12 +69,12 @@ def _generate_default_mesh_topology_name(name):
     Parameters
     ----------
     name : str
-        the mesh name.
+        The mesh name.
 
     Returns
     -------
     str
-        the default mesh topology name.
+        The default mesh topology name.
     """
     return "_".join([name, "topology"])
 
@@ -85,14 +85,14 @@ def _generate_default_mesh_topology_distribution_name(comm_size, dist_param):
     Parameters
     ----------
     comm_size : int
-        the size of comm.
+        The size of comm.
     dist_param : dict
-        the distribution_parameter dict.
+        The distribution_parameter dict.
 
     Returns
     -------
     str
-        the default mesh topology distribution name.
+        The default mesh topology distribution name.
     """
     return "_".join(["firedrake", "default",
                      str(comm_size),
@@ -107,12 +107,12 @@ def _generate_default_mesh_topology_permutation_name(reorder):
     Parameters
     ----------
     reorder : bool | None
-        the flag indicating if the reordering happened or not.
+        The flag indicating if the reordering happened or not.
 
     Returns
     -------
     str
-        the default mesh topology permutation name.
+        The default mesh topology permutation name.
     """
     return "_".join(["firedrake", "default", str(reorder)])
 
@@ -123,42 +123,40 @@ def cached_method_until_topology_changes(*args, **kwargs):
 
 
 class AbstractMeshTopology(abc.ABC):
-    """A representation of an abstract mesh topology without a concrete
-        PETSc DM implementation"""
+    r"""A representation of an abstract mesh topology without a concrete
+    PETSc DM implementation.
+
+    Parameters
+    ----------
+    topology_dm : petsc4py.PETSc.DMPlex | petsc4py.PETSc.DMSwarm
+        `PETSc.DMPlex` or `PETSc.DMSwarm` representing the mesh topology.
+    name : str
+        Name of the mesh topology.
+    reorder : bool
+        Whether to reorder the mesh entities.
+    sfXB : petsc4py.PETSc.SF
+        `PETSc.SF` that pushes forward the global point number
+        slab ``[0, NX)`` to input (naive) plex (only significant when
+        the mesh topology is loaded from file and only passed from inside
+        `~.CheckpointFile`).
+    perm_is : petsc4py.PETSc.IS
+        `PETSc.IS` that is used as ``_dm_renumbering``; only
+        makes sense if we know the exact parallel distribution of ``plex``
+        at the time of mesh topology construction like when we load mesh
+        along with its distribution. If given, ``reorder`` param will be ignored.
+    distribution_name : str
+        Name of the parallel distribution; if `None`, automatically generated.
+    permutation_name : str
+        Name of the entity permutation (reordering); if `None`, automatically generated.
+    comm : mpi4py.MPI.Comm
+        Communicator.
+    submesh_parent : firedrake.mesh.topology.AbstractMeshTopology | None
+        Submesh parent.
+    """
 
     counter = itertools.count()
 
     def __init__(self, topology_dm, name, reorder, sfXB, perm_is, distribution_name, permutation_name, comm, submesh_parent=None):
-        """Initialise a mesh topology.
-
-        Parameters
-        ----------
-        topology_dm : petsc4py.PETSc.DMPlex | petsc4py.PETSc.DMSwarm
-            `PETSc.DMPlex` or `PETSc.DMSwarm` representing the mesh topology.
-        name : str
-            Name of the mesh topology.
-        reorder : bool
-            Whether to reorder the mesh entities.
-        sfXB : petsc4py.PETSc.SF
-            `PETSc.SF` that pushes forward the global point number
-            slab ``[0, NX)`` to input (naive) plex (only significant when
-            the mesh topology is loaded from file and only passed from inside
-            `~.CheckpointFile`).
-        perm_is : petsc4py.PETSc.IS
-            `PETSc.IS` that is used as ``_dm_renumbering``; only
-            makes sense if we know the exact parallel distribution of ``plex``
-            at the time of mesh topology construction like when we load mesh
-            along with its distribution. If given, ``reorder`` param will be ignored.
-        distribution_name : str
-            Name of the parallel distribution; if `None`, automatically generated.
-        permutation_name : str
-            Name of the entity permutation (reordering); if `None`, automatically generated.
-        comm : mpi4py.MPI.Comm
-            Communicator.
-        submesh_parent : firedrake.mesh.topology.AbstractMeshTopology | None
-            Submesh parent.
-
-        """
         self._topology_version = 0
         r"The current topology version which corresponds to the number of times this topology has been rebuilt in-place"
         dmcommon.validate_mesh(topology_dm)
@@ -1849,7 +1847,7 @@ class AbstractMeshTopology(abc.ABC):
         Parameters
         ----------
         entity_dofs : dict
-            FInAT element entity DoFs
+            FInAT element entity DoFs.
         """
         return tuple(len(entity_dofs[d][0]) for d in sorted(entity_dofs))
 
@@ -2059,7 +2057,37 @@ class AbstractMeshTopology(abc.ABC):
 
 
 class MeshTopology(AbstractMeshTopology):
-    """A representation of mesh topology implemented on a PETSc DMPlex."""
+    r"""A representation of mesh topology implemented on a PETSc DMPlex.
+
+    Parameters
+    ----------
+    plex : petsc4py.PETSc.DMPlex
+        `PETSc.DMPlex` representing the mesh topology.
+    name : str
+        Name of the mesh topology.
+    reorder : bool
+        Whether to reorder the mesh entities.
+    distribution_parameters : dict
+        Options controlling mesh distribution; see `Mesh` for details.
+    sfXB : petsc4py.PETSc.SF
+        `PETSc.SF` that pushes forward the global point number
+        slab ``[0, NX)`` to input (naive) plex (only significant when
+        the mesh topology is loaded from file and only passed from inside
+        `~.CheckpointFile`).
+    perm_is : petsc4py.PETSc.IS
+        `PETSc.IS` that is used as ``_dm_renumbering``; only
+        makes sense if we know the exact parallel distribution of ``plex``
+        at the time of mesh topology construction like when we load mesh
+        along with its distribution. If given, ``reorder`` param will be ignored.
+    distribution_name : str
+        Name of the parallel distribution; if `None`, automatically generated.
+    permutation_name : str
+        Name of the entity permutation (reordering); if `None`, automatically generated.
+    submesh_parent : firedrake.mesh.topology.MeshTopology | None
+        Submesh parent.
+    comm : mpi4py.MPI.Comm
+        Communicator.
+    """
 
     @PETSc.Log.EventDecorator("CreateMesh")
     def __init__(
@@ -2075,38 +2103,6 @@ class MeshTopology(AbstractMeshTopology):
         submesh_parent=None,
         comm=COMM_WORLD,
     ):
-        """Initialise a mesh topology.
-
-        Parameters
-        ----------
-        plex : petsc4py.PETSc.DMPlex
-            `PETSc.DMPlex` representing the mesh topology.
-        name : str
-            Name of the mesh topology.
-        reorder : bool
-            Whether to reorder the mesh entities.
-        distribution_parameters : dict
-            Options controlling mesh distribution; see `Mesh` for details.
-        sfXB : petsc4py.PETSc.SF
-            `PETSc.SF` that pushes forward the global point number
-            slab ``[0, NX)`` to input (naive) plex (only significant when
-            the mesh topology is loaded from file and only passed from inside
-            `~.CheckpointFile`).
-        perm_is : petsc4py.PETSc.IS
-            `PETSc.IS` that is used as ``_dm_renumbering``; only
-            makes sense if we know the exact parallel distribution of ``plex``
-            at the time of mesh topology construction like when we load mesh
-            along with its distribution. If given, ``reorder`` param will be ignored.
-        distribution_name : str
-            Name of the parallel distribution; if `None`, automatically generated.
-        permutation_name : str
-            Name of the entity permutation (reordering); if `None`, automatically generated.
-        submesh_parent : firedrake.mesh.topology.MeshTopology | None
-            Submesh parent.
-        comm : mpi4py.MPI.Comm
-            Communicator.
-
-        """
         if distribution_parameters is None:
             distribution_parameters = {}
         self._distribution_parameters = {}
@@ -2688,15 +2684,15 @@ def plex_from_cell_list(dim, cells, coords, comm, name=None):
     Parameters
     ----------
     dim : int
-        The topological dimension of the mesh
+        The topological dimension of the mesh.
     cells : :data:`numpy.typing.ArrayLike`
-        The vertices of each cell
+        The vertices of each cell.
     coords : :data:`numpy.typing.ArrayLike`
-        The coordinates of each vertex
+        The coordinates of each vertex.
     comm : mpi4py.MPI.Comm
-        communicator to build the mesh on. Must be a PyOP2 internal communicator
+        Communicator to build the mesh on. Must be a PyOP2 internal communicator.
     name : str | None
-        name of the plex
+        Name of the plex.
     """
     # These types are /correct/, DMPlexCreateFromCellList wants int
     # and double (not PetscInt, PetscReal).
@@ -2741,7 +2737,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
     integral_type : str
         The integral type (e.g. ``"cell"`` or ``"interior_facet_horiz"``).
     dm_indices : numpy.ndarray
-        The DM indices represented by the iteration
+        The DM indices represented by the iteration.
     include_ghosts : bool
         Is the iteration also over ghost points?
 

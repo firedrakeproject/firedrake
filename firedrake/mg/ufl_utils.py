@@ -22,7 +22,7 @@ class ReconstructionError(Exception):
 
 class ReconstructIntegrand(DAGTraverser):
 
-    """Reconstruct a :class:`ufl.Expr` with coefficients, arguments and
+    """A reconstructor for a :class:`ufl.core.expr.Expr` with coefficients, arguments and
     domain data on the target mesh level."""
 
     def __init__(self, dispatch, coefficient_mapping=None):

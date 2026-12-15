@@ -33,39 +33,35 @@ from firedrake.mesh.topology import (
 # TODO: Could this be merged with MeshTopology given that dmcommon.pyx
 # now covers DMSwarms and DMPlexes?
 class VertexOnlyMeshTopology(AbstractMeshTopology):
-    """
-    Representation of a vertex-only mesh topology immersed within
+    r"""Representation of a vertex-only mesh topology immersed within
     another mesh.
+
+    Parameters
+    ----------
+    swarm : ``FiredrakeDMSwarm``
+        DMSwarm representing particle-in-cell vertices immersed within a
+        PETSc DM stored in ``parentmesh``.
+    parentmesh : firedrake.mesh.topology.AbstractMeshTopology
+        Mesh topology within which the vertex-only mesh topology is immersed.
+    name : str
+        Name of the mesh topology.
+    reorder : bool
+        Whether to reorder the mesh entities.
+    input_ordering_swarm : ``FiredrakeDMSwarm``
+        The swarm from which the input-ordering vertex-only mesh is constructed.
+    perm_is : petsc4py.PETSc.IS
+        `PETSc.IS` that is used as ``_dm_renumbering``; only
+        makes sense if we know the exact parallel distribution of ``plex``
+        at the time of mesh topology construction like when we load mesh
+        along with its distribution. If given, ``reorder`` param will be ignored.
+    distribution_name : str
+        Name of the parallel distribution; if `None`, automatically generated.
+    permutation_name : str
+        Name of the entity permutation (reordering); if `None`, automatically generated.
     """
 
     @PETSc.Log.EventDecorator()
     def __init__(self, swarm, parentmesh, name, reorder, input_ordering_swarm=None, perm_is=None, distribution_name=None, permutation_name=None):
-        """Initialise a mesh topology.
-
-        Parameters
-        ----------
-        swarm : ``FiredrakeDMSwarm``
-            DMSwarm representing particle-in-cell vertices immersed within a
-            PETSc DM stored in ``parentmesh``.
-        parentmesh : firedrake.mesh.topology.AbstractMeshTopology
-            Mesh topology within which the vertex-only mesh topology is immersed.
-        name : str
-            Name of the mesh topology.
-        reorder : bool
-            Whether to reorder the mesh entities.
-        input_ordering_swarm : ``FiredrakeDMSwarm``
-            The swarm from which the input-ordering vertex-only mesh is constructed.
-        perm_is : petsc4py.PETSc.IS
-            `PETSc.IS` that is used as ``_dm_renumbering``; only
-            makes sense if we know the exact parallel distribution of ``plex``
-            at the time of mesh topology construction like when we load mesh
-            along with its distribution. If given, ``reorder`` param will be ignored.
-        distribution_name : str
-            Name of the parallel distribution; if `None`, automatically generated.
-        permutation_name : str
-            Name of the entity permutation (reordering); if `None`, automatically generated.
-
-        """
         if MPI.Comm.Compare(parentmesh.comm, swarm.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
             raise ValueError("Parent mesh communicator and swarm communicator are not congruent")
         self._distribution_parameters = {"partition": False,
@@ -664,12 +660,12 @@ def VertexOnlyMesh(mesh, vertexcoords, reorder=None, missing_points_behaviour='e
     vertexcoords : :data:`numpy.typing.ArrayLike`
         A list of coordinate tuples which defines the vertices.
     reorder : bool | None
-        optional flag indicating whether to reorder
+        Optional flag indicating whether to reorder
         meshes for better cache locality.  If not supplied the
         default value in ``parameters["reorder_meshes"]``
         is used.
     missing_points_behaviour : str
-        optional string argument for what to do
+        Optional string argument for what to do
         when vertices which are outside of the mesh are discarded. If
         ``'warn'``, will print a warning. If ``'error'`` will raise a
         :class:`~.VertexOnlyMeshMissingPointsError`. If ``'ignore'``, will do
@@ -1358,11 +1354,11 @@ def _generate_default_mesh_reference_coordinates_name(name):
     Parameters
     ----------
     name : str
-        the mesh name.
+        The mesh name.
 
     Returns
     -------
     str
-        the default mesh reference coordinates name.
+        The default mesh reference coordinates name.
     """
     return "_".join([name, "reference_coordinates"])

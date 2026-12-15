@@ -40,7 +40,7 @@ def _from_exodus(filename, comm):
     filename : str
         The mesh filename.
     comm : mpi4py.MPI.Comm | None
-        communicator to build the mesh on.
+        Communicator to build the mesh on.
 
     Returns
     -------
@@ -61,7 +61,7 @@ def _from_cgns(filename, comm):
     filename : str
         The mesh filename.
     comm : mpi4py.MPI.Comm | None
-        communicator to build the mesh on.
+        Communicator to build the mesh on.
 
     Returns
     -------
@@ -83,7 +83,7 @@ def _from_triangle(filename, dim, comm):
     dim : int
         The embedding dimension.
     comm : mpi4py.MPI.Comm
-        communicator to build the mesh on.
+        Communicator to build the mesh on.
 
     Returns
     -------

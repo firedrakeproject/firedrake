@@ -159,7 +159,7 @@ def to_jax(x: Union[Function, Constant], gather: Optional[bool] = False, batched
         Additional arguments to be passed to the :class:`jax.Array` constructor such as:
 
         - device: device on which the tensor is allocated
-        - dtype: the desired data type of returned tensor (default: type of `x.dat.data`)
+        - dtype: the desired data type of returned tensor (default: type of `x.dat.data`).
 
     Returns
     -------

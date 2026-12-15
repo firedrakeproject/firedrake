@@ -376,6 +376,42 @@ def get_array(function):
 
 
 class VTKFile:
+    r"""An object for outputting data for visualisation.
+
+    This produces output in VTU format, suitable for visualisation
+    with Paraview or other VTK-capable visualisation packages.
+
+
+    Parameters
+    ----------
+    filename : str | os.PathLike
+        The name of the output file (must end in ``.pvd``).
+    project_output : bool
+        Should the output be projected to
+        a computed output space?  Default is to use interpolation.
+    comm : mpi4py.MPI.Comm | None
+        The MPI communicator to use.
+    mode : str
+        "w" to overwrite any existing file, "a" to append to an existing file.
+    target_degree : int | None
+        Override the degree of the output space.
+    target_continuity : ufl.sobolevspace.SobolevSpace | None
+        Override the continuity of the output space.
+        A UFL :class:`ufl.sobolevspace.SobolevSpace` object: ``H1`` for a
+        continuous output and ``L2`` for a discontinuous output.
+    adaptive : bool
+        Allow different meshes at different exports if ``True``.
+
+    Notes
+    -----
+    .. note::
+
+       Visualisation is only possible for Lagrange fields (either
+       continuous or discontinuous).  All other fields are first
+       either projected or interpolated to Lagrange elements
+       before storing for visualisation purposes.
+    """
+
     _header = (
         b'<?xml version="1.0" ?>\n'
         b'<VTKFile type="Collection" version="0.1" '
@@ -394,41 +430,6 @@ class VTKFile:
         target_continuity=None,
         adaptive=False,
     ):
-        """Create an object for outputting data for visualisation.
-
-        This produces output in VTU format, suitable for visualisation
-        with Paraview or other VTK-capable visualisation packages.
-
-
-        Parameters
-        ----------
-        filename : str | os.PathLike
-            The name of the output file (must end in ``.pvd``).
-        project_output : bool
-            Should the output be projected to
-            a computed output space?  Default is to use interpolation.
-        comm : mpi4py.MPI.Comm | None
-            The MPI communicator to use.
-        mode : str
-            "w" to overwrite any existing file, "a" to append to an existing file.
-        target_degree : int | None
-            Override the degree of the output space.
-        target_continuity : ufl.sobolevspace.SobolevSpace | None
-            Override the continuity of the output space.
-            A UFL :class:`ufl.sobolevspace.SobolevSpace` object: ``H1`` for a
-            continuous output and ``L2`` for a discontinuous output.
-        adaptive : bool
-            Allow different meshes at different exports if ``True``.
-
-        Notes
-        -----
-        .. note::
-
-           Visualisation is only possible for Lagrange fields (either
-           continuous or discontinuous).  All other fields are first
-           either projected or interpolated to Lagrange elements
-           before storing for visualisation purposes.
-        """
         filename = os.path.abspath(filename)
         basename, ext = os.path.splitext(filename)
         if ext not in (".pvd",):

@@ -84,29 +84,29 @@ def IntervalMesh(
     Parameters
     ----------
     ncells : int
-        The number of the cells over the interval.
+        The number of cells over the interval.
     length_or_left : float
         The length of the interval (if ``right``
         is not provided) or else the left hand boundary point.
     right : float | None
-        (optional) position of the right
+        Optional position of the right
         boundary point (in which case ``length_or_left`` should
         be the left boundary point).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
 
@@ -164,22 +164,22 @@ def UnitIntervalMesh(
     Parameters
     ----------
     ncells : int
-        The number of the cells over the interval.
+        The number of cells over the interval.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
 
@@ -218,22 +218,22 @@ def PeriodicIntervalMesh(
     ncells : int
         The number of cells over the interval.
     length : float
-        The length the interval.
+        The length of the interval.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -277,20 +277,20 @@ def PeriodicUnitIntervalMesh(
     ncells : int
         The number of cells in the interval.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -330,18 +330,18 @@ def OneElementThickMesh(
     Ly : float
         The width of the domain in the y-direction.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -516,20 +516,20 @@ def UnitTriangleMesh(
     Parameters
     ----------
     refinement_level : int
-        Number of uniform refinements to perform
+        Number of uniform refinements to perform.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -607,26 +607,26 @@ def RectangleMesh(
     originY : float
         The Y coordinates of the lower left corner of the rectangle.
     quadrilateral : bool
-        (optional), creates quadrilateral mesh, defaults to False
+        (optional), creates quadrilateral mesh, defaults to False.
     reorder : bool | None
-        (optional), should the mesh be reordered
+        (optional), should the mesh be reordered.
     diagonal : str | None
         For triangular meshes, should the diagonal go
         from bottom left to top right (``"right"``), or top left to
         bottom right (``"left"``), or put in both diagonals (``"crossed"``).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
 
@@ -687,30 +687,30 @@ def TensorRectangleMesh(
     Parameters
     ----------
     xcoords : :data:`numpy.typing.ArrayLike`
-        mesh points for the x direction
+        Mesh points for the x direction.
     ycoords : :data:`numpy.typing.ArrayLike`
-        mesh points for the y direction
+        Mesh points for the y direction.
     quadrilateral : bool
         (optional), creates quadrilateral mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered
+        (optional), should the mesh be reordered.
     diagonal : str | None
         For triangular meshes, should the diagonal go
         from bottom left to top right (``"right"``), or top left to
         bottom right (``"left"``), or put in both diagonals (``"crossed"``).
         Default is ``"left"``.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing.
+        The name of the parallel distribution used when checkpointing.
         If ``None``, the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing.
+        The name of the entity permutation (reordering) used when checkpointing.
         If ``None``, the name is automatically generated.
 
     Notes
@@ -820,16 +820,16 @@ def SquareMesh(
         The refinement strategy used for non-quadrilateral meshes. Must be
         one of ``"crossed"``, ``"left"``, ``"right"``.
     distribution_parameters : dict | None
-        Options controlling mesh distribution, see :func:`.Mesh` for details.
+        Options controlling mesh distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm
         Optional communicator to build the mesh on.
     name : str
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing; if `None`,
+        The name of the parallel distribution used when checkpointing; if `None`,
         the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing;
+        The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
 
     Returns
@@ -893,16 +893,16 @@ def UnitSquareMesh(
     quadrilateral : bool
         Flag indicating whether to create a quadrilateral mesh.
     distribution_parameters : dict | None
-        Options controlling mesh distribution, see :func:`.Mesh` for details.
+        Options controlling mesh distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm
         Optional communicator to build the mesh on.
     name : str
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing; if `None`,
+        The name of the parallel distribution used when checkpointing; if `None`,
         the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing;
+        The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
 
     Returns
@@ -971,7 +971,7 @@ def PeriodicRectangleMesh(
     reorder : bool | None
         Flag indicating whether to reorder the mesh.
     distribution_parameters : dict | None
-        Options controlling mesh distribution, see :func:`.Mesh` for details.
+        Options controlling mesh distribution. See :func:`.Mesh` for details.
     diagonal : str | None
         The refinement strategy used for non-quadrilateral meshes. Must be
         one of ``"crossed"``, ``"left"``, ``"right"``.
@@ -980,10 +980,10 @@ def PeriodicRectangleMesh(
     name : str
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing; if `None`,
+        The name of the parallel distribution used when checkpointing; if `None`,
         the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing;
+        The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
 
     Returns
@@ -1079,7 +1079,7 @@ def PeriodicSquareMesh(
     reorder : bool | None
         Flag indicating whether to reorder the mesh.
     distribution_parameters : dict | None
-        Options controlling mesh distribution, see :func:`.Mesh` for details.
+        Options controlling mesh distribution. See :func:`.Mesh` for details.
     diagonal : str | None
         The refinement strategy used for non-quadrilateral meshes. Must be
         one of ``"crossed"``, ``"left"``, ``"right"``.
@@ -1088,10 +1088,10 @@ def PeriodicSquareMesh(
     name : str
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing; if `None`,
+        The name of the parallel distribution used when checkpointing; if `None`,
         the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing;
+        The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
 
     Returns
@@ -1158,7 +1158,7 @@ def PeriodicUnitSquareMesh(
     reorder : bool | None
         Flag indicating whether to reorder the mesh.
     distribution_parameters : dict | None
-        Options controlling mesh distribution, see :func:`.Mesh` for details.
+        Options controlling mesh distribution. See :func:`.Mesh` for details.
     diagonal : str | None
         The refinement strategy used for non-quadrilateral meshes. Must be
         one of ``"crossed"``, ``"left"``, ``"right"``.
@@ -1167,10 +1167,10 @@ def PeriodicUnitSquareMesh(
     name : str
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing; if `None`,
+        The name of the parallel distribution used when checkpointing; if `None`,
         the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing;
+        The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
 
     Returns
@@ -1224,28 +1224,28 @@ def CircleManifoldMesh(
     Parameters
     ----------
     ncells : int
-        number of cells the circle should be
-        divided into (min 3)
+        Number of cells the circle should be
+        divided into (min 3).
     radius : float
         (optional) radius of the circle to approximate.
     degree : int
-        polynomial degree of coordinate space (e.g.,
+        Polynomial degree of coordinate space (e.g.,
         cells are straight line segments if degree=1).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -1312,22 +1312,22 @@ def UnitDiskMesh(
     Parameters
     ----------
     refinement_level : int
-        optional number of refinements (0 is a diamond)
+        Optional number of refinements (0 is a diamond).
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -1401,22 +1401,22 @@ def UnitBallMesh(
     Parameters
     ----------
     refinement_level : int
-        optional number of refinements (0 is an octahedron)
+        Optional number of refinements (0 is an octahedron).
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional MPI communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -1498,11 +1498,11 @@ def UnitTetrahedronMesh(
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -1539,29 +1539,29 @@ def TensorBoxMesh(
     Parameters
     ----------
     xcoords : :data:`numpy.typing.ArrayLike`
-        Location of nodes in the x direction
+        Location of nodes in the x direction.
     ycoords : :data:`numpy.typing.ArrayLike`
-        Location of nodes in the y direction
+        Location of nodes in the y direction.
     zcoords : :data:`numpy.typing.ArrayLike`
-        Location of nodes in the z direction
+        Location of nodes in the z direction.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     diagonal : str
         Two ways of cutting hexadra, should be cut into 6
         tetrahedra (``"default"``), or 5 tetrahedra thus less biased
-        (``"crossed"``)
+        (``"crossed"``).
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing.
+        The name of the parallel distribution used when checkpointing.
         If ``None``, the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing.
+        The name of the entity permutation (reordering) used when checkpointing.
         If ``None``, the name is automatically generated.
 
     Notes
@@ -1710,37 +1710,37 @@ def BoxMesh(
     Parameters
     ----------
     nx : int
-        The number of cells in the x direction
+        The number of cells in the x direction.
     ny : int
-        The number of cells in the y direction
+        The number of cells in the y direction.
     nz : int
-        The number of cells in the z direction
+        The number of cells in the z direction.
     Lx : float
-        The extent in the x direction
+        The extent in the x direction.
     Ly : float
-        The extent in the y direction
+        The extent in the y direction.
     Lz : float
-        The extent in the z direction
+        The extent in the z direction.
     hexahedral : bool
         (optional), creates hexahedral mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     diagonal : str
         Two ways of cutting hexadra, should be cut into 6
         tetrahedra (``"default"``), or 5 tetrahedra thus less biased
-        (``"crossed"``)
+        (``"crossed"``).
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        The name of parallel distribution used when checkpointing.
+        The name of the parallel distribution used when checkpointing.
         If ``None``, the name is automatically generated.
     permutation_name : str | None
-        The name of entity permutation (reordering) used when checkpointing.
+        The name of the entity permutation (reordering) used when checkpointing.
         If ``None``, the name is automatically generated.
 
     Notes
@@ -1814,30 +1814,30 @@ def CubeMesh(
     Parameters
     ----------
     nx : int
-        The number of cells in the x direction
+        The number of cells in the x direction.
     ny : int
-        The number of cells in the y direction
+        The number of cells in the y direction.
     nz : int
-        The number of cells in the z direction
+        The number of cells in the z direction.
     L : float
-        The extent in the x, y and z directions
+        The extent in the x, y and z directions.
     hexahedral : bool
         (optional), creates hexahedral mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
 
@@ -1887,28 +1887,28 @@ def UnitCubeMesh(
     Parameters
     ----------
     nx : int
-        The number of cells in the x direction
+        The number of cells in the x direction.
     ny : int
-        The number of cells in the y direction
+        The number of cells in the y direction.
     nz : int
-        The number of cells in the z direction
+        The number of cells in the z direction.
     hexahedral : bool
         (optional), creates hexahedral mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
 
@@ -1978,7 +1978,7 @@ def PeriodicBoxMesh(
     reorder : bool | None
         Whether to reorder the mesh.
     distribution_parameters : dict | None
-        Options controlling mesh distribution, see :func:`.Mesh` for details.
+        Options controlling mesh distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm
         Communicator to build the mesh on.
     name : str
@@ -2144,7 +2144,7 @@ def PeriodicUnitCubeMesh(
     reorder : bool | None
         Should the mesh be reordered?
     distribution_parameters : dict | None
-        Options controlling mesh distribution, see :func:`.Mesh` for details.
+        Options controlling mesh distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm
         Communicator to build the mesh on.
     name : str
@@ -2218,28 +2218,28 @@ def IcosahedralSphereMesh(
 
         .. math::
 
-            a = \\frac{R}{\\sin(2 \\pi / 5)}
+            a = \\frac{R}{\\sin(2 \\pi / 5)}.
     refinement_level : int
-        optional number of refinements (0 is an
+        Optional number of refinements (0 is an
         icosahedron).
     degree : int
-        polynomial degree of coordinate space (e.g.,
+        Polynomial degree of coordinate space (e.g.,
         flat triangles if degree=1).
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -2348,26 +2348,26 @@ def UnitIcosahedralSphereMesh(
     Parameters
     ----------
     refinement_level : int
-        optional number of refinements (0 is an
+        Optional number of refinements (0 is an
         icosahedron).
     degree : int
-        polynomial degree of coordinate space (e.g.,
+        Polynomial degree of coordinate space (e.g.,
         flat triangles if degree=1).
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -2409,32 +2409,32 @@ def OctahedralSphereMesh(
     radius : float
         The radius of the sphere to approximate.
     refinement_level : int
-        optional number of refinements (0 is an
+        Optional number of refinements (0 is an
         octahedron).
     degree : int
-        polynomial degree of coordinate space (e.g.,
+        Polynomial degree of coordinate space (e.g.,
         flat triangles if degree=1).
     hemisphere : str
-        One of "both", "north", or "south"
+        One of "both", "north", or "south".
     z0 : float
-        for abs(z/R)>z0, blend from a mesh where the higher-order
+        For abs(z/R)>z0, blend from a mesh where the higher-order
         non-vertex nodes are on lines of latitude to a mesh where these nodes
         are just pushed out radially from the equivalent P1 mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -2573,32 +2573,32 @@ def UnitOctahedralSphereMesh(
     Parameters
     ----------
     refinement_level : int
-        optional number of refinements (0 is an
+        Optional number of refinements (0 is an
         octahedron).
     degree : int
-        polynomial degree of coordinate space (e.g.,
+        Polynomial degree of coordinate space (e.g.,
         flat triangles if degree=1).
     hemisphere : str
-        One of "both", "north", or "south"
+        One of "both", "north", or "south".
     z0 : float
-        for abs(z)>z0, blend from a mesh where the higher-order
+        For abs(z)>z0, blend from a mesh where the higher-order
         non-vertex nodes are on lines of latitude to a mesh where these nodes
         are just pushed out radially from the equivalent P1 mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -2770,25 +2770,25 @@ def CubedSphereMesh(
     radius : float
         The radius of the sphere to approximate.
     refinement_level : int
-        optional number of refinements (0 is a cube).
+        Optional number of refinements (0 is a cube).
     degree : int
-        polynomial degree of coordinate space (e.g.,
+        Polynomial degree of coordinate space (e.g.,
         bilinear quads if degree=1).
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -2846,25 +2846,25 @@ def UnitCubedSphereMesh(
     Parameters
     ----------
     refinement_level : int
-        optional number of refinements (0 is a cube).
+        Optional number of refinements (0 is a cube).
     degree : int
-        polynomial degree of coordinate space (e.g.,
+        Polynomial degree of coordinate space (e.g.,
         bilinear quads if degree=1).
     reorder : bool | None
-        (optional), should the mesh be reordered?
+        Whether the mesh should be reordered (optional).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -2899,30 +2899,30 @@ def TorusMesh(
     Parameters
     ----------
     nR : int
-        The number of cells in the major direction (min 3)
+        The number of cells in the major direction (min 3).
     nr : int
-        The number of cells in the minor direction (min 3)
+        The number of cells in the minor direction (min 3).
     R : float
-        The major radius
+        The major radius.
     r : float
-        The minor radius
+        The minor radius.
     quadrilateral : bool
         (optional), creates quadrilateral mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered
+        (optional), should the mesh be reordered.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
     """
@@ -3003,26 +3003,26 @@ def AnnulusMesh(
     Parameters
     ----------
     R : float
-        The outer radius
+        The outer radius.
     r : float
-        The inner radius
+        The inner radius.
     nr : int
-        (optional), number of cells in the radial direction
+        (optional), number of cells in the radial direction.
     nt : int
-        (optional), number of cells in the circumferential direction (min 3)
+        (optional), number of cells in the circumferential direction (min 3).
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if ``None``, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if ``None``, the name is automatically
         generated.
     """
@@ -3065,28 +3065,28 @@ def SolidTorusMesh(
     Parameters
     ----------
     R : float
-        The major radius
+        The major radius.
     r : float
-        The minor radius
+        The minor radius.
     nR : int
-        (optional), number of cells in the major direction (min 3)
+        (optional), number of cells in the major direction (min 3).
     refinement_level : int
         (optional), number of times the base disk mesh is refined.
     reorder : bool | None
-        (optional), should the mesh be reordered
+        (optional), should the mesh be reordered.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm | None
         Optional communicator to build the mesh on.
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if ``None``, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if ``None``, the name is automatically
         generated.
     """
@@ -3136,10 +3136,10 @@ def CylinderMesh(
     Parameters
     ----------
     nr : int
-        number of cells the cylinder circumference should be
-        divided into (min 3)
+        Number of cells the cylinder circumference should be
+        divided into (min 3).
     nl : int
-        number of cells along the longitudinal axis of the cylinder
+        Number of cells along the longitudinal axis of the cylinder.
     radius : float
         (optional) radius of the cylinder to approximate.
     depth : float
@@ -3152,8 +3152,8 @@ def CylinderMesh(
     reorder : bool | None
         Whether to reorder the mesh.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     diagonal : str | None
         (optional), one of ``"crossed"``, ``"left"``, ``"right"``.
         Not valid for quad meshes.
@@ -3162,11 +3162,11 @@ def CylinderMesh(
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
 
@@ -3322,22 +3322,22 @@ def PartiallyPeriodicRectangleMesh(
     Parameters
     ----------
     nx : int
-        The number of cells in the x direction
+        The number of cells in the x direction.
     ny : int
-        The number of cells in the y direction
+        The number of cells in the y direction.
     Lx : float
-        The extent in the x direction
+        The extent in the x direction.
     Ly : float
-        The extent in the y direction
+        The extent in the y direction.
     direction : str
         The direction of the periodicity.
     quadrilateral : bool
         (optional), creates quadrilateral mesh.
     reorder : bool | None
-        (optional), should the mesh be reordered
+        (optional), should the mesh be reordered.
     distribution_parameters : dict | None
-        options controlling mesh
-        distribution, see :func:`.Mesh` for details.
+        Options controlling mesh
+        distribution. See :func:`.Mesh` for details.
     diagonal : str | None
         (optional), one of ``"crossed"``, ``"left"``, ``"right"``.
         Not valid for quad meshes.
@@ -3346,11 +3346,11 @@ def PartiallyPeriodicRectangleMesh(
     name : str | None
         Optional name of the mesh.
     distribution_name : str | None
-        the name of parallel distribution used
+        The name of the parallel distribution used
         when checkpointing; if `None`, the name is automatically
         generated.
     permutation_name : str | None
-        the name of entity permutation (reordering) used
+        The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
 

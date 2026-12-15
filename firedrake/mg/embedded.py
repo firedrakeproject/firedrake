@@ -18,6 +18,21 @@ class Op(IntEnum):
 
 
 class TransferManager(object):
+    r"""A manager for transfers between levels in a multigrid hierarchy.
+
+    Parameters
+    ----------
+    native_transfers : dict | None
+        A mapping from UFL elements to natively supported transfer
+        operators. Each value must be a three-tuple containing the
+        prolong, restrict, and inject operators.
+    use_averaging : bool
+        Whether to use averaging to approximate the projection out of an
+        embedded DG space. If false, perform a global L2 projection.
+    mat_type : str
+        The matrix assembly type for prolongation and restriction.
+    """
+
     class Cache(object):
         """A caching object for work vectors and matrices.
 
@@ -40,20 +55,6 @@ class TransferManager(object):
             self._V_dof_weights = {}
 
     def __init__(self, *, native_transfers=None, use_averaging=True, mat_type="matfree"):
-        """Manage transfers between levels in a multigrid hierarchy.
-
-        Parameters
-        ----------
-        native_transfers : dict | None
-            A mapping from UFL elements to natively supported transfer
-            operators. Each value must be a three-tuple containing the
-            prolong, restrict, and inject operators.
-        use_averaging : bool
-            Whether to use averaging to approximate the projection out of an
-            embedded DG space. If false, perform a global L2 projection.
-        mat_type : str
-            The matrix assembly type for prolongation and restriction.
-        """
         self.native_transfers = native_transfers or {}
         self.use_averaging = use_averaging
         self.caches = {}

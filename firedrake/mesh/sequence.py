@@ -35,19 +35,17 @@ def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSe
 
 
 class MeshSequenceGeometry(ufl.MeshSequence):
-    """A representation of mixed mesh geometry."""
+    r"""A representation of mixed mesh geometry.
+
+    Parameters
+    ----------
+    meshes : collections.abc.Sequence[firedrake.mesh.geometry.MeshGeometry]
+        `MeshGeometry`s to make `MeshSequenceGeometry` with.
+    set_hierarchy : bool
+        Flag for making hierarchy.
+    """
 
     def __init__(self, meshes: Sequence[MeshGeometry], set_hierarchy=True):
-        """Initialise.
-
-        Parameters
-        ----------
-        meshes : collections.abc.Sequence[firedrake.mesh.geometry.MeshGeometry]
-            `MeshGeometry`s to make `MeshSequenceGeometry` with.
-        set_hierarchy : bool
-            Flag for making hierarchy.
-
-        """
         for m in meshes:
             if not isinstance(m, MeshGeometry):
                 raise ValueError(f"Got {type(m)}")
@@ -134,17 +132,15 @@ class MeshSequenceGeometry(ufl.MeshSequence):
 
 
 class MeshSequenceTopology:
-    """A representation of mixed mesh topology."""
+    r"""A representation of mixed mesh topology.
+
+    Parameters
+    ----------
+    meshes : collections.abc.Sequence[firedrake.mesh.topology.AbstractMeshTopology]
+        `MeshTopology`s to make `MeshSequenceTopology` with.
+    """
 
     def __init__(self, meshes):
-        """Initialise.
-
-        Parameters
-        ----------
-        meshes : collections.abc.Sequence[firedrake.mesh.topology.AbstractMeshTopology]
-            `MeshTopology`s to make `MeshSequenceTopology` with.
-
-        """
         for m in meshes:
             if not isinstance(m, AbstractMeshTopology):
                 raise ValueError(f"Got {type(m)}")

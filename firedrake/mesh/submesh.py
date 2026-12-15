@@ -21,10 +21,10 @@ def RelabeledMesh(mesh, indicator_functions, subdomain_ids, **kwargs):
     Parameters
     ----------
     mesh : firedrake.mesh.geometry.MeshGeometry
-        base :class:`~.MeshGeometry` object using which the
+        Base :class:`~.MeshGeometry` object using which the
         new one is constructed.
     indicator_functions : collections.abc.Sequence[firedrake.function.Function]
-        list of indicator functions that mark
+        List of indicator functions that mark
         selected entities (cells or facets) as 1; must use
         "DP"/"DQ" (degree 0) functions to mark cell entities and
         "P" (degree 1) functions in 1D or "HDiv Trace" (degree 0) functions
@@ -32,11 +32,11 @@ def RelabeledMesh(mesh, indicator_functions, subdomain_ids, **kwargs):
         Can use "Q" (degree 2) functions for 3D hex meshes until
         we support "HDiv Trace" elements on hex.
     subdomain_ids : collections.abc.Sequence[int]
-        list of subdomain ids associated with
+        List of subdomain ids associated with
         the indicator functions in indicator_functions; thus,
         must have the same length as indicator_functions.
     name : str | None
-        optional name of the output mesh object.
+        Optional name of the output mesh object.
     """
     import firedrake.function as function
 
@@ -173,7 +173,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
         Defaults to ``'Cell Sets'`` or ``'Face Sets'`` depending on ``subdim``.
     name : str |  None
         Name of the submesh.
-        Defaults to ``mesh.name + "_submesh"``·
+        Defaults to ``mesh.name + "_submesh"``·.
     ignore_halo : bool
         Whether to exclude the halo from the submesh.
     reorder : bool | None
