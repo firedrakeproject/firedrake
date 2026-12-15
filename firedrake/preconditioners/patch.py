@@ -72,7 +72,9 @@ class EntityNodeMap:
             and other.integral_type == self.integral_type
         )
 
-    dtype = PETSc.IntType
+    @property
+    def dtype(self):
+        return PETSc.IntType
 
     @cached_property
     def values(self) -> numpy.ndarray:
@@ -125,10 +127,9 @@ class PatchCallable:
 
     @cached_property
     def ctypes_callable(self):
-        """Pointer to the compiled evaluation callback function.
+        """Return a pointer to the compiled evaluation callback function.
 
         This is the function passed to 'PCPatchSetComputeOperator' and friends.
-
         """
         cppargs = petsctools.get_petsc_dirs(prefix="-I", subdir="include")
         ldargs = [
@@ -159,10 +160,9 @@ class PatchCallable:
 
     @cached_property
     def ctypes_struct_address(self):
-        """Pointer to the 'context' struct passed to the callback function.
+        """Return a pointer to the 'context' struct passed to the callback function.
 
         This is passed to 'PCPatchSetComputeOperator' and friends.
-
         """
         return ctypes.addressof(self._ctypes_struct)
 
@@ -175,18 +175,17 @@ class PatchCallable:
 
         Returns
         -------
-        args
+        args : list[tuple[pyop3.Dat, tuple[collections.abc.Hashable, numpy.ndarray] | None] | pyop3.Scalar]
             List of pyop3 objects that are used in the wrapper kernel. The
             order matches the order that arguments are passed into the local
             kernel. The output tensor and optional state dat are not included.
             Dats are included as a 2-tuple of ``(dat, map)`` where ``map``
             can be `None`.
-        names
+        names : dict[collections.abc.Hashable, str]
             Mapping from pyop3 objects to their names in the wrapper kernel.
-        state_index
+        state_index : int | None
             Index of the state coefficient in the local kernel. `None` if
             state is not provided.
-
         """
         args: list[tuple[op3.Dat, EntityNodeMap | None] | op3.Scalar] = []
         names: dict[op3.Dat | op3.Scalar | EntityNodeMap, str] = {}
@@ -251,16 +250,14 @@ class PatchCallable:
         elif self.kinfo.integral_type == "exterior_facet":
             add_dat(self._mesh.exterior_facet_local_facet_indices, 1)
 
-        # breakpoint()
         return args, names, state_index
 
     @cached_property
     def _wrapper_kernel_args(self):
-        """Arguments that are passed to the wrapper kernel.
+        """Return the arguments that are passed to the wrapper kernel.
 
         This function 'explodes' the ``_args`` attribute by placing the maps
         used by dats at the end.
-
         """
         flat_args = []
         maps = []
@@ -656,9 +653,15 @@ def make_patch_callables(form: ufl.Form, state: Function | None) -> tuple[
 def select_entity(p, dm=None, exclude=None):
     """Filter entities based on some label.
 
-    :arg p: the entity.
-    :arg dm: the DMPlex object to query for labels.
-    :arg exclude: The label marking points to exclude."""
+    Parameters
+    ----------
+    p : int
+        The entity.
+    dm : PETSc.DMPlex | None
+        The DMPlex object to query for labels.
+    exclude : str | None
+        The label marking points to exclude.
+    """
     if exclude is None:
         return True
     else:
@@ -759,7 +762,7 @@ class PlaneSmoother:
         sentinel = object()
         sweeps = PETSc.Options(prefix).getString("pc_patch_construct_ps_sweeps", default=sentinel)
         if sweeps == sentinel:
-            raise ValueError("Must set %spc_patch_construct_ps_sweeps" % prefix)
+            raise ValueError(f"Must set {prefix}pc_patch_construct_ps_sweeps")
 
         patches = []
         import re
@@ -771,7 +774,7 @@ class PlaneSmoother:
                 try:
                     axis = context.appctx[sweep_split[0]]
                 except KeyError:
-                    raise KeyError("PlaneSmoother axis key %s not provided" % sweep_split[0])
+                    raise KeyError(f"PlaneSmoother axis key {sweep_split[0]} not provided")
 
             dir = {'+': +1, '-': -1}[sweep_split[1]]
             # Either use equispaced bins for relaxation or get from appctx
@@ -783,7 +786,7 @@ class PlaneSmoother:
                     divisions = context.appctx[sweep_split[2]]
                     entities = self.sort_entities(dm, axis, dir, divisions=divisions)
                 except KeyError:
-                    raise KeyError("PlaneSmoother division key %s not provided" % sweep_split[2:])
+                    raise KeyError(f"PlaneSmoother division key {sweep_split[2:]} not provided")
 
             for patch in entities:
                 if not patch:
@@ -803,7 +806,7 @@ class PatchBase(PCSNESBase):
         if ctx is None:
             raise ValueError("No context found on form")
         if not isinstance(ctx, _SNESContext):
-            raise ValueError("Don't know how to get form from %r" % ctx)
+            raise ValueError(f"Don't know how to get form from {ctx!r}")
 
         J, bcs = self.form(obj)
         V = J.arguments()[0].function_space()
@@ -935,7 +938,7 @@ class PatchBase(PCSNESBase):
                     )
 
         patch.setDM(self.plex)
-        patch.setPatchCellNumbering(mesh_unique._plex_to_entity_numbering_sec("cell"))
+        patch.setPatchCellNumbering(mesh_unique._dm_to_entity_numbering_sec("cell"))
 
         dms = [V_.dm for V_ in V]
         cell_dof_maps = [V_.cell_dof_map_dat.data_ro for V_ in V]
@@ -973,9 +976,9 @@ class PatchBase(PCSNESBase):
     def user_construction_op(self, obj, *args, **kwargs):
         prefix = obj.getOptionsPrefix() or ""
         sentinel = object()
-        usercode = PETSc.Options(prefix).getString("%s_patch_construct_python_type" % self._objectname, default=sentinel)
+        usercode = PETSc.Options(prefix).getString(f"{self._objectname}_patch_construct_python_type", default=sentinel)
         if usercode == sentinel:
-            raise ValueError("Must set %s%s_patch_construct_python_type" % (prefix, self._objectname))
+            raise ValueError(f"Must set {prefix}{self._objectname}_patch_construct_python_type")
 
         (modname, funname) = usercode.rsplit('.', 1)
         mod = __import__(modname)

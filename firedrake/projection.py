@@ -24,7 +24,7 @@ def sanitise_input(v, V):
     elif isinstance(v, ufl.classes.Expr):
         return v
     else:
-        raise ValueError("Can't project from source object %r" % v)
+        raise ValueError(f"Can't project from source object {v!r}")
 
 
 def create_output(V, name=None):
@@ -33,7 +33,7 @@ def create_output(V, name=None):
     elif isinstance(V, function.Function):
         return V
     else:
-        raise ValueError("Can't project into target object %r" % V)
+        raise ValueError(f"Can't project into target object {V!r}")
 
 
 def check_meshes(source, target):
@@ -44,8 +44,7 @@ def check_meshes(source, target):
     if target_mesh is None:
         raise ValueError("Target space must have a mesh")
     if source_mesh.ufl_cell() != target_mesh.ufl_cell():
-        raise ValueError("Mismatching cells in source (%r) and target (%r) meshes" %
-                         (source_mesh.ufl_cell(), target_mesh.ufl_cell()))
+        raise ValueError(f"Mismatching cells in source ({source_mesh.ufl_cell()!r}) and target ({target_mesh.ufl_cell()!r}) meshes")
     return source_mesh, target_mesh
 
 
@@ -62,28 +61,28 @@ def project(
     name: Optional[str] = None,
     ad_block_tag: Optional[str] = None
 ) -> firedrake.Function:
-    """Project a UFL expression into a :class:`.FunctionSpace` .
+    """Project a UFL expression into a :class:`.FunctionSpace`.
 
     Parameters
     ----------
-    v
+    v : ufl.core.expr.Expr
         The :class:`ufl.core.expr.Expr` to project.
-    V
+    V : firedrake.functionspaceimpl.WithGeometry | firedrake.function.Function
         The :class:`.FunctionSpace` or :class:`firedrake.function.Function` to project into.
-    bcs
+    bcs : firedrake.bcs.BCBase | collections.abc.Sequence[firedrake.bcs.BCBase] | None
         Boundary conditions to apply in the projection.
-    solver_parameters
+    solver_parameters : dict | None
         Parameters to pass to the solver used when projecting.
-    form_compiler_parameters
+    form_compiler_parameters : dict | None
         Parameters to the form compiler.
-    use_slate_for_inverse
+    use_slate_for_inverse : bool | None
         Compute mass inverse cell-wise using SLATE (ignored for non-DG
         function spaces).
-    quadrature_degree
+    quadrature_degree : int | tuple[int, ...] | None
         Quadrature degree to use when approximating integrands.
-    name
+    name : str | None
         The name of the resulting :class:`firedrake.function.Function`.
-    ad_block_tag
+    ad_block_tag : str | None
         String for tagging the resulting block on the Pyadjoint tape.
 
     Returns
@@ -93,15 +92,13 @@ def project(
 
     Notes
     -----
-
     It is possible to project onto the trace space 'DGT', but not onto
     other trace spaces e.g. into the restriction of CG onto the facets.
 
     If ``V`` is a :class:`firedrake.function.Function` then ``v`` is projected into ``V``
-    and ``V`` is returned. If `V` is a :class:`.FunctionSpace` then
+    and ``V`` is returned. If ``V`` is a :class:`.FunctionSpace` then
     ``v`` is projected into a new :class:`firedrake.function.Function` and that
     :class:`firedrake.function.Function` is returned.
-
     """
     val = Projector(
         v,
@@ -235,8 +232,7 @@ class ProjectorBase(metaclass=abc.ABCMeta):
 
 
 class BasicProjector(ProjectorBase):
-    """
-    A basic projector projects a UFL expression into a function space
+    """A basic projector projects a UFL expression into a function space
     and places the result in a function from that function space,
     allowing the solver to be reused. The difference to the
     :class:`.SupermeshProjector` is that both function spaces are
@@ -307,7 +303,7 @@ def Projector(
     use_slate_for_inverse: Optional[bool] = False,
     quadrature_degree: Optional[Union[int, tuple[int]]] = None
 ):
-    """ Projection class.
+    """Create a projector.
 
     A projector projects a UFL expression into a function space
     and places the result in a function from that function space,
@@ -319,31 +315,30 @@ def Projector(
 
     Parameters
     ----------
-    v
+    v : ufl.core.expr.Expr
         The :class:`ufl.core.expr.Expr` to project.
-    v_out
+    v_out : firedrake.functionspaceimpl.WithGeometry | firedrake.function.Function
         The :class:`.FunctionSpace` or :class:`firedrake.function.Function` to project into.
-    bcs
+    bcs : firedrake.bcs.BCBase | collections.abc.Sequence[firedrake.bcs.BCBase] | None
         Boundary conditions to apply in the projection.
-    solver_parameters
+    solver_parameters : dict | None
         Parameters to pass to the solver used when projecting.
-    form_compiler_parameters
+    form_compiler_parameters : dict | None
         Parameters to the form compiler.
-    constant_jacobian
+    constant_jacobian : bool | None
         Whether the projection matrix constant between calls. Set to ``False``
         if using moving meshes.
-    use_slate_for_inverse
+    use_slate_for_inverse : bool | None
         Compute mass inverse cell-wise using SLATE (ignored for non-DG
-        function spaces)(only valid for DG function spaces).
-    quadrature_degree
+        function spaces) (only valid for DG function spaces).
+    quadrature_degree : int | tuple[int, ...] | None
         Quadrature degree to use when approximating integrands.
     """
     target = create_output(v_out)
     source = sanitise_input(v, target.function_space())
     source_mesh, target_mesh = check_meshes(source, target)
     if source.ufl_shape != target.ufl_shape:
-        raise ValueError("Shape mismatch between source %s and target %s in project" %
-                         (source.ufl_shape, target.ufl_shape))
+        raise ValueError(f"Shape mismatch between source {source.ufl_shape} and target {target.ufl_shape} in project")
     if isinstance(v, function.Function) and not bcs and v.function_space() == target.function_space():
         return Assigner(source, target)
     elif source_mesh == target_mesh:
@@ -358,7 +353,7 @@ def Projector(
         if bcs is not None:
             raise ValueError("Haven't implemented supermesh projection with boundary conditions yet, sorry!")
         if not isinstance(source, function.Function) or source.ufl_element().family() == "Real":
-            raise NotImplementedError("Only for source Functions, not %s" % type(source))
+            raise NotImplementedError(f"Only for source Functions, not {type(source)}")
         return SupermeshProjector(
             source, target, bcs=bcs, solver_parameters=solver_parameters,
             form_compiler_parameters=form_compiler_parameters,

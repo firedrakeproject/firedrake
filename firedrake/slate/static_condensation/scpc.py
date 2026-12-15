@@ -1,22 +1,17 @@
 import functools
 import firedrake.dmhooks as dmhooks
-import numpy as np
 from firedrake.slate.static_condensation.sc_base import SCBase
 from firedrake.matrix_free.operators import ImplicitMatrixContext
 from firedrake.petsc import PETSc
 from firedrake.slate.slate import Tensor
 
 
-__all__ = ['SCPC']
-
-
 class SCPC(SCBase):
-
-    needs_python_pmat = True
-
-    """A Slate-based python preconditioner implementation of
+    r"""Implements a Slate-based Python preconditioner for
     static condensation for problems with up to three fields.
     """
+
+    needs_python_pmat = True
 
     @PETSc.Log.EventDecorator("SCPCInit")
     def initialize(self, pc):
@@ -78,8 +73,8 @@ class SCPC(SCBase):
         self.solution = Function(W)
 
         shapes = (Vc.finat_element.space_dimension(),
-                  np.prod(Vc.shape))
-        domain = "{[i,j]: 0 <= i < %d and 0 <= j < %d}" % shapes
+                  Vc.block_size)
+        domain = f"{{[i,j]: 0 <= i < {shapes[0]} and 0 <= j < {shapes[1]}}}"
         instructions = """
         for i, j
             w[i,j] = w[i,j] + 1
@@ -172,14 +167,21 @@ class SCPC(SCBase):
                                                      schur_builder)
 
     def condensed_system(self, A, rhs, elim_fields, prefix, pc):
-        """Forms the condensed linear system by eliminating
+        """Form the condensed linear system by eliminating
         specified unknowns.
 
-        :arg A: A Slate Tensor containing the mixed bilinear form.
-        :arg rhs: A firedrake function for the right-hand side.
-        :arg elim_fields: An iterable of field indices to eliminate.
-        :arg prefix: an option prefix for the condensed field.
-        :arg pc: a Preconditioner instance.
+        Parameters
+        ----------
+        A : firedrake.slate.slate.Tensor
+            A Slate Tensor containing the mixed bilinear form.
+        rhs : firedrake.function.Function
+            A firedrake function for the right-hand side.
+        elim_fields : collections.abc.Iterable[int]
+            An iterable of field indices to eliminate.
+        prefix : str
+            An option prefix for the condensed field.
+        pc : PETSc.PC
+            A Preconditioner instance.
         """
 
         from firedrake.slate.static_condensation.la_utils import condense_and_forward_eliminate
@@ -187,15 +189,21 @@ class SCPC(SCBase):
         return condense_and_forward_eliminate(A, rhs, elim_fields, prefix, pc)
 
     def local_solver_calls(self, A, rhs, x, elim_fields, schur_builder):
-        """Provides solver callbacks for inverting local operators
+        """Provide solver callbacks for inverting local operators
         and reconstructing eliminated fields.
 
-        :arg A: A Slate Tensor containing the mixed bilinear form.
-        :arg rhs: A firedrake function for the right-hand side.
-        :arg x: A firedrake function for the solution.
-        :arg elim_fields: An iterable of eliminated field indices
-                          to recover.
-        :arg schur_builder: a `SchurComplementBuilder`.
+        Parameters
+        ----------
+        A : firedrake.slate.slate.Tensor
+            A Slate Tensor containing the mixed bilinear form.
+        rhs : firedrake.function.Function
+            A firedrake function for the right-hand side.
+        x : firedrake.function.Function
+            A firedrake function for the solution.
+        elim_fields : collections.abc.Iterable[int]
+            An iterable of eliminated field indices to recover.
+        schur_builder : firedrake.slate.static_condensation.la_utils.SchurComplementBuilder
+            A `SchurComplementBuilder`.
         """
         from firedrake.assemble import get_assembler
         from firedrake.slate.static_condensation.la_utils import backward_solve
@@ -232,15 +240,19 @@ class SCPC(SCBase):
         provide the reduced right-hand side for the condensed
         system.
 
-        :arg pc: a Preconditioner instance.
-        :arg x: a PETSc vector containing the incoming right-hand side.
+        Parameters
+        ----------
+        pc : PETSc.PC
+            A Preconditioner instance.
+        x : PETSc.Vec
+            A PETSc vector containing the incoming right-hand side.
         """
 
         with self.residual.dat.vec_wo as v:
             x.copy(v)
 
         # Disassemble the incoming right-hand side
-        with self.residual.subfunctions[self.c_field].dat.vec as vc, self.weight.dat.vec_ro as wc:
+        with self.residual.subfunctions[self.c_field].dat.vec_rw as vc, self.weight.dat.vec_ro as wc:
             vc.pointwiseMult(vc, wc)
 
         # Now assemble residual for the reduced problem
@@ -250,7 +262,10 @@ class SCPC(SCBase):
         """Solve the condensed linear system for the
         condensed field.
 
-        :arg pc: a Preconditioner instance.
+        Parameters
+        ----------
+        pc : PETSc.PC
+            A Preconditioner instance.
         """
 
         dm = self.condensed_ksp.getDM()
@@ -259,7 +274,7 @@ class SCPC(SCBase):
 
             with self.condensed_rhs.dat.vec_ro as rhs:
                 if self.condensed_ksp.getInitialGuessNonzero():
-                    acc = self.solution.subfunctions[self.c_field].dat.vec
+                    acc = self.solution.subfunctions[self.c_field].dat.vec_rw
                 else:
                     acc = self.solution.subfunctions[self.c_field].dat.vec_wo
                 with acc as sol:
@@ -268,8 +283,12 @@ class SCPC(SCBase):
     def backward_substitution(self, pc, y):
         """Perform the backwards recovery of eliminated fields.
 
-        :arg pc: a Preconditioner instance.
-        :arg y: a PETSc vector for placing the resulting fields.
+        Parameters
+        ----------
+        pc : PETSc.PC
+            A Preconditioner instance.
+        y : PETSc.Vec
+            A PETSc vector for placing the resulting fields.
         """
 
         # Recover eliminated unknowns
@@ -280,7 +299,7 @@ class SCPC(SCBase):
             w.copy(y)
 
     def view(self, pc, viewer=None):
-        """Viewer calls for the various configurable objects in this PC."""
+        """Make viewer calls for the various configurable objects in this PC."""
 
         super(SCPC, self).view(pc, viewer)
         if hasattr(self, "condensed_ksp"):

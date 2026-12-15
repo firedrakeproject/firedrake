@@ -73,15 +73,14 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
     cpu_time = time.time()
 
     if isinstance(form, ufl.Interpolate):
+        dual_arg, _ = form.argument_slots()
         kernel = compile_expression_dual_evaluation(
-            form, form.ufl_element(), parameters=parameters,
+            form, dual_arg.ufl_element(), parameters=parameters,
             name=f"{prefix}_cell_integral", return_increments=return_increments,
         )
         return [] if kernel is None else [kernel]
 
     assert isinstance(form, Form)
-
-    GREEN = "\033[1;37;32m%s\033[0m"
 
     # Determine whether in complex mode:
     complex_mode = parameters and is_complex(parameters.get("scalar_type"))
@@ -94,7 +93,7 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
         ),
         complex_mode=complex_mode,
     )
-    logger.info(GREEN % "compute_form_data finished in %g seconds.", time.time() - cpu_time)
+    logger.info(f"compute_form_data finished in {time.time() - cpu_time:g} seconds.")
 
     validate_domains(form_data.preprocessed_form)
 
@@ -107,9 +106,9 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
                                       diagonal=diagonal, return_increments=return_increments)
             if kernel is not None:
                 kernels.append(kernel)
-        logger.info(GREEN % "compile_integral finished in %g seconds.", time.time() - start)
+        logger.info(f"compile_integral finished in {time.time() - start:g} seconds.")
 
-    logger.info(GREEN % "TSFC finished in %g seconds.", time.time() - cpu_time)
+    logger.info(f"TSFC finished in {time.time() - cpu_time:g} seconds.")
     return kernels
 
 

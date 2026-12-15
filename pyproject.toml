@@ -71,7 +71,6 @@ firedrake-clean = "firedrake.scripts.firedrake_clean:main"
 firedrake-preprocess-bibtex = "firedrake.scripts.firedrake_preprocess_bibtex:main"
 pyop2-clean = "pyop2.compilation:clear_compiler_disk_cache"
 
-
 [project.optional-dependencies]
 check = [
   "mpi-pytest>=2026.0",
@@ -194,8 +193,8 @@ script-files = [
 firedrake = [
   "cython/*.pxi",
   "cython/*.pyx",
-  "evaluate.h",
-  "locate.c",
+  "mesh/evaluate.h",
+  "mesh/locate.c",
   "icons/*.png",
   "_check/**",
 ]
@@ -209,3 +208,148 @@ max-line-length = 88 # default
 ignore = [
   "E501", # line too long
 ]
+
+[tool.pyrefly]
+project-excludes = ["**/firedrake/_check*"]
+check-unannotated-defs = true
+infer-return-types = "never"
+
+# The following are the 'optimal' settings that we would like the entire
+# repository to conform to. We selectively undo the tests that are yet to pass
+# for specific cases below.
+[tool.pyrefly.errors]
+no-any-return = "error"
+unannotated-return = "error"
+implicit-any-parameter = "error"
+
+[[tool.pyrefly.sub-config]]
+matches = "firedrake/**/*"
+
+[tool.pyrefly.sub-config.errors]
+abstract-method-call = "ignore"
+bad-argument-count = "ignore"
+bad-argument-type = "ignore"
+bad-assignment = "ignore"
+bad-context-manager = "ignore"
+bad-function-definition = "ignore"
+bad-index = "ignore"
+bad-instantiation = "ignore"
+bad-override = "ignore"
+bad-specialization = "ignore"
+bad-return = "ignore"
+bad-typed-dict = "ignore"
+bad-unpacking = "ignore"
+deprecated = "ignore"
+incompatible-overload-argument = "ignore"
+implicit-any-parameter = "ignore"
+implicit-any-type-argument = "ignore"
+implicit-import = "ignore"
+invalid-argument = "ignore"
+invalid-yield = "ignore"
+missing-argument = "ignore"
+missing-attribute = "ignore"
+missing-import = "ignore"
+missing-module-attribute = "ignore"
+no-any-return = "ignore"
+no-matching-overload = "ignore"
+non-convergent-recursion = "ignore"
+not-callable = "ignore"
+not-iterable = "ignore"
+redundant-condition = "ignore"
+unannotated-return = "ignore"
+unbound-name = "ignore"
+unexpected-keyword = "ignore"
+unknown-name = "ignore"
+unnecessary-type-conversion = "ignore"
+unresolvable-dunder-all = "ignore"
+unsupported-operation = "ignore"
+untyped-import = "ignore"
+
+[[tool.pyrefly.sub-config]]
+matches = "pyop3/**/*"
+
+[tool.pyrefly.sub-config.errors]
+bad-argument-count = "ignore"
+bad-argument-type = "ignore"
+bad-assignment = "ignore"
+bad-context-manager = "ignore"
+bad-function-definition = "ignore"
+bad-index = "ignore"
+bad-instantiation = "ignore"
+bad-override = "ignore"
+bad-return = "ignore"
+bad-specialization = "ignore"
+bad-singledispatch-register = "ignore"
+bad-typed-dict = "ignore"
+bad-unpacking = "ignore"
+deprecated = "ignore"
+incompatible-overload-argument = "ignore"
+implicit-any-parameter = "ignore"
+implicit-any-type-argument = "ignore"
+implicit-import = "ignore"
+invalid-annotation = "ignore"
+invalid-argument = "ignore"
+invalid-decorator = "ignore"
+invalid-literal = "ignore"
+invalid-yield = "ignore"
+missing-argument = "ignore"
+missing-attribute = "ignore"
+missing-import = "ignore"
+missing-module-attribute = "ignore"
+no-any-return = "ignore"
+no-matching-overload = "ignore"
+non-convergent-recursion = "ignore"
+not-a-type = "ignore"
+not-callable = "ignore"
+not-iterable = "ignore"
+redundant-condition = "ignore"
+unannotated-return = "ignore"
+unbound-name = "ignore"
+unexpected-keyword = "ignore"
+unknown-name = "ignore"
+unnecessary-type-conversion = "ignore"
+unresolvable-dunder-all = "ignore"
+unsupported-operation = "ignore"
+untyped-import = "ignore"
+
+[[tool.pyrefly.sub-config]]
+matches = "tsfc/**/*"
+
+[tool.pyrefly.sub-config.errors]
+bad-argument-count = "ignore"
+bad-argument-type = "ignore"
+bad-assignment = "ignore"
+bad-context-manager = "ignore"
+bad-function-definition = "ignore"
+bad-index = "ignore"
+bad-instantiation = "ignore"
+bad-override = "ignore"
+bad-specialization = "ignore"
+bad-return = "ignore"
+bad-typed-dict = "ignore"
+bad-unpacking = "ignore"
+deprecated = "ignore"
+incompatible-overload-argument = "ignore"
+implicit-any-parameter = "ignore"
+implicit-any-type-argument = "ignore"
+implicit-import = "ignore"
+invalid-argument = "ignore"
+invalid-yield = "ignore"
+missing-argument = "ignore"
+missing-attribute = "ignore"
+missing-import = "ignore"
+missing-module-attribute = "ignore"
+no-any-return = "ignore"
+no-matching-overload = "ignore"
+non-convergent-recursion = "ignore"
+not-callable = "ignore"
+not-iterable = "ignore"
+redundant-condition = "ignore"
+unannotated-return = "ignore"
+unbound-name = "ignore"
+unexpected-keyword = "ignore"
+unknown-name = "ignore"
+unnecessary-type-conversion = "ignore"
+unresolvable-dunder-all = "ignore"
+unsupported-operation = "ignore"
+untyped-import = "ignore"

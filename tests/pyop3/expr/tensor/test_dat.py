@@ -2,6 +2,8 @@ import numbers
 
 import numpy as np
 import pytest
+from mpi4py import MPI
+from pytest_mpi import parallel_assert
 
 import pyop3 as op3
 
@@ -165,6 +167,19 @@ def test_accessing_data_with_halos_increments_dat_version(dat):
     assert dat.dat_version == 0
     dat.data_rw_with_halos
     assert dat.dat_version == 1
+
+
+def test_nested_vec_context_raises(dat):
+    with dat.vec_ro:
+        with pytest.raises(op3.exceptions.NestedVecContextException):
+            with dat.vec_ro:
+                pass
+
+
+def test_data_write_inside_vec_context_raises(dat):
+    with dat.vec_rw:
+        with pytest.raises(op3.exceptions.FrozenBufferException):
+            dat.data_wo[...] = 1
 
 
 class TestDatLinalg:
@@ -353,3 +368,58 @@ def test_linear_reshaped_assign(reshaped):
     lhs.assign(rhs, eager=True, eager_strategy="compile")
 
     assert np.equal(dat2.data_ro.ravel(), dat1.data_ro[::2].ravel()).all()
+
+
+@pytest.mark.parametrize("reshaped", ["lhs", "rhs"])
+def test_reshaped_indexed_assign_array_raises(reshaped):
+    axes1 = op3.AxisTree.from_iterable([10, 3])
+    axes2 = op3.AxisTree(op3.Axis(15))
+
+    dat1 = op3.Dat(axes1, data=np.arange(30))
+    dat2 = op3.Dat.zeros(axes2, dtype=dat1.dtype)
+
+    dat1_reshaped = dat1[::2].reshape(dat2.axes)
+
+    if reshaped == "lhs":
+        lhs, rhs = dat1_reshaped, dat2
+    else:
+        assert reshaped == "rhs"
+        lhs, rhs = dat2, dat1_reshaped
+
+    with pytest.raises(op3.exceptions.InvalidArrayAccessException):
+        lhs.assign(rhs, eager=True, eager_strategy="array")
+
+
+@pytest.fixture
+def sf():
+    comm = MPI.COMM_WORLD
+
+    if comm.size == 2:
+        if comm.rank == 0:
+            size = 15
+            ilocal = np.asarray([11, 12, 13, 14], dtype=op3.IntType)
+            iremote = np.asarray([[1, 2], [1, 3], [1, 4], [1, 8]], dtype=op3.IntType)
+        else:
+            size = 15
+            ilocal = np.empty(0, dtype=op3.IntType)
+            iremote = np.empty((0, 2), dtype=op3.IntType)
+        return op3.StarForest.from_graph(size, ilocal, iremote, comm)
+    else:
+        assert comm.size == 1
+        return op3.LocalStarForest(5, comm=comm)
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("method", ["array", "compile", "lazy"])
+def test_inc_assign_does_not_double_count_ghosts(sf, method):
+    axes = op3.Axis(op3.AxisComponent.from_sf(sf))
+    f = op3.Dat.empty(axes)
+    f.assign(1, eager=True)
+    g = f.copy()
+
+    if method == "lazy":
+        insn = f.assign(g, "inc")
+        insn()
+    else:
+        f.assign(g, "inc", eager=True, eager_strategy=method)
+    parallel_assert((f.data_ro == 2).all())

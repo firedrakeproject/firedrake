@@ -1,5 +1,6 @@
 import numpy
 from collections import namedtuple, OrderedDict
+from typing import Any
 
 from ufl import Coefficient, FunctionSpace
 from ufl.domain import MeshSequence
@@ -7,11 +8,11 @@ from ufl.domain import MeshSequence
 from finat.ufl import FiniteElement
 
 import gem
-from gem.flop_count import count_flops
 
 import loopy as lp
 
 from tsfc import kernel_args
+from tsfc.flop_count import count_flops
 from finat.element_factory import as_fiat_cell, create_element
 from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type
 from tsfc.loopy import generate as generate_loopy
@@ -254,7 +255,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_numbers = {}
+        self._entity_numbers: dict[Any, dict[str | None, Any]] = {}
         self._entity_ids = {}
         for i, domain in enumerate(domains):
             fiat_cell = as_fiat_cell(domain.ufl_cell())
@@ -288,7 +289,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_orientations = {}
+        self._entity_orientations: dict[Any, dict[str | None, Any]] = {}
         for i, domain in enumerate(domains):
             integral_type = self.integral_data_info.domain_integral_type_map[domain]
             variable_name = f"entity_orientations_{i}"

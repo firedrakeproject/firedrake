@@ -5,7 +5,7 @@ from functools import cached_property, reduce
 from itertools import chain, product
 import copy
 
-from ufl.algorithms.analysis import has_type
+from ufl.algorithms.analysis import extract_base_form_operators, has_type
 from ufl.classes import Cofunction, GeometricQuantity, Interpolate
 from ufl.finiteelement import AbstractFiniteElement
 from ufl.utils.sequences import max_degree
@@ -13,7 +13,6 @@ from ufl.domain import MeshSequence, extract_unique_domain
 from ufl.algorithms.apply_coefficient_split import CoefficientSplitter
 
 import gem
-import gem.impero_utils as impero_utils
 import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
@@ -24,7 +23,7 @@ from gem.optimise import constant_fold_zero
 from gem.optimise import remove_componenttensors as prune
 from gem.unconcatenate import unconcatenate
 from numpy import asarray
-from tsfc import fem
+from tsfc import fem, impero_utils
 from tsfc.parameters import is_complex
 from tsfc.ufl_utils import preprocess_interpolate
 from finat.element_factory import as_fiat_cell, create_element
@@ -244,6 +243,7 @@ class KernelBuilderMixin:
         # Compile: ufl -> gem
         info = self.integral_data_info
         functions = [*info.arguments, self.coordinate(info.domain), *info.coefficients]
+        functions.extend(extract_base_form_operators(integrand))
         set_quad_rule(params, info.domain.ufl_cell(), info.integral_type, functions)
         quad_rule = params["quadrature_rule"]
         config = self.fem_config()
@@ -473,8 +473,7 @@ def set_quad_rule(params, cell, integral_type, functions):
         params["quadrature_rule"] = quad_rule
 
     if not isinstance(quad_rule, AbstractQuadratureRule):
-        raise ValueError("Expected to find a QuadratureRule object, not a %s" %
-                         type(quad_rule))
+        raise ValueError(f"Expected to find a QuadratureRule object, not a {type(quad_rule)}")
 
 
 def get_index_ordering(quadrature_indices, return_variables):
@@ -521,14 +520,14 @@ def lower_integral_type(fiat_cell, integral_type):
         integration_dim = dim
     elif integral_type in ['exterior_facet', 'interior_facet']:
         if isinstance(fiat_cell, TensorProductCell):
-            raise ValueError("{} integral cannot be used with a TensorProductCell; need to distinguish between vertical and horizontal contributions.".format(integral_type))
+            raise ValueError(f"{integral_type} integral cannot be used with a TensorProductCell; need to distinguish between vertical and horizontal contributions.")
         integration_dim = dim - 1
     elif integral_type == 'vertex':
         integration_dim = 0
     elif integral_type in vert_facet_types + horiz_facet_types:
         # Extrusion case
         if not isinstance(fiat_cell, TensorProductCell):
-            raise ValueError("{} integral requires a TensorProductCell.".format(integral_type))
+            raise ValueError(f"{integral_type} integral requires a TensorProductCell.")
         basedim, extrdim = dim
         assert extrdim == 1
 
@@ -537,7 +536,7 @@ def lower_integral_type(fiat_cell, integral_type):
         elif integral_type in horiz_facet_types:
             integration_dim = (basedim, 0)
     else:
-        raise NotImplementedError("integral type %s not supported" % integral_type)
+        raise NotImplementedError(f"integral type {integral_type} not supported")
 
     if integral_type == 'exterior_facet_bottom':
         entity_ids = [0]
@@ -569,7 +568,7 @@ def pick_mode(mode):
     elif mode == "tensor":
         import tsfc.tensor as m
     else:
-        raise ValueError("Unknown mode: {}".format(mode))
+        raise ValueError(f"Unknown mode: {mode}")
     return m
 
 
