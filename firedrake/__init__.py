@@ -224,11 +224,11 @@ __all__ += ["solve"]
 from firedrake.ufl_expr import (
     Argument, Coargument, TestFunction, TrialFunction,
     TestFunctions, TrialFunctions, derivative, adjoint,
-    action, CellSize, FacetNormal
+    action, CellSize, FacetNormal, ds_tb
 )
 __all__ += ["Argument", "Coargument", "TestFunction", "TrialFunction",
             "TestFunctions", "TrialFunctions", "derivative", "adjoint",
-            "action", "CellSize", "FacetNormal"]
+            "action", "CellSize", "FacetNormal", "ds_tb"]
 
 from firedrake.mesh.utility_meshes import (
     IntervalMesh, UnitIntervalMesh, PeriodicIntervalMesh,

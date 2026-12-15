@@ -560,6 +560,33 @@ jobs:
       - name: Lint codebase
         run: make lint GITHUB_ACTIONS_FORMATTING=1
 
+  typecheck:
+    name: Run type checks
+    runs-on: [self-hosted, Linux]
+    container:
+      image: firedrakeproject/firedrake-vanilla-default:dev-${{ inputs.base_ref }}
+    steps:
+      - name: Fix HOME
+        # GitHub actions overwrite HOME to /github/home which causes permissions
+        # issues for certain operations (observed at 'pip cache purge')
+        # (https://github.com/actions/runner/issues/863)
+        run: echo "HOME=/root" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+
+      - name: Install Firedrake
+        run: |
+          pip install --verbose -r requirements-build.txt
+          pip install --verbose --no-build-isolation --editable .
+          pip install pyrefly
+          firedrake-clean
+          pip list
+
+      - name: Run type checks
+        run: make typecheck
+
   # Docs
 
   build_docs:

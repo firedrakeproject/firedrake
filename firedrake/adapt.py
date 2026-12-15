@@ -91,19 +91,18 @@ def refine_marked_elements(mesh, cell_marker):
 
     Parameters
     ----------
-    mesh
+    mesh : firedrake.mesh.geometry.MeshGeometry
         The mesh to refine.
-    cell_marker
-        A DG0 `~firedrake.function.Function` on ``mesh``: cells with a
+    cell_marker : firedrake.function.Function
+        A DG0 :class:`~firedrake.function.Function` on ``mesh``: cells with a
         positive value ``n`` are refined ``n`` times.
 
     Returns
     -------
-    MeshGeometry
+    firedrake.mesh.geometry.MeshGeometry
         The adaptively refined mesh, with ``_adaptive_parent`` set to
         ``mesh`` and ``_adaptive_fine_to_coarse_points`` set to the DMPlex
         point of ``mesh`` that each of its DMPlex points was refined from.
-
     """
     with cell_marker.dat.vec_ro as v:
         _, num_refinements = v.max()
@@ -193,19 +192,20 @@ def _residual_indicators(F, weight, residual_degree, options_prefix):
 
     Parameters
     ----------
-    F
+    F : ufl.Form
         A residual 1-form, such as the residual form of the primal problem.
-    weight
+    weight : ufl.core.expr.Expr
         The weight ``w``, such as the dual error representative ``z - z_h``.
-    residual_degree
+    residual_degree : int
         The number of degrees that the localization spaces add to the primal
         space.
-    options_prefix
+    options_prefix : str
         The options prefix of the solver that calls the marker.
 
     Returns
     -------
-    A DG0 `~firedrake.function.Function` with the signed cellwise contributions.
+    firedrake.function.Function
+        A DG0 :class:`~firedrake.function.Function` with the signed cellwise contributions.
 
     References
     ----------
@@ -274,14 +274,15 @@ def _dorfler_mark(indicators: Function, fraction: float) -> Function:
 
     Parameters
     ----------
-    indicators
-        A DG0 `~firedrake.function.Function` with the signed cellwise error indicators.
-    fraction
+    indicators : firedrake.function.Function
+        A DG0 :class:`~firedrake.function.Function` with the signed cellwise error indicators.
+    fraction : float
         The fraction of the maximum indicator across the mesh, in ``(0, 1]``.
 
     Returns
     -------
-    A DG0 `~firedrake.function.Function` with value 1 on marked cells and 0 elsewhere.
+    firedrake.function.Function
+        A DG0 :class:`~firedrake.function.Function` with value 1 on marked cells and 0 elsewhere.
     """
     if not 0 < fraction <= 1:
         raise ValueError("marking_fraction must lie in (0, 1]")
@@ -333,7 +334,7 @@ class GoalEstimate:
 
 
 class GoalOrientedMarker:
-    """Mark cells for goal-oriented adaptive refinement.
+    """A cell marker for goal-oriented adaptive refinement.
 
     The marker estimates the error ``J(u) - J(u_h)`` in a scalar goal
     functional ``J`` with the dual-weighted residual method. The estimate
@@ -367,9 +368,9 @@ class GoalOrientedMarker:
 
     Parameters
     ----------
-    goal_functional
+    goal_functional : ufl.Form
         A scalar UFL 0-form that depends on the solution of the problem.
-    exact_solution
+    exact_solution : ufl.core.expr.Expr | None
         An optional UFL expression for the exact solution, which gives the
         true error and the effectivity index of each estimate.
 
@@ -454,18 +455,19 @@ class GoalOrientedMarker:
 
         Parameters
         ----------
-        current_solution
+        current_solution : firedrake.function.Function
             The primal solution ``u_h``.
-        discretisation_error
+        discretisation_error : numbers.Number
             The discretisation error estimate.
-        solver_error
+        solver_error : numbers.Number
             The solver error estimate.
-        options_prefix
+        options_prefix : str
             The PETSc options prefix of the active solver.
 
         Returns
         -------
-        The error estimate on the current mesh.
+        firedrake.adapt.GoalEstimate
+            The error estimate on the current mesh.
         """
         goal = assemble(self.goal_functional)
         true_error = None
@@ -505,15 +507,16 @@ class GoalOrientedMarker:
 
         Parameters
         ----------
-        ctx
+        ctx : firedrake.solving_utils._SNESContext
             The `_SNESContext` of the solver on the current mesh.
-        current_solution
+        current_solution : firedrake.function.Function
             The primal solution ``u_h`` on the current mesh.
 
         Returns
         -------
-        A DG0 `~firedrake.function.Function` that is 1 on the cells to refine,
-        or `None` if the estimate meets the tolerances.
+        firedrake.function.Function | None
+            A DG0 :class:`~firedrake.function.Function` that is 1 on the cells to refine,
+            or `None` if the estimate meets the tolerances.
         """
         from firedrake.mg.ufl_utils import refine
 

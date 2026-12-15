@@ -8,30 +8,31 @@ from firedrake.functionspace import MixedFunctionSpace
 
 
 def _is_primal_or_dual(local_spaces, ensemble):
-    """
-    Return whether all spaces in an ensemble are primal or dual.
+    """Return whether all spaces in an ensemble are primal or dual.
 
     We need to test primal or dual collectively over all ensemble
     ranks otherwise some may fail when others pass.
 
     Parameters
     ----------
-
-    local_spaces : Collection
+    local_spaces : collections.abc.Collection[firedrake.functionspaceimpl.WithGeometryBase]
         The list of :class:`~firedrake.functionspaceimpl.FunctionSpace` on the local ensemble.comm.
-    ensemble : :class:`~.ensemble.Ensemble`
+    ensemble : firedrake.ensemble.ensemble.Ensemble
         The Ensemble to test collectively over.
 
     Returns
     -------
-    str : Description of the collective space type:
-        'primal' if all spaces on all ranks are primal.
-        'dual' if all spaces on all ranks are dual.
-        'invalid' if any "spaces" are not primal or dual, or if some are primal or some are dual.
+    str
+        Description of the collective space type:
+
+        * ``primal`` if all spaces on all ranks are primal.
+        * ``dual`` if all spaces on all ranks are dual.
+        * ``invalid`` if any "spaces" are not primal or dual, or if some are primal or some are dual.
 
     Raises
     ------
-    ValueError : If local_spaces are not all defined on ensemble.comm
+    ValueError
+        If local_spaces are not all defined on ensemble.comm.
     """
     local_comm_valid = all(
         V.mesh().comm is ensemble.comm for V in local_spaces)
@@ -62,16 +63,15 @@ def _is_primal_or_dual(local_spaces, ensemble):
 
 
 class EnsembleFunctionSpaceBase:
-    """
-    Base class for mixed function spaces defined on an :class:`~.ensemble.Ensemble`.
+    """Base class for mixed function spaces defined on an :class:`~.ensemble.Ensemble`.
     The subcomponents are distributed over the ensemble members, and are specified locally.
 
 
     Parameters
     ----------
-    local_spaces : Collection
+    local_spaces : collections.abc.Collection[firedrake.functionspaceimpl.WithGeometryBase]
         The list of function spaces on the local ensemble.comm.
-    ensemble : `~.ensemble.Ensemble`
+    ensemble : firedrake.ensemble.ensemble.Ensemble
         The communicator that the function space is defined over.
 
     Notes
@@ -86,10 +86,10 @@ class EnsembleFunctionSpaceBase:
 
     See Also
     --------
-    EnsembleFunctionSpace
-    EnsembleDualSpace
-    .ensemble_function.EnsembleFunction
-    .ensemble_function.EnsembleCofunction
+    firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace
+    firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace
+    firedrake.ensemble.ensemble_function.EnsembleFunction
+    firedrake.ensemble.ensemble_function.EnsembleCofunction
     """
     def __init__(self, local_spaces: Collection, ensemble: Ensemble):
         self._ensemble = ensemble
@@ -102,41 +102,35 @@ class EnsembleFunctionSpaceBase:
 
     @property
     def ensemble(self):
-        """The :class:`~.ensemble.Ensemble` that the function space is defined over
-        """
+        """Return the :class:`~.ensemble.Ensemble` that the function space is defined over."""
         return self._ensemble
 
     @property
     def comm(self):
-        """The spatial communicator from the :class:`~.ensemble.Ensemble` communicator.
-        """
+        """Return the spatial communicator from the :class:`~.ensemble.Ensemble` communicator."""
         return self._ensemble.comm
 
     @property
     def ensemble_comm(self):
-        """The ensemble communicator from the :class:`~.ensemble.Ensemble` communicator.
-        """
+        """Return the ensemble communicator from the :class:`~.ensemble.Ensemble` communicator."""
         return self._ensemble.ensemble_comm
 
     @property
     def global_comm(self):
-        """The global communicator from the :class:`~.ensemble.Ensemble` communicator.
-        """
+        """Return the global communicator from the :class:`~.ensemble.Ensemble` communicator."""
         return self._ensemble.global_comm
 
     @property
     def local_spaces(self):
-        """The :class:`~firedrake.functionspaceimpl.FunctionSpace` on the local ensemble.comm.
-        """
+        """Return the :class:`~firedrake.functionspaceimpl.FunctionSpace` on the local ensemble.comm."""
         return self._local_spaces
 
     def mesh(self):
-        """The :class:`~firedrake.mesh.geometry.MeshGeometry` on the local ensemble.comm.
-        """
+        """Return the :class:`~firedrake.mesh.geometry.MeshGeometry` on the local ensemble.comm."""
         return self._full_local_space.mesh()
 
     def dual(self):
-        """The dual to this function space.
+        """Return the dual to this function space.
         A :class:`EnsembleDualSpace` if self is a :class:`EnsembleFunctionSpace`, and vice-versa.
         """
         return EnsembleFunctionSpace(
@@ -144,38 +138,32 @@ class EnsembleFunctionSpaceBase:
 
     @cached_property
     def nlocal_spaces(self):
-        """The number of subspaces on this ensemble rank.
-        """
+        """Return the number of subspaces on this ensemble rank."""
         return len(self.local_spaces)
 
     @cached_property
     def nglobal_spaces(self):
-        """The total number of subspaces across all ensemble ranks.
-        """
+        """Return the total number of subspaces across all ensemble ranks."""
         return self.ensemble_comm.allreduce(self.nlocal_spaces)
 
     @cached_property
     def nlocal_rank_dofs(self):
-        """The total number of dofs across all subspaces on the local MPI rank.
-        """
+        """Return the total number of dofs across all subspaces on the local MPI rank."""
         return self._full_local_space.template_vec.getLocalSize()
 
     @cached_property
     def nlocal_comm_dofs(self):
-        """The total number of dofs across all subspaces on the local ensemble.comm.
-        """
+        """Return the total number of dofs across all subspaces on the local ensemble.comm."""
         return self._full_local_space.template_vec.getSize()
 
     @cached_property
     def nglobal_dofs(self):
-        """The total number of dofs across all subspaces on all ensemble ranks.
-        """
+        """Return the total number of dofs across all subspaces on all ensemble ranks."""
         return self.ensemble_comm.allreduce(self.nlocal_comm_dofs)
 
     @cached_property
     def global_spaces_offset(self):
-        """Index of the first local subspace in the global mixed space.
-        """
+        """Return the index of the first local subspace in the global mixed space."""
         return self.ensemble.ensemble_comm.exscan(self.nlocal_spaces) or 0
 
     def _component_indices(self, i):
@@ -229,16 +217,15 @@ class EnsembleFunctionSpaceBase:
 
 
 class EnsembleFunctionSpace(EnsembleFunctionSpaceBase):
-    """
-    A mixed primal function space defined on an :class:`~.ensemble.Ensemble`.
+    """A mixed primal function space defined on an :class:`~.ensemble.Ensemble`.
     The subcomponents are distributed over the ensemble members, but
     are specified locally on each ensemble member.
 
     Parameters
     ----------
-    local_spaces : Collection
+    local_spaces : collections.abc.Collection[firedrake.functionspaceimpl.WithGeometry]
         The list of primal function spaces on the local ``Ensemble.comm``.
-    ensemble : :class:`~.ensemble.Ensemble`
+    ensemble : firedrake.ensemble.ensemble.Ensemble
         The communicator that the function space is defined over.
 
     Notes
@@ -275,10 +262,10 @@ class EnsembleFunctionSpace(EnsembleFunctionSpaceBase):
 
     See Also
     --------
-    :class:`EnsembleFunctionSpace`
-    :class:`.ensemble_function.EnsembleFunction`
-    :class:`EnsembleDualSpace`
-    :class:`.ensemble_function.EnsembleCofunction`
+    firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace
+    firedrake.ensemble.ensemble_function.EnsembleFunction
+    firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace
+    firedrake.ensemble.ensemble_function.EnsembleCofunction
     """
     def __new__(cls, local_spaces: Collection, ensemble: Ensemble):
         # Should be collective
@@ -300,16 +287,15 @@ class EnsembleFunctionSpace(EnsembleFunctionSpaceBase):
 
 
 class EnsembleDualSpace(EnsembleFunctionSpaceBase):
-    """
-    A mixed dual function space defined on an :class:`.ensemble.Ensemble`.
+    """A mixed dual function space defined on an :class:`.ensemble.Ensemble`.
     The subcomponents are distributed over the ensemble members, but
     are specified locally on each ensemble member.
 
     Parameters
     ----------
-    local_spaces : Collection
+    local_spaces : collections.abc.Collection[firedrake.functionspaceimpl.FiredrakeDualSpace]
         The list of dual function spaces on the local ensemble.comm.
-    ensemble : `.ensemble.Ensemble`
+    ensemble : firedrake.ensemble.ensemble.Ensemble
         The communicator that the function space is defined over.
 
     Notes
@@ -347,10 +333,10 @@ class EnsembleDualSpace(EnsembleFunctionSpaceBase):
 
     See Also
     --------
-    :class:`EnsembleFunctionSpace`
-    :class:`.ensemble_function.EnsembleFunction`
-    :class:`EnsembleDualSpace`
-    :class:`.ensemble_function.EnsembleCofunction`
+    firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace
+    firedrake.ensemble.ensemble_function.EnsembleFunction
+    firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace
+    firedrake.ensemble.ensemble_function.EnsembleCofunction
     """
     def __init__(self, local_spaces: Collection, ensemble: Ensemble):
         space_type = _is_primal_or_dual(local_spaces, ensemble)

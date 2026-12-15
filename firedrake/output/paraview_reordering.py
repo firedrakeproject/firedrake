@@ -28,9 +28,17 @@ __all__ = (
 
 
 def firedrake_local_to_cart(element):
-    r"""Gets the list of nodes for an element (provided they exist.)
-    :arg element: a ufl element.
-    :returns: a list of arrays of floats where each array is a node.
+    r"""Get the nodes for an element (provided they exist).
+
+    Parameters
+    ----------
+    element : finat.ufl.finiteelementbase.FiniteElementBase
+        A UFL element.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array of floats where each row is a node.
     """
     finat_element = create_base_element(element)
     _, point_set = finat_element.dual_basis
@@ -38,10 +46,19 @@ def firedrake_local_to_cart(element):
 
 
 def invert(list1, list2):
-    r"""Given two maps (lists) from [0..N] to nodes, finds a permutations between them.
-    :arg list1: a list of nodes.
-    :arg list2: a second list of nodes.
-    :returns: a list of integers, l, such that list1[x] = list2[l[x]]
+    r"""Find a permutation between two maps (lists) from [0..N] to nodes.
+
+    Parameters
+    ----------
+    list1 : collections.abc.Sequence | numpy.ndarray
+        A list of nodes.
+    list2 : collections.abc.Sequence | numpy.ndarray
+        A second list of nodes.
+
+    Returns
+    -------
+    list[int]
+        A list of integers, ``l``, such that ``list1[x] = list2[l[x]]``.
     """
     if len(list1) != len(list2):
         raise ValueError("Dimension of Paraview basis and Element basis unequal.")
@@ -71,8 +88,9 @@ def invert(list1, list2):
 
 
 def vtk_interval_local_coord(i, order):
-    r"""
-    See vtkLagrangeCurve::PointIndexFromIJK.
+    r"""Return the local coordinate of an interval node.
+
+    See ``vtkLagrangeCurve::PointIndexFromIJK``.
     """
     if i == 0:
         return 0.0
@@ -89,18 +107,24 @@ def bary_to_cart(bar):
 
 
 def tet_barycentric_index(tet, index, order):
-    """
-    Wrapper for vtkLagrangeTetra::BarycentricIndex.
-    """
+    """Wrap ``vtkLagrangeTetra::BarycentricIndex``."""
     bindex = [-1, -1, -1, -1]
     tet.BarycentricIndex(index, bindex, order)
     return bary_to_cart(np.array(bindex) / order)
 
 
 def vtk_tet_local_to_cart(order):
-    r"""Produces a list of nodes for VTK's lagrange tet basis.
-    :arg order: the order of the tet
-    :return a list of arrays of floats
+    r"""Produce a list of nodes for VTK's Lagrange tet basis.
+
+    Parameters
+    ----------
+    order : int
+        The order of the tet.
+
+    Returns
+    -------
+    list[numpy.ndarray]
+        A list of arrays of floats.
     """
     count = int((order + 1) * (order + 2) * (order + 3) // 6)
     tet = vtkLagrangeTetra()
@@ -109,9 +133,17 @@ def vtk_tet_local_to_cart(order):
 
 
 def vtk_hex_local_to_cart(orders):
-    r"""Produces a list of nodes for VTK's lagrange hex basis.
-    :arg order: the three orders of the hex basis.
-    :return a list of arrays of floats.
+    r"""Produce the nodes for VTK's Lagrange hex basis.
+
+    Parameters
+    ----------
+    orders : tuple[int, int, int]
+        The three orders of the hex basis.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array containing one array of floats per node.
     """
 
     sizes = tuple([o + 1 for o in orders])
@@ -126,9 +158,7 @@ def vtk_hex_local_to_cart(orders):
 
 
 def vtk_triangle_index_cart(tri, index, order):
-    """
-    Wrapper for vtkLagrangeTriangle::BarycentricIndex
-    """
+    """Wrap ``vtkLagrangeTriangle::BarycentricIndex``."""
     bindex = [-1, -1, -1]
     tri.BarycentricIndex(index, bindex, order)
     return bary_to_cart(bindex)
@@ -142,9 +172,17 @@ def vtk_triangle_local_to_cart(order):
 
 
 def vtk_quad_local_to_cart(orders):
-    r"""Produces a list of nodes for VTK's lagrange quad basis.
-    :arg order: the order of the quad basis.
-    :return a list of arrays of floats.
+    r"""Produce the nodes for VTK's Lagrange quad basis.
+
+    Parameters
+    ----------
+    orders : tuple[int, int]
+        The orders of the quad basis.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array containing one array of floats per node.
     """
     sizes = tuple([o + 1 for o in orders])
     size = np.prod(sizes)
@@ -158,9 +196,17 @@ def vtk_quad_local_to_cart(orders):
 
 
 def vtk_wedge_local_to_cart(ordersp):
-    r"""Produces a list of nodes for VTK's lagrange wedge basis.
-    :arg order: the orders of the wedge (triangle, interval)
-    :return a list of arrays of floats
+    r"""Produce the nodes for VTK's Lagrange wedge basis.
+
+    Parameters
+    ----------
+    ordersp : tuple[int, int]
+        The orders of the wedge (triangle, interval).
+
+    Returns
+    -------
+    numpy.ndarray
+        An array containing one array of floats per node.
     """
     orders = [ordersp[0], ordersp[0], ordersp[1]]
     sizes = tuple([o + 1 for o in orders])

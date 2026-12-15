@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import abc
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 import functools
 from functools import cached_property
 import itertools
 import numbers
-from typing import Iterable, Literal, TYPE_CHECKING
 import weakref
+from typing import Any, Literal, TYPE_CHECKING
 
 import FIAT
 import finat.ufl
@@ -16,6 +16,7 @@ from finat.element_factory import as_fiat_cell
 import gem
 from immutabledict import immutabledict as idict
 import numpy as np
+import numpy.typing as npt
 import petsctools
 from petsctools import get_external_packages
 import pyop3 as op3
@@ -66,18 +67,33 @@ cached_property_until_topology_changes = cached_property_until(
 def _generate_default_mesh_topology_name(name):
     """Generate the default mesh topology name from the mesh name.
 
-    :arg name: the mesh name.
-    :returns: the default mesh topology name.
+    Parameters
+    ----------
+    name : str
+        The mesh name.
+
+    Returns
+    -------
+    str
+        The default mesh topology name.
     """
     return "_".join([name, "topology"])
 
 
 def _generate_default_mesh_topology_distribution_name(comm_size, dist_param):
-    """Generate the default mesh topology permutation name.
+    """Generate the default mesh topology distribution name.
 
-    :arg comm_size: the size of comm.
-    :arg dist_param: the distribution_parameter dict.
-    :returns: the default mesh topology distribution name.
+    Parameters
+    ----------
+    comm_size : int
+        The size of comm.
+    dist_param : dict
+        The distribution_parameter dict.
+
+    Returns
+    -------
+    str
+        The default mesh topology distribution name.
     """
     return "_".join(["firedrake", "default",
                      str(comm_size),
@@ -89,54 +105,59 @@ def _generate_default_mesh_topology_distribution_name(comm_size, dist_param):
 def _generate_default_mesh_topology_permutation_name(reorder):
     """Generate the default mesh topology permutation name.
 
-    :arg reorder: the flag indicating if the reordering happened or not.
-    :returns: the default mesh topology permutation name.
+    Parameters
+    ----------
+    reorder : bool | None
+        The flag indicating if the reordering happened or not.
+
+    Returns
+    -------
+    str
+        The default mesh topology permutation name.
     """
     return "_".join(["firedrake", "default", str(reorder)])
 
 
 def cached_method_until_topology_changes(*args, **kwargs):
-    """Decorator for caching methods that invalidate when the topology changes."""
+    """Cache methods that invalidate when the topology changes."""
     return cached_method_until(lambda self: self._topology_version, *args, **kwargs)
 
 
 class AbstractMeshTopology(abc.ABC):
-    """A representation of an abstract mesh topology without a concrete
-        PETSc DM implementation"""
+    r"""A representation of an abstract mesh topology without a concrete
+    PETSc DM implementation.
+
+    Parameters
+    ----------
+    topology_dm : petsc4py.PETSc.DMPlex | petsc4py.PETSc.DMSwarm
+        `PETSc.DMPlex` or `PETSc.DMSwarm` representing the mesh topology.
+    name : str
+        Name of the mesh topology.
+    reorder : bool
+        Whether to reorder the mesh entities.
+    sfXB : petsc4py.PETSc.SF
+        `PETSc.SF` that pushes forward the global point number
+        slab ``[0, NX)`` to input (naive) plex (only significant when
+        the mesh topology is loaded from file and only passed from inside
+        `~.CheckpointFile`).
+    perm_is : petsc4py.PETSc.IS
+        `PETSc.IS` that is used as ``_dm_renumbering``; only
+        makes sense if we know the exact parallel distribution of ``plex``
+        at the time of mesh topology construction like when we load mesh
+        along with its distribution. If given, ``reorder`` param will be ignored.
+    distribution_name : str
+        Name of the parallel distribution; if `None`, automatically generated.
+    permutation_name : str
+        Name of the entity permutation (reordering); if `None`, automatically generated.
+    comm : mpi4py.MPI.Comm
+        Communicator.
+    submesh_parent : firedrake.mesh.topology.AbstractMeshTopology | None
+        Submesh parent.
+    """
 
     counter = itertools.count()
 
     def __init__(self, topology_dm, name, reorder, sfXB, perm_is, distribution_name, permutation_name, comm, submesh_parent=None):
-        """Initialise a mesh topology.
-
-        Parameters
-        ----------
-        topology_dm : PETSc.DMPlex or PETSc.DMSwarm
-            `PETSc.DMPlex` or `PETSc.DMSwarm` representing the mesh topology.
-        name : str
-            Name of the mesh topology.
-        reorder : bool
-            Whether to reorder the mesh entities.
-        sfXB : PETSc.PetscSF
-            `PETSc.SF` that pushes forward the global point number
-            slab ``[0, NX)`` to input (naive) plex (only significant when
-            the mesh topology is loaded from file and only passed from inside
-            `~.CheckpointFile`).
-        perm_is : PETSc.IS
-            `PETSc.IS` that is used as ``_dm_renumbering``; only
-            makes sense if we know the exact parallel distribution of ``plex``
-            at the time of mesh topology construction like when we load mesh
-            along with its distribution. If given, ``reorder`` param will be ignored.
-        distribution_name : str
-            Name of the parallel distribution; if `None`, automatically generated.
-        permutation_name : str
-            Name of the entity permutation (reordering); if `None`, automatically generated.
-        comm : mpi4py.MPI.Comm
-            Communicator.
-        submesh_parent: AbstractMeshTopology
-            Submesh parent.
-
-        """
         self._topology_version = 0
         r"The current topology version which corresponds to the number of times this topology has been rebuilt in-place"
         dmcommon.validate_mesh(topology_dm)
@@ -250,7 +271,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @abc.abstractmethod
     def _distribute(self):
-        """Distribute the mesh toplogy."""
+        """Distribute the mesh topology."""
         pass
 
     @abc.abstractmethod
@@ -262,9 +283,15 @@ class AbstractMeshTopology(abc.ABC):
     def get_work_function_cache(self, ufl_element):
         """Get the cache for work functions.
 
-        :arg mesh: The mesh to use.
-        :arg ufl_element: The ufl element, used as a key.
-        :returns: A dict.
+        Parameters
+        ----------
+        ufl_element : ufl.AbstractFiniteElement
+            The ufl element, used as a key.
+
+        Returns
+        -------
+        dict
+            A dict.
 
         :class:`.FunctionSpace` objects sharing the same UFL element (and
         therefore comparing equal) share a work function cache.
@@ -274,9 +301,18 @@ class AbstractMeshTopology(abc.ABC):
     def get_max_work_functions(self, V):
         """Get the maximum number of work functions.
 
-        :arg V: The function space to get the number of work functions for.
-        :returns: The maximum number of work functions.
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            The function space to get the number of work functions for.
 
+        Returns
+        -------
+        int
+            The maximum number of work functions.
+
+        Notes
+        -----
         This number is shared between all function spaces with the same
         :meth:`~.FunctionSpace.ufl_element` and
         :meth:`firedrake.functionspaceimpl.FunctionSpace.mesh`.
@@ -289,10 +325,16 @@ class AbstractMeshTopology(abc.ABC):
     def set_max_work_functions(self, V, val):
         """Set the maximum number of work functions.
 
-        :arg V: The function space to set the number of work functions
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            The function space to set the number of work functions
             for.
-        :arg val: The new maximum number of work functions.
+        val : int
+            The new maximum number of work functions.
 
+        Notes
+        -----
         This number is shared between all function spaces with the same
         :meth:`~.FunctionSpace.ufl_element` and
         :meth:`firedrake.functionspaceimpl.FunctionSpace.mesh`.
@@ -573,9 +615,9 @@ class AbstractMeshTopology(abc.ABC):
                 # The vertical exterior facets are simply given by all the points coming
                 # from exterior facets in the base mesh.
                 assert self.extruded
-                dm_idxs = utils.safe_is(
+                dm_idxs = utils.safe_is_indices(
                     self.topology_dm.getLabel("base_exterior_facets").getStratumIS(1)
-                ).indices
+                )
 
                 # Drop non-facet indices (i.e. the extruded vertices)
                 f_start, f_end = self.topology_dm.getDepthStratum(self.dimension-1)
@@ -600,9 +642,9 @@ class AbstractMeshTopology(abc.ABC):
                 #
                 # The vertical interior facets are simply given by all the points coming
                 # from interior facets in the base mesh.
-                dm_idxs = utils.safe_is(
+                dm_idxs = utils.safe_is_indices(
                     self.topology_dm.getLabel("base_interior_facets").getStratumIS(1)
-                ).indices
+                )
 
                 # Drop non-facet indices (i.e. the extruded vertices)
                 f_start, f_end = self.topology_dm.getDepthStratum(self.dimension-1)
@@ -722,9 +764,9 @@ class AbstractMeshTopology(abc.ABC):
         # vertical) are not natively distinguished.
 
         # Get all points that were originally a vertex, say
-        dm_idxs = utils.safe_is(
+        dm_idxs = utils.safe_is_indices(
             self.topology_dm.getLabel("base_dim").getStratumIS(base_dim)
-        ).indices
+        )
 
         # Filter out the extruded dimension that we don't want
         return dm_idxs[np.logical_and(p_start <= dm_idxs, dm_idxs < p_end)]
@@ -770,7 +812,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(renumbering)
 
     @property
-    def _new_to_old_interior_facet_numbering(self) -> np.ndarray[IntType]:
+    def _new_to_old_interior_facet_numbering(self) -> npt.NDArray[np.integer[Any]]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("interior_facet"),
             self._entity_dm_indices("interior_facet"),
@@ -778,7 +820,7 @@ class AbstractMeshTopology(abc.ABC):
         return utils.invert(old_to_new_numbering)
 
     @property
-    def _new_to_old_exterior_facet_numbering(self) -> np.ndarray[IntType]:
+    def _new_to_old_exterior_facet_numbering(self) -> npt.NDArray[np.integer[Any]]:
         old_to_new_numbering = dmcommon.section_offsets(
             self._dm_to_entity_numbering_sec("exterior_facet"),
             self._entity_dm_indices("exterior_facet"),
@@ -937,7 +979,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
+        """Return a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -962,7 +1004,7 @@ class AbstractMeshTopology(abc.ABC):
         integral_type: str,
         subdomain_id: Literal["everywhere", "otherwise"] | int | tuple[int, ...] = "everywhere",
         *,
-        all_integer_subdomain_ids: Iterable[int] | None = None,
+        all_integer_subdomain_ids: Mapping[str, Sequence[int]] | None = None,
         intersect_meshes=None,
         include_ghosts: bool = False,
     ) -> MeshLoopIndex:
@@ -970,13 +1012,13 @@ class AbstractMeshTopology(abc.ABC):
 
         Parameters
         ----------
-        integral_type
+        integral_type : str
             The type of the integral (should be a valid UFL measure).
-        subdomain_id
+        subdomain_id : str | int | tuple[int, ...]
             The subdomain of the mesh to iterate over.
             Either an integer, an iterable of integers or the special
             subdomains ``"everywhere"`` or ``"otherwise"``.
-        all_integer_subdomain_ids
+        all_integer_subdomain_ids : dict[str, collections.abc.Iterable[int]] | None
             Information to interpret the
             ``"otherwise"`` subdomain.  ``"otherwise"`` means all
             entities not explicitly enumerated by the integer
@@ -986,9 +1028,9 @@ class AbstractMeshTopology(abc.ABC):
             ``"otherwise"`` is all entities except those marked by
             subdomains 1 and 2.  This should be a dict mapping
             ``integral_type`` to the explicitly enumerated subdomain ids.
-        intersect_meshes
+        intersect_meshes : collections.abc.Sequence[firedrake.mesh.topology.AbstractMeshTopology] | None
             Other meshes to intersect the iteration set with.
-        include_ghosts
+        include_ghosts : bool
             Should the iteration include ghost points?
 
         Returns
@@ -1103,13 +1145,15 @@ class AbstractMeshTopology(abc.ABC):
                     for subdomain_id_ in all_dm_subdomain_ids:
                         dm_idxs_to_exclude = np.union1d(
                             dm_idxs_to_exclude,
-                            utils.safe_is(self.topology_dm.getStratumIS(dmlabel_name, subdomain_id_)).indices,
+                            utils.safe_is_indices(
+                                self.topology_dm.getStratumIS(dmlabel_name, subdomain_id_)
+                            )
                         )
                     matching_indices = np.setdiff1d(iterset_dm_idxs, dm_idxs_to_exclude, assume_unique=True)
                 else:
-                    matching_indices = utils.safe_is(
+                    matching_indices = utils.safe_is_indices(
                         self.topology_dm.getStratumIS(dmlabel_name, subdomain_id)
-                    ).indices
+                    )
                 dm_idxs = np.union1d(dm_idxs, matching_indices)
 
             # Restrict to indices that exist within the iterset (e.g. drop exterior facets
@@ -1145,9 +1189,9 @@ class AbstractMeshTopology(abc.ABC):
             iterset = iterset[subset]
 
         # drop ghost points
-        ghost_idxs = utils.safe_is(
+        ghost_idxs = utils.safe_is_indices(
             self.topology_dm.getLabel("firedrake_is_ghost").getStratumIS(1)
-        ).indices
+        )
         dm_idxs = np.setdiff1d(dm_idxs, ghost_idxs)
 
         # Use a weakref for the mesh here because otherwise we would store a
@@ -1172,7 +1216,7 @@ class AbstractMeshTopology(abc.ABC):
             Index representing an iteration over some mesh entity. This will be
             either a :class:`pyop3.index_tree.tree.LoopIndex`, or another
             :class:`pyop3.index_tree.tree.CalledMap` (if composing maps).
-        **kwargs
+        **kwargs : object
             Extra keyword arguments are passed to the :class:`pyop3.index_tree.tree.CalledMap`
             constructor.
 
@@ -1189,9 +1233,11 @@ class AbstractMeshTopology(abc.ABC):
     @cached_property
     def _closure_sizes(self) -> idict[idict]:
         """
+        Return the number of entities of each dimension in each closure.
+
         Examples
         --------
-        UFCInterval:
+        UFCInterval::
             return idict({
                 # the closure of a vertex is just the vertex
                 0: {0: 1, 1: 0},
@@ -1221,7 +1267,7 @@ class AbstractMeshTopology(abc.ABC):
     @cached_property_until_topology_changes
     @with_self_heavy_cache
     def _closure_map(self) -> op3.Map:
-        """The pyop3 map storing the closure of mesh entities."""
+        """Return the pyop3 map storing the closure of mesh entities."""
         # NOTE: This is very similar to what we do for supports
         # TODO: For the moment we only support cell closures. This is because we
         # specially reorder them to ensure a consistent ordering. To have non-cell
@@ -1347,7 +1393,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @property
     def _is_globally_orientable(self) -> bool:
-        """Whether the mesh can be given a globally consistent orientation."""
+        """Return whether the mesh can be given a globally consistent orientation."""
         return self.ufl_cell() != ufl.hexahedron
 
     @cached_method_until_topology_changes()
@@ -1479,7 +1525,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property_until_topology_changes
     def _cell_closure_perms_extruded(self) -> idict:
-        """The permutations that orient the cell closures of an extruded mesh."""
+        """Return the permutations that orient the cell closures of an extruded mesh."""
         # To orient an extruded mesh we have to permute the unoriented cell closures
         # using the permutations of the base mesh. Here we tabulate how the base
         # permutations permute the entities of the extruded cell. For instance, if
@@ -1714,7 +1760,7 @@ class AbstractMeshTopology(abc.ABC):
         return self.user_comm
 
     def mpi_comm(self):
-        """The MPI communicator this mesh is built on (an mpi4py object)."""
+        """Return the MPI communicator this mesh is built on (an mpi4py object)."""
         return self.comm
 
     @cached_property_until_topology_changes
@@ -1726,25 +1772,26 @@ class AbstractMeshTopology(abc.ABC):
 
     @property
     def topology(self):
-        """The underlying mesh topology object."""
+        """Return the underlying mesh topology object."""
         return self
 
     @property
     def topological(self):
-        """Alias of topology.
+        """Return an alias of topology.
 
-        This is to ensure consistent naming for some multigrid codes."""
+        This is to ensure consistent naming for some multigrid codes.
+        """
         return self
 
     @property
     def _topology_dm(self):
-        """Alias of topology_dm"""
+        """Return an alias of topology_dm."""
         from warnings import warn
         warn("_topology_dm is deprecated (use topology_dm instead)", DeprecationWarning, stacklevel=2)
         return self.topology_dm
 
     def ufl_cell(self):
-        """The UFL :class:`~ufl.classes.Cell` associated with the mesh.
+        """Return the UFL :class:`~ufl.classes.Cell` associated with the mesh.
 
         .. note::
 
@@ -1757,7 +1804,7 @@ class AbstractMeshTopology(abc.ABC):
         return self._ufl_cell
 
     def ufl_mesh(self):
-        """The UFL :class:`~ufl.classes.Mesh` associated with the mesh.
+        """Return the UFL :class:`~ufl.classes.Mesh` associated with the mesh.
 
         .. note::
 
@@ -1772,13 +1819,13 @@ class AbstractMeshTopology(abc.ABC):
     @property
     @abc.abstractmethod
     def dm_cell_types(self):
-        """All DM.PolytopeTypes of cells in the mesh."""
+        """Return all DM.PolytopeTypes of cells in the mesh."""
         pass
 
     @property
     @abc.abstractmethod
     def entity_orientations(self):
-        """2D array of entity orientations
+        """Return a 2D array of entity orientations
 
         `entity_orientations` has the same shape as `cell_closure`.
         Each row of this array contains orientations of the entities
@@ -1797,10 +1844,13 @@ class AbstractMeshTopology(abc.ABC):
         pass
 
     def make_dofs_per_plex_entity(self, entity_dofs):
-        """Returns the number of DoFs per plex entity for each stratum,
+        """Return the number of DoFs per plex entity for each stratum,
         i.e. [#dofs / plex vertices, #dofs / plex edges, ...].
 
-        :arg entity_dofs: FInAT element entity DoFs
+        Parameters
+        ----------
+        entity_dofs : dict
+            FInAT element entity DoFs.
         """
         return tuple(len(entity_dofs[d][0]) for d in sorted(entity_dofs))
 
@@ -1837,11 +1887,11 @@ class AbstractMeshTopology(abc.ABC):
         return self.num_entities(depth)
 
     def cell_dimension(self):
-        """Returns the cell dimension."""
+        """Return the cell dimension."""
         return self.ufl_cell().topological_dimension
 
     def facet_dimension(self):
-        """Returns the facet dimension."""
+        """Return the facet dimension."""
         # Facets have co-dimension 1
         return self.ufl_cell().topological_dimension - 1
 
@@ -1849,16 +1899,23 @@ class AbstractMeshTopology(abc.ABC):
     def mark_entities(self, tf, label_value, label_name=None):
         """Mark selected entities.
 
-        :arg tf: The :class:`.CoordinatelessFunction` object that marks
+        Parameters
+        ----------
+        tf : firedrake.function.CoordinatelessFunction
+            The :class:`.CoordinatelessFunction` object that marks
             selected entities as 1. f.function_space().ufl_element()
             must be "DP" or "DQ" (degree 0) to mark cell entities and
             "P" (degree 1) in 1D or "HDiv Trace" (degree 0) in 2D or 3D
             to mark facet entities.
             Can use "Q" (degree 2) functions for 3D hex meshes until
             we support "HDiv Trace" elements on hex.
-        :arg lable_value: The value used in the label.
-        :arg label_name: The name of the label to store entity selections.
+        label_value : int
+            The value used in the label.
+        label_name : str | None
+            The name of the label to store entity selections.
 
+        Notes
+        -----
         All entities must live on the same topological dimension. Currently,
         one can only mark cell or facet entities.
         """
@@ -1878,7 +1935,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property
     def submesh_ancestors(self):
-        """Tuple of submesh ancestors."""
+        """Return the tuple of submesh ancestors."""
         if self.submesh_parent:
             return (self, ) + self.submesh_parent.submesh_ancestors
         else:
@@ -1889,7 +1946,7 @@ class AbstractMeshTopology(abc.ABC):
 
         Parameters
         ----------
-        other : AbstractMeshTopology
+        other : firedrake.mesh.topology.AbstractMeshTopology
             The other mesh.
 
         Returns
@@ -1938,7 +1995,7 @@ class AbstractMeshTopology(abc.ABC):
 
         Parameters
         ----------
-        other : AbstractMeshTopology
+        other : firedrake.mesh.topology.AbstractMeshTopology
             Base mesh topology.
         other_integral_type : str
             Integral type on ``other``.
@@ -1975,41 +2032,65 @@ class AbstractMeshTopology(abc.ABC):
     # trans mesh
 
     def trans_mesh_entity_map(self, iteration_spec):
-        """Create entity-entity (composed) map from base_mesh to `self`.
+        """Create entity-entity (composed) map from the base mesh to `self`.
 
         Parameters
         ----------
-        base_mesh : AbstractMeshTopology
-            Base mesh topology.
-        base_integral_type : str
-            Integral type on ``base_mesh``.
-        base_subdomain_id : int
-            Subdomain ID on ``base_mesh``.
-        base_all_integer_subdomain_ids : tuple
-            ``all_integer_subdomain_ids`` corresponding to ``base_mesh`` and ``base_integral_type``.
+        iteration_spec : firedrake.mesh.topology.MeshLoopIndex
+            Loop index on the base mesh topology.
 
         Returns
         -------
-        tuple
-            `tuple` of `op2.ComposedMap` from base_mesh to `self` and integral_type on `self`.
+        tuple[pyop3.index_tree.tree.CalledMap, str]
+            The mapped loop index and integral type on `self`.
 
         """
         raise NotImplementedError(f"Not implemented for {type(self)}")
 
     def _register_function(self, function: "CoordinatelessFunction | Cofunction") -> None:
-        """Method for registering a function defined on a mesh topology.
+        """Register a function defined on a mesh topology.
 
         Unless the topology is bound to change, the function does not need to be registered at the topology-level.
 
         Parameters
         ----------
-        function
+        function : firedrake.function.CoordinatelessFunction | firedrake.cofunction.Cofunction
             The function to register.
         """
 
 
 class MeshTopology(AbstractMeshTopology):
-    """A representation of mesh topology implemented on a PETSc DMPlex."""
+    r"""A representation of mesh topology implemented on a PETSc DMPlex.
+
+    Parameters
+    ----------
+    plex : petsc4py.PETSc.DMPlex
+        `PETSc.DMPlex` representing the mesh topology.
+    name : str
+        Name of the mesh topology.
+    reorder : bool
+        Whether to reorder the mesh entities.
+    distribution_parameters : dict
+        Options controlling mesh distribution; see `Mesh` for details.
+    sfXB : petsc4py.PETSc.SF
+        `PETSc.SF` that pushes forward the global point number
+        slab ``[0, NX)`` to input (naive) plex (only significant when
+        the mesh topology is loaded from file and only passed from inside
+        `~.CheckpointFile`).
+    perm_is : petsc4py.PETSc.IS
+        `PETSc.IS` that is used as ``_dm_renumbering``; only
+        makes sense if we know the exact parallel distribution of ``plex``
+        at the time of mesh topology construction like when we load mesh
+        along with its distribution. If given, ``reorder`` param will be ignored.
+    distribution_name : str
+        Name of the parallel distribution; if `None`, automatically generated.
+    permutation_name : str
+        Name of the entity permutation (reordering); if `None`, automatically generated.
+    submesh_parent : firedrake.mesh.topology.MeshTopology | None
+        Submesh parent.
+    comm : mpi4py.MPI.Comm
+        Communicator.
+    """
 
     @PETSc.Log.EventDecorator("CreateMesh")
     def __init__(
@@ -2025,38 +2106,6 @@ class MeshTopology(AbstractMeshTopology):
         submesh_parent=None,
         comm=COMM_WORLD,
     ):
-        """Initialise a mesh topology.
-
-        Parameters
-        ----------
-        plex : PETSc.DMPlex
-            `PETSc.DMPlex` representing the mesh topology.
-        name : str
-            Name of the mesh topology.
-        reorder : bool
-            Whether to reorder the mesh entities.
-        distribution_parameters : dict
-            Options controlling mesh distribution; see `Mesh` for details.
-        sfXB : PETSc.PetscSF
-            `PETSc.SF` that pushes forward the global point number
-            slab ``[0, NX)`` to input (naive) plex (only significant when
-            the mesh topology is loaded from file and only passed from inside
-            `~.CheckpointFile`).
-        perm_is : PETSc.IS
-            `PETSc.IS` that is used as ``_dm_renumbering``; only
-            makes sense if we know the exact parallel distribution of ``plex``
-            at the time of mesh topology construction like when we load mesh
-            along with its distribution. If given, ``reorder`` param will be ignored.
-        distribution_name : str
-            Name of the parallel distribution; if `None`, automatically generated.
-        permutation_name : str
-            Name of the entity permutation (reordering); if `None`, automatically generated.
-        submesh_parent: MeshTopology
-            Submesh parent.
-        comm : mpi4py.MPI.Comm
-            Communicator.
-
-        """
         if distribution_parameters is None:
             distribution_parameters = {}
         self._distribution_parameters = {}
@@ -2156,7 +2205,7 @@ class MeshTopology(AbstractMeshTopology):
 
     @property
     def dm_cell_types(self):
-        """All DM.PolytopeTypes of cells in the mesh."""
+        """Return all DM.PolytopeTypes of cells in the mesh."""
         return dmcommon.get_dm_cell_types(self.topology_dm)
 
     @cached_property
@@ -2207,7 +2256,7 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def cell_to_facets(self):
-        """Returns a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
+        """Return a :class:`pyop3.expr.tensor.dat.Dat` that maps from a cell index to the local
         facet types on each cell, including the relevant subdomain markers.
 
         The `i`-th local facet on a cell with index `c` has data
@@ -2313,9 +2362,9 @@ class MeshTopology(AbstractMeshTopology):
 
         Parameters
         ----------
-        subdomain_id : int, tuple of int, or str
+        subdomain_id : int | tuple[int, ...] | str
             The subdomain ID to return.
-        all_integer_subdomain_ids : collections.abc.Iterable of int or None
+        all_integer_subdomain_ids : collections.abc.Iterable[int] | None
             This argument is ignored.
 
         Returns
@@ -2330,9 +2379,15 @@ class MeshTopology(AbstractMeshTopology):
     def _set_partitioner(plex, distribute, partitioner_type=None):
         """Set partitioner for (re)distributing underlying plex over comm.
 
-        :arg distribute: Boolean or (sizes, points)-tuple.  If (sizes, point)-
+        Parameters
+        ----------
+        plex : petsc4py.PETSc.DMPlex
+            The plex whose partitioner is to be set.
+        distribute : bool | tuple[numpy.ndarray, numpy.ndarray]
+            Boolean or (sizes, points)-tuple.  If (sizes, point)-
             tuple is given, it is used to set shell partition. If Boolean, no-op.
-        :kwarg partitioner_type: Partitioner to be used: "chaco", "ptscotch", "parmetis",
+        partitioner_type : str | None
+            Partitioner to be used: "chaco", "ptscotch", "parmetis",
             "shell", or `None` (unspecified). Ignored if the distribute parameter
             specifies the distribution.
         """
@@ -2578,12 +2633,14 @@ class MeshTopology(AbstractMeshTopology):
         return op3.ScalarMap(connectivity)
 
     @cached_property
-    def _submesh_to_parent_plex_index_map(self) -> np.ndarray[IntType]:
+    def _submesh_to_parent_plex_index_map(self) -> npt.NDArray[np.integer[Any]]:
         return self.topology_dm.getSubpointIS().indices
 
     @cached_property
-    def _parent_to_submesh_plex_index_map(self) -> np.ndarray[IntType]:
+    def _parent_to_submesh_plex_index_map(self) -> npt.NDArray[np.integer[Any]]:
         """
+
+        Return the map from parent to submesh plex indices.
 
         Points that are not present in ``self`` are given as '-1's.
 
@@ -2594,23 +2651,17 @@ class MeshTopology(AbstractMeshTopology):
         return parent_to_submesh_map
 
     def trans_mesh_entity_map(self, loop_index):
-        """Create entity-entity (composed) map from base_mesh to `self`.
+        """Create entity-entity (composed) map from the base mesh to `self`.
 
         Parameters
         ----------
-        base_mesh : AbstractMeshTopology
-            Base mesh topology.
-        base_integral_type : str
-            Integral type on ``base_mesh``.
-        base_subdomain_id : int
-            Subdomain ID on ``base_mesh``.
-        base_all_integer_subdomain_ids : tuple
-            ``all_integer_subdomain_ids`` corresponding to ``base_mesh`` and ``base_integral_type``.
+        loop_index : firedrake.mesh.topology.MeshLoopIndex
+            Loop index on the base mesh topology.
 
         Returns
         -------
-        tuple
-            `tuple` of `op2.ComposedMap` from base_mesh to `self` and integral_type on `self`.
+        tuple[pyop3.index_tree.tree.CalledMap, str]
+            The mapped loop index and integral type on `self`.
 
         """
         base_mesh = loop_index.mesh
@@ -2633,11 +2684,18 @@ def plex_from_cell_list(dim, cells, coords, comm, name=None):
     Create a DMPlex from a list of cells and coords.
     (Public interface to `_from_cell_list()`)
 
-    :arg dim: The topological dimension of the mesh
-    :arg cells: The vertices of each cell
-    :arg coords: The coordinates of each vertex
-    :arg comm: communicator to build the mesh on. Must be a PyOP2 internal communicator
-    :kwarg name: name of the plex
+    Parameters
+    ----------
+    dim : int
+        The topological dimension of the mesh.
+    cells : :data:`numpy.typing.ArrayLike`
+        The vertices of each cell.
+    coords : :data:`numpy.typing.ArrayLike`
+        The coordinates of each vertex.
+    comm : mpi4py.MPI.Comm
+        Communicator to build the mesh on. Must be a PyOP2 internal communicator.
+    name : str | None
+        Name of the plex.
     """
     # These types are /correct/, DMPlexCreateFromCellList wants int
     # and double (not PetscInt, PetscReal).
@@ -2682,7 +2740,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
     integral_type : str
         The integral type (e.g. ``"cell"`` or ``"interior_facet_horiz"``).
     dm_indices : numpy.ndarray
-        The DM indices represented by the iteration
+        The DM indices represented by the iteration.
     include_ghosts : bool
         Is the iteration also over ghost points?
 
