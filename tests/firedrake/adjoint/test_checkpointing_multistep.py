@@ -241,3 +241,27 @@ def test_validity_single_memory_new_control(V):
         dJ = J_hat.derivative()
         assert np.allclose(val, val0)
         assert np.allclose(dJ.dat.data_ro[:], grad0)
+
+
+@pytest.mark.skipcomplex
+def test_dirichletbc_value_survives_recompute():
+    """A replay after a reverse sweep applies the boundary value of each step."""
+    tape = get_working_tape()
+    tape.enable_checkpointing(SingleMemoryStorageSchedule())
+
+    V = FunctionSpace(UnitIntervalMesh(1), "CG", 1)
+    c = Function(V).assign(1.0)
+    g = Function(V)
+    u = Function(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, g, "on_boundary")
+    J_val = 0.0
+    for k in tape.timestepper(iter(range(2))):
+        g.assign((k + 1) * c)
+        solve(inner(grad(u), grad(v)) * dx == 0, u, bcs=bc)
+        J_val += assemble(u * dx)
+
+    # J = c + 2c, so J = 6 at c = 2.
+    rf = ReducedFunctional(J_val, Control(c))
+    rf.derivative()
+    assert np.allclose(rf(Function(V).assign(2.0)), 6.0)
