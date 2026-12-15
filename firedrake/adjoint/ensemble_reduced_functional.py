@@ -181,7 +181,7 @@ class EnsembleReducedFunctional(AbstractReducedFunctional):
 
         See Also
         --------
-        .ensemble.Ensemble.allreduce, pyadjoint.reduced_functional.ReducedFunctional.derivative
+        firedrake.ensemble.ensemble.Ensemble.allreduce, pyadjoint.reduced_functional.ReducedFunctional.derivative
         """
 
         if self.gather_functional:
