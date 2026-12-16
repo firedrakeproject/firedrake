@@ -1,13 +1,11 @@
 import collections
 
-from functools import partial
-
 from firedrake.slate.slac.utils import RemoveRestrictions
 from firedrake.tsfc_interface import compile_form as tsfc_compile
 
 from tsfc.ufl_utils import extract_firedrake_constants
 
-from ufl.algorithms.map_integrands import map_integrand_dags
+from ufl.algorithms.map_integrands import map_integrands
 from ufl import Form, ZeroBaseForm
 
 
@@ -66,12 +64,8 @@ def compile_terminal_form(tensor, prefix, *, tsfc_parameters=None):
     if isinstance(tensor.form, ZeroBaseForm):
         return ()
 
-    # Sets a default name for the subkernel prefix.
-    mapper = RemoveRestrictions()
-    integrals = map(partial(map_integrand_dags, mapper),
-                    tensor.form.integrals())
-
-    transformed_integrals = transform_integrals(integrals)
+    form = map_integrands(RemoveRestrictions(), tensor.form)
+    transformed_integrals = transform_integrals(form.integrals())
     cxt_kernels = []
     assert prefix is not None
     for orig_it_type, integrals in transformed_integrals.items():

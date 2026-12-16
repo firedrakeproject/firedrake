@@ -32,10 +32,10 @@ from itertools import chain, count
 
 from pyop3.pyop2_utils import as_tuple
 
-from ufl.algorithms.map_integrands import map_integrand_dags
+from ufl.algorithms.map_integrands import map_integrands
 from ufl.algorithms.replace import replace
-from ufl.corealg.multifunction import MultiFunction
-from ufl.classes import Zero
+from ufl.corealg.dag_traverser import DAGTraverser
+from ufl.classes import Expr, NegativeRestricted, Zero
 from ufl.checks import is_true_ufl_scalar
 from ufl.constantvalue import ConstantValue, ScalarValue
 from ufl.domain import join_domains, sort_domains
@@ -66,13 +66,20 @@ orig_function : firedrake.function.Function
 """
 
 
-class RemoveNegativeRestrictions(MultiFunction):
-    r"""UFL MultiFunction which removes any negative restrictions
-    in a form.
-    """
-    ufl_type = MultiFunction.reuse_if_untouched
+class RemoveNegativeRestrictions(DAGTraverser):
+    """Replace negative restrictions with zeros."""
 
-    def negative_restricted(self, o):
+    @functools.singledispatchmethod
+    def process(self, o: Expr) -> Expr:
+        """Transform the integrand of a Slate tensor."""
+        return super().process(o)
+
+    @process.register(Expr)
+    def _(self, o: Expr) -> Expr:
+        return self.reuse_if_untouched(o)
+
+    @process.register(NegativeRestricted)
+    def _(self, o: NegativeRestricted) -> Expr:
         return Zero(o.ufl_shape, o.ufl_free_indices, o.ufl_index_dimensions)
 
 
@@ -978,8 +985,7 @@ class Tensor(TensorBase):
         if r not in (0, 1, 2):
             raise NotImplementedError(f"No support for tensors of rank {r}.")
 
-        # Remove any negative restrictions and replace with zero
-        form = map_integrand_dags(RemoveNegativeRestrictions(), form)
+        form = map_integrands(RemoveNegativeRestrictions(), form)
 
         super(Tensor, self).__init__()
 
