@@ -111,7 +111,6 @@ def _skip_test_dependency(dependency):
 
 
 dependency_skip_markers_and_reasons = (
-    ("irksome", "skipnoirksome", "irksome is not installed"),
     ("mumps", "skipmumps", "MUMPS not installed with PETSc"),
     ("hypre", "skiphypre", "hypre not installed with PETSc"),
     ("slepc", "skipslepc", "SLEPc is not installed"),
