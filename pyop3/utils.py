@@ -14,6 +14,7 @@ from typing import Any
 
 import loopy.tools
 import numpy as np
+import numpy.typing as npt
 import pytools
 from immutabledict import immutabledict as idict
 
@@ -299,7 +300,7 @@ def strict_cast(obj: Any, dtype: type | np.dtype) -> Any:
         return obj.astype(dtype, casting="same_kind")
 
 
-def strict_int(num: numbers.Number) -> np.dtype[IntType]:
+def strict_int(num: numbers.Number) -> npt.DTypeLike:
     return strict_cast(num, IntType)
 
 

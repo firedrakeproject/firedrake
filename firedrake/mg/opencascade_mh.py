@@ -1,4 +1,5 @@
 from firedrake import *
+from firedrake import logging
 from .mesh import MeshHierarchy, HierarchyBase
 from .interface import prolong
 

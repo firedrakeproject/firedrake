@@ -5,6 +5,7 @@ import contextlib
 import functools
 import numbers
 import os
+from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any
 
 import loopy as lp
@@ -56,7 +57,7 @@ class LoopyCodegenContext(CodegenContext):
         self._within_inames = frozenset()
 
         # initializer hash -> temporary name
-        self._reusable_temporaries: dict[int, str] = {}
+        self._reusable_temporaries: dict[Hashable, str] = {}
 
         # Local kernels can call C standard library functions (e.g. 'creal') without including their headers.
         self._preambles: dict[str, str] = {
@@ -502,8 +503,8 @@ def _(mul: pyop3.expr.Mul, /, *args, **kwargs) -> pym.Expression:
     return _lower_expr(mul.a, *args, **kwargs) * _lower_expr(mul.b, *args, **kwargs)
 
 
-@_lower_expr.register(pyop3.expr.Modulo)
-def _(mod: pyop3.expr.Mod, /, *args, **kwargs) -> pym.Expression:
+@_lower_expr.register
+def _(mod: pyop3.expr.Modulo, /, *args, **kwargs):
     return _lower_expr(mod.a, *args, **kwargs) % _lower_expr(mod.b, *args, **kwargs)
 
 
@@ -687,6 +688,8 @@ class LACallable(lp.ScalarCallable, metaclass=abc.ABCMeta):
     def emit_call_insn(self, insn, target, expression_to_code_mapper):
         assert self.is_ready_for_codegen()
         assert isinstance(insn, lp.CallInstruction)
+        assert self.arg_id_to_dtype is not None
+        assert self.arg_id_to_descr is not None
 
         parameters = insn.expression.parameters
 

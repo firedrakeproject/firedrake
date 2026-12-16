@@ -35,19 +35,17 @@ def mesh_sequence_topology(topologies: Sequence[AbstractMeshTopology]) -> MeshSe
 
 
 class MeshSequenceGeometry(ufl.MeshSequence):
-    """A representation of mixed mesh geometry."""
+    r"""A representation of mixed mesh geometry.
+
+    Parameters
+    ----------
+    meshes : collections.abc.Sequence[firedrake.mesh.geometry.MeshGeometry]
+        `MeshGeometry`s to make `MeshSequenceGeometry` with.
+    set_hierarchy : bool
+        Flag for making hierarchy.
+    """
 
     def __init__(self, meshes: Sequence[MeshGeometry], set_hierarchy=True):
-        """Initialise.
-
-        Parameters
-        ----------
-        meshes : tuple or list
-            `MeshGeometry`s to make `MeshSequenceGeometry` with.
-        set_hierarchy : bool
-            Flag for making hierarchy.
-
-        """
         for m in meshes:
             if not isinstance(m, MeshGeometry):
                 raise ValueError(f"Got {type(m)}")
@@ -60,9 +58,10 @@ class MeshSequenceGeometry(ufl.MeshSequence):
 
     @property
     def topological(self):
-        """Alias of topology.
+        """Return the topology. Alias of topology.
 
-        This is to ensure consistent naming for some multigrid codes."""
+        This is to ensure consistent naming for some multigrid codes.
+        """
         return self.topology
 
     def __eq__(self, other):
@@ -133,17 +132,15 @@ class MeshSequenceGeometry(ufl.MeshSequence):
 
 
 class MeshSequenceTopology:
-    """A representation of mixed mesh topology."""
+    r"""A representation of mixed mesh topology.
+
+    Parameters
+    ----------
+    meshes : collections.abc.Sequence[firedrake.mesh.topology.AbstractMeshTopology]
+        `MeshTopology`s to make `MeshSequenceTopology` with.
+    """
 
     def __init__(self, meshes):
-        """Initialise.
-
-        Parameters
-        ----------
-        meshes : tuple or list
-            `MeshTopology`s to make `MeshSequenceTopology` with.
-
-        """
         for m in meshes:
             if not isinstance(m, AbstractMeshTopology):
                 raise ValueError(f"Got {type(m)}")
@@ -152,19 +149,20 @@ class MeshSequenceTopology:
 
     @property
     def topology(self):
-        """The underlying mesh topology object."""
+        """Return the underlying mesh topology object."""
         return self
 
     @property
     def _topology_version(self):
-        """The sum of the topology versions of the component meshes."""
+        """Return the sum of the topology versions of the component meshes."""
         return sum(mesh._topology_version for mesh in self._meshes)
 
     @property
     def topological(self):
-        """Alias of topology.
+        """Return an alias of topology.
 
-        This is to ensure consistent naming for some multigrid codes."""
+        This is to ensure consistent naming for some multigrid codes.
+        """
         return self
 
     def ufl_cell(self):
@@ -221,7 +219,7 @@ class MeshSequenceTopology:
 
         Parameters
         ----------
-        function
+        function : firedrake.function.CoordinatelessFunction | firedrake.cofunction.Cofunction
             The function to record.
         """
 

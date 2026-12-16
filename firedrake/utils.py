@@ -4,6 +4,7 @@ import functools
 import warnings
 from typing import Callable
 
+import numpy as np
 from petsc4py import PETSc
 
 from pyop3.collections import OrderedSet, StrictlyUniqueDict, StrictlyUniqueDefaultDict, as_tuple  # noqa: F401
@@ -55,7 +56,6 @@ def get_device_type() -> str | None:
     -------
     str | None
         The PETSc device type name, or `None` if no device is found.
-
     """
     try:
         dev = PETSc.Device.create()
@@ -74,20 +74,12 @@ def device_matrix_type(*, warn: bool = True) -> str | None:
 
     Attempt to initialise a GPU device and return the PETSc mat_type
     compatible with that device, or None if no device is detected.
-    Typical Usage Example:
-    mat_type = device_matrix_type(pc.comm.rank == 0)
 
     Parameters
     ----------
-    warn
+    warn : bool
         Emit a warning containing the reason a device mat_type
         has not been returned. Defaults to True.
-
-    Raises
-    ------
-    UnrecognisedDeviceError
-        Raised when PETSc initialises a GPU device that
-        Firedrake does not understand
 
     Returns
     -------
@@ -95,6 +87,19 @@ def device_matrix_type(*, warn: bool = True) -> str | None:
         The PETSc mat_type compatible with the GPU device detected on
         this system or None
 
+    Raises
+    ------
+    UnrecognisedDeviceError
+        Raised when PETSc initialises a GPU device that
+        Firedrake does not understand
+
+    Examples
+    --------
+    Typical Usage Example:
+
+    .. code-block:: python
+
+        mat_type = device_matrix_type(warn=pc.comm.rank == 0)
     """
     _device_mat_type_map = {"HOST": None, "CUDA": "aijcusparse", "HIP": "aijhipsparse"}
     dev_type = get_device_type()
@@ -130,8 +135,7 @@ def _new_uid(comm):
 
 
 def unique(iterable):
-    """ Return tuple of unique items in iterable, items must be hashable
-    """
+    """Return a tuple of unique items in iterable. Items must be hashable."""
     # Use dict to preserve order and compare by hash
     unique_dict = {}
     for item in iterable:
@@ -142,7 +146,8 @@ def unique(iterable):
 def unique_name(name, nameset):
     """Return name if name is not in nameset, or a deterministic
     uniquified name if name is in nameset. The new name is inserted into
-    nameset to prevent further name clashes."""
+    nameset to prevent further name clashes.
+    """
 
     if name not in nameset:
         nameset.add(name)
@@ -164,8 +169,15 @@ def tuplify(item):
     This is particularly useful for caching dictionaries of parameters such
     as `form_compiler_parameters` from :func:`firedrake.assemble.assemble`.
 
-    :arg item: The object to attempt to 'tuplify'.
-    :returns: The object interpreted as a tuple. For hashable objects this is
+    Parameters
+    ----------
+    item : object
+        The object to attempt to 'tuplify'.
+
+    Returns
+    -------
+    tuple
+        The object interpreted as a tuple. For hashable objects this is
         simply a 1-tuple containing `item`. For dictionaries the function is
         called recursively on the values of the dict. For example,
         `{"a": 5, "b": 8}` returns `(("a", (5,)), ("b", (8,)))`.
@@ -191,7 +203,6 @@ def assert_empty(iterator):
     This function should only be used for assertions (where the program is
     immediately terminated on failure). If the iterator is not empty then the
     latest value is discarded.
-
     """
     try:
         next(iterator)
@@ -230,6 +241,11 @@ def deprecated(message: str = "", internal: bool = False) -> Callable:
     return decorator
 
 
+def safe_is_indices(is_: PETSc.IS) -> np.ndarray:
+    """Return the indices from an index set without erroring at an empty set."""
+    return is_.indices if is_ else np.empty(0, dtype=IntType)
+
+
 def deprecated_rename(prefer: str, internal: bool = False) -> Callable:
     """Emit a warning that directs callers to a replacement API.
 
@@ -249,21 +265,10 @@ def deprecated_rename(prefer: str, internal: bool = False) -> Callable:
     return deprecated(message, internal=internal)
 
 
-def safe_is(is_: PETSc.IS, *, comm=MPI.COMM_SELF) -> PETSc.IS:
-    """Return a non-null index set.
-
-    This function is useful because sometimes petsc4py returns index sets that
-    are not correctly initialised.
-
-    """
-    return is_ if is_ else PETSc.IS().createStride(0, comm=comm).toGeneral()
-
-
 def check_netgen_installed() -> None:
     """Check that netgen and ngsPETSc are available.
 
     If they are not an import error is raised.
-
     """
     try:
         import netgen  # noqa: F401

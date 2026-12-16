@@ -1,5 +1,6 @@
 import numpy
 from collections import namedtuple, OrderedDict
+from typing import Any
 
 from ufl import Coefficient, FunctionSpace
 from ufl.domain import MeshSequence
@@ -157,11 +158,6 @@ class KernelBuilderBase(_KernelBuilderBase):
     def set_cell_sizes(self, domains):
         """Setup a fake coefficient for "cell sizes" for each domain.
 
-        Parameters
-        ----------
-        domains : list or tuple
-            All domains in the form.
-
         This is required for scaling of derivative basis functions on
         physically mapped elements (Argyris, Bell, etc...).  We need a
         measure of the mesh size around each vertex (hence this lives
@@ -170,6 +166,12 @@ class KernelBuilderBase(_KernelBuilderBase):
         A domain of topological dimension 0 gets a ``(None, None)`` entry:
         every domain must keep its slot, since the active domain numbers
         index this dict positionally.
+
+        Parameters
+        ----------
+        domains : list or tuple
+            All domains in the form.
+
         """
         self._cell_sizes = {}
         for i, domain in enumerate(domains):
@@ -189,9 +191,9 @@ class KernelBuilderBase(_KernelBuilderBase):
         return create_element(element, **kwargs)
 
     def generate_arg_from_variable(self, var, dtype=None):
-        """Generate kernel arg from a :class:`gem.Variable`.
+        """Generate kernel arg from a :class:`gem.gem.Variable`.
 
-        :arg var: a :class:`gem.Variable`
+        :arg var: a :class:`gem.gem.Variable`
         :arg dtype: dtype of the kernel arg
         :returns: kernel arg
         """
@@ -254,7 +256,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_numbers = {}
+        self._entity_numbers: dict[Any, dict[str | None, Any]] = {}
         self._entity_ids = {}
         for i, domain in enumerate(domains):
             fiat_cell = as_fiat_cell(domain.ufl_cell())
@@ -288,7 +290,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_orientations = {}
+        self._entity_orientations: dict[Any, dict[str | None, Any]] = {}
         for i, domain in enumerate(domains):
             integral_type = self.integral_data_info.domain_integral_type_map[domain]
             variable_name = f"entity_orientations_{i}"

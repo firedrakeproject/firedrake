@@ -35,10 +35,17 @@ SNESReasons = _make_reasons(PETSc.SNES.ConvergedReason)
 def set_defaults(solver_parameters, arguments, *, ksp_defaults=None, snes_defaults=None):
     """Set defaults for solver parameters.
 
-    :arg solver_parameters: dict of user solver parameters to override/extend defaults
-    :arg arguments: arguments for the bilinear form (need to know if we have a Real block).
-    :arg ksp_defaults: Default KSP parameters.
-    :arg snes_defaults: Default SNES parameters."""
+    Parameters
+    ----------
+    solver_parameters : dict
+        dict of user solver parameters to override/extend defaults
+    arguments : tuple[ufl.argument.BaseArgument, ...]
+        arguments for the bilinear form (need to know if we have a Real block).
+    ksp_defaults : dict | None
+        Default KSP parameters.
+    snes_defaults : dict | None
+        Default SNES parameters.
+    """
     if ksp_defaults is None:
         ksp_defaults = {}
     if snes_defaults is None:
@@ -193,12 +200,13 @@ class _SNESContext:
         If `False`, the problem is linearised around the initial guess before
         imposing the boundary conditions.
 
+    Notes
+    -----
     The idea here is that the SNES holds a shell DM which contains
     this object as "user context".  When the SNES calls back to the
     user form_function code, we pull the DM out of the SNES and then
     get the context (which is one of these objects) to find the
     Firedrake level information.
-
     """
     @PETSc.Log.EventDecorator()
     def __init__(self, problem,
@@ -485,11 +493,13 @@ class _SNESContext:
 
     @property
     def transfer_manager(self):
-        """This allows the transfer manager to be set from options, e.g.
+        """Return the transfer manager, which can be set from options, e.g.
 
-        solver_parameters = {"ksp_type": "cg",
-                             "pc_type": "mg",
-                             "mg_transfer_manager": __name__ + ".manager"}
+        .. code-block:: python
+
+            solver_parameters = {"ksp_type": "cg",
+                                 "pc_type": "mg",
+                                 "mg_transfer_manager": __name__ + ".manager"}
 
         The value for "mg_transfer_manager" can either be a specific instantiated
         object, or a function or class name. In the latter case it will be invoked
@@ -684,10 +694,14 @@ class _SNESContext:
 
     @staticmethod
     def form_objective(snes, X):
-        r"""Form the objective for this problem
+        r"""Form the objective for this problem.
 
-        :arg snes: a PETSc SNES object
-        :arg X: the current guess (a Vec)
+        Parameters
+        ----------
+        snes : petsc4py.PETSc.SNES
+            a PETSc SNES object
+        X : petsc4py.PETSc.Vec
+            the current guess (a Vec)
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -707,9 +721,14 @@ class _SNESContext:
     def form_function(snes, X, F):
         r"""Form the residual for this problem
 
-        :arg snes: a PETSc SNES object
-        :arg X: the current guess (a Vec)
-        :arg F: the residual at X (a Vec)
+        Parameters
+        ----------
+        snes : petsc4py.PETSc.SNES
+            a PETSc SNES object
+        X : petsc4py.PETSc.Vec
+            the current guess (a Vec)
+        F : petsc4py.PETSc.Vec
+            the residual at X (a Vec)
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -746,12 +765,18 @@ class _SNESContext:
 
     @staticmethod
     def form_jacobian(snes, X, J, P):
-        r"""Form the Jacobian for this problem
+        r"""Form the Jacobian for this problem.
 
-        :arg snes: a PETSc SNES object
-        :arg X: the current guess (a Vec)
-        :arg J: the Jacobian (a Mat)
-        :arg P: the preconditioner matrix (a Mat)
+        Parameters
+        ----------
+        snes : petsc4py.PETSc.SNES
+            a PETSc SNES object
+        X : petsc4py.PETSc.Vec
+            the current guess (a Vec)
+        J : petsc4py.PETSc.Mat
+            the Jacobian (a Mat)
+        P : petsc4py.PETSc.Mat
+            the preconditioner matrix (a Mat)
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -800,9 +825,14 @@ class _SNESContext:
     def compute_operators(ksp, J, P):
         r"""Form the Jacobian for this problem
 
-        :arg ksp: a PETSc KSP object
-        :arg J: the Jacobian (a Mat)
-        :arg P: the preconditioner matrix (a Mat)
+        Parameters
+        ----------
+        ksp : petsc4py.PETSc.KSP
+            a PETSc KSP object
+        J : petsc4py.PETSc.Mat
+            the Jacobian (a Mat)
+        P : petsc4py.PETSc.Mat
+            the preconditioner matrix (a Mat)
         """
         dm = ksp.getDM()
         ctx = dmhooks.get_appctx(dm)

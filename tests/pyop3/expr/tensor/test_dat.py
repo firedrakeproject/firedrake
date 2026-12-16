@@ -2,6 +2,8 @@ import numbers
 
 import numpy as np
 import pytest
+from mpi4py import MPI
+from pytest_mpi import parallel_assert
 
 import pyop3 as op3
 
@@ -386,3 +388,66 @@ def test_reshaped_indexed_assign_array_raises(reshaped):
 
     with pytest.raises(op3.exceptions.InvalidArrayAccessException):
         lhs.assign(rhs, eager=True, eager_strategy="array")
+
+
+@pytest.fixture
+def sf():
+    comm = MPI.COMM_WORLD
+
+    if comm.size == 2:
+        if comm.rank == 0:
+            size = 15
+            ilocal = np.asarray([11, 12, 13, 14], dtype=op3.IntType)
+            iremote = np.asarray([[1, 2], [1, 3], [1, 4], [1, 8]], dtype=op3.IntType)
+        else:
+            size = 15
+            ilocal = np.empty(0, dtype=op3.IntType)
+            iremote = np.empty((0, 2), dtype=op3.IntType)
+        return op3.StarForest.from_graph(size, ilocal, iremote, comm)
+    else:
+        assert comm.size == 1
+        return op3.LocalStarForest(5, comm=comm)
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("method", ["array", "compile", "lazy"])
+def test_inc_assign_does_not_double_count_ghosts(sf, method):
+    axes = op3.Axis(op3.AxisComponent.from_sf(sf))
+    f = op3.Dat.empty(axes)
+    f.assign(1, eager=True)
+    g = f.copy()
+
+    if method == "lazy":
+        insn = f.assign(g, "inc")
+        insn()
+    else:
+        f.assign(g, "inc", eager=True, eager_strategy=method)
+    parallel_assert((f.data_ro == 2).all())
+
+
+@pytest.mark.parametrize("data_accessor", ["data_wo", "data_wo_with_halos", "data_rw", "data_rw_with_halos"])
+@pytest.mark.parametrize("value", [
+    pytest.param(3.0, id="scalar"),
+    pytest.param(np.arange(15, dtype=np.float64).reshape(5, 3), id="array")
+])
+def test_dat_data_setters(data_accessor, value):
+    """Test that ``dat.data_wo = x`` works (as opposed to ``dat.data_wo[...] = x``)."""
+    axes = op3.AxisTree.from_iterable([5, 3])
+    dat = op3.Dat.zeros(axes)
+    setattr(dat, data_accessor, value)
+    assert np.array_equal(dat.data_ro, np.broadcast_to(value, (5, 3)))
+
+
+@pytest.mark.parametrize("index", [
+    pytest.param((slice(None, None, 2), 1)),
+    pytest.param((slice(1, 3), slice(0, 2))),
+    pytest.param(slice(None, None, 2))
+])
+def test_indexed_dat_write_writes_indexed_entries(index):
+    axes = op3.AxisTree.from_iterable([5, 3])
+    dat = op3.Dat.zeros(axes)
+    expected = np.zeros((5, 3))
+    value = np.arange(1, expected[index].size + 1, dtype=np.float64).reshape(expected[index].shape)
+    dat[index].data_wo = value
+    expected[index] = value
+    assert np.array_equal(dat.data_ro, expected)
