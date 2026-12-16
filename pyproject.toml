@@ -221,6 +221,7 @@ infer-return-types = "never"
 no-any-return = "error"
 unannotated-return = "error"
 implicit-any-parameter = "error"
+unused-type-ignore = "error"
 
 [[tool.pyrefly.sub-config]]
 matches = "firedrake/**/*"
@@ -305,12 +306,7 @@ not-iterable = "ignore"
 redundant-condition = "ignore"
 unannotated-return = "ignore"
 unbound-name = "ignore"
-unexpected-keyword = "ignore"
-unknown-name = "ignore"
-unnecessary-type-conversion = "ignore"
-unresolvable-dunder-all = "ignore"
 unsupported-operation = "ignore"
-untyped-import = "ignore"
 
 [[tool.pyrefly.sub-config]]
 matches = "tsfc/**/*"
