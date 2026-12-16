@@ -29,7 +29,7 @@ class TwoLevelPC(PCBase):
     @abc.abstractmethod
     def coarsen(self, pc):
         """Return a tuple with coarse bilinear form, coarse
-           boundary conditions, and coarse-to-fine interpolation matrix
+        boundary conditions, and coarse-to-fine interpolation matrix.
         """
         raise NotImplementedError
 
@@ -274,7 +274,7 @@ def div_to_curl(ele):
             }
             family = replace_dict.get(family, None)
             if family is None:
-                raise ValueError("Unexpected family %s" % family)
+                raise ValueError(f"Unexpected family {family}")
         return ele.reconstruct(degree=degree, family=family)
 
 

@@ -61,9 +61,12 @@ OFunction = collections.namedtuple("OFunction", ["array", "name", "function"])
 
 
 def is_cg(V):
-    """Is the provided space continuous?
+    """Return whether the provided space is continuous.
 
-    :arg V: A FunctionSpace.
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        A FunctionSpace.
     """
     nvertex = V.mesh().ufl_cell().num_vertices
     entity_dofs = V.finat_element.entity_dofs()
@@ -76,28 +79,44 @@ def is_cg(V):
 
 
 def is_dg(V):
-    """Is the provided space fully discontinuous?
+    """Return whether the provided space is fully discontinuous.
 
-    :arg V: A FunctionSpace.
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        A FunctionSpace.
     """
     return V.finat_element.is_dg()
 
 
 def is_linear(V):
-    """Is the provided space linear?
+    """Return whether the provided space is linear.
 
-    :arg V: A FunctionSpace.
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        A FunctionSpace.
     """
     nvertex = V.mesh().ufl_cell().num_vertices
     return V.finat_element.space_dimension() == nvertex
 
 
 def get_sup_element(*elements, continuous=False, max_degree=None):
-    """Given ufl elements and a continuity flag, return
-    a new ufl element that contains all elements.
-    :arg elements: ufl elements.
-    :continous: A flag indicating if all elements are continous.
-    :returns: A ufl element containing all elements.
+    """Return a new UFL element that contains all the given elements.
+
+    Parameters
+    ----------
+    *elements : finat.ufl.finiteelementbase.FiniteElementBase
+        UFL elements.
+    continuous : bool
+        A flag indicating whether the output element should be continuous.
+    max_degree : int | None
+        Override the degree of the output element.
+
+    Returns
+    -------
+    finat.ufl.finiteelementbase.FiniteElementBase
+        A UFL element containing all elements.
     """
     try:
         (cell,) = set(e.cell for e in elements)
@@ -123,9 +142,15 @@ def get_sup_element(*elements, continuous=False, max_degree=None):
 def get_topology(coordinates):
     r"""Get the topology for VTU output.
 
-    :arg coordinates: The coordinates defining the mesh.
-    :returns: A tuple of ``(connectivity, offsets, types)``
-        :class:`OFunction`\s.
+    Parameters
+    ----------
+    coordinates : firedrake.function.Function
+        The coordinates defining the mesh.
+
+    Returns
+    -------
+    tuple
+        A tuple of ``(connectivity, offsets, types)`` containing ``OFunction`` objects.
     """
     V = coordinates.function_space()
 
@@ -191,7 +216,7 @@ def get_topology(coordinates):
         pass
     elif cells.get((cell, nonLinear)) is None:
         # Never reached, but let's be safe.
-        raise ValueError("Unhandled cell type %r" % cell)
+        raise ValueError(f"Unhandled cell type {cell!r}")
 
     num_cells = mesh.cells.owned.local_size
     connectivity = values
@@ -270,8 +295,8 @@ def write_array_descriptor(f, ofunction, offset=None, parallel=False, real=False
         if parallel:
             f.write(
                 (
-                    '<PDataArray Name="%s" type="%s" '
-                    'NumberOfComponents="%s" />' % (name, typ, ncmp)
+                    f'<PDataArray Name="{name}" type="{typ}" '
+                    f'NumberOfComponents="{ncmp}" />'
                 ).encode("ascii")
             )
         else:
@@ -281,10 +306,10 @@ def write_array_descriptor(f, ofunction, offset=None, parallel=False, real=False
             nbytes += 4 + array.nbytes  # 4 is for the array size (uint32)
             f.write(
                 (
-                    '<DataArray Name="%s" type="%s" '
-                    'NumberOfComponents="%s" '
+                    f'<DataArray Name="{name}" type="{typ}" '
+                    f'NumberOfComponents="{ncmp}" '
                     'format="appended" '
-                    'offset="%d" />\n' % (name, typ, ncmp, offset)
+                    f'offset="{offset}" />\n'
                 ).encode("ascii")
             )
     return nbytes
@@ -302,23 +327,23 @@ def active_field_attributes(ofunctions):
             continue
         ranks.add(rank)
         if rank == 0:
-            s += ' Scalars="%s"' % name
+            s += f' Scalars="{name}"'
         elif rank == 1:
-            s += ' Vectors="%s"' % name
+            s += f' Vectors="{name}"'
         elif rank == 2:
-            s += ' Tensors="%s"' % name
+            s += f' Tensors="{name}"'
     return s.encode("ascii")
 
 
 def get_vtu_name(basename, rank, size):
     if size == 1:
-        return "%s.vtu" % basename
+        return f"{basename}.vtu"
     else:
-        return "%s_%s.vtu" % (basename, rank)
+        return f"{basename}_{rank}.vtu"
 
 
 def get_pvtu_name(basename):
-    return "%s.pvtu" % basename
+    return f"{basename}.pvtu"
 
 
 def get_array(function):
@@ -346,11 +371,47 @@ def get_array(function):
                 mode="constant",
             )
     else:
-        raise ValueError("Can't write data with shape %s" % (shape,))
+        raise ValueError(f"Can't write data with shape {shape}")
     return array
 
 
 class VTKFile:
+    r"""An object for outputting data for visualisation.
+
+    This produces output in VTU format, suitable for visualisation
+    with Paraview or other VTK-capable visualisation packages.
+
+
+    Parameters
+    ----------
+    filename : str | os.PathLike
+        The name of the output file (must end in ``.pvd``).
+    project_output : bool
+        Should the output be projected to
+        a computed output space?  Default is to use interpolation.
+    comm : mpi4py.MPI.Comm | None
+        The MPI communicator to use.
+    mode : str
+        "w" to overwrite any existing file, "a" to append to an existing file.
+    target_degree : int | None
+        Override the degree of the output space.
+    target_continuity : ufl.sobolevspace.SobolevSpace | None
+        Override the continuity of the output space.
+        A UFL :class:`ufl.sobolevspace.SobolevSpace` object: ``H1`` for a
+        continuous output and ``L2`` for a discontinuous output.
+    adaptive : bool
+        Allow different meshes at different exports if ``True``.
+
+    Notes
+    -----
+    .. note::
+
+       Visualisation is only possible for Lagrange fields (either
+       continuous or discontinuous).  All other fields are first
+       either projected or interpolated to Lagrange elements
+       before storing for visualisation purposes.
+    """
+
     _header = (
         b'<?xml version="1.0" ?>\n'
         b'<VTKFile type="Collection" version="0.1" '
@@ -369,31 +430,6 @@ class VTKFile:
         target_continuity=None,
         adaptive=False,
     ):
-        """Create an object for outputting data for visualisation.
-
-        This produces output in VTU format, suitable for visualisation
-        with Paraview or other VTK-capable visualisation packages.
-
-
-        :arg filename: The name of the output file (must end in
-            ``.pvd``).
-        :kwarg project_output: Should the output be projected to
-            a computed output space?  Default is to use interpolation.
-        :kwarg comm: The MPI communicator to use.
-        :kwarg mode: "w" to overwrite any existing file, "a" to append to an existing file.
-        :kwarg target_degree: override the degree of the output space.
-        :kwarg target_continuity: override the continuity of the output space;
-            A UFL :class:`ufl.sobolevspace.SobolevSpace` object: `H1` for a
-            continuous output and `L2` for a discontinuous output.
-        :kwarg adaptive: allow different meshes at different exports if `True`.
-
-        .. note::
-
-           Visualisation is only possible for Lagrange fields (either
-           continuous or discontinuous).  All other fields are first
-           either projected or interpolated to Lagrange elements
-           before storing for visualisation purposes.
-        """
         filename = os.path.abspath(filename)
         basename, ext = os.path.splitext(filename)
         if ext not in (".pvd",):
@@ -495,7 +531,7 @@ class VTKFile:
                 extract_unique_domain(function), max_elem, shape=shape
             )
         else:
-            raise ValueError("Unsupported shape %s" % (shape,))
+            raise ValueError(f"Unsupported shape {shape}")
         if isinstance(function, Function):
             output = Function(V)
         else:
@@ -538,7 +574,7 @@ class VTKFile:
 
         cell = mesh.topology.ufl_cell()
         if (cell, True) not in cells and (cell, False) not in cells:
-            raise ValueError("Unhandled cell type %r" % cell)
+            raise ValueError(f"Unhandled cell type {cell!r}")
 
         if self._fnames is not None:
             if tuple(f.name() for f in functions) != self._fnames:
@@ -612,8 +648,8 @@ class VTKFile:
 
             f.write(
                 (
-                    '<Piece NumberOfPoints="%d" '
-                    'NumberOfCells="%d">\n' % (num_points, num_cells)
+                    f'<Piece NumberOfPoints="{num_points}" '
+                    f'NumberOfCells="{num_cells}">\n'
                 ).encode("ascii")
             )
             f.write(b"<Points>\n")
@@ -627,7 +663,7 @@ class VTKFile:
             offset += write_array_descriptor(f, types, offset=offset)
             f.write(b"</Cells>\n")
 
-            f.write(b"<PointData%s>\n" % active_field_attributes(functions))
+            f.write(b"<PointData" + active_field_attributes(functions) + b">\n")
             for function in functions:
                 offset += write_array_descriptor(f, function, offset=offset)
             f.write(b"</PointData>\n")
@@ -672,7 +708,7 @@ class VTKFile:
             write_array_descriptor(f, types, parallel=True)
             f.write(b"</PCells>\n")
 
-            f.write(b"<PPointData%s>\n" % active_field_attributes(functions))
+            f.write(b"<PPointData" + active_field_attributes(functions) + b">\n")
             for function in functions:
                 write_array_descriptor(f, function, parallel=True)
             f.write(b"</PPointData>\n")
@@ -684,7 +720,7 @@ class VTKFile:
                     get_vtu_name(basename, rank, size),
                     os.path.dirname(self.vtu_basename),
                 )
-                f.write(('<Piece Source="%s" />\n' % vtu_name).encode("ascii"))
+                f.write((f'<Piece Source="{vtu_name}" />\n').encode("ascii"))
 
             f.write(b"</PUnstructuredGrid>\n")
             f.write(b"</VTKFile>\n")
@@ -700,14 +736,14 @@ class VTKFile:
 
         Parameters
         ----------
-        functions :
-            list of functions to write.
-        time :
-            optional timestep value.
+        *functions : firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.mesh.geometry.MeshGeometry
+            Functions to write. A single mesh may also be written.
+        time : float | None
+            Optional timestep value.
 
         Raises
         ------
-        CommMismatchError
+        firedrake.exceptions.CommMismatchError
             If function is not defined on the same MPI comm as this file.
         """
         time = kwargs.get("time", None)
@@ -724,7 +760,7 @@ class VTKFile:
                 f.seek(-len(self._footer), 2)
                 # Write new dataset name
                 f.write(
-                    ('<DataSet timestep="%s" ' 'file="%s" />\n' % (time, vtu)).encode(
+                    (f'<DataSet timestep="{time}" ' f'file="{vtu}" />\n').encode(
                         "ascii"
                     )
                 )

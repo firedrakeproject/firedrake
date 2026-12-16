@@ -245,6 +245,19 @@ def test_efunc_subfunctions(ensemblefunc):
     )
 
 
+@pytest.mark.parallel(nprocs=[1, 4])
+def test_efunc_subfunction_with_one_named_field(ensemble, mesh):
+    V = fd.FunctionSpace(mesh, "CG", 1)
+    W = fd.MixedFunctionSpace([V], _labels=("height",))
+    efunc = fd.EnsembleFunction(fd.EnsembleFunctionSpace([V, W], ensemble))
+    subfunction = efunc.subfunctions[1]
+
+    parallel_assert(subfunction.function_space() == W)
+    subfunction.dat["height"].data_wo[...] = 1
+    storage = efunc._full_local_function.subfunctions[1]
+    parallel_assert(np.allclose(storage.dat.data_ro, 1))
+
+
 @pytest.mark.parametrize('riesz', [None, ufl.L2, "H1", "custom"])
 @pytest.mark.parallel(nprocs=[1, 2, 4, 6])
 def test_efunc_riesz_representation(ensemblefunc, riesz):
@@ -341,3 +354,26 @@ def test_efunc_copy(ensemblefunc):
         msg=("EnsembleFunction.copy should copy all subfunctions."
              f"The following subfunctions failed: {failed}")
     )
+
+
+def test_efunc_mixed_mesh(ensemble):
+    """
+    Test creating an EnsembleFunction with subfunctions on different meshes.
+    """
+    mesh0 = fd.UnitSquareMesh(
+        8, 8, comm=ensemble.comm,
+        distribution_parameters={"partitioner_type": "simple"}
+    )
+    mesh1 = fd.VertexOnlyMesh(mesh0, [[0.1, 0.2], [0.4, 0.8]])
+
+    V0 = fd.FunctionSpace(mesh0, "CG", 1)
+    V1 = fd.FunctionSpace(mesh1, "DG", 0)
+
+    W = fd.EnsembleFunctionSpace([V0, V1], ensemble)
+    w = fd.EnsembleFunction(W)
+
+    assert W.local_spaces[0] == V0
+    assert W.local_spaces[1] == V1
+
+    assert w.subfunctions[0].function_space().ufl_element() == V0.ufl_element()
+    assert w.subfunctions[1].function_space().ufl_element() == V1.ufl_element()

@@ -638,8 +638,8 @@ def test_form_interp_mixed_split(case):
     # a functional that has no argument to split.
     c = assemble(inner(g, w) * dx)
     if case == "integrand":
-        a = (interp(u)[0] * w[1] + interp(u)[1] * w[0]) * dx
-        expected = assemble((interp(f)[0] * g[1] + interp(f)[1] * g[0]) * dx)
+        a = (inner(interp(u)[0], w[1]) + inner(interp(u)[1], w[0])) * dx
+        expected = assemble((inner(interp(f)[0], g[1]) + inner(interp(f)[1], g[0])) * dx)
     elif case == "nested":
         a = interpolate(interp(u), W)
         expected = assemble(interpolate(interp(f), c))
@@ -647,8 +647,8 @@ def test_form_interp_mixed_split(case):
         a = ufl.FormSum((interp(u), 1), (interpolate(x * interp(u), W), 2))
         expected = assemble(interpolate(interp(f), c)) + 2 * assemble(interpolate(x * interp(f), c))
     elif case == "dual_form":
-        a = action(inner(interpolate(w, W), g) * dx, interp(u))
-        expected = assemble(inner(interpolate(assemble(interp(f)), W), g) * dx)
+        a = action(inner(g, interpolate(w, W)) * dx, interp(u))
+        expected = assemble(inner(g, interpolate(assemble(interp(f)), W)) * dx)
 
     A = assemble(a)
     if case == "dual_form":
@@ -682,9 +682,9 @@ def test_form_interp_interior_facet():
     v = TestFunction(W)
     interpolation = interpolate(u, W)
 
-    actual = assemble(avg(interpolation) * jump(v) * dS)
+    actual = assemble(inner(avg(interpolation), jump(v)) * dS)
     interpolated = assemble(interpolation)
-    expected = assemble(avg(interpolated) * jump(v) * dS)
+    expected = assemble(inner(avg(interpolated), jump(v)) * dS)
     assert not np.allclose(expected.dat.data_ro, 0)
     assert np.allclose(actual.dat.data, expected.dat.data)
 
@@ -733,6 +733,18 @@ def test_nested_interp():
 
     actual = assemble(inner(nested, v) * dx)
     assert np.allclose(actual.dat.data, assemble(inner(expected, v) * dx).dat.data)
+
+
+@pytest.mark.parallel([1, 2])
+def test_nested_interp_adjoint(V1, V2) -> None:
+    """CG2 contains CG1, so the adjoint of the round trip applies the conjugate scale."""
+    scale = 1 + 2j if complex_mode else 2
+    interpolation = interpolate(scale * TrialFunction(V1), V2)
+    nested = interpolate(interpolation, V1)
+    dual = assemble(inner(1, TestFunction(V1)) * dx)
+
+    result = assemble(action(adjoint(nested), dual))
+    assert np.allclose(result.dat.data_ro, np.conj(scale) * dual.dat.data_ro)
 
 
 def test_nested_cross_mesh_interp_assembles_operand():

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import itertools
-import numbers
 import operator
 import weakref
 from collections.abc import Hashable
@@ -104,11 +103,11 @@ class Mat(Tensor):
     transform: ClassVar[property] = pyop3.record.attr("_transform")
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property
@@ -268,7 +267,7 @@ class Mat(Tensor):
         buffer = sparsity.buffer.materialize()
         return cls(sparsity.row_axes, sparsity.column_axes, buffer, **kwargs)
 
-    def _array_assign(self, other: ExpressionT, /, mode: Literal[write, inc]) -> None:
+    def _array_assign(self, other: ExpressionT, /, mode: Literal["write", "inc"]) -> None:
         try:
             # In some cases mat.data_XX is allowed. For example for read-only access
             # or if the mat is a MATPYTHON and thus holds a buffer
@@ -341,7 +340,7 @@ class Mat(Tensor):
                     raise pyop3.exceptions.InvalidArrayAccessException
                 row_indices = row_axes.buffer_slice(include_ghosts=True)
                 column_indices = column_axes.buffer_slice(include_ghosts=True)
-                return mat[row_indices, column_indices]
+                return mat[row_indices, column_indices]  # type: ignore [index]
 
         elif isinstance(self.buffer, pyop3.buffer.ArrayBuffer):
             match mode:
@@ -488,7 +487,7 @@ def make_full_mat_buffer_spec(
                 sub_column_axes = column_axes
 
             sub_spec = make_full_mat_buffer_spec(sub_partial_spec, sub_row_axes, sub_column_axes)
-            full_spec[i] = sub_spec
+            full_spec[i] = sub_spec  # type: ignore [index]
         full_spec = pyop3.buffer.NestedPetscMatBufferSpec(full_spec)
 
     return full_spec

@@ -17,7 +17,7 @@ def test_verification():
     size = ensemble.ensemble_comm.size
     mesh = UnitSquareMesh(4, 4, comm=ensemble.comm)
     R = FunctionSpace(mesh, "R", 0)
-    x = function.Function(R, val=1.0)
+    x = Function(R, val=1.0)
     J = assemble(x * x * dx(domain=mesh))
     rf = EnsembleReducedFunctional(J, Control(x), ensemble)
     ensemble_J = rf(x)
@@ -34,7 +34,7 @@ def test_verification_gather_functional_adjfloat_evaluation():
     rank = ensemble.ensemble_comm.rank
     mesh = UnitSquareMesh(4, 4, comm=ensemble.comm)
     R = FunctionSpace(mesh, "R", 0)
-    x = function.Function(R, val=rank+1)
+    x = Function(R, val=rank+1)
     J = assemble(x * x * dx(domain=mesh))
     a = AdjFloat(1.0)
     b = AdjFloat(1.0)
@@ -59,7 +59,7 @@ def test_verification_gather_functional_adjfloat_taylor():
     rank = ensemble.ensemble_comm.rank
     mesh = UnitSquareMesh(4, 4, comm=ensemble.comm)
     R = FunctionSpace(mesh, "R", 0)
-    x = function.Function(R, val=rank+1)
+    x = Function(R, val=rank+1)
     J = assemble(x * x * dx(domain=mesh))
     a = AdjFloat(1.0)
     b = AdjFloat(1.0)
@@ -78,7 +78,7 @@ def test_verification_gather_functional_Function_evaluation():
     rank = ensemble.ensemble_comm.rank
     mesh = UnitSquareMesh(4, 4, comm=ensemble.comm)
     R = FunctionSpace(mesh, "R", 0)
-    x = function.Function(R, val=rank+1)
+    x = Function(R, val=rank+1)
     J = Function(R).assign(x**2)
     a = Function(R).assign(1.0)
     b = Function(R).assign(1.0)
@@ -104,7 +104,7 @@ def test_verification_gather_functional_Function_taylor():
     rank = ensemble.ensemble_comm.rank
     mesh = UnitSquareMesh(4, 4, comm=ensemble.comm)
     R = FunctionSpace(mesh, "R", 0)
-    x = function.Function(R, val=rank+1)
+    x = Function(R, val=rank+1)
     J = Function(R).assign(x**2)
     a = Function(R).assign(1.0)
     b = Function(R).assign(1.0)
