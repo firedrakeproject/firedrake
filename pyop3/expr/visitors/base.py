@@ -29,7 +29,7 @@ class OverloadedExpressionEvaluator(ExpressionVisitor):
     """Mixin class defining handlers for commonly overloaded operations."""
 
     @functools.singledispatchmethod
-    def process(self, obj: pyop3.expr.ExpressionT, /) -> Any:
+    def process(self, obj: ExpressionT, /) -> Any:
         return super().process(obj)
 
     @process.register(numbers.Number)

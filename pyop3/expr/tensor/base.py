@@ -17,7 +17,6 @@ from pyop3.axis_tree.tree import AbstractNonUnitAxisTree
 from pyop3.cache import cached_method
 from pyop3.exceptions import InvalidIndexCountException
 from pyop3.expr import TerminalExpression
-from pyop3.expr.base import ExpressionT
 
 if TYPE_CHECKING:
     from pyop3.types import *

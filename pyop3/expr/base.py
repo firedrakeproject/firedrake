@@ -4,7 +4,7 @@ import abc
 import functools
 import numbers
 from collections.abc import Hashable, Mapping
-from typing import TYPE_CHECKING, Any, NoReturn, Self, TypeAlias
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
 import numpy as np
 from mpi4py import MPI
@@ -792,12 +792,6 @@ class LoopIndexVar(TerminalExpression):
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.loop_index!r}, {self.axis.label!r})"
-
-
-if TYPE_CHECKING:
-    ExpressionT: TypeAlias = Expression | NumberT
-else:
-    ExpressionT = Expression | numbers.Number
 
 
 @functools.singledispatch
