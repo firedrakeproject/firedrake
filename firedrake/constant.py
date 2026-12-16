@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import TYPE_CHECKING
 import functools
 from collections.abc import Sequence
@@ -89,7 +91,7 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
     @ConstantMixin._ad_annotate_init
     def __init__(
         self,
-        value: 'NumberT | Sequence',
+        value: NumberT | Sequence,
         name: str | None = None,
         count: int | None = None,
     ) -> None:

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import enum
 import functools
 import types
@@ -117,11 +119,11 @@ class AssignExprBuilder(DAGTraverser):
         return const.dat, False
 
     @process.register(ufl.classes.ScalarValue)
-    def _(self, num) -> 'NumberT':
+    def _(self, num) -> NumberT:
         return num.value(), False
 
     @process.register(ufl.classes.Zero)
-    def _(self, zero) -> 'NumberT':
+    def _(self, zero) -> NumberT:
         return 0, False
 
     @process.register

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import numbers
 import numpy as np
 import warnings
@@ -793,9 +795,9 @@ def TensorRectangleMesh(
 
 @PETSc.Log.EventDecorator()
 def SquareMesh(
-    nx: 'IntegerT',
-    ny: 'IntegerT',
-    L: 'RealT',
+    nx: IntegerT,
+    ny: IntegerT,
+    L: RealT,
     reorder: bool | None = None,
     quadrilateral: bool = False,
     diagonal: Literal['crossed', 'left', 'right'] | None = None,
@@ -869,8 +871,8 @@ def SquareMesh(
 
 @PETSc.Log.EventDecorator()
 def UnitSquareMesh(
-    nx: 'IntegerT',
-    ny: 'IntegerT',
+    nx: IntegerT,
+    ny: IntegerT,
     reorder: bool | None = None,
     diagonal: Literal["crossed", "left", "right"] | None = None,
     quadrilateral: bool = False,
@@ -941,10 +943,10 @@ def UnitSquareMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicRectangleMesh(
-    nx: 'IntegerT',
-    ny: 'IntegerT',
-    Lx: 'RealT',
-    Ly: 'RealT',
+    nx: IntegerT,
+    ny: IntegerT,
+    Lx: RealT,
+    Ly: RealT,
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,
@@ -1052,9 +1054,9 @@ def PeriodicRectangleMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicSquareMesh(
-    nx: 'IntegerT',
-    ny: 'IntegerT',
-    L: 'RealT',
+    nx: IntegerT,
+    ny: IntegerT,
+    L: RealT,
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,
@@ -1134,8 +1136,8 @@ def PeriodicSquareMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicUnitSquareMesh(
-    nx: 'IntegerT',
-    ny: 'IntegerT',
+    nx: IntegerT,
+    ny: IntegerT,
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,
