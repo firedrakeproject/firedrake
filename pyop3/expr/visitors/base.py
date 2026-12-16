@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import functools
 import numbers
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from immutabledict import immutabledict as idict
 
 import pyop3.expr
 import pyop3.node
 from pyop3 import utils
+
+if TYPE_CHECKING:
+    from pyop3.types import Complex
 
 
 class ExpressionVisitor(pyop3.node.NodeVisitor):
@@ -30,7 +33,7 @@ class OverloadedExpressionEvaluator(ExpressionVisitor):
         return super().process(obj)
 
     @process.register(numbers.Number)
-    def _(self, num: numbers.Number, /, *args, **kwargs) -> numbers.Number:
+    def _(self, num: Complex, /, *args, **kwargs) -> Complex:
         return num
 
     @process.register

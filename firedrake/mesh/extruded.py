@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from functools import cached_property
 import numbers
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import finat.ufl
 from immutabledict import immutabledict as idict
@@ -21,6 +21,9 @@ from firedrake.utils import IntType
 from firedrake.mesh.geometry import MeshGeometry, _generate_default_mesh_coordinates_name, make_mesh_from_coordinates
 from firedrake.mesh.topology import MeshTopology
 from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
+
+if TYPE_CHECKING:
+    from pyop3.types import Complex, Integer
 
 
 class ExtrudedMeshTopology(MeshTopology):
@@ -437,8 +440,8 @@ class ExtrudedMeshTopology(MeshTopology):
 @PETSc.Log.EventDecorator("CreateExtMesh")
 def ExtrudedMesh(
     mesh: MeshGeometry,
-    layers: numbers.Integral,
-    layer_height: numbers.Number | np.ndarray | None = None,
+    layers: Integer,
+    layer_height: Complex | np.ndarray | None = None,
     extrusion_type: Literal["uniform", "radial", "radial_hedgehog", "custom"] = "uniform",
     periodic: bool = False,
     kernel=None,

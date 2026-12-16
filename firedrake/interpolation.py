@@ -6,9 +6,8 @@ import warnings
 
 import dataclasses
 from functools import cached_property, partial
-from typing import Literal, Callable, Iterable
+from typing import TYPE_CHECKING, Literal, Callable, Iterable
 from dataclasses import dataclass
-from numbers import Number
 
 from ufl.algorithms import extract_arguments, replace
 from ufl.algorithms.restructure_base_form import restructure_base_form
@@ -49,6 +48,9 @@ from firedrake.exceptions import (
 from mpi4py import MPI
 
 from pyadjoint.tape import no_annotations
+
+if TYPE_CHECKING:
+    from pyop3.types import Complex
 
 
 @dataclass(kw_only=True)
@@ -294,7 +296,7 @@ class Interpolator(abc.ABC):
         mat_type: Literal["aij", "baij", "nest", "matfree"] | None = None,
         sub_mat_type: Literal["aij", "baij"] | None = None,
         pyop3_compiler_parameters=None,
-    ) -> Callable[[], Function | Cofunction | MatrixBase | Number]:
+    ) -> Callable[[], Function | Cofunction | MatrixBase | Complex]:
         """Return a callable to perform interpolation.
 
         If ``self.rank == 2``, then the callable must return a ``MatrixBase``.
@@ -342,7 +344,7 @@ class Interpolator(abc.ABC):
         mat_type: Literal["aij", "baij", "nest", "matfree"] | None = None,
         sub_mat_type: Literal["aij", "baij"] | None = None,
         pyop3_compiler_parameters=None,
-    ) -> Function | Cofunction | MatrixBase | Number:
+    ) -> Function | Cofunction | MatrixBase | Complex:
         """Assemble the interpolation. The result depends on the rank (number of arguments)
         of the :class:`Interpolate` expression:
 
@@ -658,7 +660,7 @@ class CrossMeshInterpolator(Interpolator):
             else:
                 f = tensor or Function(self.ufl_interpolate.function_space() or self.target_space)
 
-            def callable() -> Function | Number:
+            def callable() -> Function | Complex:
                 # We create the input-ordering Function before interpolating so we can
                 # set default missing values if required.
                 f_point_eval_input_ordering = Function(P0DG_vom_input_ordering)
@@ -1429,7 +1431,7 @@ class MixedInterpolator(Interpolator):
                     ))
                 return f
         else:
-            def callable() -> Number:
+            def callable() -> Complex:
                 return sum(interp.assemble(bcs=sub_bcs) for (interp, sub_bcs) in Isub.values())
         return callable
 

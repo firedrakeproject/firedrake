@@ -25,7 +25,7 @@ PetscSizeT: TypeAlias = tuple[int | None, int | None]
 
 Integer: TypeAlias = int | np.integer
 Real: TypeAlias = Integer | float | np.floating | Fraction
-Complex: TypeAlias = RealScalar | complex | np.complexfloating | Decimal
+Complex: TypeAlias = Real | complex | np.complexfloating | Decimal
 
 
 # {{{ tree types

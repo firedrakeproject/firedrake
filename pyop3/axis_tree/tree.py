@@ -274,7 +274,7 @@ def _(regions: Sequence[AxisComponentRegion]) -> tuple[AxisComponentRegion, ...]
 
 
 @_parse_regions.register(numbers.Integral)
-def _(num: numbers.Integral, /) -> tuple[AxisComponentRegion, ...]:
+def _(num: Integer, /) -> tuple[AxisComponentRegion, ...]:
     return (AxisComponentRegion(num),)
 
 
@@ -1152,7 +1152,7 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
             return self.size
 
     @cached_property
-    def local_max_size(self) -> numbers.Number:
+    def local_max_size(self) -> Complex:
         from pyop3.expr.visitors import get_local_max
 
         return get_local_max(self.size)

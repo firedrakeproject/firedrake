@@ -4,7 +4,7 @@ import abc
 import functools
 import numbers
 from collections.abc import Hashable, Mapping
-from typing import Any, NoReturn, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self, TypeAlias
 
 import numpy as np
 from mpi4py import MPI
@@ -19,17 +19,20 @@ from pyop3.axis_tree import UNIT_AXIS_TREE, AxisTree
 from pyop3.dtypes import IntType, RealType
 from pyop3.node import Node, Terminal
 
+if TYPE_CHECKING:
+    from pyop3.types import Complex
+
 
 class Expression(Node, abc.ABC):
 
     # {{{ abstract methods
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         raise NotImplementedError
 
     @property
@@ -257,11 +260,11 @@ class Neg(UnaryOperator):
         return "-"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         return -self.a.local_min
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         return -self.a.local_max
 
 
@@ -271,11 +274,11 @@ class Abs(UnaryOperator):
         return "abs."
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         raise NotImplementedError
 
 
@@ -342,13 +345,13 @@ class Add(BinaryOperator):
         return "+"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         from pyop3.expr.visitors import get_local_max
 
         return get_local_max(self.a) + get_local_max(self.b)
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         from pyop3.expr.visitors import get_local_min
 
         return get_local_min(self.a) + get_local_min(self.b)
@@ -365,13 +368,13 @@ class Sub(BinaryOperator):
         return "-"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         from pyop3.expr.visitors import get_local_max, get_local_min
 
         return get_local_max(self.a) - get_local_min(self.b)
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         from pyop3.expr.visitors import get_local_max, get_local_min
 
         return get_local_min(self.a) - get_local_max(self.b)
@@ -401,13 +404,13 @@ class Mul(BinaryOperator):
         return "*"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         from pyop3.expr.visitors import get_local_max
 
         return get_local_max(self.a) * get_local_max(self.b)
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         from pyop3.expr.visitors import get_local_min
 
         return get_local_min(self.a) * get_local_min(self.b)
@@ -439,11 +442,11 @@ class Pow(BinaryOperator):
         return "**"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         raise NotImplementedError
 
 
@@ -452,11 +455,11 @@ class Comparison(BinaryOperator, metaclass=abc.ABCMeta):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         raise TypeError("not sure that this makes sense")
 
     # }}}
@@ -559,13 +562,13 @@ class Conditional(TernaryOperator):
         return self.c
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         from pyop3.expr.visitors import get_local_max
 
         return max(*map(get_local_max, [self.if_true, self.if_false]))
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         raise TypeError("not sure that this makes sense")
 
 
@@ -673,11 +676,11 @@ class AxisVar(TerminalExpression):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         raise TypeError("not sure that this makes sense")
 
     @property
@@ -770,11 +773,11 @@ class LoopIndexVar(TerminalExpression):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> Complex:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> Complex:
         raise TypeError("not sure that this makes sense")
 
     @property
@@ -791,7 +794,10 @@ class LoopIndexVar(TerminalExpression):
         return f"{type(self).__name__}({self.loop_index!r}, {self.axis.label!r})"
 
 
-ExpressionT = Expression | numbers.Number
+if TYPE_CHECKING:
+    ExpressionT: TypeAlias = Expression | Complex
+else:
+    ExpressionT = Expression | numbers.Number
 
 
 @functools.singledispatch

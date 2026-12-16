@@ -276,7 +276,7 @@ def _(unparsed: utils.Atom, /, *, axes, path) -> Index:
 
 
 @_desugar_index.register(numbers.Integral)
-def _(num: numbers.Integral, /, *, axes, path) -> Index:
+def _(num: Integer, /, *, axes, path) -> Index:
     if path is None:
         raise RuntimeError("Cannot parse integers here due to ambiguity")
 

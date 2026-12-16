@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from dataclasses import dataclass
-from numbers import Number
 
 import numpy as np
 import petsctools
@@ -25,6 +25,9 @@ from firedrake.ufl_expr import TestFunction, TrialFunction, action, adjoint, der
 from firedrake.variational_solver import (LinearVariationalProblem,
                                           LinearVariationalSolver,
                                           NonlinearVariationalSolver)
+
+if TYPE_CHECKING:
+    from pyop3.types import Complex
 
 
 # PETSc's DMAdaptFlag value requesting refinement, for the adapt label.
@@ -308,22 +311,22 @@ class GoalEstimate:
     #: The number of degrees of freedom in the primal space.
     num_dofs: int
     #: The goal value ``J(u_h)``.
-    goal: Number
+    goal: Complex
     #: The discretisation error estimate selected by ``goal_estimate_type``.
-    discretisation_error: Number
+    discretisation_error: Complex
     #: The solver error estimate ``rho(u_h; z_h)``, or zero for the
     #: ``objective`` estimate, which includes the solver error.
-    solver_error: Number
+    solver_error: Complex
     #: The true error ``J(u) - J(u_h)``, or `None` if the exact solution is unknown.
-    true_error: Number | None = None
+    true_error: Complex | None = None
 
     @property
-    def error_estimate(self) -> Number:
+    def error_estimate(self) -> Complex:
         """Return the estimate of ``J(u) - J(u_h)``."""
         return self.discretisation_error + self.solver_error
 
     @property
-    def effectivity_index(self) -> Number | None:
+    def effectivity_index(self) -> Complex | None:
         """Return the ratio of the estimate to the true error.
 
         Return `None` if the true error is zero or unknown.
@@ -449,7 +452,7 @@ class GoalOrientedMarker:
         self.estimates: list[GoalEstimate] = []
 
     def _estimate_error(self, current_solution: Function,
-                        discretisation_error: Number, solver_error: Number,
+                        discretisation_error: Complex, solver_error: Complex,
                         options_prefix: str) -> GoalEstimate:
         """Record the estimate of ``J(u) - J(u_h)`` and print it if ``goal_monitor`` is set.
 

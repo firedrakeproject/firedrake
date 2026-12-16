@@ -121,17 +121,17 @@ class AffineSliceComponent(SliceComponent):
     # {{{ instance attrs
 
     _component: AxisComponentLabelT
-    start: numbers.Integral
-    stop: numbers.Integral | None
-    step: numbers.Integral
+    start: Integer
+    stop: Integer | None
+    step: Integer
     label: NodeComponentLabelT
 
     def __init__(
         self,
         component: AxisComponentLabelT,
-        start: numbers.Integral = 0,
-        stop: numbers.Integral | None = None,
-        step: numbers.Integral = 1,
+        start: Integer = 0,
+        stop: Integer | None = None,
+        step: Integer = 1,
         label: NodeComponentLabelT = DECIDE,
     ) -> None:
         object.__setattr__(self, "_component", component)
@@ -168,7 +168,7 @@ class AffineSliceComponent(SliceComponent):
     # as_range?
     # to_range?
     # should imply the returned type is different!
-    def with_size(self, size: numbers.Integral | pyop3.Dat | None = None) -> tuple:
+    def with_size(self, size: Integer | pyop3.Dat | None = None) -> tuple:
         if size is None and self.stop is None:
             raise ValueError()
 
