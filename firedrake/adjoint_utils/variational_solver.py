@@ -36,6 +36,7 @@ ForwardSolveRecomputeCache = namedtuple(
         "meshes",
         "solver",
         "replaced_deps",
+        "assemble_params",
         "recompute_count"
     ]
 )
@@ -221,7 +222,8 @@ class NonlinearVariationalSolverMixin:
             J=Jnew,
             Jp=Jpnew,
             objective=Enew,
-            bcs=bcs_fwd
+            bcs=bcs_fwd,
+            form_compiler_parameters=problem.form_compiler_parameters,
         )
         nlvp.is_linear = problem.is_linear
         nlvp._constant_jacobian = problem._constant_jacobian
@@ -245,6 +247,9 @@ class NonlinearVariationalSolverMixin:
             meshes=meshes,
             solver=nlvs,
             replaced_deps=tuple(replace_map.values()),
+            assemble_params={
+                "form_compiler_parameters": problem.form_compiler_parameters,
+            },
             recompute_count=[0],
         )
 
@@ -281,7 +286,8 @@ class NonlinearVariationalSolverMixin:
             dFdu, dFdm, dudm,
             aP=nlvp.Jp,
             bcs=self._ad_forward_cache.bcs,
-            constant_jacobian=nlvp._constant_jacobian
+            constant_jacobian=nlvp._constant_jacobian,
+            form_compiler_parameters=nlvp.form_compiler_parameters,
         )
         lvs = LinearVariationalSolver(
             lvp,
@@ -365,7 +371,9 @@ class NonlinearVariationalSolverMixin:
             dFdu_adj, dJdu, adj_sol,
             aP=adjoint(nlvp.Jp) if nlvp.Jp else None,
             bcs=self._ad_forward_cache.bcs,
-            constant_jacobian=nlvp._constant_jacobian)
+            constant_jacobian=nlvp._constant_jacobian,
+            form_compiler_parameters=nlvp.form_compiler_parameters,
+        )
         lvs = LinearVariationalSolver(
             lvp,
             *self._ad_args_kwargs.adj_args,
