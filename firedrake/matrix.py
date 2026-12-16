@@ -64,7 +64,7 @@ class MatrixBase(ufl.Matrix):
     def __init__(
         self,
         a: ufl.BaseForm | slate.TensorBase | tuple[ufl.Argument | ufl.Coargument, ufl.Argument | ufl.Coargument],
-        bcs: Iterable[DirichletBC] = (),
+        bcs: Iterable[DirichletBC] | None = (),
         fc_params: dict[str, Any] | None = None,
     ):
         if isinstance(a, tuple):
@@ -173,7 +173,7 @@ class Matrix(MatrixBase):
         self,
         a: ufl.BaseForm,
         mat: op3.Mat | PETSc.Mat,
-        bcs: Iterable[DirichletBC] = (),
+        bcs: Iterable[DirichletBC] | None = (),
         fc_params: dict[str, Any] | None = None,
         options_prefix: str | None = None,
     ):

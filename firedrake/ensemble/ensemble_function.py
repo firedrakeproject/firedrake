@@ -312,7 +312,7 @@ class EnsembleFunction(EnsembleFunctionBase):
             return EnsembleCofunction(function_space)
         return super().__new__(cls)
 
-    def __init__(self, function_space: EnsembleFunctionSpace):
+    def __init__(self, function_space: EnsembleFunctionSpaceBase):
         if not isinstance(function_space, EnsembleFunctionSpace):
             raise TypeError(
                 "EnsembleFunction must be created using an EnsembleFunctionSpace")

@@ -357,7 +357,7 @@ class AbstractMeshTopology(abc.ABC):
         if self.dimension == 0:
             return op3.Slice("mesh", [op3.AffineSliceComponent(None, 0, None, label=0)], label=self._uid)
 
-        subsets = []
+        subsets: list[op3.SubsetSliceComponent | op3.AffineSliceComponent] = []
         if self._is_renumbered:
             for dim in self._plex_strata_ordering:
                 indices = op3.ArrayBuffer(self._dim_indices_renum(dim), ordered=True)
@@ -2749,7 +2749,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
     def __init__(
         self,
         iterset: op3.IndexedAxisTree,
-        mesh: weakref.proxy,
+        mesh: weakref.ProxyType | weakref.CallableProxyType,
         integral_type: str,
         dm_indices: np.ndarray | None,
         include_ghosts: bool,

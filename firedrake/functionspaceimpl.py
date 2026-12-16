@@ -1095,7 +1095,7 @@ class AbstractFunctionSpace:
         #          └──➤ {some_label: 1}
         if is_mixed(self):
             map_dof_axes = iterset_axes.add_axis(None, packed_offsets.axes.root)
-            for label, subspace in zip(self._labels, self):
+            for label in self._labels:
                 path = iterset_axes.leaf_path | {"field": label}
                 map_dof_axes = map_dof_axes.add_axis(
                     path,
@@ -2671,7 +2671,7 @@ def _parse_layout_spec(layout_spec: Sequence[str], axis_specs: Sequence, visited
     )
 
     if axis_specs:  # are there any remaining axes to attach?
-        axis_nest = {selected_axis: []}
+        axis_nest: dict[op3.Axis, list[idict | op3.Axis]] = {selected_axis: []}
         if len(layout_spec) > 1:
             # 'sub_layout_specs' can either be flat (e.g. '["axis1", "axis2"]')
             # or nested (e.g. '[["axis1", ["axis2"]], ["axis3"]]'). If the former

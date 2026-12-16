@@ -1213,7 +1213,7 @@ class OneFormAssembler(ParloopFormAssembler):
         else:
             raise RuntimeError(f"Not expected: found rank = {rank} and diagonal = {self._diagonal}")
 
-    def _apply_bc(self, tensor, bc, u=None):
+    def _apply_bc(self: "OneFormAssembler | BaseFormAssembler", tensor, bc, u=None):
         # TODO Maybe this could be a singledispatchmethod?
         if isinstance(bc, DirichletBC):
             if self._diagonal:

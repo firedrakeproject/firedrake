@@ -1454,7 +1454,7 @@ class CheckpointFile:
         path = os.path.join(self._path_to_topology(tmesh_name), "topology")
         format = ViewerHDF5.Format.HDF5_PETSC
         self.viewer.pushFormat(format=format)
-        plex.distributionSetName(distribution_name)
+        plex.distributionSetName(distribution_name)  # type: ignore[arg-type]
         sfXB = plex.topologyLoad(self.viewer)
         plex.coordinatesLoad(self.viewer, sfXB)
         plex.distributionSetName(None)  # type: ignore [arg-type]
