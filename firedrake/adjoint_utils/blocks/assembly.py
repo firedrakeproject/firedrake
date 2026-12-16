@@ -149,6 +149,39 @@ class AssembleBlock(Block):
     def evaluate_hessian_component(self, inputs, hessian_inputs, adj_inputs,
                                    block_variable, idx, relevant_dependencies,
                                    prepared=None):
+        r"""Return the second-order adjoint for the dependency ``block_variable``.
+
+        For the form :math:`F` and the dependency :math:`c_i`, the result is
+        :math:`(\partial F/\partial c_i)^* \hat{h}
+        + \sum_j (\partial^2 F/\partial c_i \partial c_j \dot{c}_j)^* \lambda`,
+        with :math:`\hat{h}` the Hessian input, :math:`\lambda` the adjoint
+        input and :math:`\dot{c}_j` the tangent linear value of the
+        dependency :math:`c_j`.
+
+        Parameters
+        ----------
+        inputs : list
+            The saved values of the dependencies.
+        hessian_inputs : list
+            The Hessian inputs of the block outputs.
+        adj_inputs : list
+            The adjoint inputs of the block outputs.
+        block_variable : pyadjoint.block_variable.BlockVariable
+            The dependency :math:`c_i`.
+        idx : int
+            The index of ``block_variable`` in the dependencies.
+        relevant_dependencies : list[tuple[int, pyadjoint.block_variable.BlockVariable]]
+            The dependencies :math:`c_j` with their indices.
+        prepared : ufl.BaseForm
+            The form :math:`F` with the saved values of the dependencies.
+
+        Returns
+        -------
+        firedrake.cofunction.Cofunction | firedrake.function.Function | None
+            The second-order adjoint for ``block_variable``, in the dual of
+            the space of the dependency, or ``None`` if the dependency is not
+            a Function, a Cofunction or a mesh.
+        """
         form = prepared
         hessian_input = hessian_inputs[0]
         adj_input = adj_inputs[0]
@@ -170,7 +203,7 @@ class AssembleBlock(Block):
             hessian_input, arity_form, form, c1_rep, space
         )
 
-        ddform = 0.
+        ddform = ufl.ZeroBaseForm(dform.arguments())
         for other_idx, bv in relevant_dependencies:
             c2_rep = bv.saved_output
             tlm_input = bv.tlm_value
@@ -180,17 +213,25 @@ class AssembleBlock(Block):
 
             if isinstance(c2_rep, firedrake.MeshGeometry):
                 X = firedrake.SpatialCoordinate(c2_rep)
-                ddform += firedrake.derivative(dform, X, tlm_input)
+                d2form = firedrake.derivative(dform, X, tlm_input)
             else:
-                ddform += firedrake.derivative(dform, c2_rep, tlm_input)
-
-        if not isinstance(ddform, float):
-            ddform = ufl.algorithms.expand_derivatives(ddform)
-            if not (isinstance(ddform, ufl.ZeroBaseForm)
-                    or (isinstance(ddform, ufl.Form) and ddform.empty())):
+                d2form = firedrake.derivative(dform, c2_rep, tlm_input)
+            d2form = ufl.algorithms.expand_derivatives(d2form)
+            if d2form == 0:
+                continue
+            if isinstance(d2form, ufl.Form):
+                ddform += d2form
+            else:
+                # UFL adds two Interpolate terms as an expression (ufl.Sum),
+                # which has no arguments. Thus assemble each such term alone.
                 hessian_outputs += self.compute_action_adjoint(
-                    adj_input, arity_form, dform=ddform
+                    adj_input, arity_form, dform=d2form
                 )[0]
+
+        if ddform != 0:
+            hessian_outputs += self.compute_action_adjoint(
+                adj_input, arity_form, dform=ddform
+            )[0]
 
         return hessian_outputs
 
