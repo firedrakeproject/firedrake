@@ -32,6 +32,7 @@ ForwardSolveRecomputeCache = namedtuple(
     'ForwardSolveRecomputeCache',
     field_names=[
         "func",
+        "initial_guess",
         "bcs",
         "meshes",
         "solver",
@@ -194,7 +195,7 @@ class NonlinearVariationalSolverMixin:
                 Fnew = action(Jnew, unew)
                 if L != 0:
                     Fnew -= replace(L, replace_map)
-                func = None
+                func = None  # The solution depends on the old u, so do not skip its derivative.
 
         # We also need to "replace" all the bcs in
         # the new NLVS so we can modify those values
@@ -256,6 +257,7 @@ class NonlinearVariationalSolverMixin:
 
         return ForwardSolveRecomputeCache(
             func=func,
+            initial_guess=replace_map[problem.u_restrict],
             bcs=bcs_new,
             meshes=meshes,
             solver=nlvs,
