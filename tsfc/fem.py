@@ -579,7 +579,7 @@ class Translator(MultiFunction, ModifiedTerminalMixin, ufl2gem.Mixin):
 
     def modified_terminal(self, o):
         """Overrides the modified terminal handler from
-        :class:`ModifiedTerminalMixin`."""
+        :class:`tsfc.ufl_utils.ModifiedTerminalMixin`."""
         mt = analyse_modified_terminal(o)
         return translate(mt.terminal, mt, self.context)
 

@@ -32,20 +32,20 @@ def make_unoverlapped_dm(dm):
 
 
 class HierarchyBase(object):
-    """Create an encapsulation of an hierarchy of meshes.
+    """An encapsulation of a hierarchy of meshes.
 
     Parameters
     ----------
-    meshes :
+    meshes : collections.abc.Sequence[firedrake.mesh.geometry.MeshGeometry]
         List of meshes (coarse to fine).
-    coarse_to_fine_cells :
+    coarse_to_fine_cells : dict[int | fractions.Fraction, numpy.ndarray | None] | None
         Optional dictionary of numpy arrays keyed by level pair, mapping each
         coarse cell to its fine children. Every row is as wide as the busiest
         coarse cell's count. After adaptive refinement, a coarse cell that
         was not refined has fewer children, so its row is right-padded with
         -1. Here -1 is only padding. Omit this and ``fine_to_coarse_cells``
         together to derive both maps from ``fine_to_coarse_points``.
-    fine_to_coarse_cells :
+    fine_to_coarse_cells : dict[int | fractions.Fraction, numpy.ndarray | None] | None
         Optional dictionary of numpy arrays keyed by level, mapping each fine
         cell to its coarse parent cell. Here -1 marks a fine cell that has
         no parent in the coarse mesh. This happens in a `SubmeshHierarchy`
@@ -53,11 +53,11 @@ class HierarchyBase(object):
         comes from that volume cell, which is not a cell of the coarse
         submesh. Omit this and ``coarse_to_fine_cells`` together to derive
         both maps from ``fine_to_coarse_points``.
-    refinements_per_level :
+    refinements_per_level : int
         Number of mesh refinements each multigrid level should "see".
-    nested :
+    nested : bool
         Is this mesh hierarchy nested?
-    fine_to_coarse_points :
+    fine_to_coarse_points : dict[int | fractions.Fraction, numpy.ndarray | None] | None
         Dict of numpy arrays for each level that was refined from the level
         below it. Each array maps fine DMPlex points to their coarse DMPlex
         source points, or to -1 when no corresponding coarse point is present.
@@ -67,7 +67,6 @@ class HierarchyBase(object):
     -----
     Most of the time, you do not need to create this object yourself, instead
     using `MeshHierarchy`, `ExtrudedMeshHierarchy`, or `NonNestedHierarchy`.
-
     """
     def __init__(self, meshes, coarse_to_fine_cells=None, fine_to_coarse_cells=None,
                  refinements_per_level=1, nested=False,
@@ -104,18 +103,22 @@ class HierarchyBase(object):
         return comm
 
     def __iter__(self):
-        """Iterate over the hierarchy of meshes from coarsest to finest"""
+        """Iterate over the hierarchy of meshes from coarsest to finest."""
         for m in self.meshes:
             yield m
 
     def __len__(self):
-        """Return the size of hierarchy"""
+        """Return the size of hierarchy."""
         return len(self.meshes)
 
     def __getitem__(self, idx):
-        """Return a mesh in the hierarchy
+        """Return a mesh in the hierarchy.
 
-        :arg idx: The :func:`~.Mesh` to return"""
+        Parameters
+        ----------
+        idx : int | slice
+            The index or slice of meshes to return.
+        """
         return self.meshes[idx]
 
     def add_mesh(self, mesh, coarse_to_fine_cells=None, fine_to_coarse_cells=None):
@@ -125,23 +128,22 @@ class HierarchyBase(object):
 
         Parameters
         ----------
-        mesh :
+        mesh : firedrake.mesh.geometry.MeshGeometry
             The mesh to add, usually obtained by calling
             :meth:`~firedrake.mesh.geometry.MeshGeometry.refine_marked_elements` on the
             current finest mesh.
-        coarse_to_fine_cells :
+        coarse_to_fine_cells : numpy.ndarray | None
             Map from the cells of the current finest mesh to the cells of
             ``mesh``. Defaults to the map ``mesh`` recorded when it was
             adaptively refined.
-        fine_to_coarse_cells :
+        fine_to_coarse_cells : numpy.ndarray | None
             Map from the cells of ``mesh`` to the cells of the current finest
             mesh. Defaults the same way as ``coarse_to_fine_cells``.
 
         Returns
         -------
-        MeshGeometry
+        firedrake.mesh.geometry.MeshGeometry
             The mesh that was added.
-
         """
         if self.refinements_per_level != 1:
             raise NotImplementedError("Cannot add a mesh to a hierarchy with "
@@ -173,24 +175,23 @@ class HierarchyBase(object):
 
         Parameters
         ----------
-        eta :
+        eta : firedrake.function.Function
             A DG0 :class:`~firedrake.function.Function` with the local error estimator.
-        theta :
+        theta : float
             The threshold for marking as a fraction of the maximum error.
 
         Returns
         -------
-        MeshGeometry
+        firedrake.mesh.geometry.MeshGeometry
             The mesh that was added.
 
-        Note
-        ----
+        Notes
+        -----
         Dorfler marking involves sorting all of the elements by decreasing
         error estimator and taking the minimal set that exceeds some fixed
         fraction of the total error. What this code implements is the simpler
         variant that doesn't have a proof of convergence (as far as I know)
         but works as well in practice.
-
         """
         if not isinstance(eta, (firedrake.Function, firedrake.Cofunction)):
             raise TypeError(f"eta must be a Function or Cofunction, not a {type(eta).__name__}")
@@ -220,36 +221,36 @@ def MeshHierarchy(mesh, refinement_levels=0,
 
     Parameters
     ----------
-    mesh : MeshGeometry
-        the coarse mesh to refine
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        The coarse mesh to refine.
     refinement_levels : int
-        the number of levels of uniform refinement. This may be dynamically
+        The number of levels of uniform refinement. This may be dynamically
         increased by :meth:`HierarchyBase.adapt` or
         :meth:`HierarchyBase.add_mesh`.
     refinements_per_level : int
-        the number of refinements for each level in the hierarchy.
+        The number of refinements for each level in the hierarchy.
         Adaptive refinement only supports one refinement per level.
-    netgen_flags : dict or None
+    netgen_flags : dict | None
         Options for a mesh generated by Netgen. If ``mesh`` was generated by
         Netgen and this value is ``None``, the hierarchy reuses its Netgen
         flags. The vertices of each refined mesh are snapped onto the Netgen
         geometry. The ``"degree"`` option sets the degree of the curved
         coordinates, either as an integer or as a sequence with one entry per
         level in the hierarchy. The ``"cg"`` option sets their continuity.
-    distribution_parameters : dict
-        options controlling mesh distribution, see :py:func:`.Mesh`
+    reorder : bool | None
+        Optional flag indicating whether to reorder the
+        refined meshes.
+    distribution_parameters : dict | None
+        Options controlling mesh distribution, see :py:func:`.Mesh`
         for details.  If ``None``, use the same distribution
         parameters as were used to distribute the coarse mesh,
         otherwise, these options override the default.
-    reorder : bool
-        optional flag indicating whether to reorder the
-        refined meshes.
-    callbacks : tuple
+    callbacks : tuple[collections.abc.Callable, collections.abc.Callable] | None
         A 2-tuple of callbacks to call before and
         after refinement of the DM.  The before callback receives
         the DM to be refined (and the current level), the after
         callback receives the refined DM (and the current level).
-    mesh_builder
+    mesh_builder : collections.abc.Callable
         Function to turn a DM into a ``Mesh``. Used by pyadjoint.
     nested : bool
         Are the meshes added to this hierarchy required to be nested? If
@@ -258,9 +259,8 @@ def MeshHierarchy(mesh, refinement_levels=0,
 
     Returns
     -------
-    HierarchyBase
+    firedrake.mg.mesh.HierarchyBase
         The mesh hierarchy.
-
     """
 
     nlevels = refinement_levels + 1
@@ -386,7 +386,7 @@ def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
 
     Parameters
     ----------
-    base_hierarchy : HierarchyBase
+    base_hierarchy : firedrake.mg.mesh.HierarchyBase
         The unextruded base mesh hierarchy to extrude.
     height : float
         The height of the domain to extrude to. This is in contrast to the
@@ -400,13 +400,13 @@ def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
         value of 2 gives standard uniform refinement, and a value of 1 does
         not refine in the extruded dimension, which gives a semicoarsened
         hierarchy.
-    layers : Sequence[int] or None
+    layers : collections.abc.Sequence[int] | None
         An alternative to specifying ``base_layer`` and ``refinement_ratio``.
         This sequence gives the number of layers at each level in the
         extruded hierarchy. Do not combine this option with ``base_layer`` and
         ``refinement_ratio``. The ratio of successive entries must be an
         integer for the multigrid transfer operators to work.
-    kernel : pyop3.insn.base.Function or None
+    kernel : pyop3.insn.base.Function | None
         An optional kernel that computes the coordinates of the extruded mesh.
     extrusion_type : str
         The algorithm that computes the extruded coordinates. Supported
@@ -415,7 +415,7 @@ def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
     periodic : bool
         Whether to identify the top and bottom boundaries of each extruded
         mesh. Periodic extrusion requires a constant number of layers.
-    gdim : int or None
+    gdim : int | None
         The number of spatial dimensions in the resulting mesh. This value is
         used only when ``kernel`` is provided.
     mesh_builder : collections.abc.Callable
@@ -424,7 +424,7 @@ def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
 
     Returns
     -------
-    HierarchyBase
+    firedrake.mg.mesh.HierarchyBase
         The hierarchy of extruded meshes.
     """
     if not isinstance(base_hierarchy, HierarchyBase):
@@ -476,29 +476,46 @@ def SemiCoarsenedExtrudedHierarchy(base_mesh, height, nref=1, base_layer=-1, ref
                                    mesh_builder=firedrake.ExtrudedMesh):
     """Build a hierarchy of extruded meshes with refinement only in the extruded dimension.
 
-    :arg base_mesh: the unextruded base mesh to extrude.
-    :arg nref: Number of refinements.
-    :arg height: the height of the domain to extrude to. This is in contrast
-       to the extrusion routines, which take in layer_height, the height of
-       an individual layer. This is because when refining in the extruded
-       dimension, the height of an individual layer will vary.
-    :arg base_layer: the number of layers to use the extrusion of the coarsest
-       grid.
-    :arg refinement_ratio: the ratio by which base_layer should be increased
-       on every refinement. refinement_ratio = 2 means standard uniform
-       refinement. refinement_ratio = 1 means to not refine in the extruded
-       dimension, i.e. the multigrid hierarchy will use semicoarsening.
-    :arg layers: as an alternative to specifying base_layer and refinement_ratio,
-       one may specify directly the number of layers to be used by each level
-       in the extruded hierarchy. This option cannot be combined with base_layer
-       and refinement_ratio. Note that the ratio of successive entries in this
-       iterable must be an integer for the multigrid transfer operators to work.
-    :arg mesh_builder: function used to turn a ``Mesh`` into an
-       extruded mesh. Used by pyadjoint.
+    Parameters
+    ----------
+    base_mesh : firedrake.mesh.geometry.MeshGeometry
+        The unextruded base mesh to extrude.
+    height : float
+        The height of the domain to extrude to. This is in contrast
+        to the extrusion routines, which take in layer_height, the height of
+        an individual layer. This is because when refining in the extruded
+        dimension, the height of an individual layer will vary.
+    nref : int
+        Number of refinements.
+    base_layer : int
+        The number of layers to use the extrusion of the coarsest
+        grid.
+    refinement_ratio : int
+        The ratio by which base_layer should be increased
+        on every refinement. refinement_ratio = 2 means standard uniform
+        refinement. refinement_ratio = 1 means to not refine in the extruded
+        dimension, i.e. the multigrid hierarchy will use semicoarsening.
+    layers : collections.abc.Sequence[int] | None
+        As an alternative to specifying base_layer and refinement_ratio,
+        one may specify directly the number of layers to be used by each level
+        in the extruded hierarchy. This option cannot be combined with base_layer
+        and refinement_ratio. Note that the ratio of successive entries in this
+        iterable must be an integer for the multigrid transfer operators to work.
+    kernel : pyop3.insn.base.Function | None
+        An optional kernel that computes the coordinates of the extruded mesh.
+    extrusion_type : str
+        The algorithm that computes the extruded coordinates.
+    gdim : int | None
+        The number of spatial dimensions in the resulting mesh.
+    mesh_builder : collections.abc.Callable
+        Function used to turn a ``Mesh`` into an
+        extruded mesh. Used by pyadjoint.
 
+    Notes
+    -----
     See :func:`~.ExtrudedMesh` for the meaning of the remaining parameters.
 
-    See also :func:`~.ExtrudedMeshHierarchy` if you want to extruded a
+    See also :func:`~.ExtrudedMeshHierarchy` if you want to extrude a
     hierarchy of unstructured meshes.
     """
     if not isinstance(base_mesh, firedrake.mesh.MeshGeometry):
@@ -636,34 +653,34 @@ def SubmeshHierarchy(parent_hierarchy: HierarchyBase,
 
     Parameters
     ----------
-    parent_hierarchy :
+    parent_hierarchy : firedrake.mg.mesh.HierarchyBase
         Parent mesh hierarchy.
-    subdim :
+    subdim : int | None
         Topological dimension of the submesh.
         Defaults to ``mesh.topological_dimension``.
-    subdomain_id :
+    subdomain_id : int | collections.abc.Sequence[int] | None
         Subdomain ID representing the submesh.
         If `None` the submesh will cover the entire domain.
         This is useful to obtain a codim-1 submesh over all facets or
         a submesh over a different communicator.
-    label_name :
+    label_name : str | None
         Name of the label to search ``subdomain_id`` in.
         Defaults to ``'Cell Sets'`` or ``'Face Sets'`` depending on ``subdim``.
-    name : str |  None
+    name : str | None
         Name of the submesh.
-        Defaults to ``mesh.name + "_submesh"``·
-    ignore_halo :
+        Defaults to ``mesh.name + "_submesh"``.
+    ignore_halo : bool
         Whether to exclude the halo from the submesh.
-    reorder :
+    reorder : bool | None
         Whether to reorder the mesh entities. By default,
         the submesh will be reordered if the parent mesh was reordered.
-    comm : PETSc.Comm | None
+    comm : mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None
         An optional sub-communicator to define the submesh.
         By default, the submesh is defined on `mesh.comm`.
 
     Returns
     -------
-    HierarchyBase
+    firedrake.mg.mesh.HierarchyBase
         The submesh hierarchy.
 
     Notes
@@ -675,7 +692,6 @@ def SubmeshHierarchy(parent_hierarchy: HierarchyBase,
     Injection is still possible, because the fine children of each coarse
     facet cover it. `prolong` and `restrict` raise `NotImplementedError`
     when a fine node lies only on facets without a parent.
-
     """
     meshes = [firedrake.Submesh(mesh,
                                 subdim=subdim, subdomain_id=subdomain_id,
