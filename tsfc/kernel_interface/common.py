@@ -533,7 +533,7 @@ def lower_integral_type(fiat_cell, integral_type):
 
         if integral_type in vert_facet_types:
             integration_dim = (basedim - 1, 1)
-        elif integral_type in horiz_facet_types:
+        else:
             integration_dim = (basedim, 0)
     else:
         raise NotImplementedError(f"integral type {integral_type} not supported")
