@@ -8,7 +8,7 @@ import tsfc.impero as imp
 def count_flops(impero_c):
     """An approximation to flops required for a scheduled impero_c tree.
 
-    :arg impero_c: a :class:`~.Impero_C` object.
+    :arg impero_c: a :class:`tsfc.impero_utils.ImperoC` object.
     :returns: approximate flop count for the tree.
     """
     try:

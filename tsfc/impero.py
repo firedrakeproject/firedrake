@@ -53,7 +53,7 @@ class Evaluate(Terminal):
 
 
 class Initialise(Terminal):
-    """Initialise an :class:`gem.IndexSum`."""
+    """Initialise an :class:`gem.gem.IndexSum`."""
 
     __slots__ = ('indexsum',)
     __front__ = ('indexsum',)
@@ -66,7 +66,7 @@ class Initialise(Terminal):
 
 
 class Accumulate(Terminal):
-    """Accumulate terms into an :class:`gem.IndexSum`."""
+    """Accumulate terms into an :class:`gem.gem.IndexSum`."""
 
     __slots__ = ('indexsum',)
     __front__ = ('indexsum',)
@@ -110,7 +110,7 @@ class Return(Terminal):
 
 
 class ReturnAccumulate(Terminal):
-    """Accumulate an :class:`gem.IndexSum` directly into a return
+    """Accumulate an :class:`gem.gem.IndexSum` directly into a return
     variable."""
 
     __slots__ = ('variable', 'indexsum')
