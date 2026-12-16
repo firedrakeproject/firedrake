@@ -402,6 +402,10 @@ class Dat(Tensor):
         """
         return self.as_array("wo", include_ghosts=True)
 
+    @data_wo_with_halos.setter
+    def data_wo_with_halos(self, value: np.ndarray | numbers.Number):
+        self.data_wo_with_halos[...] = value
+
     @property
     def data_rw_with_halos(self) -> np.ndarray:
         """Return a modifiable view of the data stored by the dat.
@@ -410,6 +414,10 @@ class Dat(Tensor):
 
         """
         return self.as_array("rw", include_ghosts=True)
+
+    @data_rw_with_halos.setter
+    def data_rw_with_halos(self, value: np.ndarray | numbers.Number):
+        self.data_rw_with_halos[...] = value
 
     # TODO: eventually deprecate this
     @property

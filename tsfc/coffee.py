@@ -21,7 +21,7 @@ __all__ = ['optimise_monomial_sum']
 def monomial_sum_to_expression(monomial_sum):
     """Convert a monomial sum to a GEM expression.
 
-    :arg monomial_sum: an iterable of :class:`Monomial`s
+    :arg monomial_sum: an iterable of :class:`gem.refactorise.Monomial`
 
     :returns: GEM expression
     """
@@ -50,7 +50,7 @@ def index_extent(factor, linear_indices):
 def sort_monomials(monomials):
     """Sort monomials to produce a better initial guess for :func:`find_optimal_atomics`.
 
-    :arg monomials: A list of :class:`Monomial`s
+    :arg monomials: A list of :class:`gem.refactorise.Monomial`
 
     :returns: the reordered list of monomials.
     """
@@ -75,7 +75,7 @@ def find_optimal_atomics(monomials, linear_indices):
     """Find optimal atomic common subexpressions, which produce least number of
     terms in the resultant IndexSum when factorised.
 
-    :arg monomials: A list of :class:`Monomial`s, all of which should have
+    :arg monomials: A list of :class:`gem.refactorise.Monomial`, all of which should have
                     the same sum indices
     :arg linear_indices: tuple of linear indices
 
@@ -139,15 +139,24 @@ def find_optimal_atomics(monomials, linear_indices):
 
 
 def factorise_atomics(monomials, optimal_atomics, linear_indices):
-    """Group and factorise monomials using a list of atomics as common
-    subexpressions. Create new monomials for each group and optimise them recursively.
+    """Group and factorise monomials using atomics as common subexpressions.
 
-    :arg monomials: an iterable of :class:`Monomial`s, all of which should have
-                    the same sum indices
-    :arg optimal_atomics: list of tuples of atomics to be used as common subexpression
-    :arg linear_indices: tuple of linear indices
+    Create new monomials for each group and optimise them recursively.
 
-    :returns: an iterable of :class:`Monomials`s after factorisation
+    Parameters
+    ----------
+    monomials :
+        An iterable of :class:`gem.refactorise.Monomial`, all of which should
+        have the same sum indices.
+    optimal_atomics :
+        List of tuples of atomics to be used as common subexpression.
+    linear_indices :
+        Tuple of linear indices.
+
+    Returns
+    -------
+    list
+        An iterable of :class:`gem.refactorise.Monomial` after factorisation.
     """
     if not optimal_atomics or len(monomials) <= 1:
         return monomials
@@ -199,9 +208,9 @@ def factorise_atomics(monomials, optimal_atomics, linear_indices):
 
 def optimise_monomial_sum(monomial_sum, linear_indices):
     """Choose optimal common atomic subexpressions and factorise a
-    :class:`MonomialSum` object to create a GEM expression.
+    :class:`gem.refactorise.MonomialSum` object to create a GEM expression.
 
-    :arg monomial_sum: a :class:`MonomialSum` object
+    :arg monomial_sum: a :class:`gem.refactorise.MonomialSum` object
     :arg linear_indices: tuple of linear indices
 
     :returns: factorised GEM expression
@@ -217,11 +226,11 @@ def optimise_monomials(monomials, linear_indices):
     """Choose optimal common atomic subexpressions and factorise an iterable
     of monomials.
 
-    :arg monomials: a list of :class:`Monomial`s, all of which should have
+    :arg monomials: a list of :class:`gem.refactorise.Monomial`, all of which should have
                     the same sum indices
     :arg linear_indices: tuple of linear indices
 
-    :returns: an iterable of factorised :class:`Monomials`s
+    :returns: an iterable of factorised :class:`gem.refactorise.Monomial`
     """
     assert len(set(frozenset(m.sum_indices) for m in monomials)) <= 1, \
         "All monomials required to have same sum indices for factorisation"
