@@ -406,7 +406,7 @@ def sf():
         return op3.StarForest.from_graph(size, ilocal, iremote, comm)
     else:
         assert comm.size == 1
-        return op3.sf.local_sf(5, comm=comm)
+        return op3.LocalStarForest(5, comm=comm)
 
 
 @pytest.mark.parallel([1, 2])
@@ -437,3 +437,31 @@ def test_indexed_dat_data_matches_numpy_indexing(index):
 
     expected = data.reshape((5, 3))[index]
     assert np.allclose(dat[index].data_ro.ravel(), expected.ravel())
+
+
+@pytest.mark.parametrize("data_accessor", ["data_wo", "data_wo_with_halos", "data_rw", "data_rw_with_halos"])
+@pytest.mark.parametrize("value", [
+    pytest.param(3.0, id="scalar"),
+    pytest.param(np.arange(15, dtype=np.float64).reshape(5, 3), id="array")
+])
+def test_dat_data_setters(data_accessor, value):
+    """Test that ``dat.data_wo = x`` works (as opposed to ``dat.data_wo[...] = x``)."""
+    axes = op3.AxisTree.from_iterable([5, 3])
+    dat = op3.Dat.zeros(axes)
+    setattr(dat, data_accessor, value)
+    assert np.array_equal(dat.data_ro, np.broadcast_to(value, (5, 3)))
+
+
+@pytest.mark.parametrize("index", [
+    pytest.param((slice(None, None, 2), 1)),
+    pytest.param((slice(1, 3), slice(0, 2))),
+    pytest.param(slice(None, None, 2))
+])
+def test_indexed_dat_write_writes_indexed_entries(index):
+    axes = op3.AxisTree.from_iterable([5, 3])
+    dat = op3.Dat.zeros(axes)
+    expected = np.zeros((5, 3))
+    value = np.arange(1, expected[index].size + 1, dtype=np.float64).reshape(expected[index].shape)
+    dat[index].data_wo = value
+    expected[index] = value
+    assert np.array_equal(dat.data_ro, expected)

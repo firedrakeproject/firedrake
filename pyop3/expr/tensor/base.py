@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import abc
+import numbers
 import typing
 import weakref
 from collections.abc import Callable, Hashable
@@ -123,10 +124,18 @@ class Tensor(TerminalExpression, abc.ABC):
         """Return a write-only view of the data stored by the dat."""
         return self.as_array("wo")
 
+    @data_wo.setter
+    def data_wo(self, value: np.ndarray | numbers.Number):
+        self.data_wo[...] = value
+
     @property
     def data_rw(self) -> np.ndarray:
         """Return a modifiable view of the data stored by the dat."""
         return self.as_array("rw")
+
+    @data_rw.setter
+    def data_rw(self, value: np.ndarray | numbers.Number):
+        self.data_rw[...] = value
 
     # TODO: eventually deprecate this
     @property

@@ -25,15 +25,25 @@ def find_sub_block(iset, ises, comm):
     """Determine if iset comes from a concatenation of some subset of
     ises.
 
-    :arg iset: a PETSc IS to find in ``ises``.
-    :arg ises: An iterable of PETSc ISes.
-    :arg comm: User comm used to construct function space
+    Parameters
+    ----------
+    iset : petsc4py.PETSc.IS
+        A PETSc IS to find in ``ises``.
+    ises : collections.abc.Iterable[petsc4py.PETSc.IS]
+        An iterable of PETSc ISes.
+    comm : mpi4py.MPI.Comm
+        User comm used to construct function space.
 
-    :returns: The indices into ``ises`` that when concatenated
-        together produces ``iset``.
+    Returns
+    -------
+    list[int]
+        The indices into ``ises`` that when concatenated
+        together produce ``iset``.
 
-    :raises LookupError: if ``iset`` could not be found in
-        ``ises``.
+    Raises
+    ------
+    LookupError
+        If ``iset`` could not be found in ``ises``.
     """
     found = []
     target_indices = iset.indices
@@ -66,6 +76,28 @@ def find_sub_block(iset, ises, comm):
 
 
 class ImplicitMatrixContext:
+    r"""The Python context for a PETSc Python matrix.
+
+    Parameters
+    ----------
+    a : ufl.form.BaseForm
+        The bilinear form defining the matrix.
+    row_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
+        An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are
+        imposed on the test space. We distinguish between row and
+        column boundary conditions in the case of submatrices off
+        of the diagonal. Empty tuple by default.
+    col_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
+        An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are imposed
+        on the trial space. Empty tuple by default.
+    fc_params : dict[str, typing.Any] | None
+        A dictionary of parameters to pass on to the form compiler.
+        By default None.
+    appctx : dict[str, typing.Any] | None
+        Any extra user-supplied context, available to preconditioners
+        and the like. By default None.
+    """
+
     @PETSc.Log.EventDecorator()
     def __init__(
         self,
@@ -75,27 +107,6 @@ class ImplicitMatrixContext:
         fc_params: dict[str, Any] | None = None,
         appctx: dict[str, Any] | None = None
     ):
-        """This class gives the Python context for a PETSc Python matrix.
-
-        Parameters
-        ----------
-        a
-            The bilinear form defining the matrix.
-        row_bcs
-            An iterable of the :class.`.DirichletBC`s that are
-            imposed on the test space. We distinguish between row and
-            column boundary conditions in the case of submatrices off
-            of the diagonal. Empty tuple by default.
-        col_bcs
-            An iterable of the :class.`.DirichletBC`s that are imposed
-            on the trial space. Empty tuple by default.
-        fc_params
-            A dictionary of parameters to pass on to the form compiler.
-            By default None.
-        appctx
-            Any extra user-supplied context, available to preconditioners
-            and the like. By default None.
-        """
         from firedrake.assemble import get_assembler
 
         self.a = a
@@ -241,12 +252,13 @@ class ImplicitMatrixContext:
 
     @PETSc.Log.EventDecorator()
     def multTranspose(self, mat, Y, X):
-        """
+        """Multiply by the transpose, accounting for EquationBC.
+
         EquationBC makes multTranspose different from mult.
 
         Decompose M^T into bundles of columns associated with
         the rows of M corresponding to cell, facet,
-        edge, and vertice equations (if exist) and add up their
+        edge, and vertex equations (if they exist) and add up their
         contributions.
 
         .. code-block:: text
@@ -300,7 +312,6 @@ class ImplicitMatrixContext:
                        ( a a a a a a a )  ( 0  )
 
                        Replace the DBC1 entry of the sum with y4
-
         """
         with self._y.dat.vec_wo as v:
             Y.copy(v)

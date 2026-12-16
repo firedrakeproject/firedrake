@@ -21,10 +21,10 @@ class CovariancePC(petsctools.PCBase):
 
     See Also
     --------
-    ~firedrake.adjoint.covariance_operator.CovarianceOperatorBase
-    ~firedrake.adjoint.covariance_operator.AutoregressiveCovariance
-    ~firedrake.adjoint.covariance_operator.CovarianceMatCtx
-    ~firedrake.adjoint.covariance_operator.CovarianceMat
+    :class:`~firedrake.adjoint.covariance_operator.CovarianceOperatorBase`
+    :class:`~firedrake.adjoint.covariance_operator.AutoregressiveCovariance`
+    :class:`~firedrake.adjoint.covariance_operator.CovarianceMatCtx`
+    :class:`~firedrake.adjoint.covariance_operator.CovarianceMat`
     """
     needs_python_pmat = True
     prefix = "covariance"
@@ -88,7 +88,9 @@ class CovariancePC(petsctools.PCBase):
         pass
 
     def view(self, pc, viewer=None):
-        """View object. Method usually called by PETSc with e.g. -ksp_view.
+        """View object.
+
+        Method usually called by PETSc with e.g. ``-ksp_view``.
         """
         from firedrake.adjoint.covariance_operator import (
             CovarianceMatCtx, AutoregressiveCovariance)

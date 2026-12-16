@@ -29,19 +29,19 @@ def _replace_dict(
 
     Parameters
     ----------
-    old
+    old : firedrake.function.Function | firedrake.ufl_expr.Argument
         The old variable to be replaced.
-        (Function or TestFunction or TrialFunction)
-    new
-        The new variable to be replace with.
-        (Function or TestFunction or TrialFunction)
-    old_idx
+        (Function or TestFunction or TrialFunction).
+    new : firedrake.function.Function | firedrake.ufl_expr.Argument
+        The new variable to replace it with.
+        (Function or TestFunction or TrialFunction).
+    old_idx : int | None
         The index of the old variable to be replaced. If the old variable is not
         indexable then this should be None.
-    new_idx
+    new_idx : int | None
         The index of the new variable to replace with. If the new variable is
         not indexable then this should be None.
-    replace_type
+    replace_type : str
         A string to use in error messages, describing the type of replacement
         that is happening.
 
@@ -56,10 +56,9 @@ def _replace_dict(
     ValueError
         If the old_idx argument is not provided when an indexable variable is to
         be replaced by something not of the same shape.
-    ValueError
-        If the new_idx argument is not provided when an indexable variable is to
-        be replace something not of the same shape.
 
+        If the new_idx argument is not provided when an indexable variable is to
+        be replaced by something not of the same shape.
     """
 
     mixed_old = type(old.ufl_element()) is MixedElement
@@ -144,22 +143,21 @@ def replace_test_function(
 
     Parameters
     ----------
-    new_test
+    new_test : firedrake.ufl_expr.Argument
         The new test function.
-    old_idx
+    old_idx : int | None
         The index of the old TestFunction to be replaced. If the old
         variable is not indexable then this should be None.
-    new_idx
+    new_idx : int | None
         The index of the new TestFunction to replace with. If the new
         variable is not indexable then this should be None.
 
     Returns
     -------
-    Callable
+    collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term]
         A function that takes in t, a .Term, and returns a new
         .Term with form containing the ``new_test`` and
-        ``labels=t.labels``
-
+        ``labels=t.labels``.
     """
 
     def repl(t: Term) -> Term:
@@ -169,14 +167,13 @@ def replace_test_function(
 
         Parameters
         ----------
-        t
+        t : firedrake.fml.form_manipulation_language.Term
             The original term.
 
         Returns
         -------
-        Term
+        firedrake.fml.form_manipulation_language.Term
             The new term.
-
         """
         old_test = t.form.arguments()[0]
         replace_dict = _replace_dict(old_test, new_test,
@@ -204,22 +201,21 @@ def replace_trial_function(
 
     Parameters
     ----------
-    new
+    new_trial : firedrake.ufl_expr.Argument | firedrake.function.Function
         The new function.
-    old_idx
+    old_idx : int | None
         The index of the old Function or TrialFunction to be replaced.
         If the old variable is not indexable then this should be None.
-    new_idx
+    new_idx : int | None
         The index of the new Function or TrialFunction to replace with.
         If the new variable is not indexable then this should be None.
 
     Returns
     -------
-    Callable
+    collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term]
         A function that takes in t, a Term, and returns a new
-        Term with form containing the ``new_test`` and
-        ``labels=t.labels``
-
+        Term with form containing the ``new_trial`` and
+        ``labels=t.labels``.
     """
 
     def repl(t: Term) -> Term:
@@ -229,19 +225,18 @@ def replace_trial_function(
 
         Parameters
         ----------
-        t
+        t : firedrake.fml.form_manipulation_language.Term
             The original term.
+
+        Returns
+        -------
+        firedrake.fml.form_manipulation_language.Term
+            The new term.
 
         Raises
         ------
         TypeError
             If the form is not linear.
-
-        Returns
-        -------
-        Term
-            The new term.
-
         """
         if len(t.form.arguments()) != 2:
             raise TypeError('Trying to replace trial function of a form that is not linear')
@@ -271,21 +266,20 @@ def replace_subject(
 
     Parameters
     ----------
-    new
+    new_subj : ufl.core.expr.Expr
         The new expression to replace the subject.
-    old_idx
+    old_idx : int | None
         The index of the old subject to be replaced. If the old
         variable is not indexable then this should be None.
-    new_idx
+    new_idx : int | None
         The index of the new subject to replace with. If the new
         variable is not indexable then this should be None.
 
     Returns
     -------
-    Callable
+    collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term]
         A function that takes in t, a Term, and returns a new Term with
-        form containing the ``new_test`` and ``labels=t.labels``
-
+        form containing the ``new_subj`` and ``labels=t.labels``.
     """
     def repl(t: Term) -> Term:
         """Replace the subject in a term with a new expression.
@@ -294,20 +288,19 @@ def replace_subject(
 
         Parameters
         ----------
-        t
+        t : firedrake.fml.form_manipulation_language.Term
             The original term.
+
+        Returns
+        -------
+        firedrake.fml.form_manipulation_language.Term
+            The new term.
 
         Raises
         ------
         ValueError
             When the new expression and subject are not of compatible sizes
             (e.g. a mixed function vs a non-mixed function)
-
-        Returns
-        -------
-        Term
-            The new term.
-
         """
 
         old_subj = t.get(subject)
