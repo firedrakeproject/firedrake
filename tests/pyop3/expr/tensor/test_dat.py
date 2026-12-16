@@ -430,7 +430,8 @@ def test_inc_assign_does_not_double_count_ghosts(sf, method):
     pytest.param(3.0, id="scalar"),
     pytest.param(np.arange(15, dtype=np.float64).reshape(5, 3), id="array")
 ])
-def test_dat_write_writes_all_entries(data_accessor, value):
+def test_dat_data_setters(data_accessor, value):
+    """Test that ``dat.data_wo = x`` works (as opposed to ``dat.data_wo[...] = x``)."""
     axes = op3.AxisTree.from_iterable([5, 3])
     dat = op3.Dat.zeros(axes)
     setattr(dat, data_accessor, value)
