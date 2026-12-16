@@ -61,7 +61,7 @@ class NoiseBackendBase:
     ----------
     V : firedrake.functionspaceimpl.WithGeometryBase
         The :func:`~.firedrake.functionspace.FunctionSpace` to generate the samples in.
-    rng : firedrake.randomfunctiongen.Generator | None
+    rng : ``firedrake.randomfunctiongen.Generator`` | None
         The :mod:`RandomGenerator <firedrake.randomfunctiongen>` to generate the samples
         on the discontinuous superspace.
     seed : int | None
@@ -345,7 +345,7 @@ class WhiteNoiseGenerator:
         white noise sample on.
     backend : type[firedrake.adjoint.covariance_operator.NoiseBackendBase]
         The backend to calculate and apply the mass matrix square root.
-    rng : firedrake.randomfunctiongen.Generator | None
+    rng : ``firedrake.randomfunctiongen.Generator`` | None
         Initialised random number generator to use for sampling IID vectors.
     seed : int | None
         Seed for the :mod:`RandomGenerator <firedrake.randomfunctiongen>`.
