@@ -1128,11 +1128,11 @@ class CovarianceMatCtx:
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The PETSc matrix that self is the python context of.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             The vector acted on by the matrix.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             The result of the matrix action.
         """
         with self.x.dat.vec_wo as v:
@@ -1206,7 +1206,7 @@ def CovarianceMat(covariance: CovarianceOperatorBase,
 
     Returns
     -------
-    PETSc.Mat :
+    petsc4py.PETSc.Mat :
         The python type Mat with a :class:`CovarianceMatCtx` context.
 
     See Also

@@ -316,9 +316,9 @@ class HybridizationPC(SCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             A Preconditioner instance.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             A PETSc vector containing the incoming right-hand side.
         """
 
@@ -357,7 +357,7 @@ class HybridizationPC(SCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             A Preconditioner instance.
         """
 
@@ -379,9 +379,9 @@ class HybridizationPC(SCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             A Preconditioner instance.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             A PETSc vector for placing the resulting fields.
         """
         # We assemble the unknown which is an expression

@@ -26,8 +26,8 @@ class PMGBase(PCSNESBase):
 
     Other PETSc options inspected by this class are:
     - 'pmg_mg_coarse_degree': polynomial degree of the coarse level
-    - 'pmg_mg_coarse_mat_type': can be either a `PETSc.Mat.Type`, or 'matfree'
-    - 'pmg_mg_coarse_pmat_type': can be either a `PETSc.Mat.Type`, or 'matfree'
+    - 'pmg_mg_coarse_mat_type': can be either a `petsc4py.PETSc.Mat.Type`, or 'matfree'
+    - 'pmg_mg_coarse_pmat_type': can be either a `petsc4py.PETSc.Mat.Type`, or 'matfree'
     - 'pmg_mg_coarse_form_compiler_mode': can be 'spectral' (default), 'vanilla', 'coffee', or 'tensor'
     - 'pmg_mg_levels_transfer_mat_type': can be either 'aij' or 'matfree'
 
@@ -166,15 +166,15 @@ class PMGBase(PCSNESBase):
 
         Parameters
         ----------
-        fdm : PETSc.DM
+        fdm : petsc4py.PETSc.DM
             The fine-level DM, holding the fine :class:`firedrake.solving_utils._SNESContext`
             as its application context.
-        comm : PETSc.Comm
+        comm : petsc4py.PETSc.Comm
             The communicator for the coarse DM (ignored, PETSc callback signature).
 
         Returns
         -------
-        PETSc.DM
+        petsc4py.PETSc.DM
             The coarse DM, holding the coarsened :class:`firedrake.solving_utils._SNESContext`
             as its application context.
         """
