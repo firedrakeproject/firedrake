@@ -209,9 +209,11 @@ def test_nlvs_adj_tlm_kwargs(kwarg):
     solver.solve()
     Jhat = ReducedFunctional(assemble(u**2*dx), Control(m))
 
-    evaluate = {"adj_kwargs": Jhat.derivative, "tlm_kwargs": lambda: Jhat.tlm(h)}
     with pytest.raises(ConvergenceError):
-        evaluate[kwarg]()
+        if kwarg == "adj_kwargs":
+            Jhat.derivative()
+        else:
+            Jhat.tlm(h)
 
 
 def _checkpointed_adjoint_growth(nt):
