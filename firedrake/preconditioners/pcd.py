@@ -15,7 +15,7 @@ class PCDPC(PCBase):
 
     .. math::
 
-       S^{-1} \sim K^{-1} F_p M^{-1}
+       S^{-1} \sim M^{-1} F_p K^{-1}
 
     Where :math:`K = \nabla^2`,
     :math:`F_p = (1/\mathrm{Re}) \nabla^2 + u\cdot\nabla`
@@ -122,20 +122,22 @@ class PCDPC(PCBase):
         self._assemble_Fp(tensor=self.Fp)
 
     def apply(self, pc, x, y):
+        # Apply the product M^{-1} F_p K^{-1} (Elman et al. 2006, equation 4.13).
         a, b = self.workspace
-        self.Mksp.solve(x, a)
+        self.Kksp.solve(x, a)
         self.Fp.petscmat.mult(a, b)
-        self.Kksp.solve(b, y)
+        self.Mksp.solve(b, y)
 
     def applyTranspose(self, pc, x, y):
+        # Apply K^{-T} F_p^T M^{-T}, which is the transpose of M^{-1} F_p K^{-1}.
         a, b = self.workspace
-        self.Kksp.solveTranspose(x, b)
-        self.Fp.petscmat.multTranspose(b, a)
-        self.Mksp.solveTranspose(y, a)
+        self.Mksp.solveTranspose(x, a)
+        self.Fp.petscmat.multTranspose(a, b)
+        self.Kksp.solveTranspose(b, y)
 
     def view(self, pc, viewer=None):
         super(PCDPC, self).view(pc, viewer)
-        viewer.printfASCII("Pressure-Convection-Diffusion inverse K^-1 F_p M^-1:\n")
+        viewer.printfASCII("Pressure-Convection-Diffusion inverse M^-1 F_p K^-1:\n")
         viewer.printfASCII("Reynolds number in F_p (applied matrix-free) is %s\n" %
                            str(self.Re))
         viewer.printfASCII("KSP solver for K^-1:\n")
