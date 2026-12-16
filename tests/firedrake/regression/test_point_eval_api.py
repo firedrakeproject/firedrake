@@ -156,8 +156,8 @@ def test_tolerance():
     assert mesh.tolerance == old_tol
     # Outside mesh, but within tolerance
     assert np.allclose([-0.1, 0.4], f._at((-0.1, 0.4), tolerance=0.2))
-    # tolerance of mesh is changed
-    assert mesh.tolerance == 0.2
+    # tolerance of mesh is not changed
+    assert mesh.tolerance == old_tol
     # works if mesh tolerance is changed
     mesh.tolerance = 1e-11
     with pytest.raises(PointNotInDomainError):
@@ -295,8 +295,8 @@ def test_point_evaluator_tolerance():
     # Outside mesh, but within tolerance
     ev = PointEvaluator(mesh, [[-0.1, 0.4]], tolerance=0.2)
     assert np.allclose([-0.1, 0.4], ev.evaluate(f))
-    # tolerance of mesh is changed
-    assert mesh.tolerance == 0.2
+    # tolerance of mesh is not changed
+    assert mesh.tolerance == old_tol
     # works if mesh tolerance is changed
     mesh.tolerance = 1e-11
     with pytest.raises(VertexOnlyMeshMissingPointsError):

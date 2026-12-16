@@ -353,11 +353,11 @@ def test_point_tolerance():
     coords = [[1.0501, 0.5]]
     vm = VertexOnlyMesh(m, coords, tolerance=0.1)
     assert vm.cell_set.size == 1
-    # check that the tolerance is passed through to the parent mesh
-    assert m.tolerance == 0.1
+    # check that the tolerance of the parent mesh is not changed
+    assert m.tolerance == 0.5
     vm = VertexOnlyMesh(m, coords, tolerance=0.0, missing_points_behaviour="ignore")
     assert vm.cell_set.size == 0
-    assert m.tolerance == 0.0
+    assert m.tolerance == 0.5
     # See if changing the tolerance on the parent mesh changes the tolerance
     # on the VertexOnlyMesh
     m.tolerance = 0.1

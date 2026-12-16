@@ -63,6 +63,14 @@ def test_locate_cell_not_found(meshdata):
     assert m.locate_cell((0.2, -0.4)) is None
 
 
+def test_locate_cell_tolerance_does_not_change_later_calls():
+    mesh = UnitSquareMesh(1, 1)
+    new_mesh = UnitSquareMesh(1, 1)
+    point = [1.1, 0.5]
+    mesh.locate_cell(point, tolerance=0.01)
+    assert mesh.locate_cell(point) == new_mesh.locate_cell(point)
+
+
 def test_locate_cells_ref_coords_and_dists(meshdata):
     m, f = meshdata
 
