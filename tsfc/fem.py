@@ -523,7 +523,7 @@ class GemPointContext(ContextBase):
 
 
 class Translator(DAGTraverser):
-    """Translate UFL expressions into GEM in a finite element context."""
+    """Translate UFL expressions into GEM."""
 
     def __init__(self, context):
         super().__init__()
