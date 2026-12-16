@@ -130,7 +130,7 @@ def check_convergence(solver: PETSc.SNES | PETSc.KSP) -> None:
     Parameters
     ----------
     solver
-        The `PETSc.SNES` or `PETSc.KSP` that has just solved.
+        The `petsc4py.PETSc.SNES` or `petsc4py.PETSc.KSP` that has just solved.
 
     Raises
     ------

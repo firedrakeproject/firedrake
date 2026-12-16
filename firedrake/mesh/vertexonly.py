@@ -50,7 +50,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
     input_ordering_swarm : ``FiredrakeDMSwarm``
         The swarm from which the input-ordering vertex-only mesh is constructed.
     perm_is : petsc4py.PETSc.IS
-        `PETSc.IS` that is used as ``_dm_renumbering``; only
+        `petsc4py.PETSc.IS` that is used as ``_dm_renumbering``; only
         makes sense if we know the exact parallel distribution of ``plex``
         at the time of mesh topology construction like when we load mesh
         along with its distribution. If given, ``reorder`` param will be ignored.

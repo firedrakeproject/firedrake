@@ -657,7 +657,7 @@ def select_entity(p, dm=None, exclude=None):
     ----------
     p : int
         The entity.
-    dm : PETSc.DMPlex | None
+    dm : petsc4py.PETSc.DMPlex | None
         The DMPlex object to query for labels.
     exclude : str | None
         The label marking points to exclude.

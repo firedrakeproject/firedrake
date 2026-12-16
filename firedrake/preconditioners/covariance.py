@@ -69,11 +69,11 @@ class CovariancePC(petsctools.PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             The PETSc preconditioner that self is the python context of.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             The vector acted on by the pc.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             The result of the pc application.
         """
         with self.x.dat.vec_wo as xvec:

@@ -542,7 +542,7 @@ class Dat(Tensor):
 
         Returns
         -------
-        contextlib.AbstractContextManager[PETSc.Vec]
+        contextlib.AbstractContextManager[petsc4py.PETSc.Vec]
             A context manager that yields a PETSc Vec wrapping the data.
 
         Raises

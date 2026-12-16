@@ -116,7 +116,7 @@ class ASMPatchPC(PCBase):
 
         Returns
         -------
-        list[PETSc.IS]
+        list[petsc4py.PETSc.IS]
             A list of index sets defining the ASM patches in local
             numbering (before lgmap.apply has been called).
         """
@@ -359,12 +359,12 @@ def order_points(mesh_dm, points, ordering_type, prefix):
 
     Parameters
     ----------
-    mesh_dm : PETSc.DMPlex
+    mesh_dm : petsc4py.PETSc.DMPlex
         The `mesh.topology_dm`.
     points : numpy.ndarray
         Array with point indices forming the patch.
-    ordering_type : str | PETSc.Mat.OrderingType
-        A `PETSc.Mat.OrderingType`.
+    ordering_type : str | petsc4py.PETSc.Mat.OrderingType
+        A `petsc4py.PETSc.Mat.OrderingType`.
     prefix : str
         The prefix associated with additional ordering options.
 
@@ -510,7 +510,7 @@ def get_colors(mesh_dm, use_coloring, depth, distance):
 
     Parameters
     ----------
-    mesh_dm : PETSc.DMPlex
+    mesh_dm : petsc4py.PETSc.DMPlex
         The DMPlex.
     use_coloring : bool
         If True, computes the coloring. Otherwise, each entity gets its own color.
@@ -521,7 +521,7 @@ def get_colors(mesh_dm, use_coloring, depth, distance):
 
     Returns
     -------
-    collections.abc.Iterable[PETSc.IS | int]
+    collections.abc.Iterable[petsc4py.PETSc.IS | int]
         An iterable of PETSc.IS or int defining each color.
     """
     if use_coloring:
@@ -544,7 +544,7 @@ def get_entity_dofs(sections, V_local_ises_indices, points):
 
     Parameters
     ----------
-    sections : collections.abc.Sequence[PETSc.Section]
+    sections : collections.abc.Sequence[petsc4py.PETSc.Section]
         The sections of the FunctionSpace to extract DOFs from.
     V_local_ises_indices : tuple[numpy.ndarray, ...]
         V.local_ises.indices.
@@ -573,13 +573,13 @@ def get_star_points(mesh_dm, ordering, prefix, seed_points):
 
     Parameters
     ----------
-    mesh_dm : PETSc.DMPlex
+    mesh_dm : petsc4py.PETSc.DMPlex
         The DMPlex.
-    ordering : str | PETSc.Mat.OrderingType
+    ordering : str | petsc4py.PETSc.Mat.OrderingType
         A Mat.OrderingType indicating the ordering type.
     prefix : str
         The PETSc.Options prefix to further specify the ordering.
-    seed_points : int | PETSc.IS | collections.abc.Iterable[int]
+    seed_points : int | petsc4py.PETSc.IS | collections.abc.Iterable[int]
         An iterable of point indices to compute the star for.
 
     Returns
@@ -608,22 +608,22 @@ def build_star_indices(sections, V_local_ises_indices, mesh_dm, ordering, prefix
 
     Parameters
     ----------
-    sections : collections.abc.Sequence[PETSc.Section]
+    sections : collections.abc.Sequence[petsc4py.PETSc.Section]
         The sections of the FunctionSpace to extract DOFs from.
     V_local_ises_indices : tuple[numpy.ndarray, ...]
         V.local_ises.indices.
-    mesh_dm : PETSc.DMPlex
+    mesh_dm : petsc4py.PETSc.DMPlex
         The DMPlex.
-    ordering : str | PETSc.Mat.OrderingType
+    ordering : str | petsc4py.PETSc.Mat.OrderingType
         A Mat.OrderingType indicating the ordering type.
     prefix : str
         The PETSc.Options prefix to further specify the ordering.
-    seed_points : int | PETSc.IS | collections.abc.Iterable[int]
+    seed_points : int | petsc4py.PETSc.IS | collections.abc.Iterable[int]
         An iterable of point indices to construct the star patches.
 
     Returns
     -------
-    PETSc.IS
+    petsc4py.PETSc.IS
         A PETSc.IS with the degrees of freedom in the star patches.
     """
     points = get_star_points(mesh_dm, ordering, prefix, seed_points)
@@ -639,24 +639,24 @@ def build_vanka_indices(Z_sections, Z_local_ises_indices, mesh_dm, ordering, pre
 
     Parameters
     ----------
-    Z_sections : tuple[tuple[PETSc.Section, ...], tuple[PETSc.Section, ...]]
+    Z_sections : tuple[tuple[petsc4py.PETSc.Section, ...], tuple[petsc4py.PETSc.Section, ...]]
         The sections of the included/excluded FunctionSpaces to extract DOFs from.
     Z_local_ises_indices : tuple[tuple[numpy.ndarray, ...], tuple[numpy.ndarray, ...]]
         (Z[0].local_ises.indices, Z[1].local_ises.indices).
-    mesh_dm : PETSc.DMPlex
+    mesh_dm : petsc4py.PETSc.DMPlex
         The DMPlex.
-    ordering : str | PETSc.Mat.OrderingType
+    ordering : str | petsc4py.PETSc.Mat.OrderingType
         A Mat.OrderingType indicating the ordering type.
     prefix : str
         The PETSc.Options prefix to further specify the ordering.
     include_star : bool
         Whether to include DOFs of Z[1] in the star or just the entity.
-    seed_points : int | PETSc.IS | collections.abc.Iterable[int]
+    seed_points : int | petsc4py.PETSc.IS | collections.abc.Iterable[int]
         An iterable of point indices to construct the Vanka patches.
 
     Returns
     -------
-    PETSc.IS
+    petsc4py.PETSc.IS
         A PETSc.IS with the degrees of freedom in the Vanka patches.
     """
     if isinstance(seed_points, PETSc.IS):
