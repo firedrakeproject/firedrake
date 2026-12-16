@@ -71,7 +71,7 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
 
         Parameters
         ----------
-        obj : PETSc.PC | PETSc.SNES
+        obj : petsc4py.PETSc.PC | petsc4py.PETSc.SNES
             The PETSc solver object.
         test : ufl.Argument
             The test function.
@@ -127,7 +127,7 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             The PC object.
         Jp : ufl.BaseForm
             A bilinear form for preconditioning.

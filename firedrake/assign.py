@@ -1,10 +1,11 @@
+from __future__ import annotations
+
 import enum
 import functools
-import numbers
 import types
 import warnings
 from functools import cached_property
-from typing import Any, Callable, Hashable
+from typing import TYPE_CHECKING, Any, Callable, Hashable
 
 import numpy as np
 from mpi4py import MPI
@@ -21,6 +22,9 @@ from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 class AssignExprBuilder(DAGTraverser):
@@ -115,11 +119,11 @@ class AssignExprBuilder(DAGTraverser):
         return const.dat, False
 
     @process.register(ufl.classes.ScalarValue)
-    def _(self, num) -> numbers.Number:
+    def _(self, num) -> NumberT:
         return num.value(), False
 
     @process.register(ufl.classes.Zero)
-    def _(self, zero) -> numbers.Number:
+    def _(self, zero) -> NumberT:
         return 0, False
 
     @process.register

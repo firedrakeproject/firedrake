@@ -26,7 +26,6 @@ from pyop3.dtypes import IntType
 from pyop3.expr import (
     AxisVar,
     Dat,
-    ExpressionT,
     LinearDatBufferExpression,
     LoopIndexVar,
 )

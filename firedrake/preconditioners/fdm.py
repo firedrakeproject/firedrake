@@ -174,8 +174,8 @@ class FDMPC(PCBase):
 
         Parameters
         ----------
-        Amat : PETSc.Mat
-            The original Jacobian :class:`PETSc.Mat`.
+        Amat : petsc4py.PETSc.Mat
+            The original Jacobian :class:`petsc4py.PETSc.Mat`.
         V : firedrake.functionspaceimpl.WithGeometry
             The :class:`.FunctionSpace` of the form arguments.
         J : ufl.Form
@@ -184,8 +184,8 @@ class FDMPC(PCBase):
             An iterable of boundary conditions on V.
         fcp : dict | None
             Form compiler parameters to assemble coefficients.
-        pmat_type : PETSc.Mat.Type
-            The `PETSc.Mat.Type` for the blocks in the diagonal.
+        pmat_type : petsc4py.PETSc.Mat.Type
+            The `petsc4py.PETSc.Mat.Type` for the blocks in the diagonal.
         use_static_condensation : bool
             Are we assembling the statically-condensed Schur complement on facets?
         use_amat : bool
@@ -193,9 +193,9 @@ class FDMPC(PCBase):
 
         Returns
         -------
-        tuple[PETSc.Mat, PETSc.Mat, list[collections.abc.Callable]]
-            3-tuple with the Jacobian :class:`PETSc.Mat`, the
-            preconditioner :class:`PETSc.Mat`, and a list of assembly callables.
+        tuple[petsc4py.PETSc.Mat, petsc4py.PETSc.Mat, list[collections.abc.Callable]]
+            3-tuple with the Jacobian :class:`petsc4py.PETSc.Mat`, the
+            preconditioner :class:`petsc4py.PETSc.Mat`, and a list of assembly callables.
         """
         symmetric = pmat_type.endswith("sbaij")
         ifacet = [i for i, Vsub in enumerate(V) if is_restricted(Vsub.finat_element)[1]]
@@ -369,7 +369,7 @@ class FDMPC(PCBase):
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The matrix to statically condense.
         J : ufl.Form
             The bilinear form to statically condense.
@@ -377,12 +377,12 @@ class FDMPC(PCBase):
             An iterable of boundary conditions to apply on ``A``.
         fcp : dict
             The form compiler parameters.
-        pc_type : PETSc.PC.Type
+        pc_type : petsc4py.PETSc.PC.Type
             The preconditioner type for the interior solver.
 
         Returns
         -------
-        Smat : PETSc.Mat
+        Smat : petsc4py.PETSc.Mat
             A matrix with the original blocks of ``A``, except that
             the matrix-free Schur complement replaces the interface-interface block.
         Pmat : dict
@@ -567,8 +567,8 @@ class FDMPC(PCBase):
 
         Returns
         -------
-        PETSc.Mat
-            A :class:`PETSc.Mat` interpolating V^k * d(V^k) onto
+        petsc4py.PETSc.Mat
+            A :class:`petsc4py.PETSc.Mat` interpolating V^k * d(V^k) onto
             broken(V^k) * broken(V^{k+1}) on the reference element.
         """
         bsize = V.block_size
@@ -741,7 +741,7 @@ class FDMPC(PCBase):
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The (initialized) matrix to assemble.
         Vrow : firedrake.functionspaceimpl.WithGeometry
             The test space.
@@ -1292,7 +1292,7 @@ def matmult_kernel_code(a, prefix="form", fcp=None, matshell=False):
     fcp : dict | None
         The form compiler parameters.
     matshell : bool
-        A flag to wrap the kernel with a :class:`PETSc.Mat` of type shell.
+        A flag to wrap the kernel with a :class:`petsc4py.PETSc.Mat` of type shell.
         This is used for the local matrix-free KSP for the interior solve.
 
     Returns
@@ -2051,13 +2051,13 @@ class PoissonFDMPC(FDMPC):
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The (initialized) matrix to assemble.
         Vrow : firedrake.functionspaceimpl.WithGeometry
             The test space.
         Vcol : firedrake.functionspaceimpl.WithGeometry
             The trial space.
-        mat_type : PETSc.Mat.Type | None
+        mat_type : petsc4py.PETSc.Mat.Type | None
             The matrix type of auxiliary operator. This only used when ``A`` is a preallocator
             to determine the nonzeros on the upper triangual part of an ``'sbaij'`` matrix.
         """
@@ -2465,8 +2465,8 @@ def fdm_setup_ipdg(fdm_element, eta, comm=None):
 
     Returns
     -------
-    Afdm : list[PETSc.Mat]
-        A list of :class:`PETSc.Mat` objects with the sparse interval matrices
+    Afdm : list[petsc4py.PETSc.Mat]
+        A list of :class:`petsc4py.PETSc.Mat` objects with the sparse interval matrices
         Bhat, and bcs(Ahat) for every combination of either natural or weak
         Dirichlet BCs on each endpoint.
     Dfdm : numpy.ndarray

@@ -141,6 +141,7 @@ source/petsc_configure_options.txt:
 apidoc: $(GENERATED_FILES) copy_demos
 	sphinx-apidoc --separate --force -o source/apidoc ../firedrake '../firedrake/**.so'
 	sphinx-apidoc --separate --force -o source/apidoc ../pyop3 '../pyop3/**.so'
+	sphinx-apidoc --separate --force -o source/apidoc ../tsfc
 	@# Remove unused modules.rst to avoid a warning
 	rm -f source/apidoc/modules.rst
 

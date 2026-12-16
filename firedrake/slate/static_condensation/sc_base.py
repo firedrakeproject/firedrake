@@ -17,9 +17,9 @@ class SCBase(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             A Preconditioner instance.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             A PETSc vector containing the incoming right-hand side.
         """
 
@@ -31,9 +31,9 @@ class SCBase(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             A Preconditioner instance.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             A PETSc vector for placing the resulting fields.
         """
 
@@ -46,7 +46,7 @@ class SCBase(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             A Preconditioner instance.
         """
 
@@ -57,11 +57,11 @@ class SCBase(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             A Preconditioner instance.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             A PETSc vector containing the incoming right-hand side.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             A PETSc vector for the result.
         """
 
