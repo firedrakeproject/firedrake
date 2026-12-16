@@ -628,8 +628,8 @@ jobs:
         id: install
         run: |
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
-          CC=mpicc CXX=mpicxx \
-            pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          pip install --verbose git+https://github.com/firedrakeproject/irksome.git
           firedrake-clean
           pip list
 
