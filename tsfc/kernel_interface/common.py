@@ -59,7 +59,7 @@ class KernelBuilderBase(KernelInterface):
         return self.domain_coordinate[domain]
 
     def coefficient(self, ufl_coefficient, restriction):
-        """A function that maps :class:`ufl.Coefficient`s to GEM
+        """A function that maps :class:`ufl.Coefficient` to GEM
         expressions."""
         kernel_arg = self.coefficient_map[ufl_coefficient]
         domain = extract_unique_domain(ufl_coefficient)
@@ -262,9 +262,9 @@ class KernelBuilderMixin:
         """Construct integrals from integrand expressions.
 
         :arg integrand_expressions: gem expressions for integrands.
-        :arg params: a dict containing "mode" and "quadrature_rule".
+        :arg params: a dict containing ``"mode"`` and ``"quadrature_rule"``.
 
-        integrand_expressions must be indexed with :attr:`argument_multiindices`;
+        integrand_expressions must be indexed with ``argument_multiindices``;
         these gem expressions are obtained by calling :meth:`compile_integrand`
         method or by modifying the gem expressions returned by
         :meth:`compile_integrand`.
@@ -307,7 +307,7 @@ class KernelBuilderMixin:
 
         :arg ctx: the context containing the gem representation of integrals.
         :returns: a tuple of impero_c, oriented, needs_cell_sizes, tabulations
-            required to finally construct a kernel in :meth:`construct_kernel`.
+            required to finally construct a kernel.
 
         See :meth:`create_context` for typical calling sequence.
         """
@@ -389,7 +389,7 @@ class KernelBuilderMixin:
 
         *finalise_options*
 
-        Options overriding the modes' own :func:`impero_utils.preprocess_gem`
+        Options overriding the modes' own :func:`tsfc.impero_utils.preprocess_gem`
         options.
 
         For each set of integrals to make a kernel for (i,e.,
@@ -618,7 +618,7 @@ def prepare_coefficient(coefficient, name, domain_integral_type_map):
 
     Returns
     -------
-    gem.Node
+    gem.gem.Node
         GEM expression referring to the Coefficient values.
 
     """

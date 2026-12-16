@@ -42,7 +42,7 @@ def condense_and_forward_eliminate(A, b, elim_fields, prefix, pc):
         A `tuple` of indices denoting which fields to eliminate.
     prefix : str
         An option prefix for the condensed field.
-    pc : PETSc.PC
+    pc : petsc4py.PETSc.PC
         A Preconditioner instance.
 
     Returns

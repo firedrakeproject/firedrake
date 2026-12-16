@@ -7,7 +7,7 @@ import functools
 import numbers
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from types import GeneratorType
-from typing import Any, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import numpy as np
 from mpi4py import MPI
@@ -30,6 +30,9 @@ from pyop3.utils import (
 )
 
 from ._buffer_cy import set_petsc_mat_diagonal
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 MatTypeT = str | np.ndarray["MatTypeT"]
@@ -156,7 +159,7 @@ class NullBuffer(AbstractArrayBuffer):
 
     def __init__(
         self,
-        shape: tuple[numbers.Integral, ...] | numbers.Integral,
+        shape: tuple[IntegerT, ...] | IntegerT,
         dtype=None,
         *,
         name: str | None = None,
@@ -453,7 +456,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         return cls(data, **kwargs)
 
     @classmethod
-    def full(cls, size: numbers.Integral, fill_value: numbers.Number, dtype=None, **kwargs):
+    def full(cls, size: IntegerT, fill_value: NumberT, dtype=None, **kwargs):
         if not isinstance(fill_value, int) or dtype != IntType:
             raise NotImplementedError("Casting")
 
@@ -461,7 +464,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         return cls(data, **kwargs)
 
     @classmethod
-    def from_scalar(cls, value: numbers.Number, *, dtype=None, **kwargs):
+    def from_scalar(cls, value: NumberT, *, dtype=None, **kwargs):
         data = np.array([value], dtype=dtype)
         return cls(data, **kwargs)
 
@@ -857,7 +860,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
     @cached_method()
     @on_host  # for now
-    def _work_vec(self, block_shape: tuple[numbers.Integral, ...]) -> PETSc.Vec:
+    def _work_vec(self, block_shape: tuple[IntegerT, ...]) -> PETSc.Vec:
         size = self.sf.num_owned
         block_size = np.prod(block_shape, dtype=int)
         return PETSc.Vec().createWithArray(
@@ -1305,7 +1308,7 @@ class PetscMatBuffer(ConcreteBuffer):
     def mat_type(self) -> str:
         return self.mat.type
 
-    def set_diagonal(self, value: np.ndarray | numbers.Number) -> None:
+    def set_diagonal(self, value: np.ndarray | NumberT) -> None:
         if isinstance(value, numbers.Number):
             value = utils.strict_cast(value, PETSc.ScalarType)
         else:
@@ -1483,7 +1486,7 @@ class DensePythonMatContext:
     def data_ro(self) -> np.ndarray:
         return self.buffer.data_ro
 
-    def set_diagonal(self, value: numbers.Number) -> None:
+    def set_diagonal(self, value: NumberT) -> None:
         data = self.buffer.data_wo  # do collectively so state is tracked collectively
         if self.comm.rank == 0:
             data[0] = value

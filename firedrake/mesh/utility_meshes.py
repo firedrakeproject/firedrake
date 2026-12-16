@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import numbers
 import numpy as np
 import warnings
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import petsctools
 import ufl
@@ -36,6 +38,9 @@ from firedrake.mesh.topology import (
     MeshTopology, _generate_default_mesh_topology_name,
     plex_from_cell_list,
 )
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 distribution_parameters_no_overlap = {"partition": True,
@@ -792,9 +797,9 @@ def TensorRectangleMesh(
 
 @PETSc.Log.EventDecorator()
 def SquareMesh(
-    nx: numbers.Integral,
-    ny: numbers.Integral,
-    L: numbers.Real,
+    nx: IntegerT,
+    ny: IntegerT,
+    L: RealT,
     reorder: bool | None = None,
     quadrilateral: bool = False,
     diagonal: Literal['crossed', 'left', 'right'] | None = None,
@@ -868,8 +873,8 @@ def SquareMesh(
 
 @PETSc.Log.EventDecorator()
 def UnitSquareMesh(
-    nx: numbers.Integral,
-    ny: numbers.Integral,
+    nx: IntegerT,
+    ny: IntegerT,
     reorder: bool | None = None,
     diagonal: Literal["crossed", "left", "right"] | None = None,
     quadrilateral: bool = False,
@@ -940,10 +945,10 @@ def UnitSquareMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicRectangleMesh(
-    nx: numbers.Integral,
-    ny: numbers.Integral,
-    Lx: numbers.Real,
-    Ly: numbers.Real,
+    nx: IntegerT,
+    ny: IntegerT,
+    Lx: RealT,
+    Ly: RealT,
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,
@@ -1052,9 +1057,9 @@ def PeriodicRectangleMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicSquareMesh(
-    nx: numbers.Integral,
-    ny: numbers.Integral,
-    L: numbers.Real,
+    nx: IntegerT,
+    ny: IntegerT,
+    L: RealT,
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,
@@ -1134,8 +1139,8 @@ def PeriodicSquareMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicUnitSquareMesh(
-    nx: numbers.Integral,
-    ny: numbers.Integral,
+    nx: IntegerT,
+    ny: IntegerT,
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,

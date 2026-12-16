@@ -30,14 +30,13 @@ def _extract_comm(obj: Any) -> MPI.Comm | None:
 
     Parameters
     ----------
-    obj:
-        Any Firedrake object or any comm
+    obj : typing.Any
+        Any Firedrake object or any comm.
 
     Returns
     -------
-    MPI.Comm | None
-        A communicator if found, else `None`.
-
+    mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None
+        A communicator if found, else ``None``.
     """
     if isinstance(obj, PETSc.Comm | mpi.MPI.Comm):
         return obj
@@ -53,9 +52,8 @@ def garbage_cleanup(obj: Any) -> None:
 
     Parameters
     ----------
-    obj:
-        Any Firedrake object with a comm, or any comm
-
+    obj : typing.Any
+        Any Firedrake object with a comm, or any comm.
     """
     # We are manually calling the Python cyclic garbage collection routine to
     # get as many unreachable reference cycles swept up before we call the PETSc
@@ -75,9 +73,8 @@ def garbage_view(obj: Any) -> None:
 
     Parameters
     ----------
-    obj:
+    obj : typing.Any
         Any Firedrake object with a comm, or any comm.
-
     """
     # We are manually calling the Python cyclic garbage collection routine so
     # that as many unreachable PETSc objects are visible in the garbage view.
@@ -169,10 +166,23 @@ DEFAULT_SNES_PARAMETERS = MappingProxyType(deepcopy(_DEFAULT_SNES_PARAMETERS))
 def local_submat(mat: PETSc.Mat, row_space: WithGeometry, column_space: WithGeometry):
     """Yield a temporary reference to a submatrix pulled from a larger one.
 
-    This is useful is you want to modify a block of a multi-space matrix in
+    This is useful if you want to modify a block of a multi-space matrix in
     a unified way regardless of whether it is a MATNEST or some monolithic
     matrix type.
 
+    Parameters
+    ----------
+    mat : petsc4py.PETSc.Mat
+        The larger matrix.
+    row_space : firedrake.functionspaceimpl.WithGeometry
+        The function space for the rows of the submatrix.
+    column_space : firedrake.functionspaceimpl.WithGeometry
+        The function space for the columns of the submatrix.
+
+    Yields
+    ------
+    petsc4py.PETSc.Mat
+        A temporary reference to the submatrix.
     """
     if row_space.index is None and column_space.index is None:
         yield mat

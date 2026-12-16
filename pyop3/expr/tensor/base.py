@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import abc
-import typing
 import weakref
 from collections.abc import Callable, Hashable
-from typing import ClassVar, Literal, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, Self
 
 import numpy as np
 from mpi4py import MPI
@@ -18,8 +17,7 @@ from pyop3.cache import cached_method
 from pyop3.exceptions import InvalidIndexCountException
 from pyop3.expr import TerminalExpression
 
-if typing.TYPE_CHECKING:
-    import pyop3
+if TYPE_CHECKING:
     from pyop3.types import *
 
 
@@ -122,10 +120,18 @@ class Tensor(TerminalExpression, abc.ABC):
         """Return a write-only view of the data stored by the dat."""
         return self.as_array("wo")
 
+    @data_wo.setter
+    def data_wo(self, value: np.ndarray | NumberT):
+        self.data_wo[...] = value
+
     @property
     def data_rw(self) -> np.ndarray:
         """Return a modifiable view of the data stored by the dat."""
         return self.as_array("rw")
+
+    @data_rw.setter
+    def data_rw(self, value: np.ndarray | NumberT):
+        self.data_rw[...] = value
 
     # TODO: eventually deprecate this
     @property

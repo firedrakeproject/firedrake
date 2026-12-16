@@ -9,7 +9,7 @@ import ufl
 
 
 class PCSNESBase(object, metaclass=abc.ABCMeta):
-    """Create a PC or SNES python context suitable for PETSc.
+    """A PC or SNES Python context suitable for PETSc.
 
     Both Python PC and SNES classes should inherit from this class and implement:
 
@@ -42,10 +42,11 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
         pass
 
     def setUp(self, pc):
-        """Setup method called by PETSc.
+        """Perform the setup. Called by PETSc.
 
         Subclasses should probably not override this and instead
-        implement :meth:`~.PCSNESBase.update` and :meth:`~.PCSNESBase.initialize`."""
+        implement :meth:`~.PCSNESBase.update` and :meth:`~.PCSNESBase.initialize`.
+        """
 
         if self.initialized:
             self.update(pc)
@@ -70,18 +71,18 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
 
         Parameters
         ----------
-        obj : PETSc.PC or PETSc.SNES
+        obj : petsc4py.PETSc.PC | petsc4py.PETSc.SNES
             The PETSc solver object.
-        test : ufl.TestFunction
+        test : ufl.Argument
             The test function.
-        trial : ufl.TrialFunction
+        trial : ufl.Argument
             The trial function.
 
         Returns
         -------
         a : ufl.Form
             The preconditioning bilinear form.
-        bcs : DirichletBC[] or None
+        bcs : tuple[firedrake.bcs.DirichletBC, ...] | None
             The boundary conditions.
 
         Notes
@@ -122,27 +123,28 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
             mat_type: str,
             fcp: dict | None = None,
             **kwargs):
-        """Create a new `_SNESContext` for nested (linear) preconditioning
+        """Create a new `_SNESContext` for nested (linear) preconditioning.
 
         Parameters
         ----------
-        pc
+        pc : petsc4py.PETSc.PC
             The PC object.
-        Jp
+        Jp : ufl.BaseForm
             A bilinear form for preconditioning.
-        bcs
+        bcs : collections.abc.Iterable[firedrake.bcs.BCBase]
             The boundary conditions.
-        mat_type
+        mat_type : str
             The matrix type for the assembly of ``Jp``.
-        fcp
+        fcp : dict | None
             The form compiler parameters.
-        kwargs
+        **kwargs
             Any extra kwargs are passed on to the new _SNESContext.
             For details see `firedrake.solving_utils._SNESContext`.
 
         Returns
         -------
-        A new `_SNESContext`
+        firedrake.solving_utils._SNESContext
+            A new `_SNESContext`.
         """
         from firedrake.variational_solver import LinearVariationalProblem
         from firedrake.function import Function
@@ -158,7 +160,7 @@ class PCSNESBase(object, metaclass=abc.ABCMeta):
 
 
 class PCBase(PCSNESBase):
-    """Create a PC python context suitable for PETSc.
+    """A PC Python context suitable for PETSc.
 
     Matrix free preconditioners should inherit from this class and
     implement:
@@ -213,7 +215,7 @@ class PCBase(PCSNESBase):
 
 
 class SNESBase(PCSNESBase):
-    """Create SNES python context suitable for PETSc.
+    """A SNES Python context suitable for PETSc.
 
     Python SNES classes should inherit from this class and implement:
 
