@@ -38,14 +38,12 @@ class BufferExpression(Expression, metaclass=abc.ABCMeta):
     def dtype(self) -> np.dtype:
         return self.buffer_view.buffer.dtype
 
-    # used?
     def assign(self, other, *, _weakref: bool = True) -> pyop3.insn.Assignment:
         from pyop3.insn import Assignment
 
         assignee = weakref.ref(self) if _weakref else self
         return Assignment(assignee, other, "write")
 
-    # used?
     def iassign(self, other, *, _weakref: bool = True) -> pyop3.insn.Assignment:
         from pyop3.insn import Assignment
 

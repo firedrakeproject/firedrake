@@ -46,7 +46,7 @@ def src_locate_cell(mesh, tolerance=None):
     )
     src.append(wrapper_src)
 
-    with open(path.join(path.dirname(__file__), "locate.c")) as f:
+    with open(path.join(path.dirname(__file__), "mesh", "locate.c")) as f:
         src.append(f.read())
 
     return "\n".join(src)
@@ -72,20 +72,15 @@ def inside_check(fiat_cell, eps, X="X"):
 
     Parameters
     ----------
-    fiat_cell : FIAT.finite_element.FiniteElement
+    fiat_cell : FIAT.reference_element.Cell
         The FIAT cell with same geometric dimension as the coordinate X.
-
     eps : float
         The tolerance to use for the check. Usually some small number like
         1e-14.
-
     X : str
         The name of the input pointer variable to use in the generated C code:
         it should be a pointer to a type that is an acceptable input to the
-        `PetscRealPart` function. Default is "X".
-
-    celldist : str
-        The name of the output variable.
+        ``PetscRealPart`` function. Default is "X".
 
     Returns
     -------
@@ -99,20 +94,16 @@ def inside_check(fiat_cell, eps, X="X"):
 
 
 def celldist_l1_c_expr(fiat_cell, X="X"):
-    """Generate a C expression of type `PetscReal` to compute the L1 distance
+    """Generate a C expression of type ``PetscReal`` to compute the L1 distance
     (aka 'manhattan', 'taxicab' or rectilinear distance) to a FIAT reference
     cell.
 
     Parameters
     ----------
-    fiat_cell : FIAT.finite_element.FiniteElement
+    fiat_cell : FIAT.reference_element.Cell
         The FIAT cell with same geometric dimension as the coordinate X.
-
     X : str
         The name of the input pointer variable to use.
-
-    celldist : str
-        The name of the output variable.
 
     Returns
     -------
@@ -200,16 +191,15 @@ def to_reference_coords_newton_step(ufl_coordinate_element, parameters, x0_dtype
 
 @PETSc.Log.EventDecorator()
 def compile_coordinate_element(mesh: MeshGeometry, contains_eps: float, parameters: dict | None = None):
-    """Generates C code for changing to reference coordinates.
+    """Generate C code for changing to reference coordinates.
 
     Parameters
     ----------
-    mesh :
+    mesh : firedrake.mesh.geometry.MeshGeometry
         The mesh.
-
-    contains_eps :
+    contains_eps : float
         The tolerance used to verify that a point is contained by a cell.
-    parameters :
+    parameters : dict | None
         Form compiler parameters, defaults to whatever TSFC defaults to.
 
     Returns

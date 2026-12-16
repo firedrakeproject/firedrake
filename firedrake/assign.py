@@ -198,18 +198,17 @@ class Assigner:
 
     Parameters
     ----------
-    assignee
+    assignee : firedrake.function.Function | firedrake.cofunction.Cofunction
         Function or cofunction being assigned to.
-    expression
+    expression : ufl.core.expr.Expr | ufl.form.BaseForm
         Expression to be assigned.
-    subset
+    subset : pyop3.index_tree.tree.Slice | types.EllipsisType
         Subset to apply the assignment over.
-    mode
+    mode : firedrake.assign.AssignmentMode
         The assignment mode (standard, iadd, isub, imul or idiv).
-    allow_missing_dofs
+    allow_missing_dofs : bool
         Permit assignment between objects with mismatching nodes. If `True` then
         assignee nodes with no matching assigner nodes are ignored.
-
     """
     def __init__(
         self,
@@ -233,9 +232,8 @@ class Assigner:
 
         Parameters
         ----------
-        allow_missing_dofs
+        allow_missing_dofs : bool | None
             Deprecated option. See the `Assigner` constructor instead.
-
         """
         if annotate_tape():
             raise NotImplementedError(
@@ -296,17 +294,16 @@ class Assigner:
 
         Parameters
         ----------
-        key
+        key : tuple
             The cache key.
-        dats
+        dats : tuple[pyop3.expr.tensor.dat.Dat, ...]
             The dats of the assignee and of the expression.
 
         Returns
         -------
-        tuple
+        tuple[pyop3.insn.base.Assignment, tuple[str, ...]]
             The assignment, and the name of the placeholder of each dat in
             ``dats`` for the keyword arguments of a call.
-
         """
         placeholders = {dat: op3.Dat.zeros_like(dat, prefix="placeholder") for dat in dats}
         assignment = self._build_assign_op(placeholders)
@@ -317,9 +314,8 @@ class Assigner:
 
         Parameters
         ----------
-        placeholders
+        placeholders : dict[pyop3.expr.tensor.dat.Dat, pyop3.expr.tensor.dat.Dat] | None
             Dats that replace the dats of the assignee and of the expression.
-
         """
         if self._cross_mesh:
             # If we are assigning between submeshes then we have to generate a
@@ -432,18 +428,17 @@ def _expression_structure(expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int]) ->
 
     Parameters
     ----------
-    expr
+    expr : ufl.core.expr.Expr
         The expression.
-    dats
+    dats : dict[pyop3.expr.tensor.dat.Dat, int]
         The dats found so far, each mapped to its position. This function adds
         the dats of the functions and constants in ``expr``.
 
     Returns
     -------
-    Hashable or None
+    collections.abc.Hashable | None
         The expression with each function and constant replaced by the
         position of its dat, or `None` if the assignment cannot be cached.
-
     """
     if isinstance(expr, (Function, Cofunction)) and expr.ufl_element().family() == "Real":
         # AssignExprBuilder copies the value of a Real function into a new Dat
