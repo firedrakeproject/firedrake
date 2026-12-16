@@ -2,6 +2,7 @@ from collections import OrderedDict
 
 from ufl.classes import Expr, PositiveRestricted
 from ufl.corealg.dag_traverser import DAGTraverser
+from ufl.form import BaseForm
 
 from gem import (Literal, Sum, Product, Indexed, ComponentTensor, IndexSum,
                  Solve, Inverse, Variable, view, Delta, Index, Division)
@@ -23,12 +24,13 @@ class RemoveRestrictions(DAGTraverser):
     """Strip positive restrictions before compiling a Slate tensor."""
 
     @singledispatchmethod
-    def process(self, o: Expr) -> Expr:
+    def process(self, o: Expr | BaseForm) -> Expr | BaseForm:
         """Transform the integrand of a Slate tensor."""
         return super().process(o)
 
     @process.register(Expr)
-    def _(self, o: Expr) -> Expr:
+    @process.register(BaseForm)
+    def _(self, o: Expr | BaseForm) -> Expr | BaseForm:
         return self.reuse_if_untouched(o)
 
     @process.register(PositiveRestricted)

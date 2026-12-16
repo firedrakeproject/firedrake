@@ -70,12 +70,13 @@ class RemoveNegativeRestrictions(DAGTraverser):
     """Replace negative restrictions with zeros."""
 
     @functools.singledispatchmethod
-    def process(self, o: Expr) -> Expr:
+    def process(self, o: Expr | BaseForm) -> Expr | BaseForm:
         """Transform the integrand of a Slate tensor."""
         return super().process(o)
 
     @process.register(Expr)
-    def _(self, o: Expr) -> Expr:
+    @process.register(BaseForm)
+    def _(self, o: Expr | BaseForm) -> Expr | BaseForm:
         return self.reuse_if_untouched(o)
 
     @process.register(NegativeRestricted)
