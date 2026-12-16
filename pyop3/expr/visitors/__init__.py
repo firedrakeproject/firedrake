@@ -22,23 +22,19 @@ import pyop3.visitors
 from pyop3 import utils
 from pyop3.axis_tree.tree import (
     UNIT_AXIS_TREE,
-    Axis,
     AxisTree,
     merge_axis_trees,
 )
 from pyop3.cache import memory_cache
 from pyop3.collections import OrderedFrozenSet, OrderedSet
 from pyop3.dtypes import IntType
-from pyop3.expr.base import ExpressionT, conditional, loopified_shape
+from pyop3.expr.base import conditional, loopified_shape
 from pyop3.expr.tensor import Dat, Mat, Scalar
 from pyop3.expr.tensor.base import (
     OutOfPlaceCallableTensorTransform,
     ReshapeTensorTransform,
 )
-from pyop3.index_tree.tree import (
-    LoopIndex,
-    Slice,
-)
+from pyop3.index_tree.tree import Slice
 from pyop3.insn.base import ArrayAccessType, loop_
 
 # TODO: just namespace these
@@ -184,7 +180,7 @@ def _(dat: pyop3.expr.Dat, /, **kwargs) -> Any:
 
 
 @_evaluate.register(pyop3.expr.ScalarBufferExpression)
-def _(scalar: pyop3.expr.ScalarBufferExpression, /, **kwargs) -> numbers.Number:
+def _(scalar: pyop3.expr.ScalarBufferExpression, /, **kwargs) -> NumberT:
     return scalar.value
 
 
@@ -480,7 +476,7 @@ def _materialize_composite_dat_cached(
 
 # TODO: Better to just return the actual value probably...
 @functools.singledispatch
-def estimate(expr: Any) -> numbers.Number:
+def estimate(expr: Any) -> NumberT:
     raise TypeError(f"No handler defined for {type(expr).__name__}")
 
 
@@ -500,7 +496,7 @@ def _(mul: pyop3.expr.Mul) -> int:
 
 
 @estimate.register(pyop3.expr.BufferExpression)
-def _(buffer_expr: pyop3.expr.BufferExpression) -> numbers.Number:
+def _(buffer_expr: pyop3.expr.BufferExpression) -> NumberT:
     buffer = buffer_expr.buffer
     if buffer.size > 10:
         return buffer.max_value or 10
@@ -527,22 +523,22 @@ def _(op: pyop3.expr.Operator, /) -> tuple[AxisTree, ...]:
 
 @get_shape.register
 def _(axis_var: pyop3.expr.AxisVar, /) -> tuple[AxisTree, ...]:
-    return (axis_var.axis.as_tree(),)
+    return (axis_var.axis.as_tree().owned,)
 
 
 @get_shape.register
 def _(dat: pyop3.expr.Dat, /):
-    return (dat.axes,)
+    return (dat.axes.owned,)
 
 
 @get_shape.register
 def _(mat: pyop3.expr.Mat, /):
-    return (mat.row_axes, mat.column_axes)
+    return (mat.row_axes.owned, mat.column_axes.owned)
 
 
 @get_shape.register
 def _(cdat: pyop3.expr.CompositeDat, /) -> tuple[AxisTree]:
-    return (cdat.axis_tree,)
+    return (cdat.axis_tree.owned,)
 
 
 @get_shape.register
@@ -568,14 +564,13 @@ def _(obj: Any, /) -> tuple[AxisTree, ...]:
     return (UNIT_AXIS_TREE,)
 
 
-# NOTE: Bit of a strange return type...
 @functools.singledispatch
-def get_loop_axes(obj: Any) -> idict[LoopIndex: tuple[Axis, ...]]:
+def get_loop_axes(obj: Any) -> idict:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_loop_axes.register(pyop3.expr.Operator)
-def _(op: pyop3.expr.Operator, /) -> tuple[AxisTree, ...]:
+def _(op: pyop3.expr.Operator, /) -> idict:
     # NOTE: could be cleaned up
     a_loop_axes = get_loop_axes(op.a)
     axes = collections.defaultdict(tuple, a_loop_axes)
@@ -604,44 +599,44 @@ def _(obj: Any, /):
 
 
 @functools.singledispatch
-def get_local_max(obj: Any) -> numbers.Number:
+def get_local_max(obj: Any) -> NumberT:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_local_max.register(numbers.Number)
-def _(num: numbers.Number) -> numbers.Number:
+def _(num: NumberT) -> NumberT:
     return num
 
 
 @get_local_max.register(pyop3.expr.Expression)
-def _(expr: pyop3.expr.Expression) -> numbers.Number:
+def _(expr: pyop3.expr.Expression) -> NumberT:
     return expr.local_max
 
 
 @functools.singledispatch
-def get_local_min(obj: Any, /) -> numbers.Number:
+def get_local_min(obj: Any, /) -> NumberT:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_local_min.register(numbers.Number)
-def _(num: numbers.Number, /) -> numbers.Number:
+def _(num: NumberT, /) -> NumberT:
     return num
 
 
 @get_local_min.register(pyop3.expr.Expression)
-def _(expr: pyop3.expr.Expression, /) -> numbers.Number:
+def _(expr: pyop3.expr.Expression, /) -> NumberT:
     return expr.local_min
 
 
-def find_max_value(expr: pyop3.expr.Expression) -> numbers.Number:
+def find_max_value(expr: pyop3.expr.Expression) -> NumberT:
     return get_extremum(expr, "max")
 
 
-def find_min_value(expr: pyop3.expr.Expression) -> numbers.Number:
+def find_min_value(expr: pyop3.expr.Expression) -> NumberT:
     return get_extremum(expr, "min")
 
 
-def get_extremum(expr, extremum: Literal["max", "min"]) -> numbers.Number:
+def get_extremum(expr, extremum: Literal["max", "min"]) -> NumberT:
     if extremum == "max":
         fn = max_
     else:
@@ -668,14 +663,14 @@ def get_extremum(expr, extremum: Literal["max", "min"]) -> numbers.Number:
     return utils.just_one(result.buffer.get_array())
 
 
-def max_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | numbers.Number:
+def max_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | NumberT:
     if not lazy:
         return conditional(a > b, a, b)
     else:
         return pyop3.expr.Conditional(pyop3.expr.GreaterThan(a, b), a, b)
 
 
-def min_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | numbers.Number:
+def min_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | NumberT:
     if not lazy:
         return conditional(a < b, a, b)
     else:
@@ -697,7 +692,7 @@ class ArgumentCollector(NodeCollector):
     @process.register(pyop3.expr.NaN)
     @process.register(pyop3.expr.AxisVar)
     @process.register(pyop3.expr.LoopIndexVar)
-    def _(self, expr: pyop3.expr.ExpressionT, /) -> OrderedFrozenSet:
+    def _(self, expr: ExpressionT, /) -> OrderedFrozenSet:
         return OrderedFrozenSet()
 
     @process.register
@@ -849,7 +844,11 @@ def _(tensor, /, access_type):
         return _expand_transforms_tensor(bare_tensor, tensor.transform, access_type)
 
 
-def _expand_transforms_tensor(tensor: pyop3.expr.Tensor, transform: pyop3.expr.TensorTransform | None, access_type: ArrayAccessType):
+def _expand_transforms_tensor(
+    tensor: pyop3.expr.Tensor,
+    transform: pyop3.expr.tensor.base.TensorTransform | None,
+    access_type: ArrayAccessType,
+):
     # For more exposition on this function refer to pyop3/insn/visitors.py::expand_transforms
     assert not tensor.transform, "Tensor transforms should already have been extracted"
 

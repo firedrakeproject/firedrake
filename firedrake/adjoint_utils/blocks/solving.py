@@ -132,7 +132,21 @@ class CachedSolverBlock(Block):
                    for _, dep in relevant_dependencies)
 
     def prepare_recompute_component(self, inputs, relevant_outputs):
-        return
+        # LVP "constant_jacobian" is only true over a single tape evaluation
+        # because the Control might be a coefficient in the Jacobian.
+        # This means that we need to invalidate the Jacobian each time we
+        # start a new evaluation of the tape.
+
+        tape = get_working_tape()
+        # Has the tape started a new evaluation from last time we rebuilt?
+        if self.forward_cache.recompute_count[0] == tape.recompute_count - 1:
+            # reset our own count
+            self.forward_cache.recompute_count[0] = tape.recompute_count
+            # flag all the Jacobians to be rebuilt
+            if self.forward_cache.solver._problem._constant_jacobian:
+                self.forward_cache.solver.invalidate_jacobian()
+                self.tangent_cache.solver.invalidate_jacobian()
+                self.adjoint_cache.solver.invalidate_jacobian()
 
     def recompute_component(self, inputs, block_variable, idx, prepared):
         self.update_dependencies(use_output=False)
@@ -162,7 +176,7 @@ class CachedSolverBlock(Block):
                 continue
             if dep.output is self.forward_cache.func:  # Can't compute dependence on initial guess
                 continue
-            tlm_rhs += firedrake.assemble(dFdm)
+            tlm_rhs += firedrake.assemble(dFdm, **self.forward_cache.assemble_params)
 
         # Solve for dudm
         solver = self.tangent_cache.solver
@@ -183,7 +197,10 @@ class CachedSolverBlock(Block):
         self.adjoint_cache.solver.solve()
 
         if compute_boundary:
-            adj_sol_bc = firedrake.assemble(self.adjoint_cache.residual)
+            adj_sol_bc = firedrake.assemble(
+                self.adjoint_cache.residual,
+                **self.forward_cache.assemble_params,
+            )
             adj_sol_bc = adj_sol_bc.riesz_representation("l2")
         else:
             adj_sol_bc = None
@@ -222,7 +239,10 @@ class CachedSolverBlock(Block):
             )
 
         # assemble sensititivy comment
-        dFdm = firedrake.assemble(self.adjoint_cache.dFdm_forms[idx])
+        dFdm = firedrake.assemble(
+            self.adjoint_cache.dFdm_forms[idx],
+            **self.forward_cache.assemble_params,
+        )
 
         return dFdm
 
@@ -246,7 +266,10 @@ class CachedSolverBlock(Block):
         # tlm_output contribution
         self.hessian_cache.tlm_output.assign(tlm_output)
         if not self.hessian_cache.d2Fdu2_form.empty():
-            hessian_rhs -= firedrake.assemble(self.hessian_cache.d2Fdu2_form)
+            hessian_rhs -= firedrake.assemble(
+                self.hessian_cache.d2Fdu2_form,
+                **self.forward_cache.assemble_params,
+            )
 
         # tlm_input contribution
         for d2Fdmdu, dep in zip(self.hessian_cache.d2Fdmdu_forms,
@@ -256,7 +279,10 @@ class CachedSolverBlock(Block):
             if dep.output is self.forward_cache.func:  # Can't compute dependence on initial guess
                 continue
             if not d2Fdmdu.empty():
-                hessian_rhs -= firedrake.assemble(d2Fdmdu)
+                hessian_rhs -= firedrake.assemble(
+                    d2Fdmdu,
+                    **self.forward_cache.assemble_params,
+                )
 
         # 2. Solve adjoint system
         compute_boundary = self._compute_boundary(relevant_dependencies)
@@ -299,7 +325,10 @@ class CachedSolverBlock(Block):
         for form in (self.hessian_cache.d2Fdudm_forms[idx],
                      self.hessian_cache.dFdm_adj2_forms[idx],
                      *relevant_d2Fdm2_forms):
-            hessian_output += firedrake.assemble(form)
+            hessian_output += firedrake.assemble(
+                form,
+                **self.forward_cache.assemble_params,
+            )
 
         return hessian_output
 
@@ -864,6 +893,9 @@ def solve_init_params(self, args, kwargs, varform):
 
     if hasattr(self, "tlm_kwargs") and len(self.tlm_kwargs) <= 0:
         self.tlm_kwargs = self.adj_kwargs.copy()
+        # The tangent linear operator is the forward Jacobian, so it gets the forward appctx.
+        if "appctx" in self.forward_kwargs:
+            self.tlm_kwargs["appctx"] = self.forward_kwargs["appctx"]
 
     solver_params = kwargs.get("solver_parameters", None)
     if solver_params is not None and "mat_type" in solver_params:

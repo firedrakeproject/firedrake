@@ -277,6 +277,28 @@ def test_nonlinear_problem(pre_apply_bcs, rg):
     _test_adjoint(J, f, rg)
 
 
+class AppctxMassPC(AuxiliaryOperatorPC):
+    def form(self, pc, test, trial):
+        return self.get_appctx(pc)["scale"]*inner(test, trial)*dx, None
+
+
+@pytest.mark.skipcomplex
+def test_tlm_with_appctx_preconditioner(rg):
+    mesh = UnitIntervalMesh(8)
+    V = FunctionSpace(mesh, "CG", 1)
+    f = Function(V).assign(1.0)
+    u = Function(V)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    problem = LinearVariationalProblem((inner(grad(w), grad(v)) + w*v)*dx, f*v*dx, u)
+    parameters = {"ksp_type": "cg", "ksp_rtol": 1e-12, "pc_type": "python",
+                  "pc_python_type": __name__ + ".AppctxMassPC", "aux_pc_type": "lu"}
+    LinearVariationalSolver(problem, solver_parameters=parameters, appctx={"scale": 2.0}).solve()
+    rf = ReducedFunctional(assemble(u**2*dx), Control(f))
+    h = rg.uniform(V)
+    assert taylor_test(rf, f, h, dJdm=rf.tlm(h)) > 1.9
+
+
 @pytest.mark.skipcomplex
 def test_mixed_boundary(rg):
     mesh = UnitSquareMesh(10, 10)

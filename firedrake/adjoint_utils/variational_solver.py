@@ -36,6 +36,8 @@ ForwardSolveRecomputeCache = namedtuple(
         "meshes",
         "solver",
         "replaced_deps",
+        "assemble_params",
+        "recompute_count"
     ]
 )
 
@@ -171,7 +173,7 @@ class NonlinearVariationalSolverMixin:
         # We need a handle to the new Function being
         # solved for so that we can create an NLVS.
         Fnew = replace(F, replace_map)
-        unew = replace_map[problem.u]
+        unew = replace_map[problem.u_restrict]
 
         Jnew = replace(problem.J, replace_map)
         Jpnew = None
@@ -214,14 +216,14 @@ class NonlinearVariationalSolverMixin:
         meshes = list(meshes)
 
         # This NLVS will be used to recompute the solve.
-        # TODO: replay count for constant_jacobian
         nlvp = NonlinearVariationalProblem(
             Fnew,
             unew,
             J=Jnew,
             Jp=Jpnew,
             objective=Enew,
-            bcs=bcs_fwd
+            bcs=bcs_fwd,
+            form_compiler_parameters=problem.form_compiler_parameters,
         )
         nlvp.is_linear = problem.is_linear
         nlvp._constant_jacobian = problem._constant_jacobian
@@ -240,11 +242,15 @@ class NonlinearVariationalSolverMixin:
         self._ad_dependencies_to_add = (*replace_map.keys(), *meshes, *bcs)
 
         return ForwardSolveRecomputeCache(
-            func=self._ad_problem.u,
+            func=problem.u_restrict,
             bcs=bcs_new,
             meshes=meshes,
             solver=nlvs,
             replaced_deps=tuple(replace_map.values()),
+            assemble_params={
+                "form_compiler_parameters": problem.form_compiler_parameters,
+            },
+            recompute_count=[0],
         )
 
     @cached_property
@@ -276,12 +282,12 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu, dFdm, dudm,
             aP=nlvp.Jp,
             bcs=self._ad_forward_cache.bcs,
-            constant_jacobian=nlvp._constant_jacobian
+            constant_jacobian=nlvp._constant_jacobian,
+            form_compiler_parameters=nlvp.form_compiler_parameters,
         )
         lvs = LinearVariationalSolver(
             lvp,
@@ -361,12 +367,13 @@ class NonlinearVariationalSolverMixin:
 
         # Reuse the same bcs as the forward problem.
         # TODO: Think about if we should use new bcs.
-        # TODO: replay count for constant_jacobian
         lvp = LinearVariationalProblem(
             dFdu_adj, dJdu, adj_sol,
             aP=adjoint(nlvp.Jp) if nlvp.Jp else None,
             bcs=self._ad_forward_cache.bcs,
-            constant_jacobian=nlvp._constant_jacobian)
+            constant_jacobian=nlvp._constant_jacobian,
+            form_compiler_parameters=nlvp.form_compiler_parameters,
+        )
         lvs = LinearVariationalSolver(
             lvp,
             *self._ad_args_kwargs.adj_args,
