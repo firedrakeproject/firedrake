@@ -3,7 +3,6 @@ from __future__ import annotations
 import collections
 import contextlib
 import math
-import numbers
 import typing
 import weakref
 from collections.abc import Iterable, Sequence
@@ -172,26 +171,26 @@ class Dat(Tensor):
 
     # TODO: global_max as well (can remove some code from Gusto)
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "max")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "min")
 
     @property
-    def max(self) -> numbers.Number:
+    def max(self) -> NumberT:
         """Return the global maximum value held by the dat."""
         with self.vec_ro as v:
             _, x = v.max()
         return x
 
     @property
-    def min(self) -> numbers.Number:
+    def min(self) -> NumberT:
         """Return the global minimum value held by the dat."""
         with self.vec_ro as v:
             _, x = v.min()
@@ -229,7 +228,7 @@ class Dat(Tensor):
         return cls.zeros(dat.axes, dtype=dat.dtype, **kwargs)
 
     @classmethod
-    def full(cls, axes, fill_value: numbers.Number, dtype=AbstractBuffer.DEFAULT_DTYPE, *, buffer_kwargs=idict(), **kwargs) -> Dat:
+    def full(cls, axes, fill_value: NumberT, dtype=AbstractBuffer.DEFAULT_DTYPE, *, buffer_kwargs=idict(), **kwargs) -> Dat:
         axes = as_axis_tree(axes)
         buffer = ArrayBuffer.full(axes.unindexed.local_max_size, fill_value, dtype=dtype, sf=axes.unindexed.sf, **buffer_kwargs)
         return cls(axes, buffer=buffer, **kwargs)
@@ -403,7 +402,7 @@ class Dat(Tensor):
         return self.as_array("wo", include_ghosts=True)
 
     @data_wo_with_halos.setter
-    def data_wo_with_halos(self, value: np.ndarray | numbers.Number):
+    def data_wo_with_halos(self, value: np.ndarray | NumberT):
         self.data_wo_with_halos[...] = value
 
     @property
@@ -416,7 +415,7 @@ class Dat(Tensor):
         return self.as_array("rw", include_ghosts=True)
 
     @data_rw_with_halos.setter
-    def data_rw_with_halos(self, value: np.ndarray | numbers.Number):
+    def data_rw_with_halos(self, value: np.ndarray | NumberT):
         self.data_rw_with_halos[...] = value
 
     # TODO: eventually deprecate this
@@ -427,7 +426,7 @@ class Dat(Tensor):
     def as_array(
         self,
         mode: Literal["ro", "wo", "rw"],
-        block_shape: tuple[numbers.Integral, ...] | None = None,
+        block_shape: tuple[IntegerT, ...] | None = None,
         *,
         include_ghosts: bool = False,
     ) -> ArrayT:
@@ -656,7 +655,7 @@ class Dat(Tensor):
         return self._lazy_work_vec
 
     @property
-    def norm(self) -> numbers.Real:
+    def norm(self) -> RealT:
         """Compute the l2 norm of this `Dat`.
 
         .. note::
@@ -664,7 +663,7 @@ class Dat(Tensor):
            This acts on the flattened data (see also :meth:`inner`)."""
         return math.sqrt(self.inner(self).real)
 
-    def maxpy(self, alphas: Iterable[numbers.Number], dats: Iterable[Dat]) -> None:
+    def maxpy(self, alphas: Iterable[NumberT], dats: Iterable[Dat]) -> None:
         """Compute a sequence of axpy operations.
 
         This is equivalent to calling ``axpy`` for each pair of
@@ -681,7 +680,7 @@ class Dat(Tensor):
         for alpha, dat in zip(alphas, dats, strict=True):
             self.axpy(alpha, dat)
 
-    def axpy(self, alpha: numbers.Number, other: Dat) -> None:
+    def axpy(self, alpha: NumberT, other: Dat) -> None:
         """Compute the operation :math:`y = \\alpha x + y`.
 
         In this case, ``self`` is ``y`` and ``other`` is ``x``.
@@ -792,11 +791,11 @@ class CompositeDat(Terminal):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property

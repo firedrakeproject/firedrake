@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import abc
-import numbers
 from functools import cached_property
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 from mpi4py import MPI
@@ -20,6 +19,9 @@ from ._sf_cy import (  # noqa: F401
     filter_petsc_sf,
     renumber_petsc_sf,
 )
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 class BufferSizeMismatchException(Exception):
@@ -125,7 +127,7 @@ class StarForest(AbstractStarForest):
     # {{{ factory methods
 
     @classmethod
-    def from_graph(cls, size: numbers.Integral, ilocal, iremote, comm):
+    def from_graph(cls, size: IntegerT, ilocal, iremote, comm):
         size = utils.strict_int(size)
         ilocal = ilocal.astype(IntType, casting="safe")
         iremote = iremote.astype(IntType, casting="safe")

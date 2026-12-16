@@ -10,7 +10,7 @@ import numbers
 import operator
 import warnings
 from collections.abc import Hashable, Iterable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import loopy.tools
 import numpy as np
@@ -29,6 +29,9 @@ from pyop3.exceptions import (
 )
 
 from ._utils_cy import try_cast_slice  # noqa: F401
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 ndarray_types = (np.ndarray,)
 try:
@@ -300,11 +303,11 @@ def strict_cast(obj: Any, dtype: type | np.dtype) -> Any:
         return obj.astype(dtype, casting="same_kind")
 
 
-def strict_int(num: numbers.Number) -> npt.DTypeLike:
+def strict_int(num: NumberT) -> npt.DTypeLike:
     return strict_cast(num, IntType)
 
 
-def strict_floordiv(num: numbers.Number, fac):
+def strict_floordiv(num: NumberT, fac):
     assert num % fac == 0
     return num // fac
 
@@ -470,7 +473,7 @@ def iterflat(iterable):
     return iter(iterable)
 
 
-def as_numpy_scalar(value: numbers.Number) -> np.number:
+def as_numpy_scalar(value: NumberT) -> np.number:
     return just_one(np.asarray([value]))
 
 

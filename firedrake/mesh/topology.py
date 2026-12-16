@@ -33,6 +33,7 @@ from firedrake.petsc import DEFAULT_PARTITIONER, PETSc
 from firedrake.utils import IntType
 
 if TYPE_CHECKING:
+    from pyop3.types import *
     from firedrake.cofunction import Cofunction
     from firedrake.function import CoordinatelessFunction
     from firedrake.mesh.geometry import MeshGeometry
@@ -1660,7 +1661,7 @@ class AbstractMeshTopology(abc.ABC):
     def _memoize_map(
         self,
         map_func: Callable,
-        arity: numbers.Integral | None,
+        arity: IntegerT | None,
         _from_selector: str | int | tuple[int, ...] | None = None,
         _to_selector: str | int | tuple[int, ...] | None = None,
         *,
@@ -1700,7 +1701,7 @@ class AbstractMeshTopology(abc.ABC):
     def _memoize_map_fixed(
         self,
         map_func,
-        arity: numbers.Integral,
+        arity: IntegerT,
         _from_selector: str | int | tuple[int, ...] | None = None,
         *,
         from_name: str | None = None,

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import itertools
-import numbers
 import operator
 import weakref
 from collections.abc import Hashable
@@ -104,11 +103,11 @@ class Mat(Tensor):
     transform: ClassVar[property] = pyop3.record.attr("_transform")
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property

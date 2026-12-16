@@ -1,5 +1,7 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 import functools
-import numbers
 from collections.abc import Sequence
 import numpy as np
 import ufl
@@ -21,6 +23,9 @@ from ufl.utils.counted import Counted
 
 
 from firedrake.adjoint_utils.constant import ConstantMixin
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 __all__ = ['Constant']
@@ -86,7 +91,7 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
     @ConstantMixin._ad_annotate_init
     def __init__(
         self,
-        value: numbers.Number | Sequence,
+        value: NumberT | Sequence,
         name: str | None = None,
         count: int | None = None,
     ) -> None:
