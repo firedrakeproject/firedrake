@@ -62,7 +62,7 @@ class GTMGPC(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             PETSc preconditioner instance.
         """
         from firedrake.assemble import assemble, get_assembler
@@ -206,7 +206,7 @@ class GTMGPC(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             PETSc preconditioner instance.
         """
         if hasattr(self, "fine_op"):
@@ -220,11 +220,11 @@ class GTMGPC(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             PETSc preconditioner instance.
-        X : PETSc.Vec
+        X : petsc4py.PETSc.Vec
             Right hand side PETSc vector.
-        Y : PETSc.Vec
+        Y : petsc4py.PETSc.Vec
             PETSc vector with resulting solution.
         """
         dm = self._dm
@@ -236,11 +236,11 @@ class GTMGPC(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             PETSc preconditioner instance.
-        X : PETSc.Vec
+        X : petsc4py.PETSc.Vec
             Right hand side PETSc vector.
-        Y : PETSc.Vec
+        Y : petsc4py.PETSc.Vec
             PETSc vector with resulting solution.
         """
         dm = self._dm
@@ -252,9 +252,9 @@ class GTMGPC(PCBase):
 
         Parameters
         ----------
-        pc : PETSc.PC
+        pc : petsc4py.PETSc.PC
             Preconditioner instance.
-        viewer : PETSc.Viewer | None
+        viewer : petsc4py.PETSc.Viewer | None
             PETSc viewer instance.
         """
         super(GTMGPC, self).view(pc, viewer)

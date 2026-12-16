@@ -1145,9 +1145,9 @@ class CovarianceMatCtx:
         ----------
         mat : petsc4py.PETSc.Mat
             The PETSc matrix that self is the python context of.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             The vector acted on by the matrix.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             The result of the matrix action.
         """
         with self.x.dat.vec_wo as v:
