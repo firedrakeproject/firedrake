@@ -40,7 +40,7 @@ from firedrake.mesh.topology import (
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import IntegerT, RealT
+    from pyop3.types import *
 
 
 distribution_parameters_no_overlap = {"partition": True,

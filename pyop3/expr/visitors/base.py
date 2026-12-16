@@ -11,7 +11,7 @@ import pyop3.node
 from pyop3 import utils
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 
 class ExpressionVisitor(pyop3.node.NodeVisitor):

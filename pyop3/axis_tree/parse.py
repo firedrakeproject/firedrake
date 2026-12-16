@@ -20,7 +20,7 @@ from .tree import (
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import IntegerT
+    from pyop3.types import *
 
 
 @functools.singledispatch

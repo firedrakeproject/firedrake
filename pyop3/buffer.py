@@ -32,7 +32,7 @@ from pyop3.utils import (
 from ._buffer_cy import set_petsc_mat_diagonal
 
 if TYPE_CHECKING:
-    from pyop3.types import IntegerT, NumberT
+    from pyop3.types import *
 
 
 MatTypeT = str | np.ndarray["MatTypeT"]

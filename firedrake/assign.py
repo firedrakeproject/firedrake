@@ -24,7 +24,7 @@ from firedrake.petsc import PETSc
 from firedrake.utils import IntType
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 
 class AssignExprBuilder(DAGTraverser):

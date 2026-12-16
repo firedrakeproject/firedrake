@@ -23,7 +23,7 @@ from firedrake.mesh.topology import MeshTopology
 from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
 
 if TYPE_CHECKING:
-    from pyop3.types import IntegerT, NumberT
+    from pyop3.types import *
 
 
 class ExtrudedMeshTopology(MeshTopology):

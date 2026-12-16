@@ -20,7 +20,7 @@ from pyop3.expr import TerminalExpression
 from pyop3.expr.base import ExpressionT
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 if typing.TYPE_CHECKING:
     import pyop3.insn

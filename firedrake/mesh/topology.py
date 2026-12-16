@@ -33,7 +33,7 @@ from firedrake.petsc import DEFAULT_PARTITIONER, PETSc
 from firedrake.utils import IntType
 
 if TYPE_CHECKING:
-    from pyop3.types import IntegerT
+    from pyop3.types import *
     from firedrake.cofunction import Cofunction
     from firedrake.function import CoordinatelessFunction
     from firedrake.mesh.geometry import MeshGeometry

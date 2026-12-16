@@ -27,7 +27,7 @@ from firedrake.variational_solver import (LinearVariationalProblem,
                                           NonlinearVariationalSolver)
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 
 # PETSc's DMAdaptFlag value requesting refinement, for the adapt label.

@@ -21,7 +21,7 @@ from ._sf_cy import (  # noqa: F401
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import IntegerT
+    from pyop3.types import *
 
 
 class BufferSizeMismatchException(Exception):

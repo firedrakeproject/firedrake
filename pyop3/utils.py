@@ -31,7 +31,7 @@ from pyop3.exceptions import (
 from ._utils_cy import try_cast_slice  # noqa: F401
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 ndarray_types = (np.ndarray,)
 try:

@@ -50,7 +50,7 @@ from mpi4py import MPI
 from pyadjoint.tape import no_annotations
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 
 @dataclass(kw_only=True)

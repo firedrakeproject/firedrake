@@ -17,7 +17,7 @@ from pyadjoint.reduced_functional import AbstractReducedFunctional
 import ufl
 
 if TYPE_CHECKING:
-    from pyop3.types import RealT
+    from pyop3.types import *
 
 __all__ = \
     [

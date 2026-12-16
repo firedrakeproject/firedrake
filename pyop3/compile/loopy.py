@@ -43,7 +43,7 @@ from pyop3.insn.base import (
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import IntegerT, NumberT
+    from pyop3.types import *
     from pyop3.insn.exec import ParsedCompilerParameters
 
 # FIXME this needs to be synchronised with TSFC, tricky

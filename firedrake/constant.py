@@ -25,7 +25,7 @@ from ufl.utils.counted import Counted
 from firedrake.adjoint_utils.constant import ConstantMixin
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 
 __all__ = ['Constant']

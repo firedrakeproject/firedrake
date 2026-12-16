@@ -20,7 +20,7 @@ from pyop3.dtypes import IntType, RealType
 from pyop3.node import Node, Terminal
 
 if TYPE_CHECKING:
-    from pyop3.types import NumberT
+    from pyop3.types import *
 
 
 class Expression(Node, abc.ABC):
