@@ -27,7 +27,7 @@ class KernelInterface(metaclass=ABCMeta):
     to kernel arguments."""
 
     @abstractmethod
-    def coordinate(self, ufl_domain):
+    def coordinate(self, domain):
         """A function that maps :class:`ufl.Domain` to coordinate
         :class:`ufl.Coefficient`."""
 
