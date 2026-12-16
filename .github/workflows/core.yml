@@ -263,7 +263,7 @@ jobs:
         timeout-minutes: 5
 
       # TODO: Add Irksome smoke tests
-      - name: Run Irksome demos
+      - name: Run Irksome demos/notebooks
         if: success() || steps.install.conclusion == 'success'
         run: |
           . venv/bin/activate

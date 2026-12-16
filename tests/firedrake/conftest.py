@@ -106,14 +106,6 @@ def _skip_test_dependency(dependency):
     elif dependency in ("mumps", "hypre"):
         return dependency not in get_external_packages()
 
-    elif dependency == "irksome":
-        try:
-            import irksome  # noqa: F401
-        except ImportError:
-            return skip
-        else:
-            return not skip
-
     else:
         raise ValueError("Unrecognised dependency to check: {dependency = }")
 
@@ -130,12 +122,6 @@ dependency_skip_markers_and_reasons = (
     ("vtk", "skipvtk", "VTK is not installed"),
     ("pygraphviz", "skipgraphviz", "pygraphviz is not installed"),
 )
-
-
-# This allows us to check test dependencies within tests e.g. the demo tests
-@pytest.fixture
-def skip_dependency():
-    return _skip_test_dependency, dependency_skip_markers_and_reasons
 
 
 def pytest_configure(config):
@@ -158,7 +144,7 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
-        "skipnoirksome: mark as skipped unless irksome is installed"
+        "skipirksome: mark as skipped if irksome is not installed"
     )
     config.addinivalue_line(
         "markers",
@@ -210,6 +196,15 @@ def pytest_collection_modifyitems(session, config, items):
         if device_matrix_type(warn=False) is None:
             if item.get_closest_marker("skipnogpu") is not None:
                 item.add_marker(pytest.mark.skip(reason="Test requires GPU hardware to run."))
+
+        # We test irksome demos/notebooks in a separate CI step. This means that
+        # we actually do have to skip the test even if FIREDRAKE_CI=1, unlike things
+        # like skipplot.
+        if item.get_closest_marker("skipirksome") is not None:
+            try:
+                import irksome  # noqa: F401
+            except ImportError:
+                item.add_marker(pytest.mark.skip(reason="Test requires irksome to run."))
 
         for dep, marker, reason in dependency_skip_markers_and_reasons:
             if item.get_closest_marker(marker) is not None and _skip_test_dependency(dep):
