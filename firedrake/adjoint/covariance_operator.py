@@ -1169,7 +1169,7 @@ class CovarianceMatCtx:
 
     def view(self, mat, viewer=None):
         r"""
-        View object. Method usually called by PETSc with e.g. -ksp_view.
+        View object. Method usually called by PETSc with e.g. ``-ksp_view``.
         """
         if viewer is None:
             return
