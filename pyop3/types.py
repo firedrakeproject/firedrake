@@ -1,8 +1,9 @@
 # Note that this file contains imports from all of pyop3. This module should
 # therefore only be imported inside a 'typing.TYPE_CHECKING' block.
 
-import numbers
 from collections.abc import Hashable, Mapping, Sequence
+from decimal import Decimal
+from fractions import Fraction
 from typing import Any, Literal, TypeAlias
 
 import immutabledict
@@ -17,6 +18,15 @@ import pyop3
 
 KwargsT: TypeAlias = Mapping[str, Any]
 PetscSizeT: TypeAlias = tuple[int | None, int | None]
+
+# number types
+# For example, static type checkers don't see `int` as being a valid subtype of `numbers.Integral`
+# See https://github.com/python/mypy/issues/3186 for a long discussion on this
+
+Integer: TypeAlias = int | np.integer
+Real: TypeAlias = Integer | float | np.floating | Fraction
+Complex: TypeAlias = RealScalar | complex | np.complexfloating | Decimal
+
 
 # {{{ tree types
 
@@ -45,7 +55,7 @@ AxisComponentRegionLabelT: TypeAlias = LabelT
 
 AxisComponentLike: TypeAlias = pyop3.AxisComponent | AxisComponentLabelT
 """Type alias for things that can be parsed into axis components."""
-AxisComponentRegionSizeT: TypeAlias = numbers.Integral | pyop3.expr.LinearDatBufferExpression
+AxisComponentRegionSizeT: TypeAlias = Integer | pyop3.expr.LinearDatBufferExpression
 
 # }}}
 
