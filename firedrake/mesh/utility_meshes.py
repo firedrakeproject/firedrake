@@ -38,7 +38,7 @@ from firedrake.mesh.topology import (
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import Integer, Real
+    from pyop3.types import IntegerT, RealT
 
 
 distribution_parameters_no_overlap = {"partition": True,
@@ -793,9 +793,9 @@ def TensorRectangleMesh(
 
 @PETSc.Log.EventDecorator()
 def SquareMesh(
-    nx: 'Integer',
-    ny: 'Integer',
-    L: 'Real',
+    nx: 'IntegerT',
+    ny: 'IntegerT',
+    L: 'RealT',
     reorder: bool | None = None,
     quadrilateral: bool = False,
     diagonal: Literal['crossed', 'left', 'right'] | None = None,
@@ -869,8 +869,8 @@ def SquareMesh(
 
 @PETSc.Log.EventDecorator()
 def UnitSquareMesh(
-    nx: 'Integer',
-    ny: 'Integer',
+    nx: 'IntegerT',
+    ny: 'IntegerT',
     reorder: bool | None = None,
     diagonal: Literal["crossed", "left", "right"] | None = None,
     quadrilateral: bool = False,
@@ -941,10 +941,10 @@ def UnitSquareMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicRectangleMesh(
-    nx: 'Integer',
-    ny: 'Integer',
-    Lx: 'Real',
-    Ly: 'Real',
+    nx: 'IntegerT',
+    ny: 'IntegerT',
+    Lx: 'RealT',
+    Ly: 'RealT',
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,
@@ -1052,9 +1052,9 @@ def PeriodicRectangleMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicSquareMesh(
-    nx: 'Integer',
-    ny: 'Integer',
-    L: 'Real',
+    nx: 'IntegerT',
+    ny: 'IntegerT',
+    L: 'RealT',
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,
@@ -1134,8 +1134,8 @@ def PeriodicSquareMesh(
 
 @PETSc.Log.EventDecorator()
 def PeriodicUnitSquareMesh(
-    nx: 'Integer',
-    ny: 'Integer',
+    nx: 'IntegerT',
+    ny: 'IntegerT',
     direction: Literal["both", "x", "y"] = "both",
     quadrilateral: bool = False,
     reorder: bool | None = None,

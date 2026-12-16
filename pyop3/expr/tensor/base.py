@@ -20,7 +20,7 @@ from pyop3.expr import TerminalExpression
 from pyop3.expr.base import ExpressionT
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex
+    from pyop3.types import NumberT
 
 if typing.TYPE_CHECKING:
     import pyop3.insn
@@ -127,7 +127,7 @@ class Tensor(TerminalExpression, abc.ABC):
         return self.as_array("wo")
 
     @data_wo.setter
-    def data_wo(self, value: np.ndarray | Complex):
+    def data_wo(self, value: np.ndarray | NumberT):
         self.data_wo[...] = value
 
     @property
@@ -136,7 +136,7 @@ class Tensor(TerminalExpression, abc.ABC):
         return self.as_array("rw")
 
     @data_rw.setter
-    def data_rw(self, value: np.ndarray | Complex):
+    def data_rw(self, value: np.ndarray | NumberT):
         self.data_rw[...] = value
 
     # TODO: eventually deprecate this

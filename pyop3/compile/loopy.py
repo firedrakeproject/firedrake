@@ -43,7 +43,7 @@ from pyop3.insn.base import (
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex, Integer
+    from pyop3.types import IntegerT, NumberT
     from pyop3.insn.exec import ParsedCompilerParameters
 
 # FIXME this needs to be synchronised with TSFC, tricky
@@ -467,7 +467,7 @@ class LoopyCodegenContext(CodegenContext):
         raise TypeError(f"No handler defined for {type(obj).__name__}")
 
     @register_extent.register(numbers.Integral)
-    def _(self, num: Integer, *args, **kwargs):
+    def _(self, num: IntegerT, *args, **kwargs):
         return num
 
     @register_extent.register(pyop3.expr.Expression)
@@ -485,7 +485,7 @@ def _lower_expr(obj: Any, /, *args, **kwargs) -> pym.Expression:
 
 
 @_lower_expr.register(numbers.Number)
-def _(num: Complex, /, *args, **kwargs) -> Complex:
+def _(num: NumberT, /, *args, **kwargs) -> NumberT:
     return num
 
 

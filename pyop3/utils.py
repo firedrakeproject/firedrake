@@ -31,7 +31,7 @@ from pyop3.exceptions import (
 from ._utils_cy import try_cast_slice  # noqa: F401
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex
+    from pyop3.types import NumberT
 
 ndarray_types = (np.ndarray,)
 try:
@@ -303,11 +303,11 @@ def strict_cast(obj: Any, dtype: type | np.dtype) -> Any:
         return obj.astype(dtype, casting="same_kind")
 
 
-def strict_int(num: Complex) -> npt.DTypeLike:
+def strict_int(num: NumberT) -> npt.DTypeLike:
     return strict_cast(num, IntType)
 
 
-def strict_floordiv(num: Complex, fac):
+def strict_floordiv(num: NumberT, fac):
     assert num % fac == 0
     return num // fac
 
@@ -473,7 +473,7 @@ def iterflat(iterable):
     return iter(iterable)
 
 
-def as_numpy_scalar(value: Complex) -> np.number:
+def as_numpy_scalar(value: NumberT) -> np.number:
     return just_one(np.asarray([value]))
 
 

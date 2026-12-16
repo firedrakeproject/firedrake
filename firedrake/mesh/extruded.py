@@ -23,7 +23,7 @@ from firedrake.mesh.topology import MeshTopology
 from firedrake.mesh.vertexonly import VertexOnlyMeshTopology
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex, Integer
+    from pyop3.types import IntegerT, NumberT
 
 
 class ExtrudedMeshTopology(MeshTopology):
@@ -440,8 +440,8 @@ class ExtrudedMeshTopology(MeshTopology):
 @PETSc.Log.EventDecorator("CreateExtMesh")
 def ExtrudedMesh(
     mesh: MeshGeometry,
-    layers: Integer,
-    layer_height: Complex | np.ndarray | None = None,
+    layers: IntegerT,
+    layer_height: NumberT | np.ndarray | None = None,
     extrusion_type: Literal["uniform", "radial", "radial_hedgehog", "custom"] = "uniform",
     periodic: bool = False,
     kernel=None,

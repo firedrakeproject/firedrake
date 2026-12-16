@@ -50,7 +50,7 @@ from mpi4py import MPI
 from pyadjoint.tape import no_annotations
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex
+    from pyop3.types import NumberT
 
 
 @dataclass(kw_only=True)
@@ -296,7 +296,7 @@ class Interpolator(abc.ABC):
         mat_type: Literal["aij", "baij", "nest", "matfree"] | None = None,
         sub_mat_type: Literal["aij", "baij"] | None = None,
         pyop3_compiler_parameters=None,
-    ) -> Callable[[], Function | Cofunction | MatrixBase | Complex]:
+    ) -> Callable[[], Function | Cofunction | MatrixBase | NumberT]:
         """Return a callable to perform interpolation.
 
         If ``self.rank == 2``, then the callable must return a ``MatrixBase``.
@@ -344,7 +344,7 @@ class Interpolator(abc.ABC):
         mat_type: Literal["aij", "baij", "nest", "matfree"] | None = None,
         sub_mat_type: Literal["aij", "baij"] | None = None,
         pyop3_compiler_parameters=None,
-    ) -> Function | Cofunction | MatrixBase | Complex:
+    ) -> Function | Cofunction | MatrixBase | NumberT:
         """Assemble the interpolation. The result depends on the rank (number of arguments)
         of the :class:`Interpolate` expression:
 
@@ -660,7 +660,7 @@ class CrossMeshInterpolator(Interpolator):
             else:
                 f = tensor or Function(self.ufl_interpolate.function_space() or self.target_space)
 
-            def callable() -> Function | Complex:
+            def callable() -> Function | NumberT:
                 # We create the input-ordering Function before interpolating so we can
                 # set default missing values if required.
                 f_point_eval_input_ordering = Function(P0DG_vom_input_ordering)
@@ -1431,7 +1431,7 @@ class MixedInterpolator(Interpolator):
                     ))
                 return f
         else:
-            def callable() -> Complex:
+            def callable() -> NumberT:
                 return sum(interp.assemble(bcs=sub_bcs) for (interp, sub_bcs) in Isub.values())
         return callable
 

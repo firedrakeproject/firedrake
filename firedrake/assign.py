@@ -22,7 +22,7 @@ from firedrake.petsc import PETSc
 from firedrake.utils import IntType
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex
+    from pyop3.types import NumberT
 
 
 class AssignExprBuilder(DAGTraverser):
@@ -117,11 +117,11 @@ class AssignExprBuilder(DAGTraverser):
         return const.dat, False
 
     @process.register(ufl.classes.ScalarValue)
-    def _(self, num) -> 'Complex':
+    def _(self, num) -> 'NumberT':
         return num.value(), False
 
     @process.register(ufl.classes.Zero)
-    def _(self, zero) -> 'Complex':
+    def _(self, zero) -> 'NumberT':
         return 0, False
 
     @process.register

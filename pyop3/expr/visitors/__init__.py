@@ -180,7 +180,7 @@ def _(dat: pyop3.expr.Dat, /, **kwargs) -> Any:
 
 
 @_evaluate.register(pyop3.expr.ScalarBufferExpression)
-def _(scalar: pyop3.expr.ScalarBufferExpression, /, **kwargs) -> Complex:
+def _(scalar: pyop3.expr.ScalarBufferExpression, /, **kwargs) -> NumberT:
     return scalar.value
 
 
@@ -476,7 +476,7 @@ def _materialize_composite_dat_cached(
 
 # TODO: Better to just return the actual value probably...
 @functools.singledispatch
-def estimate(expr: Any) -> Complex:
+def estimate(expr: Any) -> NumberT:
     raise TypeError(f"No handler defined for {type(expr).__name__}")
 
 
@@ -496,7 +496,7 @@ def _(mul: pyop3.expr.Mul) -> int:
 
 
 @estimate.register(pyop3.expr.BufferExpression)
-def _(buffer_expr: pyop3.expr.BufferExpression) -> Complex:
+def _(buffer_expr: pyop3.expr.BufferExpression) -> NumberT:
     buffer = buffer_expr.buffer
     if buffer.size > 10:
         return buffer.max_value or 10
@@ -599,44 +599,44 @@ def _(obj: Any, /):
 
 
 @functools.singledispatch
-def get_local_max(obj: Any) -> Complex:
+def get_local_max(obj: Any) -> NumberT:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_local_max.register(numbers.Number)
-def _(num: Complex) -> Complex:
+def _(num: NumberT) -> NumberT:
     return num
 
 
 @get_local_max.register(pyop3.expr.Expression)
-def _(expr: pyop3.expr.Expression) -> Complex:
+def _(expr: pyop3.expr.Expression) -> NumberT:
     return expr.local_max
 
 
 @functools.singledispatch
-def get_local_min(obj: Any, /) -> Complex:
+def get_local_min(obj: Any, /) -> NumberT:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_local_min.register(numbers.Number)
-def _(num: Complex, /) -> Complex:
+def _(num: NumberT, /) -> NumberT:
     return num
 
 
 @get_local_min.register(pyop3.expr.Expression)
-def _(expr: pyop3.expr.Expression, /) -> Complex:
+def _(expr: pyop3.expr.Expression, /) -> NumberT:
     return expr.local_min
 
 
-def find_max_value(expr: pyop3.expr.Expression) -> Complex:
+def find_max_value(expr: pyop3.expr.Expression) -> NumberT:
     return get_extremum(expr, "max")
 
 
-def find_min_value(expr: pyop3.expr.Expression) -> Complex:
+def find_min_value(expr: pyop3.expr.Expression) -> NumberT:
     return get_extremum(expr, "min")
 
 
-def get_extremum(expr, extremum: Literal["max", "min"]) -> Complex:
+def get_extremum(expr, extremum: Literal["max", "min"]) -> NumberT:
     if extremum == "max":
         fn = max_
     else:
@@ -663,14 +663,14 @@ def get_extremum(expr, extremum: Literal["max", "min"]) -> Complex:
     return utils.just_one(result.buffer.get_array())
 
 
-def max_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | Complex:
+def max_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | NumberT:
     if not lazy:
         return conditional(a > b, a, b)
     else:
         return pyop3.expr.Conditional(pyop3.expr.GreaterThan(a, b), a, b)
 
 
-def min_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | Complex:
+def min_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | NumberT:
     if not lazy:
         return conditional(a < b, a, b)
     else:

@@ -103,11 +103,11 @@ class Mat(Tensor):
     transform: ClassVar[property] = pyop3.record.attr("_transform")
 
     @property
-    def local_max(self) -> Complex:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> Complex:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property

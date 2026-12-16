@@ -27,7 +27,7 @@ from firedrake.variational_solver import (LinearVariationalProblem,
                                           NonlinearVariationalSolver)
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex
+    from pyop3.types import NumberT
 
 
 # PETSc's DMAdaptFlag value requesting refinement, for the adapt label.
@@ -311,22 +311,22 @@ class GoalEstimate:
     #: The number of degrees of freedom in the primal space.
     num_dofs: int
     #: The goal value ``J(u_h)``.
-    goal: Complex
+    goal: NumberT
     #: The discretisation error estimate selected by ``goal_estimate_type``.
-    discretisation_error: Complex
+    discretisation_error: NumberT
     #: The solver error estimate ``rho(u_h; z_h)``, or zero for the
     #: ``objective`` estimate, which includes the solver error.
-    solver_error: Complex
+    solver_error: NumberT
     #: The true error ``J(u) - J(u_h)``, or `None` if the exact solution is unknown.
-    true_error: Complex | None = None
+    true_error: NumberT | None = None
 
     @property
-    def error_estimate(self) -> Complex:
+    def error_estimate(self) -> NumberT:
         """Return the estimate of ``J(u) - J(u_h)``."""
         return self.discretisation_error + self.solver_error
 
     @property
-    def effectivity_index(self) -> Complex | None:
+    def effectivity_index(self) -> NumberT | None:
         """Return the ratio of the estimate to the true error.
 
         Return `None` if the true error is zero or unknown.
@@ -452,7 +452,7 @@ class GoalOrientedMarker:
         self.estimates: list[GoalEstimate] = []
 
     def _estimate_error(self, current_solution: Function,
-                        discretisation_error: Complex, solver_error: Complex,
+                        discretisation_error: NumberT, solver_error: NumberT,
                         options_prefix: str) -> GoalEstimate:
         """Record the estimate of ``J(u) - J(u_h)`` and print it if ``goal_monitor`` is set.
 

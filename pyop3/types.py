@@ -2,7 +2,6 @@
 # therefore only be imported inside a 'typing.TYPE_CHECKING' block.
 
 from collections.abc import Hashable, Mapping, Sequence
-from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Literal, TypeAlias
 
@@ -23,9 +22,10 @@ PetscSizeT: TypeAlias = tuple[int | None, int | None]
 # For example, static type checkers don't see `int` as being a valid subtype of `numbers.Integral`
 # See https://github.com/python/mypy/issues/3186 for a long discussion on this
 
-Integer: TypeAlias = int | np.integer
-Real: TypeAlias = Integer | float | np.floating | Fraction
-Complex: TypeAlias = Real | complex | np.complexfloating | Decimal
+IntegerT: TypeAlias = int | np.integer
+RealT: TypeAlias = IntegerT | float | np.floating | Fraction
+ComplexT: TypeAlias = RealT | complex | np.complexfloating
+NumberT: TypeAlias = ComplexT
 
 
 # {{{ tree types
@@ -55,7 +55,7 @@ AxisComponentRegionLabelT: TypeAlias = LabelT
 
 AxisComponentLike: TypeAlias = pyop3.AxisComponent | AxisComponentLabelT
 """Type alias for things that can be parsed into axis components."""
-AxisComponentRegionSizeT: TypeAlias = Integer | pyop3.expr.LinearDatBufferExpression
+AxisComponentRegionSizeT: TypeAlias = IntegerT | pyop3.expr.LinearDatBufferExpression
 
 # }}}
 

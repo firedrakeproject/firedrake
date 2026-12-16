@@ -21,7 +21,7 @@ from ._sf_cy import (  # noqa: F401
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import Integer
+    from pyop3.types import IntegerT
 
 
 class BufferSizeMismatchException(Exception):
@@ -127,7 +127,7 @@ class StarForest(AbstractStarForest):
     # {{{ factory methods
 
     @classmethod
-    def from_graph(cls, size: Integer, ilocal, iremote, comm):
+    def from_graph(cls, size: IntegerT, ilocal, iremote, comm):
         size = utils.strict_int(size)
         ilocal = ilocal.astype(IntType, casting="safe")
         iremote = iremote.astype(IntType, casting="safe")

@@ -11,7 +11,7 @@ import pyop3.node
 from pyop3 import utils
 
 if TYPE_CHECKING:
-    from pyop3.types import Complex
+    from pyop3.types import NumberT
 
 
 class ExpressionVisitor(pyop3.node.NodeVisitor):
@@ -33,7 +33,7 @@ class OverloadedExpressionEvaluator(ExpressionVisitor):
         return super().process(obj)
 
     @process.register(numbers.Number)
-    def _(self, num: Complex, /, *args, **kwargs) -> Complex:
+    def _(self, num: NumberT, /, *args, **kwargs) -> NumberT:
         return num
 
     @process.register

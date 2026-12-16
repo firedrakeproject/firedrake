@@ -20,7 +20,7 @@ from .tree import (
 )
 
 if TYPE_CHECKING:
-    from pyop3.types import Integer
+    from pyop3.types import IntegerT
 
 
 @functools.singledispatch
@@ -126,7 +126,7 @@ def _(component: AxisComponent) -> AxisComponent:
 
 
 @as_axis_component.register(numbers.Integral)
-def _(arg: Integer) -> AxisComponent:
+def _(arg: IntegerT) -> AxisComponent:
     return AxisComponent(arg)
 
 
