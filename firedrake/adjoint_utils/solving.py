@@ -6,12 +6,42 @@ import ufl
 
 
 def annotate_solve(solve):
-    """Wrap the Firedrake solve routine to annotate solve calls.
+    """Decorate the Firedrake solve routine to annotate solve calls.
+
+    Its purpose is to annotate the model, recording what solves occur and what forms are involved, so that
+    the adjoint and tangent linear models may be constructed automatically by pyadjoint.
+
+    To disable the annotation, just pass ``annotate=False`` to the decorated ``solve``, and it acts exactly like the
+    Firedrake solve call. This is useful in cases where the solve is known to be irrelevant or diagnostic
+    for the purposes of the adjoint computation (such as projecting fields to other function spaces
+    for the purposes of visualisation).
+
+    The overloaded solve takes optional callback functions to extract adjoint solutions.
+    All of the callback functions follow the same signature, taking a single argument of type Function.
 
     Parameters
     ----------
     solve : collections.abc.Callable
         The Firedrake solve routine to wrap.
+
+    Notes
+    -----
+    The decorated solve accepts the following keyword arguments:
+
+    adj_cb : collections.abc.Callable | None
+        Callback function supplying the adjoint solution in the interior. The boundary values are zero.
+    adj_bdy_cb : collections.abc.Callable | None
+        Callback function supplying the adjoint solution on the boundary.
+        The interior values are not guaranteed to be zero.
+    adj2_cb : collections.abc.Callable | None
+        Callback function supplying the second-order adjoint solution in the interior.
+        The boundary values are zero.
+    adj2_bdy_cb : collections.abc.Callable | None
+        Callback function supplying the second-order adjoint solution on
+        the boundary. The interior values are not guaranteed to be zero.
+    ad_block_tag : str | None
+        Tag used to label the resulting block on the Pyadjoint tape. This
+        is useful for identifying which block is associated with which equation in the forward model.
 
     Returns
     -------
@@ -21,38 +51,6 @@ def annotate_solve(solve):
 
     @wraps(solve)
     def wrapper(*args, **kwargs):
-        """Annotate the Firedrake :func:`.solve` call.
-
-        Its purpose is to annotate the model, recording what solves occur and what forms are involved, so that
-        the adjoint and tangent linear models may be constructed automatically by pyadjoint.
-
-        To disable the annotation, just pass ``annotate=False`` to the decorated ``solve``, and it acts exactly like the
-        Firedrake solve call. This is useful in cases where the solve is known to be irrelevant or diagnostic
-        for the purposes of the adjoint computation (such as projecting fields to other function spaces
-        for the purposes of visualisation).
-
-        The overloaded solve takes optional callback functions to extract adjoint solutions.
-        All of the callback functions follow the same signature, taking a single argument of type Function.
-
-
-        Parameters
-        ----------
-        adj_cb : collections.abc.Callable | None
-            Callback function supplying the adjoint solution in the interior. The boundary values are zero.
-        adj_bdy_cb : collections.abc.Callable | None
-            Callback function supplying the adjoint solution on the boundary.
-            The interior values are not guaranteed to be zero.
-        adj2_cb : collections.abc.Callable | None
-            Callback function supplying the second-order adjoint solution in the interior.
-            The boundary values are zero.
-        adj2_bdy_cb : collections.abc.Callable | None
-            Callback function supplying the second-order adjoint solution on
-            the boundary. The interior values are not guaranteed to be zero.
-        ad_block_tag : str | None
-            Tag used to label the resulting block on the Pyadjoint tape. This
-            is useful for identifying which block is associated with which equation in the forward model.
-        """
-
         ad_block_tag = kwargs.pop("ad_block_tag", None)
         annotate = annotate_tape(kwargs)
 
