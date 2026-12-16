@@ -160,7 +160,6 @@ class ContextBase(ProxyKernelInterface):
 
 
 class CellKernelInterface(ProxyKernelInterface):
-    """XXX"""
     # For a single-domain cell integration kernel.
 
     def __init__(self, wrapee, domain):
