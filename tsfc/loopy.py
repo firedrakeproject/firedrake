@@ -322,7 +322,7 @@ def create_domains(indices):
 
     Returns
     -------
-    list[islpy.BasicSet]
+    list[``islpy.BasicSet``]
         A list of ISL sets representing the iteration domain of the indices.
     """
 
@@ -474,7 +474,7 @@ def expression(expr, ctx, top=False):
 
     Returns
     -------
-    pymbolic.typing.Expression
+    :data:`pymbolic.typing.Expression`
         Pymbolic expression.
     """
     if not top and expr in ctx.gem_to_pymbolic:
