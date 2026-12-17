@@ -980,7 +980,7 @@ class Tensor(TensorBase):
             raise TypeError("Only UFL forms are acceptable inputs.")
 
         if self.diagonal:
-            assert len(form.arguments()) > 1, "Diagonal option only makes sense on rank-2 tensors."
+            assert len(form.arguments()) == 2, "Diagonal option only makes sense on rank-2 tensors."
 
         r = len(form.arguments()) - diagonal
         if r not in (0, 1, 2):
