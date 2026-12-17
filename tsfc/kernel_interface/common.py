@@ -303,16 +303,26 @@ class KernelBuilderMixin:
             mode_irs[mode].setdefault(var, []).append(rep)
 
     def compile_gem(self, ctx, return_increments=True):
-        """Compile gem representation of integrals to impero_c.
+        r"""
+        Compile gem representation of integrals to impero_c.
 
-        :arg ctx: the context containing the gem representation of integrals.
-        :arg return_increments: Whether the kernel will increment the output
-            argument, rather than assign to it. An assignment must also store
-            zero values, because the output argument can contain nonzero values
-            on entry to the kernel.
-        :returns: a tuple of impero_c, oriented, needs_cell_sizes, tabulations
-            required to finally construct a kernel.
+        Parameters
+        ----------
+        ctx : object
+            The context containing the gem representation of integrals.
+        return_increments : bool
+            Whether the kernel will increment the output argument, rather than
+            assign to it. An assignment must also store zero values, because
+            the output argument can contain nonzero values on entry to the
+            kernel.
 
+        Returns
+        -------
+        tuple
+            A tuple of impero_c, oriented, needs_cell_sizes, tabulations required to finally construct a kernel.
+
+        Notes
+        -----
         See :meth:`create_context` for typical calling sequence.
         """
         # Finalise mode representations into a set of assignments
