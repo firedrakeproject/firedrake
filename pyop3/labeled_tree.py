@@ -154,11 +154,11 @@ class LabeledTree(AbstractLabeledTreeLike):
             node_map.update({path: node})
             if i < len(nodes) - 1:
                 if node.degree != 1:
-                    # For multi-component leaf, it is ambiguous which
-                    # component the next node should be attached to
+                    # For a multi-component node that is not a leaf,
+                    # it is ambiguous which component the next node should be attached to
                     raise InvalidTreeException(
-                        "Only the last axis passed to 'from_iterable' \
-                        is allowed to have multiple components."
+                        "Only the last axis passed to 'from_iterable' "
+                        "is allowed to have multiple components."
                     )
                 path = path | {node.label: node.component_label}
         return node_map
