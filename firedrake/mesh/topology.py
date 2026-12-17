@@ -2378,17 +2378,15 @@ class MeshTopology(AbstractMeshTopology):
         """
         axes = op3.AxisTree.from_iterable([self.cells.as_axis(), self.ufl_cell().num_facets])
 
-        cell_facet_neighbours = op3.Dat(
+        return op3.Dat(
             axes,
             data=self._cell_facet_adjacency[0],
             name="cell-facet-neighbours-dat"
         )
 
-        return cell_facet_neighbours
-
     @cached_property
     def cell_facet_coord_transforms_dat(self):
-        """Computes affine reference coordinate transforms between neighbouring cells across a given facet.
+        """Compute affine reference coordinate transforms between neighbouring cells across a given facet.
 
         For each cell `c` and local facet `i`, this method constructs the affine map
 
@@ -2400,8 +2398,8 @@ class MeshTopology(AbstractMeshTopology):
 
         Returns
         -------
-        tuple[pyop3.Dat, pyop3.Dat]
-            (A_dat, b_dat) indexed are by Firedrake cell number (owend and halo) and local facet number and
+        tuple[pyop3.expr.tensor.dat.Dat, pyop3.expr.tensor.dat.Dat]
+            (A_dat, b_dat) indexed are by Firedrake cell number (owned and ghost) and local facet number and
             store respectively the matrix and translation vector of each cell-to-cell reference coordinate transforms.
         """
         ref_cell = self.ufl_cell()
