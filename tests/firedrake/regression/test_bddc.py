@@ -4,6 +4,7 @@ import numpy as np
 from functools import reduce
 from firedrake import *
 from firedrake.petsc import DEFAULT_DIRECT_SOLVER
+from firedrake.preconditioners.bddc import create_matis, get_restricted_dofs
 
 
 @pytest.fixture
@@ -239,7 +240,6 @@ def mh(request):
 @pytest.mark.parametrize("variant", ("spectral", "fdm"))
 def test_vertex_dofs(mh, variant, degree):
     """Check that we extract the right number of vertex dofs from a high order Lagrange space."""
-    from firedrake.preconditioners.bddc import get_restricted_dofs
     mesh = mh[-1]
     P1 = FunctionSpace(mesh, "Lagrange", 1, variant=variant)
     V0 = FunctionSpace(mesh, "Lagrange", degree, variant=variant)
@@ -316,7 +316,6 @@ def test_bddc_elasticity_aij_simplex(rg, family, degree, cellwise):
 @pytest.mark.parametrize("cellwise", (True, False))
 @pytest.mark.parametrize("local_mat_type", ("aij", "matfree"))
 def test_create_matis(local_mat_type, cellwise):
-    from firedrake.preconditioners.bddc import create_matis
     mesh = UnitSquareMesh(4, 4)
     V = FunctionSpace(mesh, "CG", 1)
     a = inner(grad(TrialFunction(V)), grad(TestFunction(V)))*dx
@@ -342,7 +341,6 @@ def test_create_matis(local_mat_type, cellwise):
 @pytest.mark.parametrize("local_mat_type", ("aij", "matfree"))
 def test_create_matis_dirichlet_bc(rg, local_mat_type, cellwise):
     """Test that the MatIS and the assembled matrix agree on a function that vanishes on the boundary."""
-    from firedrake.preconditioners.bddc import create_matis
     mesh = UnitSquareMesh(4, 4)
     V = FunctionSpace(mesh, "CG", 1)
     u = TrialFunction(V)

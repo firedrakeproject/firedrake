@@ -1037,7 +1037,7 @@ class OpaqueObject(ConcreteBuffer):
     Changes made directly to the object are not tracked.
     """
 
-    _obj: Any
+    obj: Any
     _name: str
     _dtype: pyop3.dtypes.OpaqueType
     _comm: MPI.Comm
@@ -1062,7 +1062,7 @@ class OpaqueObject(ConcreteBuffer):
     ) -> None:
         name = utils.maybe_generate_name(name, prefix, self.DEFAULT_PREFIX)
 
-        self._obj = obj
+        self.obj = obj
         self._name = name
         self._dtype = dtype
         self._comm = comm
@@ -1093,10 +1093,10 @@ class OpaqueObject(ConcreteBuffer):
         copy: bool = False,
         constant: bool | None = None,
     ) -> OpaqueObject:
-        raise NotImplementedError("Opaque objects cannot be duplicated")
+        raise TypeError("Opaque objects cannot be duplicated")
 
     def zero(self) -> None:
-        raise NotImplementedError("Opaque objects cannot be zeroed")
+        raise TypeError("Opaque objects cannot be zeroed")
 
     def nest_shape(
         self,
@@ -1245,7 +1245,8 @@ class PetscMatBuffer(ConcreteBuffer):
                     local_mat.setType(PETSc.Mat.Type.PREALLOCATOR)
                     local_mat.setUp()
                 return mat
-            return cls._make_non_nested_petsc_mat(mat_spec, comm=comm, preallocator=preallocator)
+            else:
+                return cls._make_non_nested_petsc_mat(mat_spec, comm=comm, preallocator=preallocator)
 
     @classmethod
     def _make_non_nested_petsc_mat(cls, mat_spec: MonolithicPetscMatBufferSpec, *, comm, preallocator: bool):
@@ -1453,11 +1454,18 @@ class PetscMatBuffer(ConcreteBuffer):
             # in its local-to-global maps. Mask out the ghosts that the loops on
             # this rank do not use.
             indptr, indices = local_mat.getRowIJ()
-            used_rows = np.flatnonzero(np.diff(indptr))
+            nonzeros_per_row = np.diff(indptr)
+            used_rows = np.flatnonzero(nonzeros_per_row)
+
+            # Local-to-global maps have one global index per block, so we can
+            # only mask whole blocks. Keep a block if any of its degrees of
+            # freedom is used.
             row_lgmap, column_lgmap = template.getLGMap()
+            used_row_blocks = used_rows // row_lgmap.getBlockSize()
+            used_column_blocks = indices // column_lgmap.getBlockSize()
             template.setLGMap(
-                mask_unused_dofs(row_lgmap, used_rows),
-                mask_unused_dofs(column_lgmap, indices),
+                mask_unused_blocks(row_lgmap, used_row_blocks),
+                mask_unused_blocks(column_lgmap, used_column_blocks),
             )
 
             # Changing the maps resets the local matrix, so insert the pattern again
@@ -1471,26 +1479,24 @@ class PetscMatBuffer(ConcreteBuffer):
             preallocator.preallocatorPreallocate(template)
 
 
-def mask_unused_dofs(lgmap: PETSc.LGMap, used_dofs: np.ndarray) -> PETSc.LGMap:
-    """Return a copy of a local-to-global map with -1 at the blocks without used DoFs.
+def mask_unused_blocks(lgmap: PETSc.LGMap, used_blocks: np.ndarray) -> PETSc.LGMap:
+    """Return a copy of a local-to-global map with -1 at the unused blocks.
 
     Parameters
     ----------
     lgmap : petsc4py.PETSc.LGMap
         The local-to-global map.
-    used_dofs : numpy.ndarray
-        The local indices of the DoFs to keep.
+    used_blocks : numpy.ndarray
+        The local indices of the blocks to keep, possibly with repetitions.
 
     Returns
     -------
     petsc4py.PETSc.LGMap
         The masked local-to-global map.
     """
-    block_size = lgmap.getBlockSize()
-    used_blocks = np.unique(used_dofs // block_size)
     indices = np.full_like(lgmap.block_indices, -1)
     indices[used_blocks] = lgmap.block_indices[used_blocks]
-    return PETSc.LGMap().create(indices, bsize=block_size, comm=lgmap.comm)
+    return PETSc.LGMap().create(indices, bsize=lgmap.getBlockSize(), comm=lgmap.comm)
 
 
 def duplicate_mat(mat: PETSc.Mat, copy: bool = False) -> PETSc.Mat:
@@ -1754,7 +1760,7 @@ def _(mat_buf: PetscMatBuffer, nest_indices):
 @_denest.register
 def _(obj_buf: OpaqueObject, nest_indices):
     assert not nest_indices
-    return obj_buf._obj
+    return obj_buf.obj
 
 
 @_denest.register
