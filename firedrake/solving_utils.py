@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 from itertools import chain
 
 import numpy
+import petsctools
 
 from firedrake import dmhooks, parameters, utils
 from firedrake.bcs import DirichletBC
@@ -477,7 +478,11 @@ class _SNESContext:
             with b.dat.vec_rw as bvec:
                 bvec.conjugate()
         needs_assembly = not self._jacobian_assembled
-        with self.problem_hooks(snes.getDM(), include_coefficient_dms=needs_assembly):
+        # Insert the solver options, because PCSetUp reads those of the inner KSPs and PCs.
+        # On exit, keep the options that an enclosing SNESSolve has inserted.
+        options = petsctools.inserted_options(parameters=petsctools.get_options(snes).parameters,
+                                              options_prefix=snes.getOptionsPrefix())
+        with options, self.problem_hooks(snes.getDM(), include_coefficient_dms=needs_assembly):
             if needs_assembly:
                 snes.computeJacobian(self._x.dat._work_vec,
                                      self._jac.petscmat,
