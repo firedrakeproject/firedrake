@@ -5,7 +5,7 @@ Scalar wave equation with higher-order mass lumping
 
     In this demo, we solve the scalar wave equation with a fully explicit, higher-order
     (up to degree 6) mass lumping technique for triangular and tetrahedral meshes.
-    A Clayton-Engquist absorbing boundary condition removes most reflections from the boundary.
+    The top boundary is a free surface, and a Clayton-Engquist absorbing boundary condition removes most reflections from the other sides.
 
     The demo was contributed by `Keith J. Roberts <mailto:krober@usp.br>`__, with additions from `Alexandre Olender <mailto:olender@usp.br>`__.
 
@@ -28,13 +28,20 @@ The scalar wave equation is:
 
 where :math:`c` is the scalar wave speed and :math:`\rho` is the density (assumed to be 1 for simplicity).
 
-The domain :math:`\Omega` represents a small part of an unbounded medium. Thus waves must leave
-:math:`\Omega` through its boundary :math:`\partial \Omega` and not reflect back into the domain.
+The domain :math:`\Omega` represents a small part of a medium below a free surface, for example the surface of the Earth.
+The top boundary :math:`\Gamma_F` is the free surface:
+
+.. math::
+
+    c^2 \nabla u \cdot n = 0 \quad \text{on} \ \Gamma_F
+
+The other sides :math:`\Gamma_A` are artificial. Thus waves must leave :math:`\Omega` through
+:math:`\Gamma_A` and not reflect back into the domain.
 We apply the first-order Clayton-Engquist absorbing boundary condition of :cite:`Clayton:1977`:
 
 .. math::
 
-    \partial_{t} u + c \nabla u \cdot n = 0 \quad \text{on} \ \partial \Omega
+    \partial_{t} u + c \nabla u \cdot n = 0 \quad \text{on} \ \Gamma_A
 
 where :math:`n` is the outward unit normal. This condition absorbs exactly the plane waves that arrive
 normal to the boundary. It absorbs most of the other waves, but a small part of them reflects back into the domain. Therefore, other absorbing boundary conditions can also be used instead or together with this one.
@@ -55,7 +62,11 @@ The boundary term :math:`b(\cdot, \cdot)` comes from integration by parts and th
 
 .. math::
 
-    b(\partial_{t} u, v) := \int_{\partial \Omega} c \, \partial_{t} u \, v \mathrm d s
+    b(\partial_{t} u, v) := \int_{\Gamma_A} c \, \partial_{t} u \, v \mathrm d s
+
+The free surface condition is natural in the finite element method: integration by parts gives the term
+:math:`\int_{\Gamma_F} c^2 \nabla u \cdot n \, v \mathrm d s`, which is zero on :math:`\Gamma_F`.
+Thus we impose this condition when we leave out the integral over :math:`\Gamma_F`.
 
 We solve the above weak formulation using the finite element method.
 
@@ -171,11 +182,14 @@ which we compute with FIAT. Thus the boundary term also gives a diagonal matrix:
         points = finat.point_set.PointSet(nodes[on_edge, :1])
         return finat.quadrature.QuadratureRule(points, weights, ref_el=interval)
 
-We pass this rule to the exterior facet measure ``ds``:
+We pass this rule to the exterior facet measure ``ds``.
+:func:`.UnitSquareMesh` marks the sides :math:`x = 0`, :math:`x = 1`, :math:`y = 0` and :math:`y = 1`
+with the boundary ids 1, 2, 3 and 4. We integrate only over :math:`\Gamma_A`, which has the ids 1, 2 and 3:
 
 .. code-block:: python
 
-    dslump = ds(scheme=kmv_edge_rule(degree))
+    absorbing_ids = (1, 2, 3)
+    dslump = ds(absorbing_ids, scheme=kmv_edge_rule(degree))
 
 To discretize :math:`\partial_{t}^2 u` we use a central scheme
 
@@ -312,7 +326,7 @@ Thus the plot evaluates the solution at points that are approximately 0.014 apar
 
     .. image:: higher_order_mass_lumping.gif
         :align: center
-        :alt: wave that propagates from the center of the unit square and leaves through the boundary
+        :alt: wave that propagates from the center of the unit square, reflects from the top, and leaves through the other sides
 
 A Python script version of this demo can be found :demo:`here <higher_order_mass_lumping.py>`.
 
