@@ -54,7 +54,7 @@ Nacime Bouziani...............<https://www.imperial.ac.uk/people/n.bouziani18>
 
 Romain Brault
 
-Pablo D. Brubeck..............<https://www.maths.ox.ac.uk/people/pablo.brubeckmartinez>
+Pablo D. Brubeck..............<https://github.com/pbrubeck>
 
 Ed Bueler
 

@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from contextlib import contextmanager
 from numbers import Real
 from operator import itemgetter
-from typing import Optional, Union
+from typing import TYPE_CHECKING, Optional, Union
 
 import firedrake as fd
 from firedrake.adjoint import Control, ReducedFunctional, Tape
@@ -13,6 +15,9 @@ from pyadjoint import no_annotations
 from pyadjoint.enlisting import Enlist
 from pyadjoint.reduced_functional import AbstractReducedFunctional
 import ufl
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 __all__ = \
     [
@@ -228,7 +233,7 @@ class L2TransformedFunctional(AbstractReducedFunctional):
     def __init__(self, functional: pyadjoint.OverloadedType, controls: Union[Control, Sequence[Control]], *,
                  space_D: Optional[Union[None, WithGeometry, Sequence[Union[None, WithGeometry]]]] = None,
                  riesz_map: Optional[Union[L2RieszMap, Sequence[L2RieszMap]]] = None,
-                 alpha: Optional[Real] = 0,
+                 alpha: Optional[RealT] = 0,
                  tape: Optional[Tape] = None):
         if not all(isinstance(control.control, fd.Function) for control in Enlist(controls)):
             raise TypeError("controls must be Function objects")
@@ -268,7 +273,7 @@ class L2TransformedFunctional(AbstractReducedFunctional):
             control.control.assign(control_t)
 
     @property
-    def controls(self) -> Enlist[Control]:
+    def controls(self) -> Enlist:
         return Enlist(self._controls.delist())
 
     def _dual_transform(self, u, u_D=None, *, apply_riesz=False):
@@ -343,9 +348,9 @@ class L2TransformedFunctional(AbstractReducedFunctional):
         """Evaluate the functional.
 
         Parameters
-        ---------
+        ----------
 
-        value
+        values
             Control values.
 
         Returns
@@ -366,15 +371,20 @@ class L2TransformedFunctional(AbstractReducedFunctional):
         return J
 
     @no_annotations
-    def derivative(self, adj_input: Optional[Real] = 1.0,
+    def derivative(self, adj_input: Optional[RealT] = 1.0,
                    apply_riesz: Optional[bool] = False) -> Union[fd.Function, fd.Cofunction, list[fd.Function, fd.Cofunction]]:
         """Evaluate the derivative.
 
         Parameters
-        ---------
+        ----------
 
-        adj_value
-            Not supported.
+        adj_input
+            The adjoint value of the functional result, as in
+            :meth:`pyadjoint.ReducedFunctional.derivative`: the seed of the
+            adjoint calculation, by which the returned derivative is scaled.
+            Only the default value 1, which gives the derivative of the
+            functional itself, is supported. Other values raise
+            :exc:`NotImplementedError`.
         apply_riesz
             Whether to apply the Riesz map to the result.
 

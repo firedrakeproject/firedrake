@@ -11,57 +11,186 @@ import pyadjoint
 import pytest
 
 
-Demo = namedtuple("Demo", ["loc", "requirements"])
+Demo = namedtuple("Demo", ["loc"])
 
 
 CWD = abspath(dirname(__file__))
 DEMO_DIR = join(CWD, "..", "..", "..", "demos")
 
-SERIAL_DEMOS = [
-    Demo(("adaptive_multigrid", "adaptive_multigrid"), ["matplotlib", "netgen", "vtk"]),
-    Demo(("benney_luke", "benney_luke"), ["vtk"]),
-    Demo(("boussinesq", "boussinesq"), ["netgen", "vtk"]),
-    Demo(("burgers", "burgers"), ["vtk"]),
-    Demo(("camassa-holm", "camassaholm"), ["vtk"]),
-    Demo(("deflation", "deflation"), ["matplotlib"]),
-    Demo(("DG_advection", "DG_advection"), ["matplotlib"]),
-    Demo(("eigenvalues_QG_basinmodes", "qgbasinmodes"), ["matplotlib", "slepc", "vtk"]),
-    Demo(("extruded_continuity", "extruded_continuity"), []),
-    Demo(("extruded_shallow_water", "extruded_shallow_water"), ["vtk"]),
-    Demo(("helmholtz", "helmholtz"), ["vtk"]),
-    Demo(("higher_order_mass_lumping", "higher_order_mass_lumping"), ["vtk"]),
-    Demo(("immersed_fem", "immersed_fem"), []),
-    Demo(("linear_fluid_structure_interaction", "linear_fluid_structure_interaction"), ["vtk"]),
-    Demo(("linear-wave-equation", "linear_wave_equation"), ["vtk"]),
-    Demo(("ma-demo", "ma-demo"), ["vtk"]),
-    Demo(("matrix_free", "navier_stokes"), ["mumps", "vtk"]),
-    Demo(("matrix_free", "poisson"), []),
-    Demo(("matrix_free", "rayleigh-benard"), ["hypre", "mumps", "vtk"]),
-    Demo(("matrix_free", "stokes"), ["hypre", "mumps", "vtk"]),
-    Demo(("multicomponent", "multicomponent"), ["netgen", "vtk"]),
-    Demo(("multigrid", "geometric_multigrid"), ["vtk"]),
-    Demo(("netgen", "netgen_mesh"), ["mumps", "netgen", "slepc", "vtk"]),
-    Demo(("nonlinear_QG_winddrivengyre", "qg_winddrivengyre"), ["vtk"]),
-    Demo(("parallel-printing", "parprint"), []),
-    Demo(("poisson", "poisson_mixed"), ["vtk"]),
-    Demo(("poisson_adaptive_eigenvalue", "poisson_adaptive_eigenvalue"), ["netgen", "slepc", "vtk"]),
-    Demo(("patch", "poisson_mg_patches"), []),
-    Demo(("patch", "stokes_vanka_patches"), []),
-    Demo(("patch", "hcurl_riesz_star"), []),
-    Demo(("patch", "hdiv_riesz_star"), []),
-    Demo(("quasigeostrophy_1layer", "qg_1layer_wave"), ["hypre", "vtk"]),
-    Demo(("saddle_point_pc", "saddle_point_systems"), ["hypre", "mumps"]),
-    Demo(("fast_diagonalisation", "fast_diagonalisation_poisson"), ["mumps"]),
-    Demo(('vlasov_poisson_1d', 'vp1d'), ["vtk"]),
-    Demo(('shape_optimization', 'shape_optimization'), ["adjoint", "vtk"]),
-    Demo(('submesh_reaction_diffusion', 'submesh_reaction_diffusion'), ["netgen", "vtk"]),
-    Demo(('nonlinear_pc', 'nonlinear_pc_allen_cahn'), []),
-    Demo(('nonlinear_pc', 'nonlinear_fieldsplit'), []),
-    Demo(('reynolds_robust_navier_stokes_hdiv', 'reynolds_robust_navier_stokes_hdiv'), ["vtk"]),
+DEMO_PARAMS = [
+    pytest.param(
+        Demo(("adaptive_multigrid", "adaptive_multigrid")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+    ),
+    pytest.param(Demo(("benney_luke", "benney_luke")), marks=pytest.mark.skipvtk),
+    pytest.param(
+        Demo(("boussinesq", "boussinesq")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("burgers", "burgers")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("camassa-holm", "camassaholm")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("deflation", "deflation")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot],
+    ),
+    pytest.param(
+        Demo(("DG_advection", "DG_advection")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot],
+    ),
+    pytest.param(
+        Demo(("eigenvalues_QG_basinmodes", "qgbasinmodes")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipslepc, pytest.mark.skipvtk]
+    ),
+    pytest.param(
+        Demo(("extruded_continuity", "extruded_continuity")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("extruded_shallow_water", "extruded_shallow_water")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("helmholtz", "helmholtz")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("higher_order_mass_lumping", "higher_order_mass_lumping")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("immersed_fem", "immersed_fem")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("linear_fluid_structure_interaction", "linear_fluid_structure_interaction")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("linear-wave-equation", "linear_wave_equation")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("ma-demo", "ma-demo")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("matrix_free", "navier_stokes")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipmumps, pytest.mark.skipvtk],
+    ),
+    pytest.param(Demo(("matrix_free", "poisson"))),
+    pytest.param(
+        Demo(("matrix_free", "rayleigh-benard")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skiphypre, pytest.mark.skipmumps, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("matrix_free", "stokes")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skiphypre, pytest.mark.skipmumps, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("multicomponent", "multicomponent")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("multigrid", "geometric_multigrid")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("netgen", "netgen_mesh")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipmumps, pytest.mark.skipnetgen, pytest.mark.skipslepc, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("nonlinear_QG_winddrivengyre", "qg_winddrivengyre")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("parallel-printing", "parprint")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("poisson", "poisson_mixed")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("poisson_adaptive_eigenvalue", "poisson_adaptive_eigenvalue")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipslepc, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("patch", "poisson_mg_patches")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("patch", "stokes_vanka_patches")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("patch", "hcurl_riesz_star")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("patch", "hdiv_riesz_star")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("quasigeostrophy_1layer", "qg_1layer_wave")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skiphypre, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("saddle_point_pc", "saddle_point_systems")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skiphypre, pytest.mark.skipmumps],
+    ),
+    pytest.param(
+        Demo(("fast_diagonalisation", "fast_diagonalisation_poisson")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipmumps],
+    ),
+    pytest.param(
+        Demo(("goal_oriented_nonlinear_p_laplacian", "goal_oriented_nonlinear_p_laplacian")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot],
+    ),
+    pytest.param(
+        Demo(("vlasov_poisson_1d", "vp1d")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("shape_optimization", "shape_optimization")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("submesh_reaction_diffusion", "submesh_reaction_diffusion")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("nonlinear_pc", "nonlinear_pc_allen_cahn")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("nonlinear_pc", "nonlinear_fieldsplit")),
+        marks=pytest.mark.skipcomplex,
+    ),
+    pytest.param(
+        Demo(("reynolds_robust_navier_stokes_hdiv", "reynolds_robust_navier_stokes_hdiv")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+    ),
+    pytest.param(
+        Demo(("complex_shifted_helmholtz", "complex_shifted_helmholtz")),
+        marks=[pytest.mark.skipreal, pytest.mark.skipplot, pytest.mark.skipmumps],
+    ),
+    pytest.param(
+        Demo(("full_waveform_inversion", "full_waveform_inversion")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.parallel(2)],
+    ),
+    pytest.param(
+        Demo(('plate_bending', 'plate_bending')),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot],
+    ),
 ]
-PARALLEL_DEMOS = [
-    Demo(("full_waveform_inversion", "full_waveform_inversion"), ["adjoint"]),
-]
+
+DEMOS = [dp.values[0] for dp in DEMO_PARAMS]
 
 
 @pytest.fixture
@@ -74,8 +203,7 @@ def env():
 def test_no_missing_demos():
     all_demo_locs = {
         demo.loc
-        for demos in [SERIAL_DEMOS, PARALLEL_DEMOS]
-        for demo in demos
+        for demo in DEMOS
     }
     for rst_file in glob.glob(f"{DEMO_DIR}/*/*.py.rst"):
         rst_path = Path(rst_file)
@@ -87,15 +215,6 @@ def test_no_missing_demos():
     assert not all_demo_locs, "Unrecognised demos listed"
 
 
-def _maybe_skip_demo(demo, skip_dependency):
-    skip_dep, dependency_skip_markers_and_reasons = skip_dependency
-    # Add pytest skips for missing imports or packages
-
-    for dep, _, reason in dependency_skip_markers_and_reasons:
-        if dep in demo.requirements and skip_dep(dep):
-            pytest.skip(reason)
-
-
 def _prepare_demo(demo, monkeypatch, tmpdir):
     # Change to the temporary directory (monkeypatch ensures that this
     # is undone when the fixture usage disappears)
@@ -105,9 +224,9 @@ def _prepare_demo(demo, monkeypatch, tmpdir):
     rst_file = f"{DEMO_DIR}/{demo_dir}/{demo_name}.py.rst"
 
     # Check if we need to generate any meshes
-    geos = glob.glob("%s/*.geo" % dirname(rst_file))
+    geos = glob.glob(f"{dirname(rst_file)}/*.geo")
     for geo in geos:
-        name = "%s.msh" % splitext(basename(geo))[0]
+        name = f"{splitext(basename(geo))[0]}.msh"
         if os.path.exists(name):
             # No need to generate if it's already there
             continue
@@ -133,26 +252,13 @@ def _exec_file(py_file):
     sys.path.pop(0)  # cleanup
 
 
-@pytest.mark.skipcomplex
-@pytest.mark.parametrize("demo", SERIAL_DEMOS, ids=["/".join(d.loc) for d in SERIAL_DEMOS])
-def test_serial_demo(demo, env, monkeypatch, tmpdir, skip_dependency):
-    _maybe_skip_demo(demo, skip_dependency)
+@pytest.mark.parametrize(
+    "demo", DEMO_PARAMS, ids=["/".join(d.loc) for d in DEMOS]
+)
+def test_demo(demo, env, monkeypatch, tmpdir):
     py_file = _prepare_demo(demo, monkeypatch, tmpdir)
     _exec_file(py_file)
 
-    if "adjoint" in demo.requirements:
-        pyadjoint.pause_annotation()
-        pyadjoint.get_working_tape().clear_tape()
-
-
-@pytest.mark.parallel(2)
-@pytest.mark.skipcomplex
-@pytest.mark.parametrize("demo", PARALLEL_DEMOS, ids=["/".join(d.loc) for d in PARALLEL_DEMOS])
-def test_parallel_demo(demo, env, monkeypatch, tmpdir, skip_dependency):
-    _maybe_skip_demo(demo, skip_dependency)
-    py_file = _prepare_demo(demo, monkeypatch, tmpdir)
-    _exec_file(py_file)
-
-    if "adjoint" in demo.requirements:
-        pyadjoint.pause_annotation()
-        pyadjoint.get_working_tape().clear_tape()
+    pyadjoint.pause_annotation()
+    if tape := pyadjoint.get_working_tape():
+        tape.clear_tape()

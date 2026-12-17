@@ -16,18 +16,17 @@ __all__ = ["Label", "Term", "LabelledForm", "identity", "drop", "all_terms",
 
 
 def identity(t: "Term") -> "Term":
-    """ The identity map.
+    """Map a term to itself.
 
     Parameters
     ----------
-    t
+    t : firedrake.fml.form_manipulation_language.Term
         A term.
 
     Returns
     -------
-    Term
+    firedrake.fml.form_manipulation_language.Term
         The same term.
-
     """
     return t
 
@@ -37,14 +36,13 @@ def drop(t: "Term") -> None:
 
     Parameters
     ----------
-    t
+    t : firedrake.fml.form_manipulation_language.Term
         A term.
 
     Returns
     -------
     None
         None.
-
     """
     return None
 
@@ -56,14 +54,13 @@ def keep(t: "Term") -> "Term":
 
     Parameters
     ----------
-    t
+    t : firedrake.fml.form_manipulation_language.Term
         A term.
 
     Returns
     -------
-    Term
+    firedrake.fml.form_manipulation_language.Term
         The same term.
-
     """
     return t
 
@@ -73,14 +70,13 @@ def all_terms(t: "Term") -> bool:
 
     Parameters
     ----------
-    t
+    t : firedrake.fml.form_manipulation_language.Term
         A term.
 
     Returns
     -------
     bool
         True.
-
     """
     return True
 
@@ -89,22 +85,20 @@ def all_terms(t: "Term") -> bool:
 # Term class
 # ---------------------------------------------------------------------------- #
 class Term(object):
-    """A Term object contains a form and its labels."""
+    r"""A Term object contains a form and its labels.
+
+    Parameters
+    ----------
+    form : ufl.form.BaseForm
+        The form for this term.
+    label_dict : collections.abc.Mapping[str, typing.Any] | None
+        Dictionary of key-value pairs corresponding to current form labels.
+        Defaults to None.
+    """
 
     __slots__ = ["form", "labels"]
 
     def __init__(self, form: ufl.BaseForm, label_dict: Mapping = None):
-        """
-
-        Parameters
-        ----------
-        form
-            The form for this terms.
-        label_dict
-            Dictionary of key-value pairs corresponding to current form labels.
-            Defaults to None.
-
-        """
         self.form = form
         self.labels = label_dict or {}
 
@@ -113,14 +107,13 @@ class Term(object):
 
         Parameters
         ----------
-        label
+        label : firedrake.fml.form_manipulation_language.Label
             The label to return the value of.
 
         Returns
         -------
-        Any
+        typing.Any
             The value of a label.
-
         """
         return self.labels.get(label.label)
 
@@ -133,18 +126,17 @@ class Term(object):
 
         Parameters
         ----------
-        *labels
+        *labels : firedrake.fml.form_manipulation_language.Label
             A label or series of labels. A tuple is automatically returned if
             multiple labels are provided as arguments.
-        return_tuple
+        return_tuple : bool
             If True, forces a tuple to be returned even if only one label is
             provided as an argument. Defaults to False.
 
         Returns
         -------
-        bool
+        bool | tuple[bool, ...]
             Booleans corresponding to whether the term has the specified labels.
-
         """
         if len(labels) == 1 and not return_tuple:
             return labels[0].label in self.labels
@@ -156,14 +148,13 @@ class Term(object):
 
         Parameters
         ----------
-        other
+        other : firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
             The term or labelled form to add to this term.
 
         Returns
         -------
-        LabelledForm
+        firedrake.fml.form_manipulation_language.LabelledForm
             A labelled form containing the terms.
-
         """
         if self is NullTerm:
             return other
@@ -183,14 +174,13 @@ class Term(object):
 
         Parameters
         ----------
-        other
+        other : firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
             The term or labelled form to subtract from this term.
 
         Returns
         -------
-        LabelledForm
+        firedrake.fml.form_manipulation_language.LabelledForm
             A labelled form containing the terms.
-
         """
         other = other * Constant(-1.0)
         return self + other
@@ -203,14 +193,13 @@ class Term(object):
 
         Parameters
         ----------
-        other
+        other : float | firedrake.constant.Constant | ufl.algebra.Product
             The quantity to multiply this term by.
 
         Returns
         -------
-        Term
+        firedrake.fml.form_manipulation_language.Term
             The product of the term with the quantity.
-
         """
         return Term(other*self.form, self.labels)
 
@@ -227,14 +216,13 @@ class Term(object):
 
         Parameters
         ----------
-        other
+        other : float | firedrake.constant.Constant | ufl.algebra.Product
             The quantity to divide this term by.
 
         Returns
         -------
-        Term
+        firedrake.fml.form_manipulation_language.Term
             The quotient of the term divided by the quantity.
-
         """
         return self * (Constant(1.0) / other)
 
@@ -247,27 +235,26 @@ NullTerm = Term(None)
 # Labelled form class
 # ---------------------------------------------------------------------------- #
 class LabelledForm(object):
-    """
-    A form, broken down into terms that pair individual forms with labels.
+    r"""A form, broken down into terms that pair individual forms with labels.
 
     The LabelledForm object holds a list of terms, which pair
-    :class:`ufl.Form` objects with :class:`Label` s. The label_map
+    :class:`ufl.Form` objects with :class:`Label` objects. The label_map
     routine allows the terms to be manipulated or selected based on particular
     filters.
+
+    Parameters
+    ----------
+    *terms : firedrake.fml.form_manipulation_language.Term
+        Terms to combine to make the LabelledForm.
+
+    Raises
+    ------
+    TypeError
+        If any argument is not a term.
     """
     __slots__ = ["terms"]
 
     def __init__(self, *terms: Sequence[Term]):
-        """
-        Parameters
-        ----------
-        *terms : Term
-            Terms to combine to make the LabelledForm.
-
-        Raises
-        ------
-        TypeError: If any argument is not a term.
-        """
         if len(terms) == 1 and isinstance(terms[0], LabelledForm):
             self.terms = terms[0].terms
         else:
@@ -283,14 +270,13 @@ class LabelledForm(object):
 
         Parameters
         ----------
-        other
+        other : ufl.form.BaseForm | firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
             The form, term or labelled form to add to this labelled form.
 
         Returns
         -------
-        LabelledForm
+        firedrake.fml.form_manipulation_language.LabelledForm
             A labelled form containing the terms.
-
         """
         if type(other) is Term:
             return LabelledForm(*self, other)
@@ -313,14 +299,13 @@ class LabelledForm(object):
 
         Parameters
         ----------
-        other
+        other : ufl.form.BaseForm | firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
             The form, term or labelled form to subtract from this labelled form.
 
         Returns
         -------
-        LabelledForm
+        firedrake.fml.form_manipulation_language.LabelledForm
             A labelled form containing the terms.
-
         """
         if type(other) is Term:
             return LabelledForm(*self, -other)
@@ -343,15 +328,14 @@ class LabelledForm(object):
 
         Parameters
         ----------
-        other
+        other : float | firedrake.constant.Constant | ufl.algebra.Product
             The quantity to multiply this labelled form by. All terms in the
             form are multiplied.
 
         Returns
         -------
-        LabelledForm
+        firedrake.fml.form_manipulation_language.LabelledForm
             The product of all terms with the quantity.
-
         """
         return self.label_map(all_terms, lambda t: Term(other*t.form, t.labels))
 
@@ -363,15 +347,14 @@ class LabelledForm(object):
 
         Parameters
         ----------
-        other
+        other : float | firedrake.constant.Constant | ufl.algebra.Product
             The quantity to divide this labelled form by. All terms in the form
             are divided.
 
         Returns
         -------
-        LabelledForm
+        firedrake.fml.form_manipulation_language.LabelledForm
             The quotient of all terms with the quantity.
-
         """
         return self * (Constant(1.0) / other)
 
@@ -381,11 +364,11 @@ class LabelledForm(object):
         return -1 * self
 
     def __iter__(self) -> Sequence:
-        """Iterable of the terms in the labelled form."""
+        """Iterate over the terms in the labelled form."""
         return iter(self.terms)
 
     def __len__(self) -> int:
-        """Number of terms in the labelled form."""
+        """Return the number of terms in the labelled form."""
         return len(self.terms)
 
     def label_map(
@@ -398,20 +381,19 @@ class LabelledForm(object):
 
         Parameters
         ----------
-        term_filter
+        term_filter : collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], bool]
             A function to filter the labelled form's terms.
-        map_if_true
+        map_if_true : collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term | None]
             How to map the terms for which the term_filter returns True.
             Defaults to identity.
-        map_if_false
+        map_if_false : collections.abc.Callable[[firedrake.fml.form_manipulation_language.Term], firedrake.fml.form_manipulation_language.Term | None]
             How to map the terms for which the term_filter returns False.
             Defaults to identity.
 
         Returns
         -------
-        LabelledForm
+        firedrake.fml.form_manipulation_language.LabelledForm
             A new labelled form with the terms mapped.
-
         """
         # FIXME: The rendered docstring for this method is a mess, the lambda
         # hackery at the top goes some way to fix this, but this is probably a
@@ -439,16 +421,15 @@ class LabelledForm(object):
     def form(self) -> ufl.BaseForm:
         """Provide the whole form from the labelled form.
 
+        Returns
+        -------
+        ufl.form.BaseForm
+            The whole form corresponding to all the terms.
+
         Raises
         ------
         TypeError
             If the labelled form has no terms.
-
-        Returns
-        -------
-        ufl.BaseForm
-            The whole form corresponding to all the terms.
-
         """
         # Throw an error if there is no form
         if len(self.terms) == 0:
@@ -458,7 +439,19 @@ class LabelledForm(object):
 
 
 class Label(object):
-    """Object for tagging forms, allowing them to be manipulated."""
+    r"""Object for tagging forms, allowing them to be manipulated.
+
+    Parameters
+    ----------
+    label : str
+        The name of the label.
+    value : typing.Any
+        The value for the label to take. Can be any type (subject to the
+        validator). Defaults to True.
+    validator : collections.abc.Callable | None
+        Function to check the validity of any value later passed to the
+        label. Defaults to None.
+    """
 
     __slots__ = ["label", "default_value", "value", "validator"]
 
@@ -469,19 +462,6 @@ class Label(object):
         value: Any = True,
         validator: Optional[Callable] = None
     ):
-        """
-        Parameters
-        ----------
-        label
-            The name of the label.
-        value
-            The value for the label to take. Can be any type (subject to the
-            validator). Defaults to True.
-        validator
-            Function to check the validity of any value later passed to the
-            label. Defaults to None.
-
-        """
         self.label = label
         self.default_value = value
         self.validator = validator
@@ -495,23 +475,22 @@ class Label(object):
 
         Parameters
         ----------
-        target
+        target : ufl.form.BaseForm | firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
             The form, term or labelled form to be labelled.
-        value
+        value : typing.Any
             The value to attach to this label. Defaults to None.
+
+        Returns
+        -------
+        firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
+            A Term is returned if the target is a Term,
+            otherwise a LabelledForm is returned.
 
         Raises
         ------
         ValueError
             If the `target` is not a ufl.BaseForm, Term or
             LabelledForm.
-
-        Returns
-        -------
-        Union[Term, LabelledForm]
-            A Term is returned if the target is a Term,
-            otherwise a LabelledForm is returned.
-
         """
         # if value is provided, check that we have a validator function
         # and validate the value, otherwise use default value
@@ -530,7 +509,7 @@ class Label(object):
             new_labels.update({self.label: self.value})
             return Term(target.form, new_labels)
         else:
-            raise ValueError("Unable to label %s" % target)
+            raise ValueError(f"Unable to label {target}")
 
     def remove(self, target: Union[Term, LabelledForm]):
         """Remove a label from a term or labelled form.
@@ -540,14 +519,13 @@ class Label(object):
 
         Parameters
         ----------
-        target
+        target : firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
             Term or labelled form to have this label removed from.
 
         Raises
         ------
         ValueError
             If the `target` is not a Term or a LabelledForm.
-
         """
 
         if isinstance(target, LabelledForm):
@@ -560,7 +538,7 @@ class Label(object):
             except KeyError:
                 return target
         else:
-            raise ValueError("Unable to unlabel %s" % target)
+            raise ValueError(f"Unable to unlabel {target}")
 
     def update_value(self, target: Union[Term, LabelledForm], new: Any):
         """Update the label of a term or labelled form.
@@ -570,9 +548,9 @@ class Label(object):
 
         Parameters
         ----------
-        target
+        target : firedrake.fml.form_manipulation_language.Term | firedrake.fml.form_manipulation_language.LabelledForm
             Term or labelled form to have this label updated.
-        new
+        new : typing.Any
             The new value for this label to take. The type is subject to the
             label's validator (if it has one).
 
@@ -580,7 +558,6 @@ class Label(object):
         ------
         ValueError
             If the `target` is not a Term or a LabelledForm.
-
         """
 
         if isinstance(target, LabelledForm):
@@ -593,7 +570,7 @@ class Label(object):
             except KeyError:
                 return target
         else:
-            raise ValueError("Unable to relabel %s" % target)
+            raise ValueError(f"Unable to relabel {target}")
 
 
 # ---------------------------------------------------------------------------- #

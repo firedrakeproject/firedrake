@@ -7,7 +7,7 @@ def _get_split_solvers(solver):
     from firedrake import dmhooks
 
     with solver.inserted_options(), \
-            dmhooks.add_hooks(solver.snes.dm, solver, appctx=solver._ctx):
+            dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx):
         return solver.snes.getFieldSplitSubSNES()
 
 
@@ -22,7 +22,7 @@ def _solve_native(solver, rhs=None):
         v.copy(x)
     with ExitStack() as stack:
         stack.enter_context(solver.inserted_options())
-        stack.enter_context(dmhooks.add_hooks(solver.snes.dm, solver, appctx=solver._ctx))
+        stack.enter_context(dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx))
         b = None if rhs is None else stack.enter_context(rhs.dat.vec_ro)
         solver.snes.solve(b, x)
     with u.dat.vec_wo as v:
@@ -511,7 +511,7 @@ def test_fieldsplit_snes_nested(auxiliary, group, reverse_sweep, late_type):
         from firedrake import dmhooks
 
         with nested_solver.inserted_options(), \
-                dmhooks.add_hooks(nested_solver.snes.dm, nested_solver, appctx=nested_solver._ctx):
+                dmhooks.add_hooks(nested_solver.snes.dm, nested_solver._ctx, appctx=nested_solver._ctx):
             nested_solver.snes.setUp()
             inner_fs = nested_solver.snes.getFieldSplitSubSNES()[0]
             assert inner_fs.getType() != 'fieldsplit'
@@ -611,7 +611,7 @@ def test_fieldsplit_snes_nullspaces():
     # Set up the native fieldsplit in the same way as a solve would.
     snes = solver.snes
     with solver.inserted_options(), \
-            dmhooks.add_hooks(snes.getDM(), solver, appctx=solver._ctx):
+            dmhooks.add_hooks(snes.getDM(), solver._ctx, appctx=solver._ctx):
         snes.setUp()
         split_ctxs = [dmhooks.get_appctx(child.dm) for child in snes.getFieldSplitSubSNES()]
 
@@ -679,7 +679,7 @@ def test_fieldsplit_snes_bcs_jp(pre_apply_bcs, mat_type, restrict):
     assert errornorm(p_exact, p) < 1e-9
     for child in solver.snes.getFieldSplitSubSNES():
         with solver.inserted_options(), \
-                dmhooks.add_hooks(solver.snes.dm, solver, appctx=solver._ctx):
+                dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx):
             ctx = dmhooks.get_appctx(child.dm)
         assert ctx.Jp is not None
         assert ctx.mat_type == mat_type
@@ -796,7 +796,7 @@ def test_fieldsplit_snes_child_fd():
     u, p = w.subfunctions
     assert errornorm(Constant(0.8/0.99), u) < 1e-8
     assert solver.snes.dm != solver.snes.getFieldSplitSubSNES()[0].dm
-    with solver.inserted_options(), dmhooks.add_hooks(solver.snes.dm, solver, appctx=solver._ctx):
+    with solver.inserted_options(), dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx):
         J, P, _ = solver.snes.getJacobian()
         solver.snes.computeJacobian(solver.snes.getSolution(), J, P)
     expected = assemble(derivative(F, w))

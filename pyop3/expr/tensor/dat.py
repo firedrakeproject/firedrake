@@ -3,8 +3,8 @@ from __future__ import annotations
 import collections
 import contextlib
 import math
-import numbers
 import typing
+import weakref
 from collections.abc import Iterable, Sequence
 from functools import cached_property
 from types import GeneratorType
@@ -173,26 +173,26 @@ class Dat(Tensor):
 
     # TODO: global_max as well (can remove some code from Gusto)
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "max")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "min")
 
     @property
-    def max(self) -> numbers.Number:
+    def max(self) -> NumberT:
         """Return the global maximum value held by the dat."""
         with self.vec_ro as v:
             _, x = v.max()
         return x
 
     @property
-    def min(self) -> numbers.Number:
+    def min(self) -> NumberT:
         """Return the global minimum value held by the dat."""
         with self.vec_ro as v:
             _, x = v.min()
@@ -230,7 +230,7 @@ class Dat(Tensor):
         return cls.zeros(dat.axes, dtype=dat.dtype, **kwargs)
 
     @classmethod
-    def full(cls, axes, fill_value: numbers.Number, dtype=AbstractBuffer.DEFAULT_DTYPE, *, buffer_kwargs=idict(), **kwargs) -> Dat:
+    def full(cls, axes, fill_value: NumberT, dtype=AbstractBuffer.DEFAULT_DTYPE, *, buffer_kwargs=idict(), **kwargs) -> Dat:
         axes = as_axis_tree(axes)
         buffer = ArrayBuffer.full(axes.unindexed.local_max_size, fill_value, dtype=dtype, sf=axes.unindexed.sf, **buffer_kwargs)
         return cls(axes, buffer=buffer, **kwargs)
@@ -302,8 +302,8 @@ class Dat(Tensor):
     def _full_str(self) -> str:
         try:
             return "\n".join(
-                f"{self.name}[{self.axes.layouts2[leaf_path]}]"
-                for leaf in self.axes.leaf_paths
+                f"{self.name}[{self.axes.layouts2[lp]}]"
+                for lp in self.axes.leaf_paths
             )
         # FIXME: lazy fallback because failures make debugging annoying
         except:  # noqa: E722
@@ -403,6 +403,10 @@ class Dat(Tensor):
         """
         return self.as_array("wo", include_ghosts=True)
 
+    @data_wo_with_halos.setter
+    def data_wo_with_halos(self, value: np.ndarray | NumberT):
+        self.data_wo_with_halos[...] = value
+
     @property
     def data_rw_with_halos(self) -> np.ndarray:
         """Return a modifiable view of the data stored by the dat.
@@ -412,6 +416,10 @@ class Dat(Tensor):
         """
         return self.as_array("rw", include_ghosts=True)
 
+    @data_rw_with_halos.setter
+    def data_rw_with_halos(self, value: np.ndarray | NumberT):
+        self.data_rw_with_halos[...] = value
+
     # TODO: eventually deprecate this
     @property
     def data_with_halos(self):
@@ -420,10 +428,43 @@ class Dat(Tensor):
     def as_array(
         self,
         mode: Literal["ro", "wo", "rw"],
-        block_shape: tuple[numbers.Integral, ...] | None = None,
+        block_shape: tuple[IntegerT, ...] | None = None,
         *,
         include_ghosts: bool = False,
     ) -> ArrayT:
+        """Return the entries of the dat as an array.
+
+        Parameters
+        ----------
+        mode : typing.Literal["ro", "wo", "rw"]
+            The access mode. ``"ro"`` gives read-only access, ``"wo"`` gives
+            write-only access and ``"rw"`` gives read-write access.
+        block_shape : tuple[numbers.Integral, ...] | None
+            The trailing shape of the returned array. Default is the block shape
+            of the axes.
+        include_ghosts : bool
+            Whether to include the ghost and constrained entries. Default is
+            :data:`False`.
+
+        Returns
+        -------
+        numpy.ndarray | pyop3.arrayref.ArrayReference
+            A view of the buffer, or a reference that writes back to the buffer
+            if the entries are not a slice of the buffer and the mode is not
+            read-only.
+
+        Raises
+        ------
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
+        """
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as an array. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
+
         if block_shape is None:
             block_shape = self.axes.block_shape
 
@@ -489,20 +530,33 @@ class Dat(Tensor):
         mode: Literal["ro", "rw", "wo"],
         block_shape: collections.abc.Iterable[int, ...] | int | None = None,
     ) -> GeneratorType[PETSc.Vec]:
-        """Expose the owned entries as a PETSc vector.
+        """Return a context manager that gives a PETSc Vec wrapping the data.
 
         Parameters
         ----------
-        mode : {"ro", "rw", "wo"}
-            Read-only, read-write, or write-only access to the vector.
-        block_shape : iterable of int or int, optional
-            Shape of each vector block. The axis block shape is the default.
+        mode : typing.Literal["ro", "rw", "wo"]
+            The access mode. ``"ro"`` gives read-only access, ``"rw"`` gives
+            read-write access and ``"wo"`` gives write-only access.
+        block_shape : collections.abc.Iterable[int] | int | None
+            The block shape that sets the block size of the Vec. Default is the
+            block size of the axes.
 
-        Yields
+        Returns
+        -------
+        contextlib.AbstractContextManager[petsc4py.PETSc.Vec]
+            A context manager that yields a PETSc Vec wrapping the data.
+
+        Raises
         ------
-        petsc4py.PETSc.Vec
-            The vector for the selected owned entries.
+        pyop3.exceptions.InvalidArrayAccessException
+            If the dat has a transform, for example a reshape.
+
         """
+        if self.transform is not None:
+            raise pyop3.exceptions.InvalidArrayAccessException(
+                "Cannot view a Dat with a transform, for example a reshape, as a PETSc Vec. "
+                "Use a compiled assignment, for example with eager_strategy='compile', to read or write it."
+            )
         if self.dtype != PETSc.ScalarType:
             raise RuntimeError(
                 f"Cannot create a PETSc Vec with data type '{self.dtype}', "
@@ -633,7 +687,7 @@ class Dat(Tensor):
         return self._lazy_work_vec
 
     @property
-    def norm(self) -> numbers.Real:
+    def norm(self) -> RealT:
         """Compute the l2 norm of this `Dat`.
 
         .. note::
@@ -641,7 +695,7 @@ class Dat(Tensor):
            This acts on the flattened data (see also :meth:`inner`)."""
         return math.sqrt(self.inner(self).real)
 
-    def maxpy(self, alphas: Iterable[numbers.Number], dats: Iterable[Dat]) -> None:
+    def maxpy(self, alphas: Iterable[NumberT], dats: Iterable[Dat]) -> None:
         """Compute a sequence of axpy operations.
 
         This is equivalent to calling ``axpy`` for each pair of
@@ -658,7 +712,7 @@ class Dat(Tensor):
         for alpha, dat in zip(alphas, dats, strict=True):
             self.axpy(alpha, dat)
 
-    def axpy(self, alpha: numbers.Number, other: Dat) -> None:
+    def axpy(self, alpha: NumberT, other: Dat) -> None:
         """Compute the operation :math:`y = \\alpha x + y`.
 
         In this case, ``self`` is ``y`` and ``other`` is ``x``.
@@ -769,11 +823,11 @@ class CompositeDat(Terminal):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property

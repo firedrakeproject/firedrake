@@ -1,6 +1,7 @@
 import pytest
 from firedrake import *
 from firedrake.formmanipulation import ExtractSubBlock
+import ufl
 import numpy as np
 
 
@@ -20,6 +21,59 @@ def test_assemble_split_derivative():
     assert assemble(derivative(F, x))
 
 
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("mat_type", ["nest", "aij"])
+def test_assemble_split_derivative_coefficient_tuple(mat_type):
+    """Assemble the derivative of a form wrt a tuple of coefficients."""
+    mesh = UnitSquareMesh(3, 3)
+    V = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "CG", 2)
+    W = V * Q * V
+    x = SpatialCoordinate(mesh)
+    u = Function(V).interpolate(1 + x[0])
+    p = Function(Q).interpolate(2 + x[0]*x[1])
+    v, q, r = TestFunctions(W)
+    du, dp, _ = TrialFunctions(W)
+
+    F = inner(u*p, v)*dx + inner(p, q)*dx + inner(u, r)*dx
+    # The last column has a zero direction for both coefficients
+    J = ufl.derivative(F, (u, p), (du, dp))
+    J_ref = inner(du*p + u*dp, v)*dx + inner(dp, q)*dx + inner(du, r)*dx
+
+    actual = assemble(J, mat_type=mat_type).petscmat
+    expected = assemble(J_ref, mat_type=mat_type).petscmat
+    if mat_type == "nest":
+        blocks = [(actual.getNestSubMatrix(i, j), expected.getNestSubMatrix(i, j))
+                  for i, j in np.ndindex(3, 3)]
+    else:
+        blocks = [(actual, expected)]
+    for A, B in blocks:
+        A.axpy(-1, B, structure=PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN)
+        assert A.norm(PETSc.NormType.NORM_FROBENIUS) < 1e-12
+
+
+@pytest.mark.skipcomplex(reason="The derivative of u*p*dx does not conjugate the test function.")
+@pytest.mark.parallel([1, 2])
+def test_assemble_split_gradient_coefficient_tuple():
+    """Assemble the gradient of a functional wrt a tuple of coefficients."""
+    mesh = UnitSquareMesh(3, 3)
+    V = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "CG", 2)
+    W = V * Q
+    x = SpatialCoordinate(mesh)
+    u = Function(V).interpolate(1 + x[0])
+    p = Function(Q).interpolate(2 + x[0]*x[1])
+    v, q = TestFunctions(W)
+
+    dG = ufl.derivative(u*p*dx, (u, p), (v, q))
+    dG_ref = (v*p + u*q)*dx
+
+    actual = assemble(dG)
+    expected = assemble(dG_ref)
+    for a, e in zip(actual.subfunctions, expected.subfunctions):
+        assert np.allclose(a.dat.data_ro, e.dat.data_ro)
+
+
 def test_function_split_raises():
     mesh = UnitSquareMesh(1, 1)
     V = FunctionSpace(mesh, "DG", 0)
@@ -36,7 +90,7 @@ def test_function_split_raises():
         derivative(phi, f)
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="u**2 not complex Gateaux differentiable.")
+@pytest.mark.skipcomplex(reason="u**2 not complex Gateaux differentiable.")
 def test_split_function_derivative():
     mesh = UnitSquareMesh(1, 1)
     V = FunctionSpace(mesh, "DG", 0)
@@ -62,7 +116,7 @@ def test_split_function_derivative():
     assert np.allclose(actual.M.values, expect.M.values)
 
 
-@pytest.mark.skipif(utils.complex_mode, reason="inner(grad(u), grad(u)) not complex Gateaux differentiable.")
+@pytest.mark.skipcomplex(reason="inner(grad(u), grad(u)) not complex Gateaux differentiable.")
 def test_assemble_split_mixed_derivative():
     """Assemble the derivative of a form wrt part of mixed function."""
     mesh = UnitSquareMesh(1, 1)
@@ -173,8 +227,6 @@ def test_split_action_composition():
 @pytest.mark.parallel([1, 2])
 @pytest.mark.parametrize("cofunction", [True, False])
 def test_split_duplicate_mixed_spaces(cofunction):
-    from firedrake.solving_utils import _SNESContext
-
     mesh = UnitSquareMesh(2, 2)
     V = VectorFunctionSpace(mesh, "CG", 2)
     Q = FunctionSpace(mesh, "CG", 1)
@@ -193,11 +245,15 @@ def test_split_duplicate_mixed_spaces(cofunction):
         forcing = assemble(forcing)
     F -= forcing
 
-    problem = NonlinearVariationalProblem(F, w)
-    ctx = _SNESContext(problem, "aij", "aij")
-    split_ctxs = ctx.split(((0, 1), (2, 3)))
+    splitter = ExtractSubBlock()
+    blocks = [splitter.split(F, (fields,)) for fields in ((0, 1), (2, 3))]
+    W_01, W_23 = [block.arguments()[0].function_space() for block in blocks]
+    assert W_01 != W_23
+    assert len({W_01, W_23}) == 2
+    assert TestFunction(W_01) != TestFunction(W_23)
+
     w.assign(expected)
-    for split_ctx in split_ctxs:
-        residual = assemble(split_ctx.F)
+    for block in blocks:
+        residual = assemble(block)
         with residual.dat.vec_ro as vec:
             assert vec.norm() < 1e-10

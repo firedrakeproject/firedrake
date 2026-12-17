@@ -1,17 +1,18 @@
 import numpy
 from collections import namedtuple, OrderedDict
+from typing import Any
 
 from ufl import Coefficient, FunctionSpace
-from ufl.domain import MeshSequence
+from ufl.domain import AbstractDomain, MeshSequence
 
 from finat.ufl import FiniteElement
 
 import gem
-from gem.flop_count import count_flops
 
 import loopy as lp
 
 from tsfc import kernel_args
+from tsfc.flop_count import count_flops
 from finat.element_factory import as_fiat_cell, create_element
 from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type
 from tsfc.loopy import generate as generate_loopy
@@ -157,11 +158,6 @@ class KernelBuilderBase(_KernelBuilderBase):
     def set_cell_sizes(self, domains):
         """Setup a fake coefficient for "cell sizes" for each domain.
 
-        Parameters
-        ----------
-        domains : list or tuple
-            All domains in the form.
-
         This is required for scaling of derivative basis functions on
         physically mapped elements (Argyris, Bell, etc...).  We need a
         measure of the mesh size around each vertex (hence this lives
@@ -170,6 +166,12 @@ class KernelBuilderBase(_KernelBuilderBase):
         A domain of topological dimension 0 gets a ``(None, None)`` entry:
         every domain must keep its slot, since the active domain numbers
         index this dict positionally.
+
+        Parameters
+        ----------
+        domains : list or tuple
+            All domains in the form.
+
         """
         self._cell_sizes = {}
         for i, domain in enumerate(domains):
@@ -189,9 +191,9 @@ class KernelBuilderBase(_KernelBuilderBase):
         return create_element(element, **kwargs)
 
     def generate_arg_from_variable(self, var, dtype=None):
-        """Generate kernel arg from a :class:`gem.Variable`.
+        """Generate kernel arg from a :class:`gem.gem.Variable`.
 
-        :arg var: a :class:`gem.Variable`
+        :arg var: a :class:`gem.gem.Variable`
         :arg dtype: dtype of the kernel arg
         :returns: kernel arg
         """
@@ -254,7 +256,8 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_numbers = {}
+        self._entity_numbers: \
+            dict[AbstractDomain, dict[str | None, gem.Node | None]] = {}
         self._entity_ids = {}
         for i, domain in enumerate(domains):
             fiat_cell = as_fiat_cell(domain.ufl_cell())
@@ -288,7 +291,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_orientations = {}
+        self._entity_orientations: dict[Any, dict[str | None, Any]] = {}
         for i, domain in enumerate(domains):
             integral_type = self.integral_data_info.domain_integral_type_map[domain]
             variable_name = f"entity_orientations_{i}"
@@ -398,7 +401,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         coefficient_indices = tuple(tuple(v) for v in coefficient_indices.values())
         assert len(coefficient_indices) == len(info.coefficient_numbers)
 
-        ext_dict = {}
+        ext_dict: dict[AbstractDomain, tuple] = {}
         for domain, expr in self._entity_numbers.items():
             integral_type = info.domain_integral_type_map[domain]
             if integral_type == "exterior_facet":
@@ -414,7 +417,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         )
         args.extend(args_)
 
-        int_dict = {}
+        int_dict: dict[AbstractDomain, tuple] = {}
         for domain, expr in self._entity_numbers.items():
             integral_type = info.domain_integral_type_map[domain]
             if integral_type == "interior_facet":

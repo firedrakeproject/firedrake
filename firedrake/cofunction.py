@@ -19,9 +19,6 @@ from firedrake.mesh import extract_mesh_topologies
 from firedrake.petsc import PETSc
 
 
-__all__ = ["Cofunction", "RieszMap"]
-
-
 _with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_topologies(self.function_space().mesh()))
 
 
@@ -41,38 +38,37 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
     Note that the coefficients are always scalars: if the
     :class:`Cofunction` is vector-valued then this is specified in
     the :class:`.FunctionSpace`.
+
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.FiredrakeDualSpace | firedrake.cofunction.Cofunction
+        The dual space on which to build this :class:`Cofunction`.
+        If a :class:`Cofunction` is passed, its function space
+        will be used to build this cofunction.  In this
+        case, the function values are copied.
+    val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.cofunction.Cofunction | None
+        The initial values of this cofunction.
+        If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`Cofunction`, then the data will be shared.
+    name : str | None
+        A user-defined name for this :class:`Cofunction`.
+    dtype : :data:`numpy.typing.DTypeLike`
+        The data type of the values. The default is ``ScalarType``.
+    count : int | None
+        The :class:`ufl.Cofunction` count that gives the symbolic identity
+        of this :class:`Cofunction`.
+    parent : firedrake.cofunction.Cofunction | None
+        The :class:`Cofunction` whose data this cofunction views. If ``parent`` is
+        given, the data comes from ``parent.dat[self._parent_index]`` and
+        ``val`` is ignored. This argument is used to make subfunctions
+        and components of a :class:`Cofunction`.
+    parent_index : object
+        Unused. The parent index is determined from the function space.
     """
 
     @PETSc.Log.EventDecorator()
     @CofunctionMixin._ad_annotate_init
     def __init__(self, function_space, val=None, name=None, dtype=ScalarType,
                  count=None, parent: "Cofunction | None" = None, parent_index=None):
-        r"""Initialise a cofunction.
-
-            Parameters
-            ----------
-            function_space : FiredrakeDualSpace or Cofunction
-                The dual space on which to build this :class:`Cofunction`.
-                If a :class:`Cofunction` is passed, its function space
-                will be used to build this cofunction.  In this
-                case, the function values are copied.
-            val : array_like or pyop3.Dat or Cofunction, optional
-                The initial values of this cofunction.
-                If ``val`` is a :class:`pyop3.Dat` or a :class:`Cofunction`, then the data will be shared.
-            name : str, optional
-                A user-defined name for this :class:`Cofunction`.
-            dtype : numpy.dtype, optional
-                The data type of the values. The default is ``ScalarType``.
-            count : int, optional
-                The :class:`ufl.Cofunction` count that gives the symbolic identity
-                of this :class:`Cofunction`.
-            parent : Cofunction, optional
-                The :class:`Cofunction` whose data this cofunction views. If ``parent`` is
-                given, the data comes from ``parent.dat[parent_index]`` and
-                ``val`` is ignored. This argument is used to make subfunctions
-                and components of a :class:`Cofunction`.
-
-        """
 
         V = function_space
         if isinstance(V, Cofunction):
@@ -90,7 +86,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         self.comm = V.comm
         self._function_space = V
         self.uid = utils._new_uid(self.comm)
-        self._name = name or 'cofunction_%d' % self.uid
+        self._name = name or f"cofunction_{self.uid}"
         self._label = "a cofunction"
 
         self._parent = parent
@@ -131,12 +127,12 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
     @property
     def _mesh_topology(self):
-        """The mesh topology on which this cofunction is defined."""
+        """Return the mesh topology on which this cofunction is defined."""
         return self._function_space.topological.mesh()
 
     @property
     def dat(self) -> op3.Dat:
-        """The data of this cofunction, defined on the current topology of its mesh."""
+        """Return the data of this cofunction, defined on the current topology of its mesh."""
         self._migrate_to_current_topology()
         return self._dat
 
@@ -158,12 +154,15 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
     @PETSc.Log.EventDecorator()
     def copy(self, deepcopy=True):
-        r"""Return a copy of this :class:`firedrake.function.CoordinatelessFunction`.
+        r"""Return a copy of this :class:`firedrake.cofunction.Cofunction`.
 
-        :kwarg deepcopy: If ``True``, the default, the new
-            :class:`firedrake.function.CoordinatelessFunction` will allocate new space
+        Parameters
+        ----------
+        deepcopy : bool
+            If ``True``, the default, the new
+            :class:`firedrake.cofunction.Cofunction` will allocate new space
             and copy values.  If ``False``, then the new
-            :class:`firedrake.function.CoordinatelessFunction` will share the dof values.
+            :class:`firedrake.cofunction.Cofunction` will share the dof values.
         """
         dat = self.dat.copy() if deepcopy else self.dat
         return type(self)(self.function_space(),
@@ -210,14 +209,20 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
     def sub(self, i):
         r"""Extract the ith sub :class:`Cofunction` of this :class:`Cofunction`.
 
-        :arg i: the index to extract
+        Parameters
+        ----------
+        i : int | tuple[int, ...]
+            The index to extract.
 
+        Notes
+        -----
         See also :attr:`subfunctions`.
 
         If the :class:`Cofunction` is defined on a
-        :func:`~.VectorFunctionSpace` or :func:`~.TensorFunctionSpace`
+        :func:`.VectorFunctionSpace` or :func:`~.TensorFunctionSpace`
         this returns a proxy object indexing the ith component of the space,
-        suitable for use in boundary condition application."""
+        suitable for use in boundary condition application.
+        """
         if type(self.function_space().ufl_element()) is MixedElement:
             return self.subfunctions[i]
         elif not self.function_space().shape:
@@ -247,14 +252,14 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
         Parameters
         ----------
-        subset
-             A subset of the domain indicating the nodes to zero.
-             If `None` then the whole function is zeroed.
+        subset : pyop3.index_tree.tree.Index | None
+            A subset of the domain indicating the nodes to zero.
+            If ``None`` then the whole function is zeroed.
 
         Returns
         -------
         firedrake.cofunction.Cofunction
-            Returns `self`
+            Returns ``self``.
         """
         return self.assign(PETSc.ScalarType(0), subset=subset)
 
@@ -267,7 +272,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         ----------
         expr : ufl.form.BaseForm
             Expression to be assigned.
-        subset
+        subset : pyop3.index_tree.tree.Index | None
             Subset of values to assign to.
         expr_from_assemble : bool
             Flag indicating whether the expression results from an assemble operation
@@ -280,7 +285,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         Returns
         -------
         firedrake.cofunction.Cofunction
-            Returns `self`.
+            Returns ``self``.
 
         Notes
         -----
@@ -296,7 +301,6 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
         Assignment can only be performed for simple weighted sum expressions and constant
         values. Things like ``u.assign(2*v + Constant(3.0))``.
-
         """
         from firedrake.assign import Assigner, parse_subset
 
@@ -364,17 +368,16 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
         Parameters
         ----------
-        riesz_map : str or ufl.sobolevspace.SobolevSpace or
-        collections.abc.Callable
+        riesz_map : str | ufl.sobolevspace.SobolevSpace | collections.abc.Callable
             The Riesz map to use (`l2`, `L2`, or `H1`). This can also be a
             callable.
-        bcs: DirichletBC or list of DirichletBC
+        bcs : firedrake.bcs.DirichletBC | collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
             Boundary conditions to apply to the Riesz map.
-        solver_options: dict
+        solver_options : dict | None
             A dictionary of PETSc options to be passed to the solver.
-        options_prefix: str
+        options_prefix : str | None
             A PETSc options prefix to pass to the solver.
-        form_compiler_parameters: dict
+        form_compiler_parameters : dict | None
             A dictionary of form compiler parameters to be passed to the
             variational problem that solves for the Riesz map.
 
@@ -456,9 +459,9 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
         Parameters
         ----------
-        expression
+        expression : ufl.BaseForm
             A UFL BaseForm to adjoint interpolate.
-        ad_block_tag
+        ad_block_tag : str | None
             An optional string for tagging the resulting assemble
             block on the Pyadjoint tape.
         **kwargs
@@ -468,7 +471,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         Returns
         -------
         firedrake.cofunction.Cofunction
-            Returns `self`
+            Returns ``self``.
         """
         from firedrake import interpolate, assemble
         v, = self.arguments()
@@ -477,26 +480,31 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
     @property
     def cell_set(self):
-        r"""The :class:`pyop3.axis_tree.tree.IndexedAxisTree` of cells for the mesh on which this
-        :class:`Cofunction` is defined."""
+        r"""Return the :class:`pyop3.axis_tree.tree.IndexedAxisTree` of cells for the mesh on which this
+        :class:`Cofunction` is defined.
+        """
         return self.function_space()._mesh.cell_set
 
     def ufl_id(self):
         return self.uid
 
     def name(self):
-        r"""Return the name of this :class:`Cofunction`"""
+        r"""Return the name of this :class:`Cofunction`."""
         return self._name
 
     def label(self):
-        r"""Return the label (a description) of this :class:`Cofunction`"""
+        r"""Return the label (a description) of this :class:`Cofunction`."""
         return self._label
 
     def rename(self, name=None, label=None):
-        r"""Set the name and or label of this :class:`Cofunction`
+        r"""Set the name and/or label of this :class:`Cofunction`.
 
-        :arg name: The new name of the `Cofunction` (if not `None`)
-        :arg label: The new label for the `Cofunction` (if not `None`)
+        Parameters
+        ----------
+        name : str | None
+            The new name of the `Cofunction` (if not `None`).
+        label : str | None
+            The new label for the `Cofunction` (if not `None`).
         """
         if name is not None:
             self._name = name
@@ -511,7 +519,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
 
 class RieszMap:
-    """Return a map between dual and primal function spaces.
+    """A map between dual and primal function spaces.
 
     A `RieszMap` can be called on a `Cofunction` in the appropriate space to
     yield the `Function` which is the Riesz representer under the given inner
@@ -520,24 +528,24 @@ class RieszMap:
 
     Parameters
     ----------
-    function_space_or_inner_product: FunctionSpace or ufl.Form
+    function_space_or_inner_product : firedrake.functionspaceimpl.WithGeometryBase | firedrake.function.Function | firedrake.cofunction.Cofunction | ufl.Form | None
         The space from which to map, or a bilinear form defining an inner
         product.
-    sobolev_space: str or ufl.sobolevspace.SobolevSpace.
+    sobolev_space : str | ufl.sobolevspace.SobolevSpace
         Used to determine the inner product.
-    bcs: DirichletBC or list of DirichletBC
+    bcs : firedrake.bcs.DirichletBC | collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
         Boundary conditions to apply to the Riesz map.
-    solver_parameters: dict
+    solver_parameters : dict | None
         A dictionary of PETSc options to be passed to the solver.
-    options_prefix: str
-        A PETSc options prefix to be passed to the solver.
-    form_compiler_parameters: dict
+    form_compiler_parameters : dict | None
         A dictionary of form compiler parameters to be passed to the
         variational problem that solves for the Riesz map.
-    restrict: bool
+    restrict : bool
         If `True`, use restricted function spaces in the Riesz map solver.
     constant_jacobian : bool
         Whether the matrix associated with the map is constant.
+    options_prefix : str | None
+        A PETSc options prefix to be passed to the solver.
     """
 
     def __init__(self, function_space_or_inner_product=None,
@@ -648,7 +656,6 @@ class RieszMap:
 
     @property
     def constant_jacobian(self) -> bool:
-        """Whether the matrix associated with the map is constant.
-        """
+        """Return whether the matrix associated with the map is constant."""
 
         return self._constant_jacobian
