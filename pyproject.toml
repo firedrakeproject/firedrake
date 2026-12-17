@@ -209,6 +209,46 @@ ignore = [
   "E501", # line too long
 ]
 
+[tool.numpydoc_validation]
+# See https://numpydoc.readthedocs.io/en/stable/validation.html#built-in-validation-checks
+checks = [
+  "all",
+  # The following should be gradually removed
+  "GL08",  # existence of docstring
+  "RT01",  # missing returns section
+  "PR01",  # undocumented parameters
+  "PR02",  # unknown parameters
+  "GL01",  # docstring starts on the line after the quotes
+  "GL02",  # closing quotes on the line after the last text
+  "SS06",  # single line summary
+  "PR03",  # parameter order
+  "RT02",  # return section type
+  "PR04",  # parameter has no type
+  "RT05",  # return section punctuation
+  "SS03",  # summary section grammar
+  "RT03",  # return section description
+  "GL03",  # double line break
+  "SA04",  # see also section description
+  "PR09",  # parameter description punctuation
+  "PR08",  # parameter description capital letter
+  "YD01",  # missing Yields section
+  "PR10",  # paramter requires space before colon
+  "SS01",  # missing summary
+  "GL07",  # sections in wrong order
+  "GL06",  # found unknown section
+  "SS05",  # summary must start with infinitive verb
+  "SS02",  # summary must start with capital letter
+  "PR07",  # parameter has no description
+  "RT04",  # return value description must start with capital letter
+  # don't require summary, See Also, and Examples sections
+  "ES01",
+  "SA01",
+  "EX01",
+]
+exclude_files = [  # these have to be valid regex
+  'firedrake/randomfunctiongen\.py',
+]
+
 [tool.pyrefly]
 project-excludes = ["**/firedrake/_check*"]
 check-unannotated-defs = true
@@ -221,6 +261,7 @@ infer-return-types = "never"
 no-any-return = "error"
 unannotated-return = "error"
 implicit-any-parameter = "error"
+unused-type-ignore = "error"
 
 [[tool.pyrefly.sub-config]]
 matches = "firedrake/**/*"
@@ -305,12 +346,7 @@ not-iterable = "ignore"
 redundant-condition = "ignore"
 unannotated-return = "ignore"
 unbound-name = "ignore"
-unexpected-keyword = "ignore"
-unknown-name = "ignore"
-unnecessary-type-conversion = "ignore"
-unresolvable-dunder-all = "ignore"
 unsupported-operation = "ignore"
-untyped-import = "ignore"
 
 [[tool.pyrefly.sub-config]]
 matches = "tsfc/**/*"

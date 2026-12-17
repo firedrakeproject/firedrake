@@ -164,13 +164,13 @@ def delta_elimination(variable, sum_indices, args, rest, index_replacer, return_
 
     Parameters
     ----------
-    variable : gem.Node
+    variable : gem.gem.Node
         The return variable.
     sum_indices : tuple
         The sum indices of the monomial.
     args : tuple
         The atomic factors of the monomial.
-    rest : gem.Node
+    rest : gem.gem.Node
         The remaining factor of the monomial.
     index_replacer : gem.node.MemoizerArg
         The memoizer that replaces indices.
