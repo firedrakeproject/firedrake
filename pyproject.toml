@@ -245,8 +245,8 @@ checks = [
   "SA01",
   "EX01",
 ]
-exclude_files = [ 
-  'firedrake/randomfunctiongen.py',
+exclude_files = [  # these have to be valid regex
+  'firedrake/randomfunctiongen\.py',
 ]
 
 [tool.pyrefly]

@@ -66,6 +66,7 @@ typecheck:
 	@echo "    Type checking tsfc"
 	@python3 -m pyrefly check tsfc
 
+# numpydoc uses the `ast` Python module which doesn't work with Cython
 .PHONY: doclint
 doclint:
 	@echo "    Linting firedrake docstrings"
