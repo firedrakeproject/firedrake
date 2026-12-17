@@ -1,20 +1,19 @@
 Scalar wave equation with higher-order mass lumping
 ===================================================
 
-Introduction
-************
+.. rst-class:: emphasis
 
-In this demo, we solve the scalar wave equation with a fully explicit, higher-order
-(up to degree 5) mass lumping technique for triangular and tetrahedral meshes.
+    In this demo, we solve the scalar wave equation with a fully explicit, higher-order
+    (up to degree 5) mass lumping technique for triangular and tetrahedral meshes.
+
+    The demo was contributed by `Keith J. Roberts <mailto:krober@usp.br>`__.
+
 This scalar wave equation is widely used in seismology to model seismic waves and is especially popular
 in algorithms for geophysical exploration such as Full Waveform
 Inversion and Reverse Time Migration. This tutorial demonstrates how to
 use the mass-lumped triangular elements originally discovered in
 :cite:`Chin:1999` and later improved upon in :cite:`Geevers:2018` in the
 Firedrake computing environment.
-
-The short tutorial was prepared by `Keith J. Roberts <mailto:krober@usp.br>`__
-
 
 The scalar wave equation is:
 
