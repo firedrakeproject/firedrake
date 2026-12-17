@@ -66,6 +66,11 @@ typecheck:
 	@echo "    Type checking tsfc"
 	@python3 -m pyrefly check tsfc
 
+.PHONY: doclint
+doclint:
+	@echo "    Linting firedrake docstrings"
+	@numpydoc lint firedrake/matrix.py
+
 # NOTE: It is recommended to run this command from inside the 'firedrake'
 # Docker image to reduce the likelihood of test failures.
 .PHONY: test_durations
