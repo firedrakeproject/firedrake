@@ -246,7 +246,7 @@ checks = [
   "EX01",
 ]
 exclude_files = [ 
-  '^firedrake/randomfunctiongen\.py$',
+  'firedrake/randomfunctiongen.py',
 ]
 
 [tool.pyrefly]
