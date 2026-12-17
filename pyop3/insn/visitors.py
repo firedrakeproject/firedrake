@@ -234,7 +234,7 @@ def _(called_func: pyop3.insn.CalledFunction, /) -> pyop3.insn.InstructionList:
 
             materialized_arg = pyop3.buffer.IndexedBuffer(local_tensor.buffer, ())
         elif isinstance(func_arg, pyop3.expr.OpaqueTerminal):
-            materialized_arg = func_arg
+            materialized_arg = func_arg.buffer_view
         else:
             materialized_arg = pyop3.buffer.IndexedBuffer(func_arg.buffer, ())
 
