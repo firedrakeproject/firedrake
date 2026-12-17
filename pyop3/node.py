@@ -10,9 +10,9 @@ from typing import Any
 
 from immutabledict import immutabledict as idict
 
+import pyop3.collections
 import pyop3.obj
 from pyop3 import utils
-from pyop3.collections import OrderedFrozenSet
 
 
 def postorder(method):
@@ -95,7 +95,7 @@ class Visitor(abc.ABC):
         if reuse_results:
             result_cache = {}
         else:
-            result_cache = None
+            result_cache = pyop3.collections.AlwaysEmptyDict()
 
         self.reuse_results = reuse_results
 
@@ -221,10 +221,10 @@ class NodeTransformer(NodeVisitor, abc.ABC):
 class NodeCollector(NodeVisitor, abc.ABC):
 
     @functools.singledispatchmethod
-    def process(self, obj: Any, /) -> OrderedFrozenSet:
+    def process(self, obj: Any, /) -> pyop3.collections.OrderedFrozenSet:
         return super().process(obj)
 
     @process.register(tuple)
     @postorder
-    def _(self, tuple_, visited, /) -> OrderedFrozenSet:
-        return OrderedFrozenSet().union(*visited.values())
+    def _(self, tuple_, visited, /) -> pyop3.collections.OrderedFrozenSet:
+        return pyop3.collections.OrderedFrozenSet().union(*visited.values())

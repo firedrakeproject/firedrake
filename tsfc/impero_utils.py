@@ -121,7 +121,7 @@ def inline_temporaries(expressions, ops):
                       reference counting
     :arg ops: ordered list of Impero terminals
     :returns: a filtered ``ops``, without the unnecessary
-              :class:`impero.Evaluate`s
+              :class:`tsfc.impero.Evaluate`
     """
     refcount = collect_refcount(expressions)
 

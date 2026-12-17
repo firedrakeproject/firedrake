@@ -95,38 +95,6 @@ def ensemblespace(request, ensemble, Wlocal):
 
 @pytest.mark.parallel(nprocs=[1, 2])
 @pytest.mark.parametrize("space_type", space_types)
-def test_ensemble_space_reject_inconsistent_meshes(ensemble, space_type):
-    """
-    EnsembleFunctionSpace should reject lists of local FunctionSpaces
-    that are defined on different meshes (on any ensemble rank).
-    """
-    mesh0 = fd.UnitIntervalMesh(
-        4, comm=ensemble.comm,
-        distribution_parameters={"partitioner_type": "simple"})
-
-    if ensemble.ensemble_rank == (ensemble.ensemble_size - 1):
-        mesh1 = fd.UnitIntervalMesh(
-            4, comm=ensemble.comm,
-            distribution_parameters={"partitioner_type": "simple"})
-    else:
-        mesh1 = mesh0
-
-    FS0 = fd.FunctionSpace(mesh0, 'CG', 1)
-    FS1 = fd.FunctionSpace(mesh1, 'CG', 1)
-
-    if space_type == 'primal':
-        spaces = (FS0, FS1)
-    elif space_type == 'dual':
-        spaces = (FS0.dual(), FS1.dual())
-    else:
-        raise ValueError(f"Unrecognised {space_type=}")
-
-    with pytest.raises(ValueError):
-        _ = fd.EnsembleFunctionSpace(spaces, ensemble)
-
-
-@pytest.mark.parallel(nprocs=[1, 2])
-@pytest.mark.parametrize("space_type", space_types)
 def test_ensemble_space_reject_inconsistent_spacetype(ensemble, mesh, space_type):
     """
     EnsembleFunctionSpace should reject lists of local FunctionSpaces

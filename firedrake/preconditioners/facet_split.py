@@ -230,10 +230,19 @@ def split_dofs(elem):
 
 
 def restricted_dofs(celem, felem):
-    """ Find which DOFs from felem are on celem
-    :arg celem: the restricted :class:`finat.finiteelementbase.FiniteElementBase`
-    :arg felem: the unrestricted :class:`finat.finiteelementbase.FiniteElementBase`
-    :returns: :class:`numpy.ndarray` with indices of felem that correspond to celem
+    """Find which DOFs from felem are on celem.
+
+    Parameters
+    ----------
+    celem : finat.finiteelementbase.FiniteElementBase
+        The restricted :class:`finat.finiteelementbase.FiniteElementBase`.
+    felem : finat.finiteelementbase.FiniteElementBase
+        The unrestricted :class:`finat.finiteelementbase.FiniteElementBase`.
+
+    Returns
+    -------
+    numpy.ndarray
+        :class:`numpy.ndarray` with indices of felem that correspond to celem.
     """
     indices = numpy.full((celem.space_dimension(),), -1, dtype=PETSc.IntType)
     cdofs = celem.entity_dofs()

@@ -22,7 +22,7 @@ class ReconstructionError(Exception):
 
 class ReconstructIntegrand(DAGTraverser):
 
-    """Reconstruct a :class:`ufl.Expr` with coefficients, arguments and
+    """A reconstructor for a :class:`ufl.core.expr.Expr` with coefficients, arguments and
     domain data on the target mesh level."""
 
     def __init__(self, dispatch, coefficient_mapping=None):
@@ -71,7 +71,7 @@ class ReconstructIntegrand(DAGTraverser):
 
 @singledispatch
 def _reconstruct(expr, self, coefficient_mapping=None):
-    """Fallback case: leave an expression with no registered handler unchanged."""
+    """Leave an expression with no registered handler unchanged."""
     return expr
 
 
@@ -86,7 +86,7 @@ def refine(expr, self, coefficient_mapping=None):
 
 
 def as_ufl_domain(obj):
-    """Return the underlying ufl domain"""
+    """Return the underlying ufl domain."""
     if isinstance(obj, _SNESContext):
         obj = obj._problem
     if isinstance(obj, firedrake.NonlinearVariationalProblem):
@@ -163,12 +163,21 @@ def reconstruct_expr(expr, self, coefficient_mapping=None):
 def reconstruct_form(form, self, coefficient_mapping=None):
     """Return a coarse or fine mesh version of a form.
 
-    :arg form: The :class:`~ufl.classes.Form` to reconstruct.
-    :kwarg coefficient_mapping: an optional map from coefficients to their
+    Parameters
+    ----------
+    form : ufl.form.Form | None
+        The :class:`~ufl.classes.Form` to reconstruct.
+    self : collections.abc.Callable
+        The mesh reconstruction function.
+    coefficient_mapping : dict | None
+        An optional map from coefficients to their
         reconstructed equivalents.
 
+    Notes
+    -----
     This maps over the form and replaces coefficients and arguments
-    with their coarse/fine mesh equivalents."""
+    with their coarse/fine mesh equivalents.
+    """
     if form is None:
         return None
 

@@ -12,7 +12,7 @@ from firedrake.adjoint_utils.checkpointing import maybe_disk_checkpoint
 
 
 def extract_subfunction(u, V):
-    """If V is a subspace of the function-space of u, return the component of u that is in that subspace."""
+    r"""Return the component of u in V if V is a subspace of the function space of u."""
     if V.index is not None:
         # V is an indexed subspace of a MixedFunctionSpace
         return u.sub(V.index)
@@ -147,7 +147,7 @@ class GenericSolveBlock(Block):
         return replace_coeffs
 
     def _replace_form(self, form, func=None):
-        """Replace the form coefficients with checkpointed values
+        """Replace the form coefficients with checkpointed values.
 
         func represents the initial guess if relevant.
         """
@@ -847,8 +847,7 @@ class ProjectBlock(SolveVarFormBlock):
 
 
 class SupermeshProjectBlock(Block):
-    r"""
-    Annotates supermesh projection.
+    r"""A block for annotating supermesh projection.
 
     Suppose we have a source space, :math:`V_A`, and a target space,
     :math:`V_B`. Projecting a source from :math:`V_A` to :math:`V_B` amounts to
@@ -862,7 +861,7 @@ class SupermeshProjectBlock(Block):
       * :math:`M_{AB}` is the mixed mass matrix for :math:`V_A` and
         :math:`V_B`,
       * :math:`v_A` and :math:`v_B` are vector representations of the source
-        and target :class:`firedrake.function.Function` s.
+        and target :class:`firedrake.function.Function`\s.
 
     This can be broken into two steps:
       Step 1. form RHS, multiplying the source with the mixed mass matrix;
@@ -935,8 +934,7 @@ class SupermeshProjectBlock(Block):
 
     def evaluate_adj_component(self, inputs, adj_inputs, block_variable, idx,
                                prepared=None):
-        """
-        Evaluate the adjoint to one output of the block
+        """Evaluate the adjoint to one output of the block.
 
         Recall that the forward propagation can be broken down as:
           Step 1. multiply :math:`w := M_{AB} * v_A`;
@@ -958,8 +956,10 @@ class SupermeshProjectBlock(Block):
 
     def evaluate_tlm_component(self, inputs, tlm_inputs, block_variable, idx,
                                prepared=None):
-        """
+        """Evaluate the tangent linear model (TLM) component of the block.
+
         Given that the input is a `Function`, we just have a linear operation.
+
         As such, the tlm is just the sum of each tlm input projected into the
         target space.
         """

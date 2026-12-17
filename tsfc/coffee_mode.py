@@ -39,7 +39,7 @@ def flatten(var_reps, index_cache):
     assignments.
 
     :arg var_reps: series of (return variable, [integral representation]) pairs
-    :arg index_cache: cache :py:class:`dict` for :py:func:`unconcatenate`
+    :arg index_cache: cache :class:`dict` for :func:`gem.unconcatenate.unconcatenate`
 
     :returns: series of (return variable, GEM expression root) pairs
     """

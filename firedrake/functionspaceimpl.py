@@ -65,16 +65,16 @@ def check_element(element, top=True):
 
     Parameters
     ----------
-    element :
+    element : finat.ufl.finiteelementbase.FiniteElementBase
         The :class:`UFL element
         <finat.ufl.finiteelementbase.FiniteElementBase>` to check.
     top : bool
-        Are we at the top element (in which case the modifier is legal).
+        Are we at the top element (in which case the modifier is legal)?
 
     Returns
     -------
-
-    ``None`` if the element is legal.
+    None
+        ``None`` if the element is legal.
 
     Raises
     ------
@@ -115,22 +115,29 @@ def create_element(ufl_element):
 
 @functools.singledispatch
 def scalar_element(element: finat.ufl.FiniteElementBase) -> finat.ufl.FiniteElementBase:
-    """Unwrap vector shape"""
+    """Unwrap vector shape."""
     assert not isinstance(element, finat.ufl.MixedElement)
     return element
 
 
 @scalar_element.register
 def _(element: finat.ufl.VectorElement | finat.ufl.TensorElement) -> finat.ufl.FiniteElementBase:
-    """Unwrap vector shape"""
+    """Unwrap vector shape."""
     return utils.single_valued(element.sub_elements)
 
 
 def entity_dofs_key(entity_dofs):
     """Provide a canonical key for an entity_dofs dict.
 
-    :arg entity_dofs: The FInAT entity_dofs.
-    :returns: A tuple of canonicalised entity_dofs (suitable for
+    Parameters
+    ----------
+    entity_dofs : dict
+        The FInAT entity_dofs.
+
+    Returns
+    -------
+    tuple
+        A tuple of canonicalised entity_dofs (suitable for
         caching).
     """
     key = []
@@ -146,8 +153,15 @@ def entity_dofs_key(entity_dofs):
 def entity_permutations_key(entity_permutations):
     """Provide a canonical key for an entity_permutations dict.
 
-    :arg entity_permutations: The FInAT entity_permutations.
-    :returns: A tuple of canonicalised entity_permutations (suitable for
+    Parameters
+    ----------
+    entity_permutations : dict
+        The FInAT entity_permutations.
+
+    Returns
+    -------
+    tuple
+        A tuple of canonicalised entity_permutations (suitable for
         caching).
     """
     key = []
@@ -195,7 +209,7 @@ def _num_entity_dofs(element):
 
 
 class WithGeometryBase:
-    r"""Attach geometric information to a :class:`~.FunctionSpace`.
+    r"""Geometric information attached to a :class:`~.FunctionSpace`.
 
     Function spaces on meshes with different geometry but the same
     topology can share data, except for their UFL cell.  This class
@@ -203,13 +217,12 @@ class WithGeometryBase:
 
     Parameters
     ----------
-    function_space : FunctionSpace or MixedFunctionSpace
+    function_space : firedrake.functionspaceimpl.FunctionSpace | firedrake.functionspaceimpl.MixedFunctionSpace
         Topological function space to attach geometry to.
-    mesh : MeshGeometry
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
         Mesh with geometric information to use.
-    parent : WithGeometry
-        Parent geometric function space if exists.
-
+    parent : firedrake.functionspaceimpl.WithGeometryBase | None
+        Parent geometric function space, if one exists.
     """
     node_label = "nodes"
 
@@ -249,13 +262,12 @@ class WithGeometryBase:
 
         Parameters
         ----------
-        function_space : FunctionSpace or MixedFunctionSpace
+        function_space : firedrake.functionspaceimpl.FunctionSpace | firedrake.functionspaceimpl.MixedFunctionSpace
             Topological function space to attach geometry to.
-        mesh : MeshGeometry
+        mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
             Mesh with geometric information to use.
-        parent : WithGeometry
-            Parent geometric function space if exists.
-
+        parent : firedrake.functionspaceimpl.WithGeometryBase | None
+            Parent geometric function space, if one exists.
         """
         warnings.warn(
             "'WithGeometry.create' is deprecated, instantiate them directly instead",
@@ -285,11 +297,11 @@ class WithGeometryBase:
         return self.parent
 
     def ufl_function_space(self):
-        r"""The :class:`~ufl.classes.FunctionSpace` this object represents."""
+        r"""Return the :class:`~ufl.classes.FunctionSpace` this object represents."""
         return self
 
     def ufl_cell(self):
-        r"""The :class:`~ufl.classes.Cell` this FunctionSpace is defined on."""
+        r"""Return the :class:`~ufl.classes.Cell` this FunctionSpace is defined on."""
         return self.mesh().ufl_cell()
 
     @cached_property
@@ -315,25 +327,33 @@ class WithGeometryBase:
 
     @property
     def num_work_functions(self):
-        r"""The number of checked out work functions."""
+        r"""Return the number of checked out work functions."""
         cache = self.mesh().get_work_function_cache(self.ufl_element())
         return sum(cache.values())
 
     @property
     def max_work_functions(self):
-        r"""The maximum number of work functions this :class:`FunctionSpace` supports.
+        r"""Return the maximum number of work functions this :class:`FunctionSpace` supports.
 
-        See :meth:`get_work_function` for obtaining work functions."""
+        See :meth:`get_work_function` for obtaining work functions.
+        """
         return self.mesh().get_max_work_functions(self)
 
     @max_work_functions.setter
     def max_work_functions(self, val):
         r"""Set the number of work functions this :class:`FunctionSpace` supports.
 
-        :arg val: The new maximum number of work functions.
-        :raises ValueError: if the provided value is smaller than the
+        Parameters
+        ----------
+        val : int
+            The new maximum number of work functions.
+
+        Raises
+        ------
+        ValueError
+            If the provided value is smaller than the
             number of currently checked out work functions.
-            """
+        """
         # Clear cache
         cache = self.mesh().get_work_function_cache(self.ufl_element())
         if val < len(cache):
@@ -347,15 +367,23 @@ class WithGeometryBase:
     def get_work_function(self, zero=True):
         r"""Get a temporary work :class:`firedrake.function.Function` on this :class:`FunctionSpace`.
 
-        :arg zero: Should the :class:`firedrake.function.Function` be guaranteed zero?
+        Parameters
+        ----------
+        zero : bool
+            Should the :class:`firedrake.function.Function` be guaranteed zero?
             If ``zero`` is ``False`` the returned function may or may
             not be zeroed, and the user is responsible for appropriate
             zeroing.
 
-        :raises ValueError: if :attr:`max_work_functions` are already
+        Raises
+        ------
+        ValueError
+            If :attr:`max_work_functions` are already
             checked out.
 
-        .. note ::
+        Notes
+        -----
+        .. note::
 
             This method is intended to be used for short-lived work
             functions, if you actually need a function for general
@@ -364,7 +392,6 @@ class WithGeometryBase:
             When you are finished with the work function, you should
             restore it to the pool of available functions with
             :meth:`restore_work_function`.
-
         """
         cache = self.mesh().get_work_function_cache(self.ufl_element())
         for function in cache.keys():
@@ -385,10 +412,19 @@ class WithGeometryBase:
     def restore_work_function(self, function):
         r"""Restore a work function obtained with :meth:`get_work_function`.
 
-        :arg function: The work function to restore
-        :raises ValueError: if the provided function was not obtained
+        Parameters
+        ----------
+        function : firedrake.function.Function
+            The work function to restore.
+
+        Raises
+        ------
+        ValueError
+            If the provided function was not obtained
             with :meth:`get_work_function` or it has already been restored.
 
+        Notes
+        -----
         .. warning::
 
            This does *not* invalidate the name in the calling scope,
@@ -453,18 +489,19 @@ class WithGeometryBase:
     def boundary_nodes(self, sub_domain):
         r"""Return the boundary nodes for this :class:`~.FunctionSpace`.
 
-        :arg sub_domain: the mesh marker selecting which subset of facets to consider.
-        :returns: A numpy array of the unique function space nodes on
-           the selected portion of the boundary.
+        Parameters
+        ----------
+        sub_domain : int | str | tuple[int, ...]
+            The mesh marker selecting which subset of facets to consider.
 
-        See also :class:`~.DirichletBC` for details of the arguments.
-        """
-        r"""Return the boundary nodes for this :class:`~.FunctionSpace`.
+        Returns
+        -------
+        numpy.ndarray
+            A numpy array of the unique function space nodes on
+            the selected portion of the boundary.
 
-        :arg sub_domain: the mesh marker selecting which subset of facets to consider.
-        :returns: A numpy array of the unique function space nodes on
-           the selected portion of the boundary.
-
+        Notes
+        -----
         See also :class:`~.DirichletBC` for details of the arguments.
         """
         if sub_domain in ["bottom", "top"] and not self.extruded:
@@ -478,21 +515,20 @@ class WithGeometryBase:
     @cached_on(lambda self, mesh, key: mesh.topology, lambda self, mesh, key: key,
                get_version=lambda topology: (topology._topology_version, topology._label_version))
     def get_facet_closure_nodes(self, mesh, key):
-        """Function space nodes in the closure of facets with a given marker.
+        """Return function space nodes in the closure of facets with a given marker.
 
         Parameters
         ----------
-        mesh : MeshGeometry
-            Mesh to cache on
+        mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
+            Mesh to cache on.
         key : tuple
-            (edofs, sub_domain, boundary_set) tuple
+            ``(edofs, sub_domain, boundary_set)`` tuple.
 
         Returns
         -------
         numpy.ndarray
-            numpy array of unique nodes in the closure of facets
+            A NumPy array of unique nodes in the closure of facets
             with provided markers (both interior and exterior).
-
         """
         _, sub_domain, boundary_set = key
         markers = {marker for marker in utils.as_tuple(sub_domain) if not isinstance(marker, str)}
@@ -509,7 +545,7 @@ class WithGeometryBase:
 
     @classmethod
     def make_function_space(cls, mesh, element, name=None, _labels=None, **kwargs):
-        r"""Factory method for :class:`.WithGeometryBase`."""
+        r"""Create a :class:`.WithGeometryBase`."""
         topology = mesh.topology
         # Create a new abstract (Mixed/Real)FunctionSpace, these are neither primal nor dual.
         if type(element) is finat.ufl.MixedElement:
@@ -543,7 +579,7 @@ class WithGeometryBase:
 
         Returns
         -------
-        WithGeometryBase :
+        firedrake.functionspaceimpl.WithGeometryBase
             The new function space with a :class:`~finat.ufl.brokenelement.BrokenElement`.
         """
         return type(self).make_function_space(
@@ -552,8 +588,9 @@ class WithGeometryBase:
 
     @cached_property
     def quadrature_space(self):
-        """A :class:`.WithGeometryBase` with a ``Quadrature`` element
-        defined on the point set required for interpolating external data into this space."""
+        """Return a :class:`.WithGeometryBase` with a ``Quadrature`` element
+        defined on the point set required for interpolating external data into this space.
+        """
         ufl_element = self.ufl_element()
         if not self.finat_element.has_pointwise_dual_basis:
             # Grab the point set for interpolation
@@ -582,21 +619,20 @@ class WithGeometryBase:
 
         Parameters
         ----------
-        mesh :
+        mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry | None
             The mesh (defaults to same mesh).
-        element :
+        element : finat.ufl.finiteelementbase.FiniteElementBase | None
             The finite element (defaults to same element).
-        name :
+        name : str | None
             The name (defaults to `None`).
+        **kwargs
+            Any extra kwargs are used to reconstruct the finite element.
+            For details see `finat.ufl.finiteelement.FiniteElement.reconstruct`.
 
         Returns
         -------
-        WithGeometryBase :
+        firedrake.functionspaceimpl.WithGeometryBase
             The new function space of the same class as ``self``.
-
-        Any extra kwargs are used to reconstruct the finite element.
-        For details see `finat.ufl.finiteelement.FiniteElement.reconstruct`.
-
         """
         from firedrake.bcs import restricted_function_space
         V_parent = self
@@ -655,13 +691,12 @@ class AxisConstraint:
 
     Parameters
     ----------
-    axis: pyop3.axis_tree.tree.Axis
+    axis : pyop3.axis_tree.tree.Axis
         The axis.
-    within_axes: Mapping[str, str]
+    within_axes : collections.abc.Mapping[str, str]
         Axis, component label pairs that this axis must be beneath. For instance
         the cell DoF axis must be beneath the cell component of the mesh axis to
         be valid.
-
     """
 
     axis: op3.Axis
@@ -729,10 +764,9 @@ class AbstractFunctionSpace:
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def dm_axes(self) -> op3.AxisTree:
-        """Axis tree describing the 'true' data layout in a DM (pointwise) sense.
+        """Return the axis tree describing the 'true' data layout in a DM (pointwise) sense.
 
         This is what ``plex_axes`` targets.
-
         """
         # idea is to define this for this and mixed function space etc - this is the
         # *data layout* which is different to .axes (which is always the same for a
@@ -748,10 +782,9 @@ class AbstractFunctionSpace:
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def nodal_layout_axes(self) -> op3.AxisTree:
-        """Axis tree describing the 'true' data layout in a nodal sense.
+        """Return the axis tree describing the 'true' data layout in a nodal sense.
 
         This is what ``nodal_axes`` targets.
-
         """
         # NOTE: There are some data layouts that can be expressed with dm_axes
         # that can't with this attribute. For example if we wanted to store,
@@ -814,7 +847,7 @@ class AbstractFunctionSpace:
 
     @cached_property_until_mesh_topology_changes
     def dm(self):
-        r"""A PETSc DM describing the data layout for this FunctionSpace."""
+        r"""Return a PETSc DM describing the data layout for this FunctionSpace."""
         dm = self._dm()
         dmhooks.set_function_space(dm, self)
         return dm
@@ -845,7 +878,7 @@ class AbstractFunctionSpace:
     @property
     @abc.abstractmethod
     def section(self) -> PETSc.Section:
-        """Deprecated, prefer local section"""
+        """Return the section (deprecated; prefer the local section)."""
 
     @property
     def local_section(self):
@@ -865,15 +898,14 @@ class AbstractFunctionSpace:
 
         Parameters
         ----------
-        bcs
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
             Optional iterable of boundary conditions. If provided these DoFs
             are masked out (set to -1) in the returned map.
 
         Returns
         -------
-        PETSc.LGMap
+        petsc4py.PETSc.LGMap
             The local-to-global mapping.
-
         """
         # Partition the boundary conditions by which element of the mixed
         # space they correspond to.
@@ -1144,13 +1176,20 @@ class FunctionSpace(AbstractFunctionSpace):
     topological mesh entities.  The degree of freedom mapping is
     determined from the provided element.
 
-    :arg mesh: The :func:`~.Mesh` to build the function space on.
-    :arg element: The :class:`finat.ufl.finiteelementbase.FiniteElementBase` describing the
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.AbstractMeshTopology
+        The :func:`~.Mesh` to build the function space on.
+    element : finat.ufl.finiteelementbase.FiniteElementBase
+        The :class:`finat.ufl.finiteelementbase.FiniteElementBase` describing the
         degrees of freedom.
-    :kwarg name: An optional name for this :class:`FunctionSpace`,
+    name : str | None
+        An optional name for this :class:`FunctionSpace`,
         useful for later identification.
 
-    The element can be a essentially any
+    Notes
+    -----
+    The element can be essentially any
     :class:`finat.ufl.finiteelementbase.FiniteElementBase`, except for a
     :class:`finat.ufl.mixedelement.MixedElement`, for which one should use the
     :class:`MixedFunctionSpace` constructor.
@@ -1166,7 +1205,6 @@ class FunctionSpace(AbstractFunctionSpace):
        Users should not build a :class:`FunctionSpace` directly, instead
        they should use the utility :func:`~.FunctionSpace` function,
        which provides extra error checking and argument sanitising.
-
     """
 
     boundary_set = frozenset()
@@ -1239,10 +1277,19 @@ class FunctionSpace(AbstractFunctionSpace):
     def get_boundary_masks(self, mesh, key, finat_element):
         """Get masks for facet dofs.
 
-        :arg mesh: The mesh to use.
-        :arg key: Canonicalised entity_dofs (see :func:`entity_dofs_key`).
-        :arg finat_element: The FInAT element.
-        :returns: ``None`` or a 3-tuple of a Section, an array of indices, and
+        Parameters
+        ----------
+        mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.topology.AbstractMeshTopology
+            The mesh to use.
+        key : tuple
+            Canonicalised entity_dofs (see :func:`entity_dofs_key`).
+        finat_element : finat.finiteelementbase.FiniteElementBase
+            The FInAT element.
+
+        Returns
+        -------
+        tuple[petsc4py.PETSc.Section, numpy.ndarray, numpy.ndarray] | None
+            ``None`` or a 3-tuple of a Section, an array of indices, and
             an array indicating which points in the Section correspond to
             the facets of the cell.  If section.getDof(p) is non-zero,
             then there are ndof basis functions topologically associated
@@ -1587,7 +1634,7 @@ class FunctionSpace(AbstractFunctionSpace):
 
     @property
     def block_size(self):
-        """The total number of degrees of freedom at each function space node."""
+        """Return the total number of degrees of freedom at each function space node."""
         return numpy.prod(self.shape, dtype=IntType)
 
     @cached_property
@@ -1614,20 +1661,22 @@ class FunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     @utils.deprecated_rename("field_ises")
     def _ises(self):
-        """A list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
-        Used when extracting blocks from matrices for solvers."""
+        Used when extracting blocks from matrices for solvers.
+        """
         return self.field_ises
 
     # TODO: rename 'global_field_ises' and 'local...'
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def field_ises(self) -> tuple[PETSc.IS]:
-        """A list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
-        Used when extracting blocks from matrices for solvers."""
+        Used when extracting blocks from matrices for solvers.
+        """
         size = self.axes.free.buffer_size(include_ghosts=False)
         start = self.comm.exscan(size) or 0
         is_ = PETSc.IS().createStride(size, first=start, comm=self.comm)
@@ -1700,7 +1749,7 @@ class FunctionSpace(AbstractFunctionSpace):
 
     @cached_property_until_mesh_topology_changes
     def _restricted_section(self):
-        """A PETSc section that stores restricted values at the end.
+        """Return a PETSc section that stores restricted values at the end.
 
         This is different to the usual section where restricted values are
         skipped.
@@ -1708,7 +1757,6 @@ class FunctionSpace(AbstractFunctionSpace):
         This section numbers the DoFs in the same order as the nodal axis.
         Use it to find the nodes of a restricted function space, for example
         the nodes of a boundary condition.
-
         """
         if not self.boundary_set:
             return self.section
@@ -1723,19 +1771,20 @@ class FunctionSpace(AbstractFunctionSpace):
 
     @cached_property
     def topological(self):
-        r"""Function space on a mesh topology."""
+        r"""Return the function space on a mesh topology."""
         return self
 
     def mesh(self):
         return self._mesh
 
     def ufl_element(self):
-        r"""The :class:`finat.ufl.finiteelementbase.FiniteElementBase` associated
-        with this space."""
+        r"""Return the :class:`finat.ufl.finiteelementbase.FiniteElementBase` associated
+        with this space.
+        """
         return self.ufl_function_space().ufl_element()
 
     def ufl_function_space(self):
-        r"""The :class:`~ufl.classes.FunctionSpace` associated with this space."""
+        r"""Return the :class:`~ufl.classes.FunctionSpace` associated with this space."""
         return self._ufl_function_space
 
     def label(self):
@@ -1787,24 +1836,27 @@ class FunctionSpace(AbstractFunctionSpace):
 
     @cached_property_until_mesh_topology_changes
     def node_count(self):
-        r"""The number of nodes (includes halo nodes) of this function space on
+        r"""Return the number of nodes (includes halo nodes) of this function space on
         this process.  If the :class:`FunctionSpace` has :attr:`FunctionSpace.rank` 0, this
         is equal to the :attr:`FunctionSpace.dof_count`, otherwise the :attr:`FunctionSpace.dof_count` is
-        :attr:`dim` times the :attr:`node_count`."""
+        :attr:`dim` times the :attr:`node_count`.
+        """
         if self.boundary_set:
             raise NotImplementedError
         return self.nodal_axes.local_size
 
     @cached_property_until_mesh_topology_changes
     def dof_count(self):
-        r"""The number of degrees of freedom (includes halo dofs) of this
-        function space on this process. Cf. :attr:`FunctionSpace.node_count` ."""
+        r"""Return the number of degrees of freedom (includes halo dofs) of this
+        function space on this process. Cf. :attr:`FunctionSpace.node_count`.
+        """
         return self.axes.local_size
 
     def dim(self):
-        r"""The global number of degrees of freedom for this function space.
+        r"""Return the global number of degrees of freedom for this function space.
 
-        See also :attr:`FunctionSpace.dof_count` and :attr:`FunctionSpace.node_count` ."""
+        See also :attr:`FunctionSpace.dof_count` and :attr:`FunctionSpace.node_count`.
+        """
         return self.template_vec.getSize()
 
     # TODO: `on_host` decorator only exists while `compile` strategy does not work on device
@@ -1857,9 +1909,14 @@ class RestrictedFunctionSpace(FunctionSpace):
     set will remain constant when solving, but are present in the
     output of the solver.
 
-    :arg function_space: The :class:`FunctionSpace` to restrict.
-    :kwarg boundary_set: A set of subdomains on which a DirichletBC will be applied.
-    :kwarg name: An optional name for this :class:`RestrictedFunctionSpace`,
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.FunctionSpace
+        The :class:`FunctionSpace` to restrict.
+    boundary_set : collections.abc.Iterable[int | str]
+        A set of subdomains on which a DirichletBC will be applied.
+    name : str | None
+        An optional name for this :class:`RestrictedFunctionSpace`,
         useful for later identification.
 
     Notes
@@ -1918,9 +1975,17 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     This is essentially just a bag of individual
     :class:`FunctionSpace` objects.
 
-    :arg spaces: The constituent spaces.
-    :kwarg name: An optional name for the mixed space.
+    Parameters
+    ----------
+    spaces : collections.abc.Sequence[firedrake.functionspaceimpl.FunctionSpace]
+        The constituent spaces.
+    mesh : firedrake.mesh.sequence.MeshSequenceTopology
+        The mesh topology of the mixed space.
+    name : str | None
+        An optional name for the mixed space.
 
+    Notes
+    -----
     .. warning::
 
        Users should not build a :class:`MixedFunctionSpace` directly,
@@ -2076,15 +2141,15 @@ class MixedFunctionSpace(AbstractFunctionSpace):
 
     @property
     def topological(self):
-        r"""Function space on a mesh topology."""
+        r"""Return the function space on a mesh topology."""
         return self
 
     def ufl_element(self):
-        r"""The :class:`finat.ufl.mixedelement.MixedElement` associated with this space."""
+        r"""Return the :class:`finat.ufl.mixedelement.MixedElement` associated with this space."""
         return self.ufl_function_space().ufl_element()
 
     def ufl_function_space(self):
-        r"""The :class:`~ufl.classes.FunctionSpace` associated with this space."""
+        r"""Return the :class:`~ufl.classes.FunctionSpace` associated with this space."""
         return self._ufl_function_space
 
     def __eq__(self, other):
@@ -2100,8 +2165,9 @@ class MixedFunctionSpace(AbstractFunctionSpace):
 
     @cached_property
     def subspaces(self):
-        r"""The list of :class:`FunctionSpace`\s of which this
-        :class:`MixedFunctionSpace` is composed."""
+        r"""Return the list of :class:`FunctionSpace`\s of which this
+        :class:`MixedFunctionSpace` is composed.
+        """
         return self._spaces
 
     def sub(self, i):
@@ -2163,18 +2229,20 @@ class MixedFunctionSpace(AbstractFunctionSpace):
         return tuple(fs.dof_count for fs in self._spaces)
 
     def dim(self):
-        r"""The global number of degrees of freedom for this function space.
+        r"""Return the global number of degrees of freedom for this function space.
 
-        See also :attr:`FunctionSpace.dof_count` and :attr:`FunctionSpace.node_count`."""
+        See also :attr:`FunctionSpace.dof_count` and :attr:`FunctionSpace.node_count`.
+        """
         return self.template_vec.getSize()
 
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def field_ises(self) -> tuple[PETSc.IS, ...]:
-        """A list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
-        Used when extracting blocks from matrices for solvers."""
+        Used when extracting blocks from matrices for solvers.
+        """
         with mpi.temp_internal_comm(self.comm) as icomm:
             start = icomm.exscan(self.axes.free.buffer_size(include_ghosts=False)) or 0
 
@@ -2190,22 +2258,20 @@ class MixedFunctionSpace(AbstractFunctionSpace):
     @property
     @utils.deprecated_rename("field_ises")
     def _ises(self):
-        """A list of PETSc ISes defining the global indices for each set in
+        """Return a tuple of PETSc ISes defining the global indices for each set in
         the DataSet.
 
         Used when extracting blocks from matrices for solvers.
-
         """
         return self.field_ises
 
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def local_ises(self) -> tuple[PETSc.IS, ...]:
-        """A list of PETSc ISes defining the local indices for each set in
+        """Return a tuple of PETSc ISes defining the local indices for each set in
         the DataSet.
 
         Used when extracting blocks from matrices for solvers.
-
         """
         ises = []
         for label in self._labels:
@@ -2235,10 +2301,17 @@ class MixedFunctionSpace(AbstractFunctionSpace):
 class ProxyFunctionSpace(FunctionSpace):
     r"""A :class:`FunctionSpace` that one can attach extra properties to.
 
-    :arg mesh: The mesh to use.
-    :arg element: The UFL element.
-    :arg name: The name of the function space.
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.topology.AbstractMeshTopology
+        The mesh to use.
+    element : finat.ufl.finiteelementbase.FiniteElementBase
+        The UFL element.
+    name : str | None
+        The name of the function space.
 
+    Notes
+    -----
     .. warning::
 
        Users should not build a :class:`ProxyFunctionSpace` directly,
@@ -2278,7 +2351,10 @@ class ProxyFunctionSpace(FunctionSpace):
     def make_dat(self, *args, **kwargs):
         r"""Create a :class:`pyop3.expr.tensor.dat.Dat`.
 
-        :raises ValueError: if :attr:`no_dats` is ``True``.
+        Raises
+        ------
+        ValueError
+            If :attr:`no_dats` is ``True``.
         """
         if self.no_dats:
             raise ValueError(f"Can't build Function on {self.identifier} function space")
@@ -2288,11 +2364,18 @@ class ProxyFunctionSpace(FunctionSpace):
 class ProxyRestrictedFunctionSpace(RestrictedFunctionSpace):
     r"""A :class:`RestrictedFunctionSpace` that one can attach extra properties to.
 
-    :arg function_space: The function space to be restricted.
-    :kwarg boundary_set: The boundary domains on which boundary conditions will
-       be specified
-    :kwarg name: The name of the restricted function space.
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.FunctionSpace
+        The function space to be restricted.
+    boundary_set : collections.abc.Iterable[int | str]
+        The boundary domains on which boundary conditions will
+        be specified.
+    name : str | None
+        The name of the restricted function space.
 
+    Notes
+    -----
     .. warning::
 
        Users should not build a :class:`ProxyRestrictedFunctionSpace` directly,
@@ -2337,7 +2420,10 @@ class ProxyRestrictedFunctionSpace(RestrictedFunctionSpace):
     def make_dat(self, *args, **kwargs):
         r"""Create a :class:`pyop3.expr.tensor.dat.Dat`.
 
-        :raises ValueError: if :attr:`no_dats` is ``True``.
+        Raises
+        ------
+        ValueError
+            If :attr:`no_dats` is ``True``.
         """
         if self.no_dats:
             raise ValueError(f"Can't build Function on {self.identifier} function space")
@@ -2348,10 +2434,19 @@ def IndexedFunctionSpace(index, space, parent):
     r"""Build a new FunctionSpace that remembers it is a particular
     subspace of a :class:`MixedFunctionSpace`.
 
-    :arg index: The index into the parent space.
-    :arg space: The subspace to represent
-    :arg parent: The parent mixed space.
-    :returns: A new :class:`ProxyFunctionSpace` with index and parent
+    Parameters
+    ----------
+    index : int
+        The index into the parent space.
+    space : firedrake.functionspaceimpl.FunctionSpace
+        The subspace to represent.
+    parent : firedrake.functionspaceimpl.MixedFunctionSpace
+        The parent mixed space.
+
+    Returns
+    -------
+    firedrake.functionspaceimpl.ProxyFunctionSpace | firedrake.functionspaceimpl.ProxyRestrictedFunctionSpace | firedrake.functionspaceimpl.RealFunctionSpace
+        A new :class:`ProxyFunctionSpace` with index and parent
         set.
     """
     if space.ufl_element().family() == "Real":
@@ -2372,10 +2467,18 @@ def ComponentFunctionSpace(parent, component):
     particular component.  Used for applying boundary conditions to
     components of a :func:`.VectorFunctionSpace` or :func:`.TensorFunctionSpace`.
 
-    :arg parent: The parent space (a FunctionSpace with a
+    Parameters
+    ----------
+    parent : firedrake.functionspaceimpl.FunctionSpace
+        The parent space (a FunctionSpace with a
         VectorElement or TensorElement).
-    :arg component: The component to represent.
-    :returns: A new :class:`ProxyFunctionSpace` with the component set.
+    component : tuple[int, ...]
+        The component to represent.
+
+    Returns
+    -------
+    firedrake.functionspaceimpl.ProxyFunctionSpace
+        A new :class:`ProxyFunctionSpace` with the component set.
     """
     element = parent.ufl_element()
     assert type(element) in frozenset([finat.ufl.VectorElement, finat.ufl.TensorElement])
@@ -2391,13 +2494,12 @@ def ComponentFunctionSpace(parent, component):
 # TODO: inherit from AbstractFunctionSpace
 class RealFunctionSpace(FunctionSpace):
     r""":class:`FunctionSpace` based on elements of family "Real". A
-    :class`RealFunctionSpace` only has a single global value for the
+    :class:`RealFunctionSpace` only has a single global value for the
     whole mesh.
 
     This class should not be directly instantiated by users. Instead,
     FunctionSpace objects will transform themselves into
     :class:`RealFunctionSpace` objects as appropriate.
-
     """
 
     @cached_property_until_mesh_topology_changes
@@ -2648,7 +2750,8 @@ def _axis_nest_from_constraints(axis_constraints: Sequence[AxisConstraint], visi
 
 def merge_axis_constraints(root_axis: op3.Axis, axis_constraintss: Sequence[Sequence[AxisConstraint]]) -> tuple[AxisConstraint]:
     # start by collecting like axes
-    axis_info: defaultdict[op3.Axis, dict[op3.ComponentLabelT, idict]] = defaultdict(dict)
+    axis_info: defaultdict[op3.Axis, dict[op3.types.AxisComponentLabelT, idict]] = \
+        defaultdict(dict)
     for root_component, constraints in zip(root_axis.components, axis_constraintss, strict=True):
         for constraint in constraints:
             axis_info[constraint.axis][root_component.label] = constraint.within_axes

@@ -50,7 +50,17 @@ def _from_exodus(filename: str, comm: MPI.Comm) -> PETSc.DMPlex:
 def _from_cgns(filename, comm):
     """Read a CGNS .cgns file from `filename`.
 
-    :arg comm: communicator to build the mesh on.
+    Parameters
+    ----------
+    filename : str
+        The mesh filename.
+    comm : mpi4py.MPI.Comm | None
+        Communicator to build the mesh on.
+
+    Returns
+    -------
+    petsc4py.PETSc.DMPlex
+        The mesh topology.
     """
     plex = PETSc.DMPlex().createCGNSFromFile(filename, comm=comm)
     return plex
@@ -60,8 +70,19 @@ def _from_cgns(filename, comm):
 def _from_triangle(filename, dim, comm):
     """Read a set of triangle mesh files from `filename`.
 
-    :arg dim: The embedding dimension.
-    :arg comm: communicator to build the mesh on.
+    Parameters
+    ----------
+    filename : str
+        The mesh filename.
+    dim : int
+        The embedding dimension.
+    comm : mpi4py.MPI.Comm
+        Communicator to build the mesh on.
+
+    Returns
+    -------
+    petsc4py.PETSc.DMPlex
+        The mesh topology.
     """
     basename, ext = os.path.splitext(filename)
 
