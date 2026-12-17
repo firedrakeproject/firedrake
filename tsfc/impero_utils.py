@@ -7,6 +7,7 @@ What this module does is independent of the generated code target.
 
 import collections
 import contextlib
+import numbers
 from functools import singledispatch, singledispatchmethod
 from itertools import chain, groupby
 
@@ -14,6 +15,7 @@ import numpy as np
 import pytools
 
 from gem import gem, optimise
+from gem.flop_count import flops as gem_flops
 from gem.node import Memoizer, traversal, collect_refcount
 
 from tsfc import impero as imp, scheduling
@@ -303,18 +305,17 @@ class TemporaryMaterialiser:
         if isinstance(expr, gem.ListTensor):
             temp = self._make_temp_for_expr(orig_expr, "eval")
             assigns = []
-            for i, subexpr in enumerate(expr.array):
-                assign = imp.Assignment(temp[i], subexpr)
+            for ii, subexpr in np.ndenumerate(expr.array):
+                assign = imp.Assignment(temp[ii], subexpr)
                 assigns.append(assign)
             return imp.Block(assigns)
         else:
             temp = self._make_temp_for_expr(orig_expr, "eval")
             if isinstance(expr, gem.Inverse):
-                return imp.Call("inverse", temp, expr.tensor)
+                return imp.Call("inverse", temp, expr.tensor, flop_count=gem_flops(expr, self.temporaries))
             elif isinstance(expr, gem.Solve):
-                return imp.Call("solve", temp, expr.A, expr.B)
+                return imp.Call("solve", temp, expr.A, expr.B, flop_count=gem_flops(expr, self.temporaries))
             elif isinstance(expr, gem.ComponentTensor):
-                # loop_idxs = [gem.Index(extent=s) for s in expr.shape]
                 insn = imp.Assignment(temp[expr.multiindex], expr.expression)
                 for idx in reversed(expr.multiindex):
                     insn = imp.For(idx, imp.Block([insn]))
@@ -361,7 +362,6 @@ class TemporaryMaterialiser:
         temp = gem.Temporary(self.name_gen(prefix),
                              shape=shape,
                              dtype=dtype)
-        # indexed_temp = temp[*loop_idxs]
         indexed_temp = gem.partial_indexed(temp, loop_idxs)
         self.temporaries[expr] = indexed_temp
         return indexed_temp
@@ -439,14 +439,21 @@ class Replacer:
     def process(self, insn):
         raise TypeError("huh, ", type(insn).__name__)
 
-    @process.register
-    def _(self, var: gem.Terminal):
-        return var
+    @process.register(numbers.Number)
+    @process.register(gem.Terminal)
+    @process.register(gem.Index)
+    def _(self, obj, /):
+        return obj
 
-    @process.register(gem.Node)
-    @process.register(gem.Comparison)
-    def _(self, cond):
-        return cond.reconstruct(*(self(c) for c in cond.children))
+    @process.register
+    def _(self, vi: gem.VariableIndex, /):
+        return type(vi)(self(vi.expression))
+
+    @process.register
+    def _(self, node: gem.Node, /):
+        if hasattr(node, "multiindex"):
+            raise NotImplementedError(type(node).__name__)
+        return node.reconstruct(*(self(c) for c in node.children))
 
     @process.register
     def _(self, lt: gem.ListTensor):
@@ -454,25 +461,27 @@ class Replacer:
 
     @process.register
     def _(self, indexed: gem.Indexed):
-        return indexed.reconstruct(self(indexed.aggregate))
+        new_agg = self(indexed.aggregate)
+        new_ii = tuple(self(i) for i in indexed.multiindex)
+        return type(indexed)(new_agg, new_ii)
 
     @process.register
     def _(self, indexed: gem.FlexiblyIndexed, /):
-        return indexed.reconstruct(self(indexed.variable))
-
-    @process.register(gem.Sum)  # gem.Operator?
-    @process.register(gem.Product)
-    @process.register(gem.Division)
-    def _(self, op):
-        return op.reconstruct(*(self(c) for c in op.children))
+        new_var = self(indexed.variable)
+        new_dim2idxs = []
+        for per_axis in indexed.dim2idxs:
+            new_per_axis = [per_axis[0]]  # first entry is an offset
+            for entries in per_axis[1:]:
+                new_per_axis.append(
+                    tuple((self(idx), self(stride)) for idx, stride in entries)
+                )
+            new_dim2idxs.append(tuple(new_per_axis))
+        return type(indexed)(new_var, new_dim2idxs)
 
     @process.register
     def _(self, indexsum: gem.IndexSum):
-        return indexsum.reconstruct(self(indexsum.summand))
-
-    @process.register
-    def _(self, func: gem.MathFunction):
-        return func.reconstruct(*(self(c) for c in func.children))
+        new_ii = tuple(self(i) for i in indexed.multiindex)
+        return type(indexsum)(self(indexsum.summand), new_ii)
 
 
 @singledispatch

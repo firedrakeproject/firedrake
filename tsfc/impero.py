@@ -272,12 +272,13 @@ class Call(Node):
         Read only arguments.
 
     """
-    __slots__ = ("name", "assignee", "expressions")
+    __slots__ = ("name", "assignee", "expressions", "flop_count")
 
-    def __init__(self, name, assignee, *expressions):
+    def __init__(self, name, assignee, *expressions, flop_count: int | None = None):
         self.name = name
         self.assignee = assignee
         self.expressions = tuple(map(as_gem, expressions))
+        self.flop_count = flop_count
 
     def __eq__(self, other):
         return type(other) == type(self) and other._key == self._key

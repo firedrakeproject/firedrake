@@ -11,10 +11,7 @@ def count_flops(impero_c):
     :arg impero_c: a :class:`tsfc.impero_utils.ImperoC` object.
     :returns: approximate flop count for the tree.
     """
-    try:
-        return statement(impero_c.tree, set(impero_c.temporaries))
-    except (ValueError, NotImplementedError):
-        return 0
+    return statement(impero_c.tree, set(impero_c.temporaries))
 
 
 @functools.singledispatch
@@ -64,3 +61,18 @@ def statement_returnaccumulate(tree, temporaries):
 def statement_evaluate(tree, temporaries):
     flops = expression_flops(tree.expression, temporaries, top=True)
     return flops
+
+
+@statement.register
+def _(assign: imp.Assignment, temporaries):
+    return expression_flops(assign.expression, temporaries)
+
+
+@statement.register
+def _(call: imp.Call, temporaries):
+    if call.flop_count is None:
+        raise ValueError(
+            "The FLOP count of an arbitrary function call is unknown, pass "
+            "the count to the call directly"
+        )
+    return call.flop_count
