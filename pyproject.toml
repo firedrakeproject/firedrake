@@ -209,6 +209,22 @@ ignore = [
   "E501", # line too long
 ]
 
+[tool.numpydoc_validation]
+# See https://numpydoc.readthedocs.io/en/stable/validation.html#built-in-validation-checks
+checks = [
+  "PR01",  # flag missing parameters
+  "PR02",  # flag unknown parameters
+  "PR03",  # check order of parameters
+  "PR04",  # flag parameter with no type
+  "PR05",  # parameter type should not end with '.'
+  "PR06",  # check parameter types match
+  "PR07",  # flag parameter without description
+  "PR08",  # flag parameter description not starting with a capital letter
+  "PR09",  # flag parameter description not ending with a full stop
+  "PR10",  # flag no space before the colon
+  "RT01",  # flag no returns section
+]
+
 [tool.pyrefly]
 project-excludes = ["**/firedrake/_check*"]
 check-unannotated-defs = true
