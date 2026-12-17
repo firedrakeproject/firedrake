@@ -619,16 +619,15 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
             with lower.dat.vec_ro as lb, upper.dat.vec_ro as ub:
                 self.snes.setVariableBounds(lb, ub)
 
-        work = self.snes.getSolution()
-        with problem.u_restrict.dat.vec_ro as u:
-            u.copy(work)
+        # The work Function also holds the boundary values of a restricted space.
+        self._ctx._work.assign(problem.u_restrict)
 
         solution_dm = self.snes.getDM()
         with ExitStack() as stack:
             stack.enter_context(self.inserted_options())
             stack.enter_context(self._ctx.problem_hooks(solution_dm, include_coefficient_dms=True))
 
-            self.snes.solve(None, work)
+            self.snes.solve(None, self._ctx._work.dat._work_vec)
 
             # Adaptivity changes the DM, keep the _SNESContext up to date
             self._ctx = dmhooks.get_appctx(self.snes.getDM())
@@ -748,4 +747,4 @@ class LinearVariationalSolver(NonlinearVariationalSolver):
         r"""
         Force the matrix to be reassembled next time it is required.
         """
-        self._ctx._jacobian_assembled = False
+        self._ctx.invalidate_jacobian()
