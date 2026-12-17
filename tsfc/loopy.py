@@ -105,14 +105,23 @@ def _assign_dtype_logical(expression, self):
 
 
 def assign_dtypes(expressions, scalar_type):
-    """Assign numpy data types to expressions.
+    r"""
+    Assign numpy data types to expressions.
 
     Used for declaring temporaries when converting from Impero to lower level code.
 
-    :arg expressions: List of GEM expressions.
-    :arg scalar_type: Default scalar type.
+    Parameters
+    ----------
+    expressions : collections.abc.Iterable[gem.node.Node]
+        List of GEM expressions.
+    scalar_type : :data:`numpy.typing.DTypeLike`
+        Default scalar type.
 
-    :returns: list of tuples (expression, dtype)."""
+    Returns
+    -------
+    list[tuple[gem.node.Node, numpy.dtype]]
+        List of tuples (expression, dtype).
+    """
     mapper = Memoizer(_assign_dtype)
     mapper.scalar_type = scalar_type
     mapper.real_type = numpy.finfo(scalar_type).dtype
@@ -202,10 +211,21 @@ class LoopyContext(object):
 
 @contextmanager
 def active_indices(mapping, ctx):
-    """Push active indices onto context.
-   :arg mapping: dict mapping gem indices to pymbolic index expressions
-   :arg ctx: code generation context.
-   :returns: new code generation context."""
+    r"""
+    Push active indices onto context.
+
+    Parameters
+    ----------
+    mapping : dict
+        Dict mapping gem indices to pymbolic index expressions.
+    ctx : object
+        Code generation context.
+
+    Returns
+    -------
+    tsfc.loopy.LoopyContext
+        New code generation context.
+    """
     ctx.active_indices.update(mapping)
     ctx.save_loop_ordering()
     yield ctx
@@ -215,16 +235,30 @@ def active_indices(mapping, ctx):
 
 def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_names=[],
              return_increments=True, log=False):
-    """Generates loopy code.
+    r"""
+    Generate loopy code.
 
-    :arg impero_c: ImperoC tuple with Impero AST and other data
-    :arg args: list of loopy.GlobalArgs
-    :arg scalar_type: type of scalars as C typename string
-    :arg kernel_name: function name of the kernel
-    :arg index_names: pre-assigned index names
-    :arg return_increments: Does codegen for Return nodes increment the lvalue, or assign?
-    :arg log: bool if the Kernel should be profiled with Log events
-    :returns: loopy kernel
+    Parameters
+    ----------
+    impero_c : tsfc.impero_utils.ImperoC
+        ImperoC tuple with Impero AST and other data.
+    args : list[loopy.ArrayArg]
+        List of loopy.GlobalArgs.
+    scalar_type : str
+        Type of scalars as C typename string.
+    kernel_name : str
+        Function name of the kernel.
+    index_names : dict
+        Pre-assigned index names.
+    return_increments : bool
+        Does codegen for Return nodes increment the lvalue, or assign?
+    log : bool
+        Bool if the Kernel should be profiled with Log events.
+
+    Returns
+    -------
+    loopy.TranslationUnit
+        Loopy kernel.
     """
     ctx = LoopyContext(target=target)
     ctx.indices = impero_c.indices
@@ -278,10 +312,19 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
 
 
 def create_domains(indices):
-    """ Create ISL domains from indices
+    r"""
+    Create ISL domains from indices.
 
-    :arg indices: iterable of (index_name, extent) pairs
-    :returns: A list of ISL sets representing the iteration domain of the indices."""
+    Parameters
+    ----------
+    indices : collections.abc.Iterable
+        Iterable of (index_name, extent) pairs.
+
+    Returns
+    -------
+    list[islpy.BasicSet]
+        A list of ISL sets representing the iteration domain of the indices.
+    """
 
     domains = []
     for idx, extent in indices:
@@ -295,12 +338,21 @@ def create_domains(indices):
 
 @singledispatch
 def statement(tree, ctx):
-    """Translates an Impero (sub)tree into a loopy instructions corresponding
+    r"""
+    Translate an Impero (sub)tree into loopy instructions corresponding
     to a C statement.
 
-    :arg tree: Impero (sub)tree
-    :arg ctx: miscellaneous code generation data
-    :returns: list of loopy instructions
+    Parameters
+    ----------
+    tree : tsfc.impero.Node
+        Impero (sub)tree.
+    ctx : object
+        Miscellaneous code generation data.
+
+    Returns
+    -------
+    list[loopy.InstructionBase]
+        List of loopy instructions.
     """
     raise AssertionError(f"cannot generate loopy from {type(tree)}")
 
@@ -408,12 +460,22 @@ def statement_evaluate(leaf, ctx):
 
 
 def expression(expr, ctx, top=False):
-    """Translates GEM expression into a pymbolic expression
+    r"""
+    Translate GEM expression into a pymbolic expression.
 
-    :arg expr: GEM expression
-    :arg ctx: miscellaneous code generation data
-    :arg top: do not generate temporary reference for the root node
-    :returns: pymbolic expression
+    Parameters
+    ----------
+    expr : gem.node.Node
+        GEM expression.
+    ctx : object
+        Miscellaneous code generation data.
+    top : bool
+        Do not generate temporary reference for the root node.
+
+    Returns
+    -------
+    pymbolic.typing.Expression
+        Pymbolic expression.
     """
     if not top and expr in ctx.gem_to_pymbolic:
         return ctx.pymbolic_variable(expr)

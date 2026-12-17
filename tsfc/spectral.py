@@ -20,17 +20,25 @@ Integral = namedtuple('Integral', ['expression',
 
 
 def Integrals(expressions, quadrature_multiindex, argument_multiindices, parameters):
-    """Constructs an integral representation for each GEM integrand
+    r"""
+    Construct an integral representation for each GEM integrand
     expression.
 
-    :arg expressions: integrand multiplied with quadrature weight;
-                      multi-root GEM expression DAG
-    :arg quadrature_multiindex: quadrature multiindex (tuple)
-    :arg argument_multiindices: tuple of argument multiindices,
-                                one multiindex for each argument
-    :arg parameters: parameters dictionary
+    Parameters
+    ----------
+    expressions : collections.abc.Iterable[gem.node.Node]
+        Integrand multiplied with quadrature weight; multi-root GEM expression DAG.
+    quadrature_multiindex : tuple[gem.gem.Index, ...]
+        Quadrature multiindex (tuple).
+    argument_multiindices : tuple[tuple[gem.gem.Index, ...], ...]
+        Tuple of argument multiindices, one multiindex for each argument.
+    parameters : dict
+        Parameters dictionary.
 
-    :returns: list of integral representations
+    Returns
+    -------
+    list
+        List of integral representations.
     """
     # Rewrite: a / b => a * (1 / b)
     expressions = replace_division(expressions)
@@ -121,7 +129,9 @@ finalise_options = dict(replace_delta=False)
 
 
 def classify(argument_indices, expression, delta_inside):
-    """Classifier for argument factorisation"""
+    r"""
+    Classifier for argument factorisation.
+    """
     n = len(argument_indices.intersection(expression.free_indices))
     if n == 0:
         return OTHER
