@@ -41,3 +41,4 @@ element systems.
    Reynolds-robust preconditioning of the stationary Navier-Stokes equations.<demos/reynolds_robust_navier_stokes_hdiv.py>
    Eigenvalue problem with guaranteed bounds and adaptive refinement.<demos/poisson_adaptive_eigenvalue.py>
    Plate bending with nonconforming elements and interpolation operators.<demos/plate_bending.py>
+   Complex-shifted Laplacian preconditioning for the Helmholtz equation.<demos/complex_shifted_helmholtz.py>

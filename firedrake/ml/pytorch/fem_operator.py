@@ -35,18 +35,6 @@ class FiredrakeTorchOperator(torch.autograd.Function):
 
     `FiredrakeTorchOperator` is a wrapper around :class:`torch.autograd.Function` that executes forward and backward
     passes by directly calling the reduced functional `F`.
-
-    Parameters
-    ----------
-    metadata : dict
-               Dictionary used to stash Firedrake objects.
-    *x_P : torch.Tensor
-          PyTorch tensors representing the inputs to the Firedrake operator `F`.
-
-    Returns
-    -------
-    torch.Tensor
-          PyTorch tensor representing the output of the Firedrake operator `F`.
     """
 
     def __init__(self):
@@ -55,7 +43,21 @@ class FiredrakeTorchOperator(torch.autograd.Function):
     # This method is wrapped by something cancelling annotation (probably 'with torch.no_grad()')
     @staticmethod
     def forward(ctx, metadata, *x_P):
-        """Forward pass of the PyTorch custom operator.
+        """Perform the forward pass of the PyTorch custom operator.
+
+        Parameters
+        ----------
+        ctx : object
+            The PyTorch autograd context.
+        metadata : dict
+            Dictionary used to stash Firedrake objects.
+        *x_P : torch.Tensor
+            PyTorch tensors representing the inputs to the Firedrake operator `F`.
+
+        Returns
+        -------
+        torch.Tensor
+            PyTorch tensor representing the output of the Firedrake operator `F`.
         """
         F = metadata['F']
         V = metadata['V_controls']
@@ -71,8 +73,7 @@ class FiredrakeTorchOperator(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_output):
-        """Backward pass of the PyTorch custom operator.
-        """
+        """Perform the backward pass of the PyTorch custom operator."""
         F = ctx.metadata['F']
         V = ctx.metadata['V_output']
         # Convert PyTorch gradient to Firedrake
@@ -99,12 +100,12 @@ def fem_operator(F):
 
     Parameters
     ----------
-    F : pyadjoint.ReducedFunctional
+    F : pyadjoint.reduced_functional.ReducedFunctional
         The reduced functional to wrap.
 
     Returns
     -------
-    firedrake.ml.pytorch.fem_operator.FiredrakeTorchOperator
+    collections.abc.Callable
         A PyTorch custom operator that wraps the reduced functional `F`.
     """
     petsctools.cite("Bouziani2023")
@@ -134,12 +135,12 @@ def _extract_function_space(x):
 
     Parameters
     ----------
-    x : float or firedrake.function.Function
+    x : float | firedrake.function.Function | firedrake.cofunction.Cofunction
         Firedrake object from which to extract the function space.
 
     Returns
     -------
-    firedrake.functionspaceimpl.WithGeometry or None
+    firedrake.functionspaceimpl.WithGeometryBase | None
         Extracted function space.
     """
     if isinstance(x, (Function, Cofunction)):
@@ -155,17 +156,18 @@ def to_torch(x, gather=False, batched=True, **kwargs):
 
     Parameters
     ----------
-    x : firedrake.function.Function or firedrake.constant.Constant
+    x : int | float | firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.constant.Constant
         Firedrake object to convert.
     gather : bool
-             If True, gather data from all processes
+        If True, gather data from all processes.
     batched : bool
-              If True, add a batch dimension to the tensor
-    kwargs : dict
-             Additional arguments to be passed to the :class:`torch.Tensor` constructor such as:
-                - device: device on which the tensor is allocated (default: "cpu")
-                - dtype: the desired data type of returned tensor (default: type of `x.dat.data`)
-                - requires_grad: if the tensor should be annotated (default: False)
+        If True, add a batch dimension to the tensor.
+    **kwargs
+        Additional arguments to be passed to the :class:`torch.Tensor` constructor such as:
+
+        - device: device on which the tensor is allocated (default: "cpu")
+        - dtype: the desired data type of returned tensor (default: type of `x.dat.data`)
+        - requires_grad: if the tensor should be annotated (default: False).
 
     Returns
     -------
@@ -202,12 +204,12 @@ def from_torch(x, V=None):
     ----------
     x : torch.Tensor
         PyTorch tensor to convert.
-    V : firedrake.functionspaceimpl.WithGeometry or None
+    V : firedrake.functionspaceimpl.WithGeometryBase | None
         Function space of the corresponding :class:`firedrake.function.Function` or None when `x` is to be mapped to a :class:`.Constant`.
 
     Returns
     -------
-    firedrake.function.Function or firedrake.constant.Constant
+    firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.constant.Constant
         Firedrake object representing the PyTorch tensor `x`.
     """
     if x.device.type != "cpu":

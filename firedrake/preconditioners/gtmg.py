@@ -58,9 +58,12 @@ class GTMGPC(PCBase):
     _prefix = "gt_"
 
     def initialize(self, pc):
-        """Initialize new instance
+        """Initialize new instance.
 
-        :arg pc: PETSc preconditioner instance
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
         """
         from firedrake.assemble import assemble, get_assembler
 
@@ -197,11 +200,14 @@ class GTMGPC(PCBase):
             coarse_solver.setFromOptions()
 
     def update(self, pc):
-        """Update preconditioner
+        """Update preconditioner.
 
-        Re-assemble operators on both levels of the hierarchy
+        Re-assemble operators on both levels of the hierarchy.
 
-        :arg pc: PETSc preconditioner instance
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
         """
         if hasattr(self, "fine_op"):
             self._assemble_fine_op(tensor=self.fine_op)
@@ -210,32 +216,46 @@ class GTMGPC(PCBase):
         self.pc.setUp()
 
     def apply(self, pc, X, Y):
-        """Apply preconditioner
+        """Apply preconditioner.
 
-        :arg pc: PETSc preconditioner instance
-        :arg X: right hand side PETSc vector
-        :arg Y: PETSc vector with resulting solution
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
+        X : petsc4py.PETSc.Vec
+            Right hand side PETSc vector.
+        Y : petsc4py.PETSc.Vec
+            PETSc vector with resulting solution.
         """
         dm = self._dm
         with dmhooks.add_hooks(dm, self, appctx=self._ctx_ref):
             self.pc.apply(X, Y)
 
     def applyTranspose(self, pc, X, Y):
-        """Apply transpose preconditioner
+        """Apply transpose preconditioner.
 
-        :arg pc: PETSc preconditioner instance
-        :arg X: right hand side PETSc vector
-        :arg Y: PETSc vector with resulting solution
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
+        X : petsc4py.PETSc.Vec
+            Right hand side PETSc vector.
+        Y : petsc4py.PETSc.Vec
+            PETSc vector with resulting solution.
         """
         dm = self._dm
         with dmhooks.add_hooks(dm, self, appctx=self._ctx_ref):
             self.pc.applyTranspose(X, Y)
 
     def view(self, pc, viewer=None):
-        """View preconditioner options
+        """View preconditioner options.
 
-        :arg pc: preconditioner instance
-        :arg viewer: PETSc viewer instance
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            Preconditioner instance.
+        viewer : petsc4py.PETSc.Viewer | None
+            PETSc viewer instance.
         """
         super(GTMGPC, self).view(pc, viewer)
         if hasattr(self, "pc"):

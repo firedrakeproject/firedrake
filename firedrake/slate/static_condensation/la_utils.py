@@ -15,31 +15,40 @@ applying algebraic transformation via Slate-supported
 operations. This object provides the symbolic expressions
 for the transformed linear system of equations.
 
-:param lhs: The resulting expression for the transformed
-            left-hand side matrix.
-:param rhs: The resulting expression for the transformed
-            right-hand side vector.
-:param field_idx: An integer or iterable of integers
-                  (if the system is mixed) denoting
-                  which field(s) the resulting solution
-                  is defined on.
+Parameters
+----------
+lhs : firedrake.slate.slate.TensorBase
+    The resulting expression for the transformed left-hand side matrix.
+rhs : firedrake.slate.slate.TensorBase
+    The resulting expression for the transformed right-hand side vector.
+field_idx : int | collections.abc.Iterable[int]
+    An integer or iterable of integers (if the system is mixed) denoting which field(s)
+    the resulting solution is defined on.
 """
 
 
 def condense_and_forward_eliminate(A, b, elim_fields, prefix, pc):
-    """Returns Slate expressions for the operator and
+    """Return Slate expressions for the operator and
     right-hand side vector after eliminating specified
     unknowns.
 
-    :arg A: a `slate.Tensor` corresponding to the
-            mixed UFL operator.
-    :arg b: a `firedrake.function.Function` corresponding
-            to the right-hand side.
-    :arg elim_fields: a `tuple` of indices denoting
-                      which fields to eliminate.
-    :arg prefix: an option prefix for the condensed field.
-    :arg pc: a Preconditioner instance.
-    :returns: a tuple of `LAContext` and `SchurComplementBuilder`
+    Parameters
+    ----------
+    A : firedrake.slate.slate.Tensor
+        A `slate.Tensor` corresponding to the mixed UFL operator.
+    b : firedrake.function.Function
+        A `firedrake.function.Function` corresponding to the right-hand side.
+    elim_fields : collections.abc.Iterable[int]
+        A `tuple` of indices denoting which fields to eliminate.
+    prefix : str
+        An option prefix for the condensed field.
+    pc : petsc4py.PETSc.PC
+        A Preconditioner instance.
+
+    Returns
+    -------
+    tuple[firedrake.slate.static_condensation.la_utils.LAContext, firedrake.slate.static_condensation.la_utils.SchurComplementBuilder]
+        A tuple of `LAContext` and `SchurComplementBuilder`.
     """
 
     if not isinstance(A, Tensor):
@@ -97,19 +106,26 @@ def condense_and_forward_eliminate(A, b, elim_fields, prefix, pc):
 
 
 def backward_solve(A, b, x, schur_builder, reconstruct_fields):
-    """Returns a sequence of linear algebra contexts containing
+    """Return a sequence of linear algebra contexts containing
     Slate expressions for backwards substitution.
 
-    :arg A: a `slate.Tensor` corresponding to the
-            mixed UFL operator.
-    :arg b: a `firedrake.function.Function` corresponding
-            to the right-hand side.
-    :arg x: a `firedrake.function.Function` corresponding
-            to the solution.
-    :arg schur_builder: a `SchurComplementBuilder`
-    :arg reconstruct_fields: a `tuple` of indices denoting
-                             which fields to reconstruct.
-    :returns: a list of `LAContext` for the reconstruction
+    Parameters
+    ----------
+    A : firedrake.slate.slate.Tensor
+        A `slate.Tensor` corresponding to the mixed UFL operator.
+    b : firedrake.function.Function
+        A `firedrake.function.Function` corresponding to the right-hand side.
+    x : firedrake.function.Function
+        A `firedrake.function.Function` corresponding to the solution.
+    schur_builder : firedrake.slate.static_condensation.la_utils.SchurComplementBuilder
+        A `SchurComplementBuilder`.
+    reconstruct_fields : tuple[int, ...]
+        A `tuple` of indices denoting which fields to reconstruct.
+
+    Returns
+    -------
+    list[firedrake.slate.static_condensation.la_utils.LAContext]
+        A list of `LAContext` for the reconstruction.
     """
 
     if not isinstance(A, Tensor):
@@ -211,10 +227,10 @@ def backward_solve(A, b, x, schur_builder, reconstruct_fields):
 
 class SchurComplementBuilder(object):
 
-    """A Slate-based Schur complement expression builder. The expression is
+    r"""A Slate-based Schur complement expression builder. The expression is
     used in the trace system solve and parts of it in the reconstruction
     calls of the other two variables of the hybridised system.
-    How the Schur complement if constructed, and in particular how the local inverse of the
+    How the Schur complement is constructed, and in particular how the local inverse of the
     mixed matrix is built, is controlled with PETSc options. All corresponding PETSc options
     start with ``hybridization_localsolve``.
     The following option sets are valid together with the usual set of hybridisation options:
@@ -284,8 +300,7 @@ class SchurComplementBuilder(object):
     All the options for ``fieldsplit_`` are still valid if ``'pc_fieldsplit_type': 'None'.`` In this case
     the mixed matrix inverse which appears inside the Schur complement of the trace system solve
     is calculated explicitly, but the local inverses of :math:`A_{00}` and the Schur complement
-    in the reconstructions calls are still treated according to the options in ``fieldsplit_``.
-
+    in the reconstruction calls are still treated according to the options in ``fieldsplit_``.
     """
 
     def __init__(self, prefix, Atilde, K, KT, pc, vidx, pidx, non_zero_saddle_mat=None):
@@ -390,21 +405,23 @@ class SchurComplementBuilder(object):
         return A11 - A10 * self.A00_inv_hat * A01
 
     def inv(self, A, P, prec, preonly=False):
-        """ Calculates the inverse of an operator A.
-            The inverse is potentially approximated through a solve
-            which is potentially preconditioned with the preconditioner P
-            if prec is True.
-            The inverse of A may be just approximated with the inverse of P
-            if prec and replace.
+        """Calculate the inverse of an operator A.
+
+        The inverse is potentially approximated through a solve
+        which is potentially preconditioned with the preconditioner P
+        if prec is True.
+        The inverse of A may be just approximated with the inverse of P
+        if prec and preonly are True.
         """
         return (P if prec and preonly else
                 (P*A).inv * P if prec else
                 A.inv)
 
     def build_inner_S_inv(self):
-        """ Calculates the inverse of the schur complement.
-            The inverse is potentially approximated through a solve
-            which is potentially preconditioned with the preconditioner P.
+        """Calculate the inverse of the Schur complement.
+
+        The inverse is potentially approximated through a solve
+        which is potentially preconditioned with the preconditioner P.
         """
         A = self.inner_S
         P = self.inner_S_approx_inv_hat
@@ -412,11 +429,11 @@ class SchurComplementBuilder(object):
         return self.inv(A, P, prec, self.preonly_S)
 
     def build_Sapprox_inv(self):
-        """ Calculates the inverse of preconditioner to the Schur complement,
-            which can be either the schur complement approximation provided by the user
-            or jacobi.
-            The inverse is potentially approximated through a solve
-            which is potentially preconditioned with jacobi.
+        """Calculate the inverse of the preconditioner to the Schur complement,
+        which can be either the Schur complement approximation provided by the user
+        or Jacobi.
+        The inverse is potentially approximated through a solve
+        which is potentially preconditioned with Jacobi.
         """
         prec = (bool(self.schur_approx) and self.jacobi_Shat) or self.jacobi_S
         A = self.schur_approx if self.schur_approx else self.inner_S
@@ -425,16 +442,17 @@ class SchurComplementBuilder(object):
         return self.inv(A, P, prec, preonly)
 
     def build_A00_inv(self):
-        """ Calculates the inverse of :math:`A_{00}`, the (0,0)-block of the mixed matrix Atilde.
-            The inverse is potentially approximated through a solve
-            which is potentially preconditioned with jacobi.
+        """Calculate the inverse of :math:`A_{00}`, the (0,0)-block of the mixed matrix Atilde.
+
+        The inverse is potentially approximated through a solve
+        which is potentially preconditioned with Jacobi.
         """
         A, _, _, _ = self.list_split_mixed_ops
         P = DiagonalTensor(A).inv
         return self.inv(A, P, self.jacobi_A00, self.preonly_A00)
 
     def retrieve_user_S_approx(self, pc, usercode):
-        """Retrieve a user-defined :class:firedrake.preconditioners.AuxiliaryOperator from the PETSc Options,
+        """Retrieve a user-defined :class:`firedrake.preconditioners.assembled.AuxiliaryOperatorPC` from the PETSc Options,
         which is an approximation to the Schur complement and its inverse is used
         to precondition the local solve in the reconstruction calls (e.g.).
         """
@@ -451,12 +469,12 @@ class SchurComplementBuilder(object):
             return None
 
     def build_schur(self, rhs, non_zero_saddle_rhs=None):
-        """The Schur complement in the operators of the trace solve contains
+        """Build the Schur complement in the operators of the trace solve. It contains
         the inverse on a mixed system.  Users may want this inverse to be treated
         with another Schur complement.
 
         Let the mixed matrix Atilde be called A here.
-        Then, if a nested schur complement is requested, the inverse of Atilde
+        Then, if a nested Schur complement is requested, the inverse of Atilde
         is rewritten with help of a a Schur decomposition as follows.
 
         .. code-block:: text
@@ -465,7 +483,7 @@ class SchurComplementBuilder(object):
                       [0,  I             ]]  [0,        S.inv]]  [-A10* A00.inv, I]]
                       --------------------   -----------------   ------------------
                              block1                block2              block3
-                with the (inner) schur complement S = A11 - A10 * A00.inv * A01
+                with the (inner) Schur complement S = A11 - A10 * A00.inv * A01
         """
 
         if self.nested:
