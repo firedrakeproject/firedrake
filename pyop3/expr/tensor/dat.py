@@ -509,6 +509,15 @@ class Dat(Tensor):
         if block_size != self._work_vec.block_size:
             self._work_vec.setBlockSize(block_size)
 
+        # If this dat views a non-contiguous part of its buffer (e.g. a
+        # subset of non-adjacent fields of a mixed function) then the work
+        # vec owns its own memory and the values must be copied in (and
+        # later back out).
+        indices = self.axes.buffer_slice(include_ghosts=False)
+        is_view = isinstance(indices, slice)
+        if not is_view and mode != "wo":
+            self._work_vec.array_w[...] = self.buffer._current_device_array[indices]
+
         # if is_view:
         #     pass
         #     # if self._work_vec_buffer_state != self.buffer.state:
@@ -550,6 +559,9 @@ class Dat(Tensor):
         self._vec_context_is_active = False
         self.buffer.unfreeze()
 
+        if not is_view and mode != "ro":
+            self.buffer._current_device_array[indices] = self._work_vec.array_r
+
         # TODO: It would be nice to somehow disable the work vec, so it cannot be used from now
         # We could use VecPlaceArray/VecResetArray for this?
 
@@ -577,11 +589,12 @@ class Dat(Tensor):
                     array, (array.size, None), block_size, self.comm
                 )
             else:
-                raise NotImplementedError
-                # vec = PETSc.Vec().create(self.comm)
-                # vec_type = PETSc.Vec.Type.SEQ if self.comm.size == 1 else PETSc.Vec.Type.MPI
-                # vec.setType(vec_type)
-                # vec.setSizes(sizes, block_size)
+                # Non-contiguous view: the vec cannot alias the buffer so
+                # give it its own storage. Values are copied in and out
+                # in 'as_vec'.
+                vec = PETSc.Vec().createWithArray(
+                    np.empty_like(array), (array.size, None), block_size, self.comm
+                )
             self._lazy_work_vec = vec
 
         return self._lazy_work_vec
