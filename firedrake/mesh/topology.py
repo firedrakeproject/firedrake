@@ -2370,7 +2370,7 @@ class MeshTopology(AbstractMeshTopology):
 
         Returns
         -------
-        pyop3.Dat
+        pyop3.expr.tensor.dat.Dat
             A Dat over all cells on this rank (owned and ghost) with one entry for
             each local facet. Entry ``[c, i]`` is the Firedrake number of the cell
             that shares local facet ``i`` of cell ``c``, or ``-1`` where no
