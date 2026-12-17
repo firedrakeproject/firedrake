@@ -70,6 +70,10 @@ typecheck:
 doclint:
 	@echo "    Linting firedrake docstrings"
 	@find firedrake -name '*.py' -exec numpydoc lint {} +
+	@echo "    Linting pyop3 docstrings"
+	@find pyop3 -name '*.py' -exec numpydoc lint {} +
+	@echo "    Linting TSFC docstrings"
+	@find tsfc -name '*.py' -exec numpydoc lint {} +
 
 # NOTE: It is recommended to run this command from inside the 'firedrake'
 # Docker image to reduce the likelihood of test failures.
