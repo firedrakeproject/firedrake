@@ -7,13 +7,14 @@ import functools
 import numbers
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from types import GeneratorType
-from typing import Any, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
 
 import pyop3.config
+import pyop3.constants
 import pyop3.device
 import pyop3.obj
 import pyop3.record
@@ -23,12 +24,15 @@ from pyop3.cache import cached_method
 from pyop3.collections import OrderedFrozenSet
 from pyop3.device import Device, get_current_device, on_host
 from pyop3.dtypes import IntType, ScalarType
-from pyop3.sf import NullStarForest, StarForest
+from pyop3.sf import LocalStarForest, StarForest
 from pyop3.utils import (
     readonly,
 )
 
 from ._buffer_cy import set_petsc_mat_diagonal
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 MatTypeT = str | np.ndarray["MatTypeT"]
@@ -155,7 +159,7 @@ class NullBuffer(AbstractArrayBuffer):
 
     def __init__(
         self,
-        shape: tuple[numbers.Integral, ...] | numbers.Integral,
+        shape: tuple[IntegerT, ...] | IntegerT,
         dtype=None,
         *,
         name: str | None = None,
@@ -334,7 +338,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         device_arrays = {get_current_device(): data}
 
         if sf is None:
-            sf = NullStarForest(data.size)
+            sf = LocalStarForest(data.size, comm=MPI.COMM_SELF)
         name = utils.maybe_generate_name(name, prefix, self.DEFAULT_PREFIX)
 
         if rank_equal and not constant:
@@ -452,7 +456,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         return cls(data, **kwargs)
 
     @classmethod
-    def full(cls, size: numbers.Integral, fill_value: numbers.Number, dtype=None, **kwargs):
+    def full(cls, size: IntegerT, fill_value: NumberT, dtype=None, **kwargs):
         if not isinstance(fill_value, int) or dtype != IntType:
             raise NotImplementedError("Casting")
 
@@ -460,7 +464,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         return cls(data, **kwargs)
 
     @classmethod
-    def from_scalar(cls, value: numbers.Number, *, dtype=None, **kwargs):
+    def from_scalar(cls, value: NumberT, *, dtype=None, **kwargs):
         data = np.array([value], dtype=dtype)
         return cls(data, **kwargs)
 
@@ -488,11 +492,11 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         self._leaves_valid_private = value
 
     @property
-    def _pending_reduction(self) -> pyop3.constant.Intent | None:
+    def _pending_reduction(self) -> pyop3.constants.Intent | None:
         return self._pending_reduction_private
 
     @_pending_reduction.setter
-    def _pending_reduction(self, value: pyop3.constant.Intent | None) -> None:
+    def _pending_reduction(self, value: pyop3.constants.Intent | None) -> None:
         assert self._semaphores_unlocked
         self._pending_reduction_private = value
 
@@ -629,6 +633,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     def sync_roots_begin(self) -> None:
         """Start updating roots."""
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_begin(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
             self._leaves_valid = False
         self._finalizer = self.sync_roots_end
@@ -639,6 +644,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         """Finish updating roots."""
         self._unlock_semaphores()
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_end(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
         self._pending_reduction = None
         self._finalizer = None
@@ -854,7 +860,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
     @cached_method()
     @on_host  # for now
-    def _work_vec(self, block_shape: tuple[numbers.Integral, ...]) -> PETSc.Vec:
+    def _work_vec(self, block_shape: tuple[IntegerT, ...]) -> PETSc.Vec:
         size = self.sf.num_owned
         block_size = np.prod(block_shape, dtype=int)
         return PETSc.Vec().createWithArray(
@@ -1270,7 +1276,7 @@ class PetscMatBuffer(ConcreteBuffer):
                     ctx.buffer.reduce_leaves_to_roots_end(reduction)
 
                     if zero_ghosts:
-                        ctx.buffer[ctx.buffer.sf.ileaf] = 0
+                        ctx.buffer.data_wo[ctx.buffer.sf.ileaf] = 0
                     else:
                         ctx.buffer.broadcast_roots_to_leaves_begin()
                 else:  # "end"
@@ -1302,7 +1308,7 @@ class PetscMatBuffer(ConcreteBuffer):
     def mat_type(self) -> str:
         return self.mat.type
 
-    def set_diagonal(self, value: np.ndarray | numbers.Number) -> None:
+    def set_diagonal(self, value: np.ndarray | NumberT) -> None:
         if isinstance(value, numbers.Number):
             value = utils.strict_cast(value, PETSc.ScalarType)
         else:
@@ -1480,7 +1486,7 @@ class DensePythonMatContext:
     def data_ro(self) -> np.ndarray:
         return self.buffer.data_ro
 
-    def set_diagonal(self, value: numbers.Number) -> None:
+    def set_diagonal(self, value: NumberT) -> None:
         data = self.buffer.data_wo  # do collectively so state is tracked collectively
         if self.comm.rank == 0:
             data[0] = value

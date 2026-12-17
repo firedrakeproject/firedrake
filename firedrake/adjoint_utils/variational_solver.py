@@ -62,10 +62,11 @@ class NonlinearVariationalSolverMixin:
     def _ad_annotate_solve(solve):
         @wraps(solve)
         def wrapper(self, **kwargs):
-            """To disable the annotation, just pass :py:data:`annotate=False` to this routine, and it acts exactly like the
+            """Pass ``annotate=False`` to this routine to disable the annotation, and it acts exactly like the
             Firedrake solve call. This is useful in cases where the solve is known to be irrelevant or diagnostic
             for the purposes of the adjoint computation (such as projecting fields to other function spaces
-            for the purposes of visualisation)."""
+            for the purposes of visualisation).
+            """
             from firedrake import LinearVariationalSolver
             annotate = annotate_tape(kwargs)
             if annotate:
@@ -120,7 +121,7 @@ class NonlinearVariationalSolverMixin:
 
     @no_annotations
     def _ad_problem_clone(self, problem, dependencies):
-        """Replaces every coefficient in the residual, jacobian, preconditioner, objective and
+        """Replace every coefficient in the residual, Jacobian, preconditioner, objective and
         Dirichlet boundary values with a copy to return a clone of the original
         NonlinearVariationalProblem instance.
         We'll be modifying the numerical values of these coefficients, so in order not to

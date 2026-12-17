@@ -4,9 +4,9 @@ from pyadjoint import Block, OverloadedType, no_annotations
 
 
 def extract_bc_subvector(value, Vtarget, bc):
-    """Extract from value (a function in a mixed space), the sub
-    function corresponding to the part of the space bc applies
-    to.  Vtarget is the target (collapsed) space."""
+    """Extract from value (a function in a mixed space), the sub function corresponding to the part of the space bc applies to.
+
+    Vtarget is the target (collapsed) space."""
     r = value
     for idx in bc._indices:
         r = r.sub(idx)

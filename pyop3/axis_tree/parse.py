@@ -3,7 +3,7 @@ from __future__ import annotations
 import collections
 import functools
 import numbers
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pyop3 import utils
 
@@ -18,6 +18,9 @@ from .tree import (
     UnitIndexedAxisTree,
     _UnitAxisTree,
 )
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 @functools.singledispatch
@@ -123,7 +126,7 @@ def _(component: AxisComponent) -> AxisComponent:
 
 
 @as_axis_component.register(numbers.Integral)
-def _(arg: numbers.Integral) -> AxisComponent:
+def _(arg: IntegerT) -> AxisComponent:
     return AxisComponent(arg)
 
 
