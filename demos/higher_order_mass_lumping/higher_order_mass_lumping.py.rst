@@ -5,8 +5,9 @@ Scalar wave equation with higher-order mass lumping
 
     In this demo, we solve the scalar wave equation with a fully explicit, higher-order
     (up to degree 6) mass lumping technique for triangular and tetrahedral meshes.
+    A Clayton-Engquist absorbing boundary condition removes most reflections from the boundary.
 
-    The demo was contributed by `Keith J. Roberts <mailto:krober@usp.br>`__.
+    The demo was contributed by `Keith J. Roberts <mailto:krober@usp.br>`__, with additions from `Alexandre Olender <mailto:olender@usp.br>`__.
 
 This scalar wave equation is widely used in seismology to model seismic waves and is especially popular
 in algorithms for geophysical exploration such as Full Waveform
@@ -27,17 +28,34 @@ The scalar wave equation is:
 
 where :math:`c` is the scalar wave speed and :math:`\rho` is the density (assumed to be 1 for simplicity).
 
+The domain :math:`\Omega` represents a small part of an unbounded medium. Thus waves must leave
+:math:`\Omega` through its boundary :math:`\partial \Omega` and not reflect back into the domain.
+We apply the first-order Clayton-Engquist absorbing boundary condition of :cite:`Clayton:1977`:
+
+.. math::
+
+    \partial_{t} u + c \nabla u \cdot n = 0 \quad \text{on} \ \partial \Omega
+
+where :math:`n` is the outward unit normal. This condition absorbs exactly the plane waves that arrive
+normal to the boundary. It absorbs most of the other waves, but a small part of them reflects back into the domain. Therefore, other absorbing boundary conditions can also be used instead or together with this one.
+
 The weak formulation is finding :math:`u \in V` such that:
 
 .. math::
 
-    (\rho \partial_{t}^2 u, v) + a(u,v) = \langle f, v \rangle
+    (\rho \partial_{t}^2 u, v) + a(u,v) + b(\partial_{t} u, v) = \langle f, v \rangle
 
 where :math:`\langle \cdot, \cdot \rangle` denotes the pairing between :math:`V^{*}` and :math:`V`, :math:`(\cdot, \cdot)` denotes the :math:`L^{2}(\Omega)` inner product, and :math:`a(\cdot, \cdot) : H^{1}(\Omega) \times H^{1}(\Omega)\rightarrow \mathbb{R}` is the elliptic operator given by:
 
 .. math::
 
     a(u, v) := \int_{\Omega} c^2 \nabla u \cdot \nabla v  \mathrm d x
+
+The boundary term :math:`b(\cdot, \cdot)` comes from integration by parts and the absorbing boundary condition:
+
+.. math::
+
+    b(\partial_{t} u, v) := \int_{\partial \Omega} c \, \partial_{t} u \, v \mathrm d s
 
 We solve the above weak formulation using the finite element method.
 
@@ -49,17 +67,18 @@ We import Firedrake as usual:
 
     from firedrake import *
 
-A simple uniform triangular mesh is created:
+We use element sizes from :cite:`Roberts:2022` for this frequency, thus we use 9 cells
+along each side:
 
 .. code-block:: python
 
-    mesh = UnitSquareMesh(50, 50)
+    mesh = UnitSquareMesh(9, 9)
 
-We choose a degree 2 ``KMV`` continuous function space, set it up and then create some functions used in time-stepping:
+We choose a degree 4 ``KMV`` continuous function space, set it up and then create some functions used in time-stepping:
 
 .. code-block:: python
 
-    degree = 2
+    degree = 4
     V = FunctionSpace(mesh, "KMV", degree)
 
     u = TrialFunction(V)
@@ -78,12 +97,22 @@ We create a list to hold snapshots of the solution:
 
     snapshots = []
 
-Now we set the time-stepping variables performing a simulation for 1 second with a timestep of 0.001 seconds:
+The explicit central scheme that we use below is stable only if the timestep is sufficiently small.
+:cite:`Mulder:2014` gives the maximum stable timestep
+
+.. math::
+
+    \Delta t_{\max} = \frac{2}{\sqrt{\mu_{\max}}}
+
+where :math:`\mu_{\max}` is the largest eigenvalue of :math:`M^{-1} K`, :math:`M` is the lumped mass matrix,
+and :math:`K` is the matrix of :math:`a(\cdot, \cdot)`. The applied absorbing boundary condition introduces a dissipative contribution and does not impose a more restrictive stability condition than the undamped central-difference scheme.
+For this mesh, :math:`\Delta t_{\max} \approx 5.6` ms.
+We round it down to :math:`\Delta t = 5` ms, so that the simulation time :math:`T = 1` second contains a whole number of timesteps:
 
 .. code-block:: python
 
     T = 1.0
-    dt = 0.001
+    dt = 0.005  # 200 timesteps
     t = Constant(0.0)
     step = 0
 
@@ -116,17 +145,56 @@ We select it by passing ``scheme="lump"`` to the measure, along with the degree 
 
     dxlump = dx(scheme="lump", degree=degree)
 
+We also lump the boundary term :math:`b(\cdot, \cdot)`. On each boundary edge, we use the ``KMV`` nodes on
+that edge as the quadrature points. The weight of each node is the integral of its basis function over the edge,
+which we compute with FIAT. Thus the boundary term also gives a diagonal matrix:
+
+.. code-block:: python
+
+    import FIAT
+    import finat
+    import numpy as np
+
+    def kmv_edge_rule(degree):
+        triangle = FIAT.ufc_simplex(2)
+        interval = FIAT.ufc_simplex(1)
+        element = FIAT.KongMulderVeldhuizen(triangle, degree)
+        nodes = np.array([next(iter(ell.get_point_dict())) for ell in element.dual_basis()])
+        on_edge = np.isclose(nodes[:, 1], 0.0)  # The edge where the second coordinate is zero
+
+        # Integrate the basis functions along the edge
+        line_rule = FIAT.create_quadrature(interval, element.degree())
+        s = np.asarray(line_rule.get_points())[:, 0]
+        values = element.tabulate(0, np.column_stack([s, 0 * s]))[(0, 0)]
+        weights = values[on_edge] @ line_rule.get_weights()
+
+        points = finat.point_set.PointSet(nodes[on_edge, :1])
+        return finat.quadrature.QuadratureRule(points, weights, ref_el=interval)
+
+We pass this rule to the exterior facet measure ``ds``:
+
+.. code-block:: python
+
+    dslump = ds(scheme=kmv_edge_rule(degree))
+
 To discretize :math:`\partial_{t}^2 u` we use a central scheme
 
 .. math::
 
     \partial_{t}^2 u = \frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}
 
-Substituting the above into the time derivative term in the variational form leads to
+We also approximate :math:`\partial_{t} u` in the boundary term with the central difference
 
 .. math::
 
-    \left(\frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}, v\right) + a(u,v) = \langle f, v \rangle
+    \partial_{t} u = \frac{u^{n+1} - u^{n-1}}{2 \Delta t}
+
+which has the same second-order accuracy. We evaluate :math:`a(\cdot, \cdot)` at the known solution :math:`u^{n}`.
+Substituting the above into the variational form leads to
+
+.. math::
+
+    \left(\frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}, v\right) + a(u^{n},v) + b\left(\frac{u^{n+1} - u^{n-1}}{2 \Delta t}, v\right) = \langle f, v \rangle
 
 Using Firedrake, we specify the mass matrix using the special quadrature rule with the Measure object we created above like so:
 
@@ -142,6 +210,13 @@ The stiffness matrix :math:`a(u,v)` is formed using a standard quadrature rule a
 .. code-block:: python
 
     a = c*c*dot(grad(u_n), grad(v)) * dx
+
+The boundary term contains the unknown :math:`u^{n+1}`, which we represent with the trial function ``u``.
+The lumped boundary term adds a diagonal matrix to the diagonal mass matrix, thus the time integration stays explicit:
+
+.. code-block:: python
+
+    b = c * (u - u_nm1) / Constant(2 * dt) * v * dslump
 
 The source is a Dirac delta function at the center :math:`x_0` of the unit square, scaled by the Ricker wavelet :math:`\psi(t)`:
 
@@ -160,16 +235,17 @@ To apply it to :math:`v`, we interpolate the test function at :math:`x_0`:
     f = interpolate(v, RickerWavelet(t, freq) * v_s * dx)
 
 Next, we define the variational form :math:`F`, add the source term to its right-hand side, and create a :class:`.LinearVariationalSolver` to timestep with.
-The mass matrix does not change in time, so we set ``constant_jacobian=True`` to assemble it only once:
+The matrix on the left-hand side is the sum of the mass matrix and the matrix of the boundary term.
+This matrix does not change in time, so we set ``constant_jacobian=True`` to assemble it only once:
 
 .. code-block:: python
 
-    F = m + a
+    F = m + a + b
     problem = LinearVariationalProblem(lhs(F), rhs(F) + f, u_np1, constant_jacobian=True)
     solver = LinearVariationalSolver(problem, solver_parameters={"ksp_type": "preonly", "pc_type": "jacobi"})
 
 .. note::
-    Since we have arranged that the mass matrix is diagonal, we can invert it with a single application of Jacobi iteration. We select this here using appropriate solver parameters, which tell PETSc to construct a solver which just applies a single step of Jacobi preconditioning.
+    Since we have arranged that the mass matrix and the matrix of the boundary term are diagonal, we can invert their sum with a single application of Jacobi iteration. We select this here using appropriate solver parameters, which tell PETSc to construct a solver which just applies a single step of Jacobi preconditioning.
 
 Now we are ready to start the time-stepping loop:
 
@@ -191,19 +267,30 @@ Now we are ready to start the time-stepping loop:
         # Increment the time and store a snapshot of the solution for the animation.
 
         t.assign(float(t) + dt)
-        if step % 20 == 0:
+        if step % 4 == 0:
             print(f"Elapsed time is: {float(t)}")
             snapshots.append(u_n.copy(deepcopy=True))
 
 Finally, we plot each snapshot with matplotlib, and save the plots as an animation.
 We use filled contours because a GIF file is much smaller when the plots have few colors.
-The levels are closer together near zero, where most of the values of the solution lie, and consecutive levels are equally spaced in the colormap:
+The levels are closer together near zero, where most of the values of the solution lie, and consecutive levels are equally spaced in the colormap.
+
+On this coarse mesh, the solution is a polynomial of degree 4 in each large cell.
+:func:`~.tricontourf` divides each cell into triangles, evaluates the solution at their vertices,
+and draws a linear function on each triangle. The keyword argument ``num_sample_points`` controls how many times each cell is divided.
+The default value, ``num_sample_points=10``, divides each edge into only two segments.
+For this solution, the plot would then show a coarse and angular wavefront that does not represent the computed solution.
+When a solution of high degree is plotted, the resolution of the plot must be sufficient
+for the polynomials in each cell, not only for the mesh.
+Each increase of ``num_sample_points`` by a factor of four divides each edge into two times as many segments,
+thus the value should be 4, 16, 64, 256, and so on.
+We use ``num_sample_points=64``, which divides each edge into 8 segments.
+Thus the plot evaluates the solution at points that are approximately 0.014 apart:
 
 .. code-block:: python
 
     from firedrake.pyplot import tricontourf
     import matplotlib.pyplot as plt
-    import numpy as np
     from matplotlib.animation import ArtistAnimation
     from matplotlib.colors import BoundaryNorm
 
@@ -212,7 +299,8 @@ The levels are closer together near zero, where most of the values of the soluti
     s = np.linspace(-1, 1, 64)
     levels = 0.04 * np.sign(s) * np.abs(s)**1.5
     norm = BoundaryNorm(levels, 256, extend="both")
-    frames = [[tricontourf(u, levels=levels, norm=norm, cmap="coolwarm", extend="both", axes=axes)] for u in snapshots]
+    frames = [[tricontourf(u, levels=levels, norm=norm, cmap="coolwarm", extend="both", axes=axes,
+                           num_sample_points=64)] for u in snapshots]
     colorbar = fig.colorbar(frames[0][0], ticks=[-0.04, -0.02, -0.01, 0, 0.01, 0.02, 0.04])
     colorbar.minorticks_off()
     fig.tight_layout()
@@ -224,7 +312,7 @@ The levels are closer together near zero, where most of the values of the soluti
 
     .. image:: higher_order_mass_lumping.gif
         :align: center
-        :alt: wave that propagates from the center of the unit square
+        :alt: wave that propagates from the center of the unit square and leaves through the boundary
 
 A Python script version of this demo can be found :demo:`here <higher_order_mass_lumping.py>`.
 
