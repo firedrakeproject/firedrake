@@ -4,7 +4,7 @@ geometric quantities into GEM expressions."""
 import collections
 import itertools
 from itertools import chain
-from functools import cached_property, singledispatch, singledispatchmethod
+from functools import cached_property, singledispatch, singledispatchmethod, partial
 
 import finat
 import gem
@@ -522,6 +522,13 @@ class GemPointContext(ContextBase):
                                               CoordinateMapping(mt, self))
 
 
+def _apply_componentwise(operation, *operands):
+    """Apply the scalar operation componentwise to the operands."""
+    indices = gem.indices(len(operands[0].shape))
+    components = (gem.Indexed(operand, indices) for operand in operands)
+    return gem.ComponentTensor(operation(*components), indices)
+
+
 class Translator(DAGTraverser):
     """Translate UFL expressions into GEM."""
 
@@ -550,11 +557,7 @@ class Translator(DAGTraverser):
     @process.register(ufl.classes.Sum)
     @DAGTraverser.postorder
     def _(self, o, *ops):
-        if o.ufl_shape:
-            indices = tuple(gem.Index() for i in range(len(o.ufl_shape)))
-            return gem.ComponentTensor(gem.Sum(*[gem.Indexed(op, indices) for op in ops]), indices)
-        else:
-            return gem.Sum(*ops)
+        return _apply_componentwise(gem.Sum, *ops)
 
     @process.register(ufl.classes.Product)
     @DAGTraverser.postorder
@@ -570,38 +573,22 @@ class Translator(DAGTraverser):
     @process.register(ufl.classes.Real)
     @DAGTraverser.postorder
     def _(self, o, expr):
-        if o.ufl_shape:
-            indices = tuple(gem.Index() for i in range(len(o.ufl_shape)))
-            return gem.ComponentTensor(gem.MathFunction('real', gem.Indexed(expr, indices)), indices)
-        else:
-            return gem.MathFunction('real', expr)
+        return _apply_componentwise(partial(gem.MathFunction, "real"), expr)
 
     @process.register(ufl.classes.Imag)
     @DAGTraverser.postorder
     def _(self, o, expr):
-        if o.ufl_shape:
-            indices = tuple(gem.Index() for i in range(len(o.ufl_shape)))
-            return gem.ComponentTensor(gem.MathFunction('imag', gem.Indexed(expr, indices)), indices)
-        else:
-            return gem.MathFunction('imag', expr)
+        return _apply_componentwise(partial(gem.MathFunction, "imag"), expr)
 
     @process.register(ufl.classes.Conj)
     @DAGTraverser.postorder
     def _(self, o, expr):
-        if o.ufl_shape:
-            indices = tuple(gem.Index() for i in range(len(o.ufl_shape)))
-            return gem.ComponentTensor(gem.MathFunction('conj', gem.Indexed(expr, indices)), indices)
-        else:
-            return gem.MathFunction('conj', expr)
+        return _apply_componentwise(partial(gem.MathFunction, "conj"), expr)
 
     @process.register(ufl.classes.Abs)
     @DAGTraverser.postorder
     def _(self, o, expr):
-        if o.ufl_shape:
-            indices = tuple(gem.Index() for i in range(len(o.ufl_shape)))
-            return gem.ComponentTensor(gem.MathFunction('abs', gem.Indexed(expr, indices)), indices)
-        else:
-            return gem.MathFunction('abs', expr)
+        return _apply_componentwise(partial(gem.MathFunction, "abs"), expr)
 
     @process.register(ufl.classes.Power)
     @DAGTraverser.postorder
@@ -653,13 +640,7 @@ class Translator(DAGTraverser):
     @DAGTraverser.postorder
     def _(self, o, condition, then, else_):
         assert condition.shape == ()
-        if o.ufl_shape:
-            indices = tuple(gem.Index() for i in range(len(o.ufl_shape)))
-            return gem.ComponentTensor(gem.Conditional(condition, gem.Indexed(then, indices),
-                                                       gem.Indexed(else_, indices)),
-                                       indices)
-        else:
-            return gem.Conditional(condition, then, else_)
+        return _apply_componentwise(partial(gem.Conditional, condition), then, else_)
 
     @process.register(ufl.classes.MultiIndex)
     def _(self, o):
@@ -692,12 +673,7 @@ class Translator(DAGTraverser):
         # ufl.IndexSum technically has a MultiIndex, but it must have
         # exactly one index in it.
         index, = indices
-
-        if o.ufl_shape:
-            indices = tuple(gem.Index() for i in range(len(o.ufl_shape)))
-            return gem.ComponentTensor(gem.IndexSum(gem.Indexed(summand, indices), (index,)), indices)
-        else:
-            return gem.IndexSum(summand, (index,))
+        return _apply_componentwise(partial(gem.IndexSum, multiindex=(index,)), summand)
 
     @process.register(ufl.classes.Variable)
     def _(self, o):
