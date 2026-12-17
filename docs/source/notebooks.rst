@@ -108,7 +108,7 @@ The notebooks
     elliptic problem specifically designed for solving very large problems
     using Firedrake on HPC.
 
-:doc:`An introduction to pyop3 <notebooks/13-pyop3-basics.py>`
+:doc:`An introduction to pyop3 <notebooks/13-pyop3-basics>`
 	In this notebook, we take a look at what happens under the hood at ``pyop3`` - the library
 	that Firedrake uses to store finite element data and run computations over the mesh. In particular,
 	we learn how ``pyop3`` describes the structure and layout of data, and how to perform basic operations
