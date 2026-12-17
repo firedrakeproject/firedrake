@@ -13,7 +13,7 @@ use the mass-lumped triangular elements originally discovered in
 :cite:`Chin:1999` and later improved upon in :cite:`Geevers:2018` in the
 Firedrake computing environment.
 
-*The short tutorial was prepared by* `Keith J. Roberts <mailto:krober@usp.br>`__
+The short tutorial was prepared by `Keith J. Roberts <mailto:krober@usp.br>`__
 
 
 The scalar wave equation is:
@@ -193,7 +193,7 @@ Now we are ready to start the time-stepping loop:
 
         t.assign(float(t) + dt)
         if step % 20 == 0:
-            print("Elapsed time is: "+str(float(t)))
+            print(f"Elapsed time is: {float(t)}")
             snapshots.append(u_n.copy(deepcopy=True))
 
 Finally, we plot each snapshot with matplotlib, and save the plots as an animation.
