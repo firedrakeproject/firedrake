@@ -44,9 +44,9 @@ We apply the first-order Clayton-Engquist absorbing boundary condition of :cite:
     \partial_{t} u + c \nabla u \cdot n = 0 \quad \text{on} \ \Gamma_A
 
 where :math:`n` is the outward unit normal. This condition absorbs exactly the plane waves that arrive
-normal to the boundary. It absorbs most of the other waves, but a small part of them reflects back into the domain. Therefore, other absorbing boundary conditions can also be used instead or together with this one.
+normal to the boundary. It absorbs most of the other waves, but a small part of them reflects back into the domain. Therefore, other absorbing boundary conditions can also be used instead of this one or together with it.
 
-The weak formulation is finding :math:`u \in V` such that:
+The weak formulation is finding :math:`u \in V` such that, for all :math:`v \in V`:
 
 .. math::
 
@@ -65,12 +65,12 @@ The boundary term :math:`b(\cdot, \cdot)` comes from integration by parts and th
     b(\partial_{t} u, v) := \int_{\Gamma_A} c \, \partial_{t} u \, v \mathrm d s
 
 The free surface condition is natural in the finite element method: integration by parts gives the term
-:math:`\int_{\Gamma_F} c^2 \nabla u \cdot n \, v \mathrm d s`, which is zero on :math:`\Gamma_F`.
+:math:`-\int_{\Gamma_F} c^2 \nabla u \cdot n \, v \mathrm d s`, which is zero on :math:`\Gamma_F`.
 Thus we impose this condition when we leave out the integral over :math:`\Gamma_F`.
 
 We solve the above weak formulation using the finite element method.
 
-In the work of :cite:`Chin:1999`, :cite:`Geevers:2018`, and later :cite:`Mulder:2022`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degree-of-freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 6 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the ``"KMV"`` finite element.
+In the work of :cite:`Chin:1999`, :cite:`Geevers:2018`, and later :cite:`Mulder:2022`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degrees of freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 6 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the ``"KMV"`` finite element.
 
 We import Firedrake as usual:
 
@@ -289,7 +289,7 @@ Finally, we plot each snapshot with matplotlib, and save the plots as an animati
 We use filled contours because a GIF file is much smaller when the plots have few colors.
 The levels are closer together near zero, where most of the values of the solution lie, and consecutive levels are equally spaced in the colormap.
 
-On this coarse mesh, the solution is a polynomial of degree 4 in each large cell.
+On this coarse mesh, the solution is a polynomial of degree 5 in each large cell, because the ``KMV`` element of degree 4 adds bubble functions of degree 5.
 :func:`~.tricontourf` divides each cell into triangles, evaluates the solution at their vertices,
 and draws a linear function on each triangle. The keyword argument ``num_sample_points`` controls how many times each cell is divided.
 The default value, ``num_sample_points=10``, divides each edge into only two segments.
