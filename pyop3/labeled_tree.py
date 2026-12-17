@@ -146,14 +146,21 @@ class LabeledTree(AbstractLabeledTreeLike):
 
     @classmethod
     def _node_map_from_iterable(cls, iterable: Iterable) -> dict:
+        nodes = tuple(cls._as_node(node) for node in iterable)
         node_map = {}
         path = idict()
-        for i, node in enumerate(iterable):
-            node = cls._as_node(node)
-            assert node.degree == 1
+        for i, node in enumerate(nodes):
             assert node.label is not DECIDE, "old API"
             node_map.update({path: node})
-            path = path | {node.label: node.component_label}
+            if i < len(nodes) - 1:
+                if node.degree != 1:
+                    # For multi-component leaf, it is ambiguous which
+                    # component the next node should be attached to
+                    raise InvalidTreeException(
+                        "Only the last axis passed to 'from_iterable' \
+                        is allowed to have multiple components."
+                    )
+                path = path | {node.label: node.component_label}
         return node_map
 
     @classmethod
