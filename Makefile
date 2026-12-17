@@ -69,7 +69,7 @@ typecheck:
 .PHONY: doclint
 doclint:
 	@echo "    Linting firedrake docstrings"
-	@numpydoc lint firedrake/matrix.py
+	@find firedrake -name '*.py' -exec numpydoc lint {} +
 
 # NOTE: It is recommended to run this command from inside the 'firedrake'
 # Docker image to reduce the likelihood of test failures.
