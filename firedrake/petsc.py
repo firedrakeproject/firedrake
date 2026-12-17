@@ -139,7 +139,6 @@ _DEFAULT_KSP_PARAMETERS = petsctools.flatten_parameters({
 # From the MUMPS documentation:
 # > ICNTL(14) controls the percentage increase in the estimated working space...
 # > ... Remarks: When significant extra fill-in is caused by numerical pivoting, increasing ICNTL(14) may help.
-# PETSc does not read the MUMPS options with the pc_factor_ prefix.
 if DEFAULT_DIRECT_SOLVER == "mumps":
     _DEFAULT_KSP_PARAMETERS["mat_mumps_icntl_14"] = 200
 
