@@ -1446,22 +1446,51 @@ class PetscMatBuffer(ConcreteBuffer):
         elif template.type == PETSc.Mat.Type.IS:
             # We preallocate the local matrix of the MATIS in the same way as
             # the submatrices of a MATNEST.
-            local_preallocator = preallocator.getISLocalMat()
-            local_template = template.getISLocalMat()
-            self._preallocate(local_preallocator, local_template)
-            # The local matrix has a row and a column for every owned and
-            # ghost degree of freedom, also for those that the loops on this
-            # rank do not use. We ask PETSc to remove the rows and columns
-            # without allocated entries in the final assembly. The entries are
-            # all zero here, so PETSc must look at the allocation and not at
-            # the values.
-            template.fixISLocalStructurallyEmpty(True)
+            local_mat = template.getISLocalMat()
+            self._preallocate(preallocator.getISLocalMat(), local_mat)
+
+            # PETSc assumes that a rank contributes to every degree of freedom
+            # in its local-to-global maps. Mask out the ghosts that the loops on
+            # this rank do not use.
+            indptr, indices = local_mat.getRowIJ()
+            used_rows = np.flatnonzero(np.diff(indptr))
+            row_lgmap, column_lgmap = template.getLGMap()
+            template.setLGMap(
+                mask_unused_dofs(row_lgmap, used_rows),
+                mask_unused_dofs(column_lgmap, indices),
+            )
+
+            # Changing the maps resets the local matrix, so insert the pattern again
+            template.setValuesLocalCSR(indptr, indices, np.zeros(indices.size, dtype=ScalarType))
+            template.assemble()
         elif template.type == PETSc.Mat.Type.PYTHON:
             pass
         else:
             if preallocator.type != PETSc.Mat.Type.PREALLOCATOR:
                 raise TypeError("Can only materialize preallocator mats")
             preallocator.preallocatorPreallocate(template)
+
+
+def mask_unused_dofs(lgmap: PETSc.LGMap, used_dofs: np.ndarray) -> PETSc.LGMap:
+    """Return a copy of a local-to-global map with -1 at the blocks without used DoFs.
+
+    Parameters
+    ----------
+    lgmap : petsc4py.PETSc.LGMap
+        The local-to-global map.
+    used_dofs : numpy.ndarray
+        The local indices of the DoFs to keep.
+
+    Returns
+    -------
+    petsc4py.PETSc.LGMap
+        The masked local-to-global map.
+    """
+    block_size = lgmap.getBlockSize()
+    used_blocks = np.unique(used_dofs // block_size)
+    indices = np.full_like(lgmap.block_indices, -1)
+    indices[used_blocks] = lgmap.block_indices[used_blocks]
+    return PETSc.LGMap().create(indices, bsize=block_size, comm=lgmap.comm)
 
 
 def duplicate_mat(mat: PETSc.Mat, copy: bool = False) -> PETSc.Mat:
