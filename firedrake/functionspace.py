@@ -16,32 +16,28 @@ from firedrake.petsc import PETSc
 import numbers
 
 
-__all__ = ("MixedFunctionSpace", "FunctionSpace",
-           "VectorFunctionSpace", "TensorFunctionSpace", "RestrictedFunctionSpace")
-
-
 @PETSc.Log.EventDecorator()
 def make_scalar_element(mesh, family, degree, vfamily, vdegree, variant, quad_scheme):
     """Build a scalar :class:`finat.ufl.finiteelement.FiniteElement`.
 
     Parameters
     ----------
-    mesh :
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
         The mesh to determine the cell from.
-    family :
+    family : str | finat.ufl.finiteelementbase.FiniteElementBase
         The finite element family.
-    degree :
+    degree : int | tuple[int, ...] | None
         The degree of the finite element. If unspecified this will default
         to the lowest degree available for the given family.
-    vfamily :
+    vfamily : str | None
         The finite element in the vertical dimension (extruded meshes
         only).
-    vdegree :
+    vdegree : int | None
         The degree of the element in the vertical dimension (extruded
         meshes only).
-    variant :
+    variant : str | None
         The variant of the finite element.
-    quad_scheme :
+    quad_scheme : str | None
         The quadrature scheme used to evaluate integral-type degrees of freedom.
 
     Notes
@@ -49,7 +45,6 @@ def make_scalar_element(mesh, family, degree, vfamily, vdegree, variant, quad_sc
     The ``family`` argument may be an existing
     :class:`finat.ufl.finiteelementbase.FiniteElementBase`, in which case all
     other arguments are ignored and the element is returned immediately.
-
     """
     topology = mesh.topology
     cell = topology.ufl_cell()
@@ -85,25 +80,25 @@ def FunctionSpace(mesh, family, degree=None, name=None,
 
     Parameters
     ----------
-    mesh :
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
         The mesh to determine the cell from.
-    family :
+    family : str | finat.ufl.finiteelementbase.FiniteElementBase
         The finite element family.
-    degree :
+    degree : int | tuple[int, ...] | None
         The degree of the finite element. If unspecified this will default
         to the lowest degree available for the given family.
-    name:
+    name : str | None
         An optional name for the function space.
-    vfamily :
+    vfamily : str | None
         The finite element in the vertical dimension (extruded meshes
         only).
-    vdegree :
+    vdegree : int | None
         The degree of the element in the vertical dimension (extruded
         meshes only).
-    variant :
+    variant : str | None
         The variant of the finite element.
         For more details see the :ref:`manual section on element variants <element_variants>`.
-    quad_scheme :
+    quad_scheme : str | None
         The quadrature scheme used to evaluate integral-type degrees of freedom.
         For more details see the :ref:`manual section on quadrature schemes <element_quad_scheme>`.
 
@@ -112,7 +107,6 @@ def FunctionSpace(mesh, family, degree=None, name=None,
     The ``family`` argument may be an existing
     :class:`finat.ufl.finiteelementbase.FiniteElementBase`, in which case all other arguments
     are ignored and the appropriate :class:`.FunctionSpace` is returned.
-
     """
     element = make_scalar_element(mesh, family, degree, vfamily, vdegree, variant, quad_scheme)
     return impl.WithGeometry.make_function_space(mesh, element, name=name, _labels=_labels)
@@ -125,25 +119,25 @@ def DualSpace(mesh, family, degree=None, name=None,
 
     Parameters
     ----------
-    mesh :
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
         The mesh to determine the cell from.
-    family :
+    family : str | finat.ufl.finiteelementbase.FiniteElementBase
         The finite element family.
-    degree :
+    degree : int | tuple[int, ...] | None
         The degree of the finite element. If unspecified this will default
         to the lowest degree available for the given family.
-    name :
+    name : str | None
         An optional name for the function space.
-    vfamily:
+    vfamily : str | None
         The finite element in the vertical dimension (extruded meshes
         only).
-    vdegree :
+    vdegree : int | None
         The degree of the element in the vertical dimension (extruded
         meshes only).
-    variant :
+    variant : str | None
         The variant of the finite element.
         For more details see the :ref:`manual section on element variants <element_variants>`.
-    quad_scheme :
+    quad_scheme : str | None
         The quadrature scheme used to evaluate integral-type degrees of freedom.
         For more details see the :ref:`manual section on quadrature schemes <element_quad_scheme>`.
 
@@ -165,28 +159,28 @@ def VectorFunctionSpace(mesh, family, degree=None, dim=None, name=None,
 
     Parameters
     ----------
-    mesh :
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
         The mesh to determine the cell from.
-    family :
+    family : str | finat.ufl.finiteelementbase.FiniteElementBase
         The finite element family.
-    degree :
+    degree : int | tuple[int, ...] | None
         The degree of the finite element. If unspecified this will default
         to the lowest degree available for the given family.
-    dim :
+    dim : int | None
         An optional number of degrees of freedom per function space
         node (defaults to the geometric dimension of the mesh).
-    name :
+    name : str | None
         An optional name for the function space.
-    vfamily :
+    vfamily : str | None
         The finite element in the vertical dimension (extruded meshes
         only).
-    vdegree :
+    vdegree : int | None
         The degree of the element in the vertical dimension (extruded
         meshes only).
-    variant :
+    variant : str | None
         The variant of the finite element.
         For more details see the :ref:`manual section on element variants <element_variants>`.
-    quad_scheme :
+    quad_scheme : str | None
         The quadrature scheme used to evaluate integral-type degrees of freedom.
         For more details see the :ref:`manual section on quadrature schemes <element_quad_scheme>`.
 
@@ -199,7 +193,6 @@ def VectorFunctionSpace(mesh, family, degree=None, dim=None, name=None,
     :class:`finat.ufl.mixedelement.VectorElement`.  If you already have an
     existing :class:`finat.ufl.mixedelement.VectorElement`, you should
     pass it to :class:`.FunctionSpace` directly instead.
-
     """
     sub_element = make_scalar_element(mesh, family, degree, vfamily, vdegree, variant, quad_scheme)
     if dim is None:
@@ -218,31 +211,31 @@ def TensorFunctionSpace(mesh, family, degree=None, shape=None,
 
     Parameters
     ----------
-    mesh :
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry
         The mesh to determine the cell from.
-    family :
+    family : str | finat.ufl.finiteelementbase.FiniteElementBase
         The finite element family.
-    degree :
+    degree : int | tuple[int, ...] | None
         The degree of the finite element. If unspecified this will default
         to the lowest degree available for the given family.
-    shape :
+    shape : tuple[int, ...] | None
         An optional shape for the tensor-valued degrees of freedom at
         each function space node (defaults to a square tensor using the
         geometric dimension of the mesh).
-    symmetry :
+    symmetry : bool | dict[tuple[int, ...], tuple[int, ...]] | None
         Optional symmetries in the tensor value.
-    name :
+    name : str | None
         An optional name for the function space.
-    vfamily :
+    vfamily : str | None
         The finite element in the vertical dimension (extruded meshes
         only).
-    vdegree :
+    vdegree : int | None
         The degree of the element in the vertical dimension (extruded
         meshes only).
-    variant :
+    variant : str | None
         The variant of the finite element.
         For more details see the :ref:`manual section on element variants <element_variants>`.
-    quad_scheme :
+    quad_scheme : str | None
         The quadrature scheme used to evaluate integral-type degrees of freedom.
         For more details see the :ref:`manual section on quadrature schemes <element_quad_scheme>`.
 
@@ -256,7 +249,6 @@ def TensorFunctionSpace(mesh, family, degree=None, shape=None,
     The element that you provide must be a scalar element.  If you already have an existing
     :class:`finat.ufl.mixedelement.TensorElement`, you should pass it to
     `FunctionSpace` directly instead.
-
     """
     sub_element = make_scalar_element(mesh, family, degree, vfamily, vdegree, variant, quad_scheme)
     if shape is None:
@@ -271,15 +263,14 @@ def MixedFunctionSpace(spaces, name=None, mesh=None, _labels=None):
 
     Parameters
     ----------
-    spaces :
+    spaces : collections.abc.Iterable[firedrake.functionspaceimpl.WithGeometryBase] | finat.ufl.mixedelement.MixedElement
         An iterable of constituent spaces, or a
         :class:`finat.ufl.mixedelement.MixedElement`.
-    name :
+    name : str | None
         An optional name for the mixed function space.
-    mesh :
+    mesh : firedrake.mesh.geometry.MeshGeometry | firedrake.mesh.sequence.MeshSequenceGeometry | None
         An optional mesh.  Must be provided if spaces is a
         :class:`finat.ufl.mixedelement.MixedElement`, ignored otherwise.
-
     """
     from firedrake.mesh import MeshSequenceGeometry
 
@@ -330,14 +321,13 @@ def RestrictedFunctionSpace(function_space, boundary_set=frozenset(), name=None)
 
     Parameters
     ----------
-    function_space :
-        FunctionSpace object to restrict
-    boundary_set :
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        FunctionSpace object to restrict.
+    boundary_set : collections.abc.Iterable[int | str]
         A set of subdomains of the mesh in which Dirichlet boundary conditions
         will be applied.
-    name :
+    name : str | None
         An optional name for the function space.
-
     """
     if not isinstance(function_space, (impl.WithGeometry, impl.FiredrakeDualSpace)):
         raise TypeError(f"Can't make restricted space with {type(function_space).__name__}")

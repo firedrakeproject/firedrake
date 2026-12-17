@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [Linux, macOS]
-        arch: [default, complex]
+        scalar-type: [default, complex]
         include:
         - os: Linux
           platform: linux/amd64
@@ -50,8 +50,8 @@ jobs:
     with:
       os: ${{ matrix.os }}
       platform: ${{ matrix.platform }}
-      arch: ${{ matrix.arch }}
-      target: firedrake-vanilla-${{ matrix.arch }}
+      scalar-type: ${{ matrix.scalar-type }}
+      target: firedrake-vanilla-${{ matrix.scalar-type }}
       tag: ${{ inputs.tag }}
       branch: ${{ inputs.branch }}
       dockerfile: docker/Dockerfile.vanilla
@@ -62,10 +62,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [default, complex]
+        scalar-type: [default, complex]
     uses: ./.github/workflows/docker_merge.yml
     with:
-      target: firedrake-vanilla-${{ matrix.arch }}
+      target: firedrake-vanilla-${{ matrix.scalar-type }}
       tag: ${{ inputs.tag }}
       tag_latest: ${{ ! inputs.build_dev }}
     secrets: inherit

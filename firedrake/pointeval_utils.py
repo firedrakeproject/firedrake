@@ -20,12 +20,21 @@ from firedrake.petsc import PETSc
 
 @PETSc.Log.EventDecorator()
 def compile_element(expression, coordinates, parameters=None):
-    """Generates C code for point evaluations.
+    """Generate C code for point evaluations.
 
-    :arg expression: UFL expression
-    :arg coordinates: coordinate field
-    :arg parameters: form compiler parameters
-    :returns: C code as string
+    Parameters
+    ----------
+    expression : ufl.core.expr.Expr
+        UFL expression.
+    coordinates : firedrake.function.Function
+        Coordinate field.
+    parameters : dict | None
+        Form compiler parameters.
+
+    Returns
+    -------
+    str
+        C code as string.
     """
     if parameters is None:
         parameters = default_parameters()
@@ -105,8 +114,8 @@ def compile_element(expression, coordinates, parameters=None):
         result, = gem.optimise.unroll_indexsum([result], predicate=predicate)
 
     # Translate GEM -> loopy
-    result, = gem.impero_utils.preprocess_gem([result])
-    impero_c = gem.impero_utils.compile_gem([(return_variable, result)], tensor_indices)
+    result, = tsfc.impero_utils.preprocess_gem([result])
+    impero_c = tsfc.impero_utils.compile_gem([(return_variable, result)], tensor_indices)
     loopy_args = [result_arg, point_arg, x_arg, f_arg]
     loopy_kernel, _ = generate_loopy(
         impero_c, loopy_args, utils.ScalarType,

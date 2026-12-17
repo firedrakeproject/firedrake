@@ -29,18 +29,18 @@ TSFCIntegralDataInfo = collections.namedtuple("TSFCIntegralDataInfo",
 TSFCIntegralDataInfo.__doc__ = """
     Minimal set of objects for kernel builders.
 
-    domain - The mesh.
-    integral_type - The type of integral.
-    subdomain_id - What is the subdomain id for this kernel.
-    domain_number - Which domain number in the original form
-        does this kernel correspond to (can be used to index into
-        original_form.ufl_domains() to get the correct domain).
-    coefficients - A list of coefficients.
-    coefficient_numbers - A list of which coefficients from the
-        form the kernel needs.
+    * domain - The mesh.
+    * integral_type - The type of integral.
+    * subdomain_id - What is the subdomain id for this kernel.
+    * domain_number - Which domain number in the original form
+       does this kernel correspond to (can be used to index into
+       original_form.ufl_domains() to get the correct domain).
+    * coefficients - A list of coefficients.
+    * coefficient_numbers - A list of which coefficients from the
+       form the kernel needs.
 
     This is a minimal set of objects that kernel builders need to
-    construct a kernel from :attr:`integrals` of :class:`~ufl.IntegralData`.
+    construct a kernel from :attr:`ufl.IntegralData.integrals`.
     """
 
 
@@ -73,8 +73,9 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
     cpu_time = time.time()
 
     if isinstance(form, ufl.Interpolate):
+        dual_arg, _ = form.argument_slots()
         kernel = compile_expression_dual_evaluation(
-            form, form.ufl_element(), parameters=parameters,
+            form, dual_arg.ufl_element(), parameters=parameters,
             name=f"{prefix}_cell_integral", return_increments=return_increments,
         )
         return [] if kernel is None else [kernel]

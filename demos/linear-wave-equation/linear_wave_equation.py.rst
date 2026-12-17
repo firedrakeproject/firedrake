@@ -41,7 +41,7 @@ this equation equivalent to the strong form so we will solve it pointwise.
 In time we use a simple symplectic method in which we offset :math:`p`
 and :math:`\phi` by a half timestep.
 
-This time we created the mesh with `Gmsh <http://gmsh.info/>`_:
+This time we created the mesh with `Gmsh <https://gmsh.info/>`_:
 
 .. code-block:: console
 
@@ -154,7 +154,7 @@ Step forward :math:`\phi` by the second half timestep:
       phi -= dt / 2 * p
 
 Advance time and output as appropriate, note how we pass the current
-timestep value into the :meth:`~.VTKFile.write` method, so that when
+timestep value into the :meth:`.VTKFile.write` method, so that when
 visualising the results Paraview will use it:
 
 .. code-block:: python

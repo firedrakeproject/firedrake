@@ -26,7 +26,6 @@ from pyop3.dtypes import IntType
 from pyop3.expr import (
     AxisVar,
     Dat,
-    ExpressionT,
     LinearDatBufferExpression,
     LoopIndexVar,
 )
@@ -71,7 +70,7 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
 
     Returns
     -------
-    tuple[immutabledict.immutabledict, pyop3.StarForest]
+    tuple[immutabledict.immutabledict, pyop3.sf.StarForest]
         Mapping from path through the axis tree to the layout function, plus
         the star forest.
 
@@ -186,7 +185,24 @@ def _compute_layouts_cached_hashkey(axis_tree):
 # )
 def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     if axis_tree.is_empty:
-        return idict({idict(): None}), pyop3.sf.NullStarForest(0)
+        return idict({idict(): None}), pyop3.sf.LocalStarForest(0, axis_tree.comm)
+
+    # If the axis tree has SFs but no rank has leaves for any of these SFs, then every ghost region of every component is empty.
+    sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
+    if sfs and all(isinstance(sf, pyop3.sf.LocalStarForest) for sf in sfs):
+        localized_tree = axis_tree.localize()
+        # Localizing the tree removes the "owned" and "ghost" region labels.
+        # We can only process the localized tree if no other region labels remain,
+        # otherwise this would change the ordering of the DoFs.
+        # Example: say we have a mixed function space VxQ where V is restricted
+        # and therefore has the constrained/unconstrained region labels.
+        # If we strip out the owned/ghost labels from both axis trees of both V and Q,
+        # then the DoFs of Q don't match any set of V and get numbered after all the DoFs
+        # of V, giving the wrong order.
+        if not localized_tree._all_region_labels:
+            # NOTE: localized tree has no SFs so recursion runs only once.
+            layouts, _ = _compute_layouts_cached(localized_tree)
+            return layouts, pyop3.LocalStarForest(axis_tree.local_size, axis_tree.comm)
 
     # First traverse the axis tree and compute everything we can.
     to_tabulate = []
@@ -283,8 +299,8 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
                 if i != j:
                     starts[j] = starts[j] + step_size
 
-    # Construct the star forest for the axis tree
-    if to_tabulate:
+    # Construct the star forest for the axis tree.
+    if any(isinstance(offset_pt_sf, pyop3.sf.StarForest) for *_, offset_pt_sf in to_tabulate):
         # sf stuff
         offset_sfs = []
         for _, offset_dat, sizes, offset_pt_sf in to_tabulate:
@@ -299,7 +315,7 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
     else:
-        sf = pyop3.sf.NullStarForest(axis_tree.local_size)
+        sf = pyop3.sf.LocalStarForest(axis_tree.local_size, axis_tree.comm)
 
     # Lastly 'freeze' the offset dats so they can no longer be modified
     for _, offset_dat, _, _ in to_tabulate:
@@ -373,19 +389,19 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
             component_sf = None
             component_sf_path = {}
             for offset_axis in offset_axes.axes:
-                if offset_axis.component.sf is not None:
+                if isinstance(offset_axis.component.sf, pyop3.sf.StarForest):
                     component_sf = offset_axis.component.sf
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
 
-            if component_sf is not None:
+            if isinstance(component_sf, pyop3.sf.StarForest):
                 # Now get the section and build the new star forest. By default the
                 # section will drop values for all but the first region but here we
                 # don't want this to happen
                 component_sf_sec = offset_axes.regionless().section(component_sf_path)
                 offset_sf = component_sf.with_section(component_sf_sec)
             else:
-                offset_sf = pyop3.sf.local_sf(offset_axes.local_size, offset_axes.comm)
+                offset_sf = pyop3.sf.LocalStarForest(offset_axes.local_size, axis_tree.comm)
 
             to_tabulate.append((offset_axes, offset_dat, steps, offset_sf))
 

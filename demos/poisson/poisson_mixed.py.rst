@@ -165,7 +165,7 @@ visualisation tool such as `ParaView <http://www.paraview.org/>`__:
   VTKFile("poisson_mixed.pvd").write(u)
 
 We could use the built in plot function of firedrake by calling
-:func:`plot <firedrake.pyplot.tripcolor>` to plot a surface graph. Before that,
+:func:`plot <firedrake.pyplot.mpl.tripcolor>` to plot a surface graph. Before that,
 matplotlib.pyplot should be installed and imported:
 
 .. code-block:: python

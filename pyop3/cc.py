@@ -435,6 +435,20 @@ class LinuxGnuCompiler(Compiler):
     _optflags = ("-O2", "-march=native")
     _debugflags = ("-O0", "-g")
 
+    @property
+    def bugfix_cflags(self) -> tuple[str, ...]:
+        """Flags to work around bugs in compilers."""
+        cflags = []
+        if (
+            not self._debug
+            and Version("15") <= self._version < Version("16")
+        ):
+            # Use less aggressive optimisations for GCC 15 because -O2 causes
+            # floating point issues with complex interpolation kernels. Earlier
+            # GCC versions are known to work.
+            cflags.append("-O1")
+        return tuple(cflags)
+
 
 class LinuxClangCompiler(Compiler):
     """The clang for building a shared library on Linux systems."""

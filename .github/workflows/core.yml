@@ -19,6 +19,10 @@ on:
         description: Whether to deploy the website
         type: boolean
         default: false
+      only_docs:
+        description: Are the changes only to the documentation?
+        type: boolean
+        default: false
       test_complex:
         description: Whether to test a complex build
         type: boolean
@@ -96,6 +100,7 @@ jobs:
 
   test_default:
     name: Test default
+    if: inputs.only_docs == false
     runs-on: [self-hosted, Linux]
     container:
       image: ubuntu:latest
@@ -272,6 +277,7 @@ jobs:
   # we have to build the matrix as a separate step
   gen_linux_extra_matrix:
     name: Prepare matrix for Linux extra tests
+    if: inputs.only_docs == false
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.generate.outputs.matrix }}
@@ -306,6 +312,7 @@ jobs:
   test_linux_extra:
     name: Test Linux extra
     needs: gen_linux_extra_matrix
+    if: needs.gen_linux_extra_matrix.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -473,7 +480,7 @@ jobs:
   test_macos:
     name: Test macOS
     runs-on: [self-hosted, macOS]
-    if: inputs.test_macos
+    if: inputs.only_docs == false && inputs.test_macos
     steps:
       - name: Pre-run cleanup
         # Make sure the current directory is empty
@@ -552,6 +559,33 @@ jobs:
         run: pip install flake8 pylint cython-lint
       - name: Lint codebase
         run: make lint GITHUB_ACTIONS_FORMATTING=1
+
+  typecheck:
+    name: Run type checks
+    runs-on: [self-hosted, Linux]
+    container:
+      image: firedrakeproject/firedrake-vanilla-default:dev-${{ inputs.base_ref }}
+    steps:
+      - name: Fix HOME
+        # GitHub actions overwrite HOME to /github/home which causes permissions
+        # issues for certain operations (observed at 'pip cache purge')
+        # (https://github.com/actions/runner/issues/863)
+        run: echo "HOME=/root" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+
+      - name: Install Firedrake
+        run: |
+          pip install --verbose -r requirements-build.txt
+          pip install --verbose --no-build-isolation --editable .
+          pip install pyrefly
+          firedrake-clean
+          pip list
+
+      - name: Run type checks
+        run: make typecheck
 
   # Docs
 

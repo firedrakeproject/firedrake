@@ -4,7 +4,7 @@ import abc
 import typing
 import weakref
 from collections.abc import Callable, Hashable
-from typing import ClassVar, Literal, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, Self
 
 import numpy as np
 from mpi4py import MPI
@@ -17,7 +17,9 @@ from pyop3.axis_tree.tree import AbstractNonUnitAxisTree
 from pyop3.cache import cached_method
 from pyop3.exceptions import InvalidIndexCountException
 from pyop3.expr import TerminalExpression
-from pyop3.expr.base import ExpressionT
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 if typing.TYPE_CHECKING:
     import pyop3.insn
@@ -123,10 +125,18 @@ class Tensor(TerminalExpression, abc.ABC):
         """Return a write-only view of the data stored by the dat."""
         return self.as_array("wo")
 
+    @data_wo.setter
+    def data_wo(self, value: np.ndarray | NumberT):
+        self.data_wo[...] = value
+
     @property
     def data_rw(self) -> np.ndarray:
         """Return a modifiable view of the data stored by the dat."""
         return self.as_array("rw")
+
+    @data_rw.setter
+    def data_rw(self, value: np.ndarray | NumberT):
+        self.data_rw[...] = value
 
     # TODO: eventually deprecate this
     @property
@@ -145,7 +155,61 @@ class Tensor(TerminalExpression, abc.ABC):
         compiler_parameters: pyop3.insn.exec.CompilerParametersT | None = None,
         **kwargs,
     ) -> pyop3.insn.Assignment | None:
-        return self._assign(other, mode, eager=eager, eager_strategy=eager_strategy, compiler_parameters=compiler_parameters, **kwargs)
+        """Assign a value to this tensor.
+
+        Parameters
+        ----------
+        other : pyop3.types.ExpressionT
+            The expression getting assigned to ``self``.
+        mode : typing.Literal["write", "inc", "max", "min"]
+            The assignment mode. Default is ``"write"``.
+        eager : bool
+            Should the assignment be performed eagerly? If :data:`False` then a
+            symbolic :class:`pyop3.insn.base.Assignment` object is returned and the
+            values held by ``self`` are unchanged. Default is :data:`False`.
+        eager_strategy : typing.Literal["array", "compile"] | None
+            If performing the assignment eagerly, should the operations be done
+            using numpy-style array operations or via the compiler? The former
+            can be faster since it avoids code generation overhead, but cannot
+            account for complex data access patterns. Default behaviour is
+            ``"array"``.
+        compiler_parameters : pyop3.types.CompilerParametersT | None
+            Compiler parameters to pass to the compiler. Only valid for eager
+            assignments with ``eager_strategy`` ``"compile"``.
+        _weakref : bool
+            Should the assignee (``self``) be passed as a weakref to the
+            :class:`pyop3.insn.base.Assignment` instead of a strong reference? The
+            default value is :data:`True`. This option avoids a reference cycle
+            and hence is useful for reducing load on the generational garbage
+            collector. However, for code like:
+
+            .. code-block:: python
+
+               assignment = dat[subset].assign(x)
+               assignment()
+
+            this will lead to invalid references since ``dat[subset]`` is only a
+            temporary object and will die without a strong reference.
+
+            The option is only accepted when the assignment can be compiled,
+            which means that ``eager`` is :data:`False` or ``eager_strategy``
+            is ``"compile"``.
+
+        Returns
+        -------
+        pyop3.insn.base.Assignment | None
+            If ``eager`` is :data:`False` this method returns the symbolic assignment
+            instruction. If ``eager`` is :data:`True` then nothing is returned.
+
+        """
+        return self._assign(
+            other,
+            mode,
+            eager=eager,
+            eager_strategy=eager_strategy,
+            compiler_parameters=compiler_parameters,
+            **kwargs,
+        )
 
     def iassign(
         self,

@@ -691,6 +691,20 @@ def test_interpolation_on_hex():
     assert abs(assemble(f * dx) - 1./(p + 1)**3) < 1e-11
 
 
+def test_interpolation_matrix_curl_nce_into_ncf():
+    # The curl maps NCE into NCF, so interpolation reproduces the curl exactly.
+    base = UnitSquareMesh(1, 1, quadrilateral=True)
+    mesh = ExtrudedMesh(base, 1)
+    x, y, z = SpatialCoordinate(mesh)
+    NCE = FunctionSpace(mesh, "NCE", 1)
+    NCF = FunctionSpace(mesh, "NCF", 1)
+    w = Function(NCE).interpolate(as_vector([y * z, 2 * x * z, 3 * x * y]))
+    u = TrialFunction(NCE)
+    C = assemble(interpolate(curl(u), NCF))
+    f = assemble(action(C, w))
+    assert errornorm(curl(w), f) < 1e-12
+
+
 def test_interpolate_logical_not():
     mesh = UnitSquareMesh(2, 2)
     V = FunctionSpace(mesh, "P", 1)

@@ -5,7 +5,7 @@ from functools import cached_property, reduce
 from itertools import chain, product
 import copy
 
-from ufl.algorithms.analysis import has_type
+from ufl.algorithms.analysis import extract_base_form_operators, has_type
 from ufl.classes import Cofunction, GeometricQuantity, Interpolate
 from ufl.finiteelement import AbstractFiniteElement
 from ufl.utils.sequences import max_degree
@@ -13,7 +13,6 @@ from ufl.domain import MeshSequence, extract_unique_domain
 from ufl.algorithms.apply_coefficient_split import CoefficientSplitter
 
 import gem
-import gem.impero_utils as impero_utils
 import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
@@ -24,7 +23,7 @@ from gem.optimise import constant_fold_zero
 from gem.optimise import remove_componenttensors as prune
 from gem.unconcatenate import unconcatenate
 from numpy import asarray
-from tsfc import fem
+from tsfc import fem, impero_utils
 from tsfc.parameters import is_complex
 from tsfc.ufl_utils import preprocess_interpolate
 from finat.element_factory import as_fiat_cell, create_element
@@ -60,7 +59,7 @@ class KernelBuilderBase(KernelInterface):
         return self.domain_coordinate[domain]
 
     def coefficient(self, ufl_coefficient, restriction):
-        """A function that maps :class:`ufl.Coefficient`s to GEM
+        """A function that maps :class:`ufl.Coefficient` to GEM
         expressions."""
         kernel_arg = self.coefficient_map[ufl_coefficient]
         domain = extract_unique_domain(ufl_coefficient)
@@ -244,6 +243,7 @@ class KernelBuilderMixin:
         # Compile: ufl -> gem
         info = self.integral_data_info
         functions = [*info.arguments, self.coordinate(info.domain), *info.coefficients]
+        functions.extend(extract_base_form_operators(integrand))
         set_quad_rule(params, info.domain.ufl_cell(), info.integral_type, functions)
         quad_rule = params["quadrature_rule"]
         config = self.fem_config()
@@ -262,9 +262,9 @@ class KernelBuilderMixin:
         """Construct integrals from integrand expressions.
 
         :arg integrand_expressions: gem expressions for integrands.
-        :arg params: a dict containing "mode" and "quadrature_rule".
+        :arg params: a dict containing ``"mode"`` and ``"quadrature_rule"``.
 
-        integrand_expressions must be indexed with :attr:`argument_multiindices`;
+        integrand_expressions must be indexed with ``argument_multiindices``;
         these gem expressions are obtained by calling :meth:`compile_integrand`
         method or by modifying the gem expressions returned by
         :meth:`compile_integrand`.
@@ -307,7 +307,7 @@ class KernelBuilderMixin:
 
         :arg ctx: the context containing the gem representation of integrals.
         :returns: a tuple of impero_c, oriented, needs_cell_sizes, tabulations
-            required to finally construct a kernel in :meth:`construct_kernel`.
+            required to finally construct a kernel.
 
         See :meth:`create_context` for typical calling sequence.
         """
@@ -389,7 +389,7 @@ class KernelBuilderMixin:
 
         *finalise_options*
 
-        Options overriding the modes' own :func:`impero_utils.preprocess_gem`
+        Options overriding the modes' own :func:`tsfc.impero_utils.preprocess_gem`
         options.
 
         For each set of integrals to make a kernel for (i,e.,
@@ -533,7 +533,7 @@ def lower_integral_type(fiat_cell, integral_type):
 
         if integral_type in vert_facet_types:
             integration_dim = (basedim - 1, 1)
-        elif integral_type in horiz_facet_types:
+        else:
             integration_dim = (basedim, 0)
     else:
         raise NotImplementedError(f"integral type {integral_type} not supported")
@@ -618,7 +618,7 @@ def prepare_coefficient(coefficient, name, domain_integral_type_map):
 
     Returns
     -------
-    gem.Node
+    gem.gem.Node
         GEM expression referring to the Coefficient values.
 
     """
