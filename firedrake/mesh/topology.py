@@ -2348,11 +2348,11 @@ class MeshTopology(AbstractMeshTopology):
         facet_numbers = self._interior_facet_local_numbers_dat.data_ro_with_halos
         facet_orientations = self._interior_facet_local_orientation_dat.data_ro_with_halos
 
-        # Exclude ghost facets whose other cell is not on this rank
-        known_facets = (facet_cells != -1).all(axis=1)
+        # Exclude facets at the outer edge of the halo
+        facets_with_known_cells = (facet_cells != -1).all(axis=1)
 
-        return (facet_cells[known_facets].T, facet_numbers[known_facets].T,
-                facet_orientations[known_facets].T)
+        return (facet_cells[facets_with_known_cells].T, facet_numbers[facets_with_known_cells].T,
+                facet_orientations[facets_with_known_cells].T)
 
     @cached_property
     def _cell_facet_adjacency(self):
