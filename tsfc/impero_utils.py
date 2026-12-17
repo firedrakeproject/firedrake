@@ -303,9 +303,6 @@ class TemporaryMaterialiser:
             # assignment temp2 <- temp1.
             return imp.Block([])
 
-        if isinstance(expr, gem.Inverse | gem.Solve):
-            flop_count = gem_flops(expr, self.temporaries)
-
         temp = self._make_temp_for_expr(orig_expr, "eval")
         if isinstance(expr, gem.ListTensor):
             assigns = []
@@ -314,10 +311,15 @@ class TemporaryMaterialiser:
                 assigns.append(assign)
             return imp.Block(assigns)
         else:
-            if isinstance(expr, gem.Inverse):
-                return imp.Call("inverse", temp, expr.tensor, flop_count=flop_count)
-            elif isinstance(expr, gem.Solve):
-                return imp.Call("solve", temp, expr.A, expr.B, flop_count=flop_count)
+            if isinstance(expr, gem.Inverse | gem.Solve):
+                try:
+                    flop_count = gem_flops(expr, self.temporaries)
+                except (ValueError, TypeError):
+                    flop_count = None
+                if isinstance(expr, gem.Inverse):
+                    return imp.Call("inverse", temp, expr.tensor, flop_count=flop_count)
+                else:
+                    return imp.Call("solve", temp, expr.A, expr.B, flop_count=flop_count)
             elif isinstance(expr, gem.ComponentTensor):
                 insn = imp.Assignment(temp[expr.multiindex], expr.expression)
                 for idx in reversed(expr.multiindex):
@@ -457,6 +459,12 @@ class Replacer:
         if hasattr(node, "multiindex"):
             raise NotImplementedError(type(node).__name__)
         return node.reconstruct(*(self(c) for c in node.children))
+
+    @process.register
+    def _(self, ct: gem.ComponentTensor):
+        new_expr = self(ct.expression)
+        new_ii = tuple(self(i) for i in ct.multiindex)
+        return type(ct)(new_expr, new_ii)
 
     @process.register
     def _(self, lt: gem.ListTensor):

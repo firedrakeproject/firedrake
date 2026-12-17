@@ -115,7 +115,7 @@ def compile_element(expression, coordinates, parameters=None):
 
     # Translate GEM -> loopy
     result, = tsfc.impero_utils.preprocess_gem([result])
-    impero_c = tsfc.impero_utils.compile_gem([(return_variable, result)], tensor_indices)
+    impero_c = tsfc.impero_utils.compile_gem([(return_variable, result)], tensor_indices, utils.ScalarType)
     loopy_args = [result_arg, point_arg, x_arg, f_arg]
     loopy_kernel, _ = generate_loopy(
         impero_c, loopy_args, utils.ScalarType,
