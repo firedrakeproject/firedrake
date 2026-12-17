@@ -293,20 +293,34 @@ class TemporaryMaterialiser:
 
     @__call__.register
     def _(self, evaluate: imp.Evaluate) -> imp.For | imp.Assignment:
-        expr = evaluate.expression
+        orig_expr = evaluate.expression
+        expr = self._replace(orig_expr)
+        if isinstance(expr, gem.Temporary):
+            # RHS is already a temporary. No value in emitting the redundant
+            # assignment temp2 <- temp1.
+            return imp.Block([])
+
         if isinstance(expr, gem.ListTensor):
-            # Evaluates nest, so do any necessary internal replacements first
-            replaced_exprs = [self._replace(e) for e in expr.array]
-            temp = self._make_temp_for_expr(expr, "eval")
+            temp = self._make_temp_for_expr(orig_expr, "eval")
             assigns = []
-            for i, subexpr in enumerate(replaced_exprs):
+            for i, subexpr in enumerate(expr.array):
                 assign = imp.Assignment(temp[i], subexpr)
                 assigns.append(assign)
             return imp.Block(assigns)
         else:
-            replaced_expr = self._replace(expr)
-            temp = self._make_temp_for_expr(expr, "eval")
-            return imp.Assignment(temp, replaced_expr)
+            temp = self._make_temp_for_expr(orig_expr, "eval")
+            if isinstance(expr, gem.Inverse):
+                return imp.Call("inverse", temp, expr.tensor)
+            elif isinstance(expr, gem.Solve):
+                return imp.Call("solve", temp, expr.A, expr.B)
+            elif isinstance(expr, gem.ComponentTensor):
+                # loop_idxs = [gem.Index(extent=s) for s in expr.shape]
+                insn = imp.Assignment(temp[expr.multiindex], expr.expression)
+                for idx in reversed(expr.multiindex):
+                    insn = imp.For(idx, imp.Block([insn]))
+                return insn
+            else:
+                return imp.Assignment(temp, expr)
 
     @__call__.register
     def _(self, init: imp.Initialise) -> imp.Initialise:
@@ -436,12 +450,7 @@ class Replacer:
 
     @process.register
     def _(self, lt: gem.ListTensor):
-        # return lt.reconstruct([self(c) for c in lt.children])
-        ops = []
-        var, index = ctx.pymbolic_variable_and_destruct(expr)
-        for multiindex, value in numpy.ndenumerate(expr.array):
-            ops.append(lp.Assignment(p.Subscript(var, index + multiindex), expression(value, ctx), within_inames=ctx.active_inames()))
-        return ops
+        return lt.reconstruct([self(c) for c in lt.children])
 
     @process.register
     def _(self, indexed: gem.Indexed):

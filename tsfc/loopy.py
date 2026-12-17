@@ -313,6 +313,23 @@ def _(assignment: imp.Assignment, ctx):
     ]
 
 
+@statement.register
+def _(call: imp.Call, ctx):
+    assignee = call.assignee
+
+    idx_writes = ctx.pymbolic_multiindex(assignee.shape)
+    lhs = SubArrayRef(idx_writes, expression(assignee, ctx, top=True)[idx_writes])
+
+    reads = []
+    for expr in call.expressions:
+        idx_reads = ctx.pymbolic_multiindex(expr.shape)
+        var_reads = ctx.pymbolic_variable(expr)
+        reads.append(SubArrayRef(idx_reads, p.Subscript(var_reads, idx_reads)))
+    rhs = p.Call(p.Variable(call.name), tuple(reads))
+
+    return [lp.CallInstruction((lhs,), rhs, within_inames=ctx.active_inames())]
+
+
 # @statement.register(imp.Evaluate)
 # def statement_evaluate(leaf, ctx):
 #     expr = leaf.expression
@@ -523,6 +540,20 @@ def _expression_scalar(expr, ctx):
 @_expression.register(gem.Tensor)
 def _expression_variable(expr, ctx):
     return ctx.pymbolic_variable(expr)
+
+
+# @_expression.register
+# def _(expr: gem.ComponentTensor, ctx):
+#     idx = ctx.gem_to_pym_multiindex(expr.multiindex)
+#     var, sub_idx = ctx.pymbolic_variable_and_destruct(expr)
+#     lhs = p.Subscript(var, sub_idx + idx)
+#     with active_indices(dict(zip(expr.multiindex, idx)), ctx) as ctx_active:
+#         assign = lp.Assignment(
+#             lhs,
+#             expression(expr.children[0], ctx_active),
+#             within_inames=ctx_active.active_inames(),
+#         )
+#     return [assign]
 
 
 @_expression.register(gem.Indexed)

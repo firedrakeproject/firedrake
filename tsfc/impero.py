@@ -257,3 +257,43 @@ class Assignment(Node):
     #     for obj in [self.assignee, self.expression]:
     #         indices.update(free_indices(obj))
     #     return tuple(indices)
+
+
+class Call(Node):
+    """Function call.
+
+    Parameters
+    ----------
+    name : str
+        The name of the function.
+    assignee
+        The assignee GEM expression, needn't have scalar shape.
+    expressions
+        Read only arguments.
+
+    """
+    __slots__ = ("name", "assignee", "expressions")
+
+    def __init__(self, name, assignee, *expressions):
+        self.name = name
+        self.assignee = assignee
+        self.expressions = tuple(map(as_gem, expressions))
+
+    def __eq__(self, other):
+        return type(other) == type(self) and other._key == self._key
+
+    def __hash__(self):
+        return hash(self._key)
+
+    @property
+    def _key(self):
+        return (type(self), self.name, self.assignee, self.expressions)
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self.name}, {self.assignee!r}, {self.expressions!r})"
+
+    def _pretty_string(self, *, indent: int) -> str:
+        ctx = PPrintContext()
+        lhs = gem_to_str(self.assignee, ctx)
+        rhs = ", ".join(gem_to_str(e, ctx) for e in self.expressions)
+        return f"{' '*indent}{lhs} ← {self.name}({rhs})"
