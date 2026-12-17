@@ -166,6 +166,9 @@ runs:
           --no-binary h5py \
           --extra-index-url https://download.pytorch.org/whl/cpu \
           "./firedrake-repo[${{ inputs.deps }}]"
+        : # DROP BEFORE MERGE: test FIAT PR 330
+        pip install -v --ignore-installed --no-deps \
+          git+https://github.com/firedrakeproject/fiat.git@olender/329-add-3d-4th-order-mass-lumped-element
 
         firedrake-clean
         pip list

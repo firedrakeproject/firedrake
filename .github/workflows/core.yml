@@ -580,6 +580,9 @@ jobs:
         run: |
           pip install --verbose -r requirements-build.txt
           pip install --verbose --no-build-isolation --editable .
+          : # DROP BEFORE MERGE: test FIAT PR 330
+          pip install -v --ignore-installed --no-deps \
+            git+https://github.com/firedrakeproject/fiat.git@olender/329-add-3d-4th-order-mass-lumped-element
           pip install pyrefly
           firedrake-clean
           pip list
@@ -620,6 +623,9 @@ jobs:
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
           CC=mpicc CXX=mpicxx \
             pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          : # DROP BEFORE MERGE: test FIAT PR 330
+          pip install -v --ignore-installed --no-deps \
+            git+https://github.com/firedrakeproject/fiat.git@olender/329-add-3d-4th-order-mass-lumped-element
           firedrake-clean
           pip list
 
