@@ -166,7 +166,7 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
     :returns: loopy kernel
     """
     ctx = LoopyContext(target=target)
-    ctx.indices = impero_c.indices
+    # ctx.indices = impero_c.indices
     ctx.index_names = defaultdict(lambda: "i", index_names)
     ctx.epsilon = numpy.finfo(scalar_type).resolution
     ctx.scalar_type = scalar_type

@@ -27,7 +27,7 @@ from tsfc import impero as imp, scheduling
 #     tree        - Impero AST describing the loop structure and operations
 #     temporaries - List of GEM expressions which have assigned temporaries
 #     indices     - Indices for declarations and referencing values
-ImperoC = collections.namedtuple('ImperoC', ['tree', 'temporaries', 'indices'])
+ImperoC = collections.namedtuple('ImperoC', ['tree'])
 
 
 class NoopError(Exception):
@@ -104,6 +104,7 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
 
     # Prepare ImperoC (Impero AST + other data for code generation)
     # TODO: temporaries no longer needed? indices too?
+    return ImperoC(tree)
     return ImperoC(tree, temporaries, indices)
 
 
@@ -302,19 +303,21 @@ class TemporaryMaterialiser:
             # assignment temp2 <- temp1.
             return imp.Block([])
 
+        if isinstance(expr, gem.Inverse | gem.Solve):
+            flop_count = gem_flops(expr, self.temporaries)
+
+        temp = self._make_temp_for_expr(orig_expr, "eval")
         if isinstance(expr, gem.ListTensor):
-            temp = self._make_temp_for_expr(orig_expr, "eval")
             assigns = []
             for ii, subexpr in np.ndenumerate(expr.array):
                 assign = imp.Assignment(temp[ii], subexpr)
                 assigns.append(assign)
             return imp.Block(assigns)
         else:
-            temp = self._make_temp_for_expr(orig_expr, "eval")
             if isinstance(expr, gem.Inverse):
-                return imp.Call("inverse", temp, expr.tensor, flop_count=gem_flops(expr, self.temporaries))
+                return imp.Call("inverse", temp, expr.tensor, flop_count=flop_count)
             elif isinstance(expr, gem.Solve):
-                return imp.Call("solve", temp, expr.A, expr.B, flop_count=gem_flops(expr, self.temporaries))
+                return imp.Call("solve", temp, expr.A, expr.B, flop_count=flop_count)
             elif isinstance(expr, gem.ComponentTensor):
                 insn = imp.Assignment(temp[expr.multiindex], expr.expression)
                 for idx in reversed(expr.multiindex):

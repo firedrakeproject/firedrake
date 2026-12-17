@@ -11,7 +11,8 @@ def count_flops(impero_c):
     :arg impero_c: a :class:`tsfc.impero_utils.ImperoC` object.
     :returns: approximate flop count for the tree.
     """
-    return statement(impero_c.tree, set(impero_c.temporaries))
+    # return statement(impero_c.tree, set(impero_c.temporaries))
+    return statement(impero_c.tree, set())
 
 
 @functools.singledispatch
