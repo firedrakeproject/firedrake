@@ -221,12 +221,9 @@ checks = [
   "GL01",  # docstring starts on the line after the quotes
   "GL02",  # closing quotes on the line after the last text
   "SS06",  # single line summary
-  # ignore extended summary and See Also sections
+  # ignore extended summary, See Also, and Examples sections
   "ES01",
   "SA01",
-  "SA02",
-  "SA03",
-  "SA04",
   "EX01",
 ]
 
