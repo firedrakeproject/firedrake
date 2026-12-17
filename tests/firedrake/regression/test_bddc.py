@@ -44,6 +44,9 @@ def bddc_params(mat_type="is", cellwise=False, adaptive=False,
             "bddc_pc_bddc_deluxe_zerorows": False,
             "bddc_pc_bddc_adaptive_threshold": 5,
         })
+    # The default workspace of MUMPS can be too small to factorize the coarse matrix in parallel
+    if DEFAULT_DIRECT_SOLVER == "mumps":
+        sp["bddc_pc_bddc_coarse_mat_mumps_icntl_14"] = 200
     # On MacOSX the distributed right-hand side is bugged!
     if DEFAULT_DIRECT_SOLVER == "mumps" and sys.platform == "darwin":
         sp.update({"bddc_pc_bddc_coarse_mat_mumps_icntl_20": 0})
