@@ -332,7 +332,7 @@ class LocalLoopyKernelBuilder:
                     indices = self.bag.index_creator((shp,))
                     inames = {var.name for var in indices}
                     offset_index = (pym.Sum((offset, indices[0])),)
-                    name = names[i] if ismixed else names
+                    name = names[i]
                     var = pym.Subscript(pym.Variable(loopy_tensor.name), offset_index)
                     c = pym.Subscript(pym.Variable(name), indices)
                     inits.append(loopy.Assignment(var, c, id=f"init{len(inits)}",
@@ -346,7 +346,7 @@ class LocalLoopyKernelBuilder:
         kernel = prg.callables_table[name].subkernel
         output_var = pym.Variable(kernel.args[0].name)
         # Slate kernel call
-        reads = [output_var]
+        reads: list[pym.typing.Expression] = [output_var]
         for t in temporaries:
             shape = t.shape
             name = t.name
@@ -359,7 +359,7 @@ class LocalLoopyKernelBuilder:
         return insn
 
     def generate_wrapper_kernel_args(self, tensor2temp):
-        args = []
+        args: list[kernel_args.KernelArg] = []
         tmp_args = []
 
         if self.bag.needs_coordinates:

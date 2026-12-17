@@ -1,3 +1,4 @@
+import warnings
 from fractions import Fraction
 
 import pyop3 as op3
@@ -203,7 +204,7 @@ def inject(fine, coarse):
 
 
 @PETSc.Log.EventDecorator()
-def assemble_prolongation_aij(Vc, Vf, bcs=None):
+def assemble_prolongation_aij(Vc, Vf, bcs=()):
     """Assemble the explicit AIJ matrix prolonging Vc to Vf.
 
     Parameters
@@ -212,9 +213,8 @@ def assemble_prolongation_aij(Vc, Vf, bcs=None):
         The source (coarse grid) function space.
     Vf : firedrake.functionspaceimpl.WithGeometry
         The target (fine grid) function space.
-    bcs : list[firedrake.bcs.DirichletBC] | None
+    bcs : Sequence[DirichletBC]
         Boundary conditions to apply to the rows and columns of the matrix.
-        Defaults to None, in which case no boundary conditions are applied.
 
     Returns
     -------
@@ -226,6 +226,13 @@ def assemble_prolongation_aij(Vc, Vf, bcs=None):
             'Explicit aij prolongation matrix assembly is not implemented for mixed function spaces. '
             'Use TransferManager(mat_type="aij").prolong to compute field-wise matrix-vector products.'
         )
+    if bcs is None:
+        warnings.warn(
+            "Passing bcs=None is no longer supported, pass an empty tuple (or "
+            "omit entirely) instead",
+            FutureWarning,
+        )
+
     arguments = (ufl_expr.TestFunction(Vf.dual()), ufl_expr.TrialFunction(Vc))
     Vtarget = Vf
     if needs_quadrature := not Vf.finat_element.has_pointwise_dual_basis:

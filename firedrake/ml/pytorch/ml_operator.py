@@ -139,7 +139,7 @@ class PytorchOperator(MLOperator):
         # look for the Jacobian action (e.g. via using matrix-free methods) which in turn would call `jvp`.
         n, m = jac.shape
         J = PETSc.Mat().create()
-        J.setSizes([n, m])
+        J.setSizes((n, m))
         J.setType("dense")
         J.setUp()
         # Set values using Jacobian computed by PyTorch

@@ -157,7 +157,7 @@ class HybridizationPC(SCBase):
 
             integrand = ufl.inner(ufl.dot(sigma, n), gammar)
             measures = []
-            trace_subdomains = []
+            trace_subdomains: list[str | int] = []
             if mesh_unique.extruded:
                 ds = ufl.ds_v
                 for subdomain in sorted(extruded_neumann_subdomains):

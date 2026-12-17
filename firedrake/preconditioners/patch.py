@@ -115,7 +115,7 @@ class PatchCallable:
     (called `ctypes_callable` and `ctypes_struct_address`).
 
     """
-    def __init__(self, form: ufl.Form, kinfo: KernelInfo, state: Function):
+    def __init__(self, form: ufl.Form, kinfo: KernelInfo, state: Function | None):
         self.form = form
         self.kinfo = kinfo
         self.state = state
@@ -187,7 +187,7 @@ class PatchCallable:
             Index of the state coefficient in the local kernel. `None` if
             state is not provided.
         """
-        args: list[tuple[op3.Dat, EntityNodeMap | None] | op3.Scalar] = []
+        args: list[tuple[op3.Dat, EntityNodeMap | numbers.Integral | None] | op3.Scalar] = []
         names: dict[op3.Dat | op3.Scalar | EntityNodeMap, str] = {}
         state_index: int | None = None
 
@@ -195,7 +195,7 @@ class PatchCallable:
         glob_name_counter = itertools.count()
         map_name_counter = itertools.count()
 
-        def add_dat(dat, map_):
+        def add_dat(dat: op3.Dat, map_):
             if dat not in names:
                 names[dat] = f"dat_{next(dat_name_counter)}"
             if isinstance(map_, EntityNodeMap):
@@ -259,7 +259,7 @@ class PatchCallable:
         This function 'explodes' the ``_args`` attribute by placing the maps
         used by dats at the end.
         """
-        flat_args = []
+        flat_args: list[op3.Dat | op3.Scalar] = []
         maps = []
         for arg in self._args:
             if isinstance(arg, tuple):  # (dat, map)
@@ -792,10 +792,10 @@ class PlaneSmoother:
                 if not patch:
                     continue
                 else:
-                    iset = PETSc.IS().createGeneral(patch, comm=COMM_SELF)
+                    iset = PETSc.IS().createGeneral(patch, comm=COMM_SELF)  # type: ignore [bad-argument-type]
                     patches.append(iset)
 
-        iterationSet = PETSc.IS().createStride(size=len(patches), first=0, step=1, comm=COMM_SELF)
+        iterationSet = PETSc.IS().createStride(size=len(patches), first=0, step=1, comm=COMM_SELF)  # type: ignore [bad-argument-type]
         return (patches, iterationSet)
 
 

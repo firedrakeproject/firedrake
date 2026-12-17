@@ -341,7 +341,7 @@ class VertexOnlyMeshTopology(AbstractMeshTopology):
             input_ranks_and_idxs = np.empty(2 * nleaves, dtype=IntType)
             input_ranks_and_idxs[0::2] = input_ranks
             input_ranks_and_idxs[1::2] = input_indices
-        sf.setGraph(nroots, ilocal, input_ranks_and_idxs)
+        sf.setGraph(nroots, ilocal, input_ranks_and_idxs)  # type: ignore [bad-argument-type]
         return sf
 
     @cached_property_until_topology_changes
@@ -927,7 +927,7 @@ class VertexOnlyMeshSF:
         if mask.shape != (self.nleaves,):
             raise ValueError("mask must contain one entry per leaf")
         selected_leaf_indices = self.leaf_indices[mask]
-        return type(self)(self.sf.createEmbeddedLeafSF(selected_leaf_indices))
+        return type(self)(self.sf.createEmbeddedLeafSF(selected_leaf_indices))  # type: ignore [bad-argument-type]
 
 
 class FiredrakeDMSwarm(PETSc.DMSwarm):
@@ -1006,7 +1006,7 @@ class FiredrakeDMSwarm(PETSc.DMSwarm):
         remote[:, 1] = owner_indices
 
         sf = self.getPointSF()
-        sf.setGraph(npoints, local, remote)
+        sf.setGraph(npoints, local, remote)  # type: ignore [arg-type]
         self.setPointSF(sf)
 
     @contextmanager

@@ -1015,7 +1015,7 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
         # Vector and Tensor valued functions are stored in a flattened array, so
         # we need to space out the column indices according to the block size
         cols = (self.target_space.block_size * perm[:, None] + numpy.arange(self.target_space.block_size, dtype=IntType)[None, :]).reshape(-1)
-        mat.setValuesCSR(rows, cols, numpy.ones_like(cols, dtype=IntType))
+        mat.setValuesCSR(rows, cols, numpy.ones_like(cols, dtype=IntType))  # type: ignore [arg-type]
         mat.assemble()
         if self.forward_reduce and not self.ufl_interpolate.is_adjoint:
             # The mat we have constructed thus far takes us from the input-ordering VOM to the
@@ -1394,7 +1394,7 @@ class MixedInterpolator(Interpolator):
         for indices, (interp, sub_bcs) in Isub.items():
             blocks[indices] = interp._get_callable(bcs=sub_bcs, mat_type=sub_mat_type)().petscmat
         isrows, iscols = (V.field_ises for V in spaces)
-        return PETSc.Mat().createNest(blocks, isrows=isrows, iscols=iscols, comm=self.target_space.comm)
+        return PETSc.Mat().createNest(blocks, isrows=isrows, iscols=iscols, comm=self.target_space.comm)  # type: ignore [bad-argument-type]
 
     def _build_aij(
             self,

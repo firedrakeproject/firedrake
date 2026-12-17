@@ -4,7 +4,7 @@ import ufl
 import functools
 import operator
 from firedrake import Constant, Function
-from typing import Any, Callable, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Iterator, Mapping, Optional, Tuple, Union, cast
 
 
 __all__ = ["Label", "Term", "LabelledForm", "identity", "drop", "all_terms",
@@ -254,13 +254,15 @@ class LabelledForm(object):
     """
     __slots__ = ["terms"]
 
-    def __init__(self, *terms: Sequence[Term]):
+    terms: list[Term]
+
+    def __init__(self, *terms: Union[Term, "LabelledForm"]):
         if len(terms) == 1 and isinstance(terms[0], LabelledForm):
             self.terms = terms[0].terms
         else:
             if any([type(term) is not Term for term in list(terms)]):
                 raise TypeError('Can only pass terms or a LabelledForm to LabelledForm')
-            self.terms = list(terms)
+            self.terms = list(cast(Tuple[Term, ...], terms))
 
     def __add__(
         self,
@@ -363,7 +365,7 @@ class LabelledForm(object):
     def __neg__(self):
         return -1 * self
 
-    def __iter__(self) -> Sequence:
+    def __iter__(self) -> Iterator[Term]:
         """Iterate over the terms in the labelled form."""
         return iter(self.terms)
 

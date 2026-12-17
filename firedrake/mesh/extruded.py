@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from functools import cached_property
 import numbers
 from typing import TYPE_CHECKING, Literal
@@ -33,7 +34,7 @@ class ExtrudedMeshTopology(MeshTopology):
     ----------
     mesh : firedrake.mesh.topology.MeshTopology
         The unstructured base mesh topology.
-    layers : int | numpy.ndarray
+    layers : pyop3.types.IntegerT
         Number of occurrences of the base layer in the "vertical" direction.
     periodic : bool
         The flag for periodic extrusion; if True, only constant layer extrusion is allowed.
@@ -44,7 +45,7 @@ class ExtrudedMeshTopology(MeshTopology):
     extruded = True
 
     @PETSc.Log.EventDecorator()
-    def __init__(self, mesh, layers, periodic=False, name=None):
+    def __init__(self, mesh, layers: IntegerT, periodic=False, name=None):
 
         # TODO: refactor to call super().__init__
 
@@ -61,7 +62,7 @@ class ExtrudedMeshTopology(MeshTopology):
             raise NotImplementedError("Extrusion not implemented for VertexOnlyMeshTopology")
 
         self._base_mesh = mesh
-        self.layers = layers
+        self.layers: IntegerT = layers
         self.user_comm = mesh.comm
         if name is not None and name == mesh.name:
             raise ValueError("Extruded mesh topology and base mesh topology can not have the same name")
@@ -441,7 +442,7 @@ class ExtrudedMeshTopology(MeshTopology):
 def ExtrudedMesh(
     mesh: MeshGeometry,
     layers: IntegerT,
-    layer_height: NumberT | np.ndarray | None = None,
+    layer_height: NumberT | Sequence[NumberT] | np.ndarray | None = None,
     extrusion_type: Literal["uniform", "radial", "radial_hedgehog", "custom"] = "uniform",
     periodic: bool = False,
     kernel=None,
@@ -457,7 +458,7 @@ def ExtrudedMesh(
         The unstructured base mesh.
     layers : numbers.Integral
         The number of extruded cell layers in the "vertical" direction.
-    layer_height : numbers.Number | numpy.ndarray | None
+    layer_height : pyop3.types.NumberT | collections.abc.Sequence[pyop3.types.NumberT] | numpy.ndarray | None
         The layer height. A scalar value will result in evenly-spaced layers,
         whereas an array of values will vary the layer height through the extrusion.
         If this is omitted, the value defaults to 1/layers (i.e. the extruded mesh
@@ -529,11 +530,8 @@ def ExtrudedMesh(
     # All internal logic works with layers of base mesh (not layers of cells)
     layers = layers + 1
 
-    try:
-        assert num_layers == len(layer_height)
-    except TypeError:
-        # layer_height is a scalar; equi-distant layers are fine
-        pass
+    if isinstance(layer_height, Sequence) and len(layer_height) != num_layers:
+            raise ValueError("Provide one layer height per extruded cell layer")
 
     topology = ExtrudedMeshTopology(mesh.topology, layers, periodic=periodic)
 
@@ -584,4 +582,4 @@ def ExtrudedMesh(
 
 
 def _make_is_general(indices):
-    return PETSc.IS().createGeneral(indices, comm=MPI.COMM_SELF)
+    return PETSc.IS().createGeneral(indices, comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]

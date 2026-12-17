@@ -536,7 +536,7 @@ def _static_node_permutation_slice(nodal_axis, space: WithGeometry, depth) -> tu
     return (*[slice(None)]*depth, dof_perm_slice)
 
 
-def _packed_nodal_axes(packed_axes: op3.AxisTree, space, depth):
+def _packed_nodal_axes(packed_axes: op3.LoopContextAwareAxisTreeLike, space, depth):
     # involved way to get num_nodes
     permutation = _node_permutation_from_element(space.finat_element)
 

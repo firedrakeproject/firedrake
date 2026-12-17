@@ -217,7 +217,9 @@ class _CandidateIndirectionsCollector(pyop3.node.NodeVisitor):
         return (*super().get_cache_key(node, **kwargs), self._collecting)
 
     @functools.singledispatchmethod
-    def process(self, obj: pyop3.obj.Object, /, *args, **kwargs) -> tuple[tuple[Any, int, int], ...]:
+    def process(
+        self, obj: pyop3.obj.Object, /, *args, **kwargs
+    ) -> tuple[tuple[Any, int, int], ...] | idict[Any, Any]:
         utils.raise_missing_dispatch_handler(obj)
 
     def _null(self, obj: Any, /, **kwargs):

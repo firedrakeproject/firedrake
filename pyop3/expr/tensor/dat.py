@@ -290,7 +290,7 @@ class Dat(Tensor):
         return cls(axes, buffer=buffer, **kwargs)
 
     @classmethod
-    def from_sequence(cls, sequence: Sequence, dtype, **kwargs) -> Dat:
+    def from_sequence(cls, sequence: Sequence | np.ndarray, dtype, **kwargs) -> Dat:
         array = np.asarray(sequence, dtype=dtype)
         return cls.from_array(array, **kwargs)
 
@@ -646,10 +646,6 @@ class Dat(Tensor):
                 )
             else:
                 raise NotImplementedError
-                # vec = PETSc.Vec().create(self.comm)
-                # vec_type = PETSc.Vec.Type.SEQ if self.comm.size == 1 else PETSc.Vec.Type.MPI
-                # vec.setType(vec_type)
-                # vec.setSizes(sizes, block_size)
             self._lazy_work_vec = vec
 
         return self._lazy_work_vec

@@ -133,7 +133,7 @@ class StarForest(AbstractStarForest):
         iremote = iremote.astype(IntType, casting="safe")
 
         sf = PETSc.SF().create(comm)
-        sf.setGraph(size, ilocal, iremote)
+        sf.setGraph(size, ilocal, iremote)  # type: ignore [arg-type]
         return cls(sf, comm)
 
     @classmethod

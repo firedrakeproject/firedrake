@@ -217,9 +217,9 @@ class FDMPC(PCBase):
         self.embedding_element = ebig
 
         if Vbig.block_size == 1:
-            self.fises = PETSc.IS().createGeneral(fdofs, comm=COMM_SELF)
+            self.fises = PETSc.IS().createGeneral(fdofs, comm=COMM_SELF)  # type: ignore [arg-type]
         else:
-            self.fises = PETSc.IS().createBlock(Vbig.block_size, fdofs, comm=COMM_SELF)
+            self.fises = PETSc.IS().createBlock(Vbig.block_size, fdofs, comm=COMM_SELF)  # type: ignore [arg-type]
 
         # Create data structures needed for assembly
         # FIXME: This won't work as there is not mat_spec
@@ -663,7 +663,10 @@ class FDMPC(PCBase):
         if shape[2] > 1:
             ai *= shape[2]
             data = numpy.tile(numpy.eye(shape[2], dtype=data.dtype), shape[:1] + (1,)*(len(shape)-1))
-        return PETSc.Mat().createAIJ((nrows, nrows), csr=(ai, aj, data), comm=COMM_SELF)
+        return PETSc.Mat().createAIJ(
+            (nrows, nrows), csr=(ai, aj, data),  # type: ignore [bad-argument-type]
+            comm=COMM_SELF,  # type: ignore [bad-argument-type]
+        )
 
     @cached_property
     def _element_kernels(self):
@@ -2125,7 +2128,7 @@ class PoissonFDMPC(FDMPC):
             for e in range(nel):
                 # Ae = Be kron Bq[e]
                 adata = numpy.sum(Bq.dat.data_ro[index_coef(e)], axis=0)
-                Ae = PETSc.Mat().createAIJWithArrays(bshape, (aptr, aidx, adata), comm=COMM_SELF)
+                Ae = PETSc.Mat().createAIJWithArrays(bshape, (aptr, aidx, adata), comm=COMM_SELF)  # type: ignore [arg-type]
                 Ae = Be.kron(Ae)
                 rindices = get_rindices(e, result=rindices)
                 update_A(A, Ae, rindices)
@@ -2431,15 +2434,15 @@ def numpy_to_petsc(A_numpy, dense_indices, diag=True, block=False, comm=None):
     nnz[dense_indices] = len(dense_indices) if block else n
 
     imode = PETSc.InsertMode.INSERT
-    A_petsc = PETSc.Mat().createAIJ(A_numpy.shape, nnz=(nnz, 0), comm=comm)
+    A_petsc = PETSc.Mat().createAIJ(A_numpy.shape, nnz=(nnz, 0), comm=comm)  # type: ignore [bad-argument-type]
     idx = numpy.arange(n, dtype=PETSc.IntType)
     if block:
         values = A_numpy[dense_indices, :][:, dense_indices]
         A_petsc.setValues(dense_indices, dense_indices, values, imode)
     else:
         for j in dense_indices:
-            A_petsc.setValues(j, idx, A_numpy[j, :], imode)
-            A_petsc.setValues(idx, j, A_numpy[:, j], imode)
+            A_petsc.setValues(j, idx, A_numpy[j, :], imode)  # type: ignore [bad-argument-type]
+            A_petsc.setValues(idx, j, A_numpy[:, j], imode)  # type: ignore [bad-argument-type]
     if diag:
         idx = idx[:, None]
         values = A_numpy.diagonal()[:, None]

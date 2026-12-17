@@ -1,6 +1,8 @@
 import petsctools
-from firedrake.petsc import PETSc
+
+from firedrake.cofunction import Cofunction
 from firedrake.function import Function
+from firedrake.petsc import PETSc
 
 
 class CovariancePC(petsctools.PCBase):
@@ -52,13 +54,13 @@ class CovariancePC(petsctools.PCBase):
         # PC does the opposite of the Mat
         if mat.operation == CovarianceMatCtx.Operation.ACTION:
             self.operation = CovarianceMatCtx.Operation.INVERSE
-            self.x = primal
-            self.y = dual
+            self.x: Function = primal
+            self.y: Cofunction = dual
             self._apply_op = covariance.apply_inverse
         elif mat.operation == CovarianceMatCtx.Operation.INVERSE:
             self.operation = CovarianceMatCtx.Operation.ACTION
-            self.x = dual
-            self.y = primal
+            self.x: Cofunction = dual
+            self.y: Function = primal
             self._apply_op = covariance.apply_action
 
     def apply(self, pc, x, y):

@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 
 import loopy.tools
 import numpy as np
-import numpy.typing as npt
 import pytools
 from immutabledict import immutabledict as idict
 

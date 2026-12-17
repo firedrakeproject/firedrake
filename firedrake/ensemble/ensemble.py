@@ -451,7 +451,7 @@ class Ensemble:
     @_ensemble_mpi_dispatch
     def sendrecv(self, fsend: Function | Cofunction, dest: int, sendtag: int = 0,
                  frecv: Function | Cofunction | None = None, source: int = MPI.ANY_SOURCE,
-                 recvtag: int = MPI.ANY_TAG, statuses: list[MPI.Status] | MPI.Status = None
+                 recvtag: int = MPI.ANY_TAG, status: MPI.Status | None = None
                  ) -> Function | Cofunction:
         """Send (blocking) a :class:`firedrake.function.Function` ``fsend`` and receive a
         :class:`firedrake.function.Function` ``frecv`` over ``ensemble_comm`` to/from other
@@ -474,9 +474,8 @@ class Ensemble:
             The :attr:`~.Ensemble.ensemble_rank` to receive ``frecv`` from.
         recvtag : int
             The tag of the receive message.
-        statuses : list[mpi4py.MPI.Status] | mpi4py.MPI.Status | None
-            The :class:`mpi4py.MPI.Status` of the internal recv calls
-            (one for each of the ``subfunctions`` of ``frecv``).
+        status : mpi4py.MPI.Status | None
+            The status object of the receive operation.
 
         Returns
         -------
@@ -488,22 +487,15 @@ class Ensemble:
         ValueError
             If the Function communicators mismatch each other or the
             ``ensemble.comm``.
-
-            If the number of ``statuses`` provided is not the number of
-            subfunctions of ``frecv``.
         """
         frecv = frecv or Function(fsend.function_space())
         # functions don't necessarily have to match
         self._check_function(fsend)
         self._check_function(frecv)
-        if statuses is not None and isinstance(statuses, MPI.Status):
-            statuses = [statuses]
-        if statuses is not None and len(statuses) != len(frecv.dat):
-            raise ValueError("Need to provide enough status objects for all parts of the Function")
         with fsend.dat.vec_ro as sendvec, frecv.dat.vec_wo as recvvec:
             self._ensemble_comm.Sendrecv(sendvec.array_r, dest, sendtag=sendtag,
                                          recvbuf=recvvec.array_w, source=source, recvtag=recvtag,
-                                         status=statuses)
+                                         status=status)
         return frecv
 
     @PETSc.Log.EventDecorator()

@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from pyop3.types import *
     from firedrake.cofunction import Cofunction
     from firedrake.function import CoordinatelessFunction
-    from firedrake.mesh.geometry import MeshGeometry
 
     DimT = int | tuple[int, ...]
     """Type alias for mesh 'dims'."""
@@ -358,7 +357,7 @@ class AbstractMeshTopology(abc.ABC):
         if self.dimension == 0:
             return op3.Slice("mesh", [op3.AffineSliceComponent(None, 0, None, label=0)], label=self._uid)
 
-        subsets = []
+        subsets: list[op3.SubsetSliceComponent | op3.AffineSliceComponent] = []
         if self._is_renumbered:
             for dim in self._plex_strata_ordering:
                 indices = op3.ArrayBuffer(self._dim_indices_renum(dim), ordered=True)
@@ -796,7 +795,7 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property_until_topology_changes
     def _new_to_old_point_numbering_is(self) -> PETSc.IS:
-        return PETSc.IS().createGeneral(self._new_to_old_point_numbering, comm=MPI.COMM_SELF)
+        return PETSc.IS().createGeneral(self._new_to_old_point_numbering, comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]
 
     @cached_property_until_topology_changes
     def _old_to_new_cell_numbering(self) -> np.ndarray:
@@ -2707,7 +2706,7 @@ def plex_from_cell_list(dim, cells, coords, comm, name=None):
             icomm.bcast(cells.shape, root=0)
             icomm.bcast(coords.shape, root=0)
             # Provide the actual data on rank 0.
-            plex = PETSc.DMPlex().createFromCellList(dim, cells, coords, comm=comm)
+            plex = PETSc.DMPlex().createFromCellList(dim, cells, coords, comm=comm)  # type: ignore [bad-argument-type]
         else:
             cell_shape = list(icomm.bcast(None, root=0))
             coord_shape = list(icomm.bcast(None, root=0))
@@ -2716,8 +2715,8 @@ def plex_from_cell_list(dim, cells, coords, comm, name=None):
             # Provide empty plex on other ranks
             # A subsequent call to plex.distribute() takes care of parallel partitioning
             plex = PETSc.DMPlex().createFromCellList(dim,
-                                                     np.zeros(cell_shape, dtype=np.int32),
-                                                     np.zeros(coord_shape, dtype=np.double),
+                                                     np.zeros(cell_shape, dtype=np.int32),  # type: ignore [bad-argument-type]
+                                                     np.zeros(coord_shape, dtype=np.double),  # type: ignore [bad-argument-type]
                                                      comm=comm)
     if name is not None:
         plex.setName(name)
@@ -2750,7 +2749,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
     def __init__(
         self,
         iterset: op3.IndexedAxisTree,
-        mesh: MeshGeometry,
+        mesh: weakref.ProxyType | weakref.CallableProxyType,
         integral_type: str,
         dm_indices: np.ndarray | None,
         include_ghosts: bool,

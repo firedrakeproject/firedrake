@@ -442,9 +442,12 @@ def create_subdm(dm, fields, *args, **kwargs):
         add_hook(parent, setup=partial(push_parent, subspace.dm, parent), teardown=partial(pop_parent, subspace.dm, parent),
                  call_setup=True)
         # Index set mapping from W into subspace.
-        iset = PETSc.IS().createGeneral(numpy.concatenate([W.field_ises[f].indices
-                                                           for f in fields]),
-                                        comm=W.comm)
+        iset = PETSc.IS().createGeneral(
+            numpy.concatenate([  # type: ignore [arg-type]
+                W.field_ises[f].indices for f in fields
+            ]),
+            comm=W.comm,
+        )
         if ctx is not None:
             ctx, = ctx.split([fields])
             add_hook(parent, setup=partial(push_appctx, subspace.dm, ctx),

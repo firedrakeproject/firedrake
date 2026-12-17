@@ -39,7 +39,7 @@ class ASMPatchPC(PCBase):
         ises = self.get_patches(V)
         # PCASM expects at least one patch, so we define an empty one on idle processes
         if len(ises) == 0:
-            ises = [PETSc.IS().createGeneral(numpy.empty(0, dtype=utils.IntType), comm=PETSc.COMM_SELF)]
+            ises = [PETSc.IS().createGeneral(numpy.empty(0, dtype=utils.IntType), comm=PETSc.COMM_SELF)]  # type: ignore [bad-argument-type]
 
         # Create new PC object as ASM type and set index sets for patches
         asmpc = PETSc.PC().create(comm=pc.comm)
@@ -347,7 +347,7 @@ class ASMLinesmoothPC(ASMPatchPC):
                 indices = indices[indices >= 0]
                 if len(indices) == 0:
                     continue
-                iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)
+                iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)  # type: ignore [bad-argument-type]
                 ises.append(iset)
 
         return ises
@@ -380,7 +380,7 @@ def order_points(mesh_dm, points, ordering_type, prefix):
     subgraph = [numpy.intersect1d(points, mesh_dm.getAdjacency(p), return_indices=True)[1] for p in points]
     ia = numpy.cumsum([0] + [len(neigh) for neigh in subgraph]).astype(PETSc.IntType)
     ja = numpy.concatenate(subgraph).astype(PETSc.IntType)
-    A = PETSc.Mat().createAIJ((len(points), )*2, csr=(ia, ja, numpy.ones(ja.shape, PETSc.RealType)), comm=PETSc.COMM_SELF)
+    A = PETSc.Mat().createAIJ((len(points), )*2, csr=(ia, ja, numpy.ones(ja.shape, PETSc.RealType)), comm=PETSc.COMM_SELF)  # type: ignore [bad-argument-type]
     A.setOptionsPrefix(prefix)
     rperm, cperm = A.getOrdering(ordering_type)
     indices = points[rperm.getIndices()]
@@ -630,7 +630,7 @@ def build_star_indices(sections, V_local_ises_indices, mesh_dm, ordering, prefix
     indices = get_entity_dofs(sections, V_local_ises_indices, points)
     indices = numpy.array(indices, dtype=PETSc.IntType)
     indices = indices[indices >= 0]
-    iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)
+    iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)  # type: ignore [bad-argument-type]
     return iset
 
 
@@ -689,5 +689,5 @@ def build_vanka_indices(Z_sections, Z_local_ises_indices, mesh_dm, ordering, pre
 
     indices = numpy.array(indices, dtype=PETSc.IntType)
     indices = indices[indices >= 0]
-    iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)
+    iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)  # type: ignore [bad-argument-type]
     return iset

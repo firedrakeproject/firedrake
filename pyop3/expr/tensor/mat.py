@@ -465,8 +465,16 @@ def make_full_mat_buffer_spec(
             row_block_size = np.prod(row_block_shape, dtype=pyop3.dtypes.IntType)
             column_block_size = np.prod(column_block_shape, dtype=pyop3.dtypes.IntType)
 
-            row_lgmap = PETSc.LGMap().create(blocked_row_axes.global_numbering.data_ro_with_halos.copy(), bsize=row_block_size, comm=comm)
-            column_lgmap = PETSc.LGMap().create(blocked_column_axes.global_numbering.data_ro_with_halos.copy(), bsize=column_block_size, comm=comm)
+            row_lgmap = PETSc.LGMap().create(  # type: ignore [arg-type]
+                blocked_row_axes.global_numbering.data_ro_with_halos.copy(),
+                bsize=row_block_size,
+                comm=comm,
+            )
+            column_lgmap = PETSc.LGMap().create(  # type: ignore [arg-type]
+                blocked_column_axes.global_numbering.data_ro_with_halos.copy(),
+                bsize=column_block_size,
+                comm=comm,
+            )
 
             row_spec = pyop3.buffer.PetscMatAxisSpec(nrows, row_lgmap, row_block_shape)
             column_spec = pyop3.buffer.PetscMatAxisSpec(ncolumns, column_lgmap, column_block_shape)

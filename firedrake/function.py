@@ -14,7 +14,7 @@ from ctypes import POINTER, c_int, c_double, c_void_p
 from collections.abc import Collection
 from numbers import Number
 from functools import partial
-from typing import Tuple
+from typing import Any
 from mpi4py import MPI
 
 import pyop3 as op3
@@ -772,7 +772,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         mixed = type(self.function_space().ufl_element()) is MixedElement
 
         # Local evaluation
-        l_result = []
+        l_result: list[tuple[int, Any]] = []
         for i, p in enumerate(points):
             try:
                 if mixed:
@@ -866,7 +866,7 @@ class PointEvaluator:
             redundant=self.redundant, tolerance=None
         )
 
-    def evaluate(self, function: Function) -> np.ndarray | Tuple[np.ndarray, ...]:
+    def evaluate(self, function: Function) -> np.ndarray | tuple[np.ndarray, ...]:
         r"""Evaluate the given :class:`Function`.
 
         Points that were not found in the mesh will be evaluated to np.nan.

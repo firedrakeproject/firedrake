@@ -107,7 +107,7 @@ def dual_evaluation_kernel(operand, dual_arg, parameters=None,
     tsfc.kernel_interface.firedrake_loopy.Kernel
         The generated kernel.
     """
-    source_mesh = extract_unique_domain(operand)
+    source_mesh: ufl.AbstractDomain = extract_unique_domain(operand)
     target_space = dual_arg.arguments()[0].ufl_function_space()
 
     # Reconstruct the target space as a runtime Quadrature space
@@ -377,9 +377,9 @@ def prolong_matrix_kernel(Vc, Vf):
             ("Xc", ScalarType, op3.READ),
         ]
         if kernel.oriented:
-            kernel_args.append("co", ScalarType, op3.READ),
+            kernel_args.append(("co", ScalarType, op3.READ),)
         if kernel.needs_cell_sizes:
-            kernel_args.append("cs", ScalarType, op3.READ),
+            kernel_args.append(("cs", ScalarType, op3.READ),)
 
         transfer_kernel = op3.Function.from_c_string(
             "pyop3_kernel_prolong_matrix",
@@ -853,7 +853,7 @@ def _generate_call_insn(name, args, *, iname_prefix=None, **kwargs):
         parameters.append(param)
         if arg.is_output:
             assignees.append(param)
-    assignees = tuple(assignees)
-    parameters = tuple(parameters)
-    expression = pym.primitives.Call(pym.var(name), parameters)
-    return lp.CallInstruction(assignees, expression, **kwargs), domains
+    assignee_tuple = tuple(assignees)
+    parameter_tuple = tuple(parameters)
+    expression = pym.primitives.Call(pym.var(name), parameter_tuple)
+    return lp.CallInstruction(assignee_tuple, expression, **kwargs), domains

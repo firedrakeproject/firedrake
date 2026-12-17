@@ -138,7 +138,7 @@ def IntervalMesh(
         simplex=False,
         periodic=False,
         interpolate=True,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
 
@@ -250,7 +250,7 @@ def PeriodicIntervalMesh(
         periodic=True,
         interpolate=True,
         sparseLocalize=False,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
 
@@ -657,11 +657,12 @@ def RectangleMesh(
         upper=(Lx, Ly),
         simplex=False,
         interpolate=True,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
 
     if not quadrilateral:
+        assert diagonal is not None
         plex = _refine_quads_to_triangles(plex, diagonal)
 
     return Mesh(
@@ -780,6 +781,7 @@ def TensorRectangleMesh(
     plex.removeLabel("boundary_faces")
 
     if not quadrilateral:
+        assert diagonal is not None
         plex = _refine_quads_to_triangles(plex, diagonal)
 
     return Mesh(
@@ -1027,18 +1029,19 @@ def PeriodicRectangleMesh(
                 f"Cannot have a periodic mesh with periodicity '{direction}'"
             )
 
-    plex = PETSc.DMPlex().createBoxMesh(
-        (nx, ny),
+    plex = PETSc.DMPlex().createBoxMesh(  # type: ignore [arg-type]
+        [nx, ny],  # type: ignore [bad-argument-type]
         lower=(0., 0.),
-        upper=(Lx, Ly),
+        upper=[Lx, Ly],  # type: ignore [bad-argument-type]
         simplex=False,
         periodic=periodic,
         interpolate=True,
         sparseLocalize=False,
-        comm=comm
+        comm=comm,  # type: ignore [bad-argument-type]
     )
     _mark_mesh_boundaries(plex)
     if not quadrilateral:
+        assert diagonal is not None
         plex = _refine_quads_to_triangles(plex, diagonal)
 
     return Mesh(
@@ -1770,7 +1773,7 @@ def BoxMesh(
             simplex=False,
             periodic=False,
             interpolate=True,
-            comm=comm,
+            comm=comm,  # type: ignore [bad-argument-type]
         )
         _mark_mesh_boundaries(plex)
         return Mesh(
@@ -2026,7 +2029,7 @@ def PeriodicBoxMesh(
             periodic=directions,
             interpolate=True,
             sparseLocalize=False,
-            comm=comm,
+            comm=comm,  # type: ignore [bad-argument-type]
         )
         _mark_mesh_boundaries(plex)
         return Mesh(

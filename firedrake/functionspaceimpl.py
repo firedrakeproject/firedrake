@@ -227,7 +227,7 @@ class WithGeometryBase:
     """
     node_label = "nodes"
 
-    def __init__(self, function_space, mesh, parent=None):
+    def __init__(self, function_space, mesh: MeshGeometry, parent=None):
         if isinstance(function_space, MixedFunctionSpace):
             if not isinstance(mesh, MeshSequenceGeometry):
                 raise TypeError(f"Can only use MixedFunctionSpace with MeshSequenceGeometry: got {type(mesh)}")
@@ -1095,7 +1095,7 @@ class AbstractFunctionSpace:
         #          └──➤ {some_label: 1}
         if is_mixed(self):
             map_dof_axes = iterset_axes.add_axis(None, packed_offsets.axes.root)
-            for label, subspace in zip(self._labels, self):
+            for label in self._labels:
                 path = iterset_axes.leaf_path | {"field": label}
                 map_dof_axes = map_dof_axes.add_axis(
                     path,
@@ -1687,7 +1687,7 @@ class FunctionSpace(AbstractFunctionSpace):
     @cached_property_until_mesh_topology_changes
     @_dof_dset_cached
     def local_ises(self) -> tuple[PETSc.IS]:
-        is_ = PETSc.IS().createStride(self.axes.buffer_size(include_ghosts=True), comm=MPI.COMM_SELF)
+        is_ = PETSc.IS().createStride(self.axes.buffer_size(include_ghosts=True), comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]
         is_.setBlockSize(self.block_size)
         return (is_,)
 
@@ -2277,7 +2277,7 @@ class MixedFunctionSpace(AbstractFunctionSpace):
         ises = []
         for label in self._labels:
             idxs = self.axes[label]._buffer_indices(include_ghosts=True)
-            is_ = PETSc.IS().createGeneral(idxs, comm=MPI.COMM_SELF)
+            is_ = PETSc.IS().createGeneral(idxs, comm=MPI.COMM_SELF)  # type: ignore [bad-argument-type]
             ises.append(is_)
         return tuple(ises)
 
@@ -2671,7 +2671,7 @@ def _parse_layout_spec(layout_spec: Sequence[str], axis_specs: Sequence, visited
     )
 
     if axis_specs:  # are there any remaining axes to attach?
-        axis_nest = {selected_axis: []}
+        axis_nest: dict[op3.Axis, list[idict | op3.Axis]] = {selected_axis: []}
         if len(layout_spec) > 1:
             # 'sub_layout_specs' can either be flat (e.g. '["axis1", "axis2"]')
             # or nested (e.g. '[["axis1", ["axis2"]], ["axis3"]]'). If the former

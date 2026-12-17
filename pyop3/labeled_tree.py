@@ -566,7 +566,7 @@ class MutableLabeledTreeMixin:
             node_map[orig_path] = node
         return type(self)(node_map)
 
-    def drop_node(self, path: PathT) -> MutableLabeledTreeMixin:
+    def drop_node(self, path: PathT):
         path = as_path(path)
 
         to_drop = self.node_map[path]

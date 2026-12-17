@@ -166,7 +166,7 @@ def default_hashkey(*args, **kwargs) -> tuple[Hashable, ...]:
     return (args_key, kwargs_key)
 
 
-def get_method_cache(obj: Any, func, make_cache: Callable[[], Mapping]) -> _InstrumentedCache:
+def get_method_cache(obj: Any, func, make_cache: Callable[[], MutableMapping]) -> _InstrumentedCache:
     cache_name = f"_pyop3_method_cache_{func.__name__}"
     if not hasattr(obj, cache_name):
         # Use object.__setattr__ to get around frozen dataclasses
@@ -178,7 +178,7 @@ def get_method_cache(obj: Any, func, make_cache: Callable[[], Mapping]) -> _Inst
 
 def cached_method(
     key: Callable[..., Hashable] = default_hashkey,
-    make_cache: Callable[[], Mapping] = dict,
+    make_cache: Callable[[], MutableMapping] = dict,
 ) -> Callable:
     """Decorator to cache a method.
 
@@ -188,7 +188,7 @@ def cached_method(
         Callable returning the hashkey from the method arguments. This should
         not take ``self`` as one of the arguments. Default is
         :func:`pyop3.cache.default_hashkey`.
-    make_cache : collections.abc.Callable[[], collections.abc.Mapping]
+    make_cache : collections.abc.Callable[[], collections.abc.MutableMapping]
         Callable used to build the cache. Default is a `dict`.
 
     """
@@ -644,7 +644,7 @@ class DEFAULT_CACHE(dict):
 def parallel_cache(
     hashkey=default_parallel_hashkey,
     get_comm: Callable = default_get_comm,
-    make_cache: Callable[[], Mapping] = lambda: DEFAULT_CACHE(),
+    make_cache: Callable[[], MutableMapping] = lambda: DEFAULT_CACHE(),
     bcast=False,
     heavy: bool = False,
 ):
@@ -787,6 +787,7 @@ def parallel_cache(
                     # We only get multiple caches if 'heavy' is true
                     value = cache.get(key, CACHE_MISS)
 
+                    assert cache_type is not None
                     if issubclass(cache_type, DictLikeDiskAccess):
                         if bcast:
                             # Since disk caches share state between ranks there are extra
