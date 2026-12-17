@@ -108,6 +108,12 @@ The notebooks
     elliptic problem specifically designed for solving very large problems
     using Firedrake on HPC.
 
+:doc:`pyop3 in Firedrake: Function data and mesh loops <notebooks/14-pyop3-advanced>`
+    In this advanced notebook, we look at how `pyop3`'s core data structures and operations
+    underpin Firedrake's user-facing API. In particular, we look at `pyop3` facilitates indexing data
+    and writing loops over mesh entities in the context of a mixed function space with non-trivial data layout.
+
+
 .. toctree::
    :hidden:
    :maxdepth: 1
