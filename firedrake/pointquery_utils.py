@@ -11,7 +11,6 @@ from firedrake.utils import IntType, as_cstr, ScalarType, ScalarType_c, complex_
 
 import ufl
 import finat.ufl
-from ufl.corealg.map_dag import map_expr_dag
 
 import gem
 
@@ -163,8 +162,7 @@ def to_reference_coords_newton_step(ufl_coordinate_element, parameters, x0_dtype
         point_expr=point,
         scalar_type=parameters["scalar_type"]
     )
-    translator = tsfc.fem.Translator(context)
-    ir = map_expr_dag(translator, expr)
+    ir = context.translator(expr)
 
     # Unroll result
     ir = [gem.Indexed(ir, alpha) for alpha in numpy.ndindex(ir.shape)]

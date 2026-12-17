@@ -1,6 +1,6 @@
 """Utilities for preprocessing UFL objects."""
 
-from functools import singledispatch
+from functools import singledispatch, singledispatchmethod
 
 import ufl
 from ufl import replace
@@ -20,12 +20,13 @@ from ufl.algorithms.remove_component_tensors import remove_component_tensors
 from ufl.algorithms.comparison_checker import do_comparison_check
 from ufl.algorithms.remove_complex_nodes import remove_complex_nodes
 from ufl.algorithms.signature import compute_expression_signature
-from ufl.corealg.multifunction import MultiFunction
+from ufl.corealg.dag_traverser import DAGTraverser
 from ufl.geometry import QuadratureWeight
 from ufl.geometry import Jacobian, JacobianDeterminant, JacobianInverse
 from ufl.classes import (Abs, Argument, CellOrientation,
                          Expr, FloatValue, Division,
-                         Product,
+                         Curl, Div, Grad, MultiIndex, Product, ReferenceCurl,
+                         ReferenceDiv, ReferenceGrad, ReferenceValue, Restricted, Terminal,
                          ScalarValue, Sqrt, Zero, CellVolume, FacetArea)
 from ufl.utils.sorting import sorted_by_count
 from ufl.domain import extract_domains
@@ -245,41 +246,7 @@ def preprocess_expression(expression, complex_mode=False,
     return expression
 
 
-class ModifiedTerminalMixin(object):
-    """Mixin to use with MultiFunctions that operate on modified
-    terminals."""
-
-    def unexpected(self, o):
-        assert False, f"Not expected {o!r} at this stage."
-
-    # global derivates should have been pulled back
-    grad = unexpected
-    div = unexpected
-    curl = unexpected
-
-    # div and curl should have been algebraically lowered
-    reference_div = unexpected
-    reference_curl = unexpected
-
-    def _modified_terminal(self, o):
-        assert is_modified_terminal(o)
-        return self.modified_terminal(o)
-
-    # Unlike UFL, we do not regard Indexed as a terminal modifier.
-    # indexed = _modified_terminal
-
-    positive_restricted = _modified_terminal
-    negative_restricted = _modified_terminal
-    single_value_restricted = _modified_terminal
-    to_be_restricted = _modified_terminal
-
-    reference_grad = _modified_terminal
-    reference_value = _modified_terminal
-
-    terminal = _modified_terminal
-
-
-class PickRestriction(MultiFunction, ModifiedTerminalMixin):
+class PickRestriction(DAGTraverser):
     """Pick out parts of an expression with specified restrictions on
     the arguments.
 
@@ -291,15 +258,36 @@ class PickRestriction(MultiFunction, ModifiedTerminalMixin):
     exists.
     """
     def __init__(self, test=None, trial=None):
+        super().__init__()
         self.restrictions = {0: test, 1: trial}
-        MultiFunction.__init__(self)
 
-    expr = MultiFunction.reuse_if_untouched
+    @singledispatchmethod
+    def process(self, o: Expr) -> Expr:
+        """Select the terms with the requested restrictions."""
+        return super().process(o)
 
-    def multi_index(self, o):
+    @process.register(Expr)
+    def _(self, o: Expr) -> Expr:
+        return self.reuse_if_untouched(o)
+
+    @process.register(MultiIndex)
+    @process.register(Terminal)
+    def _(self, o: Expr) -> Expr:
         return o
 
-    def modified_terminal(self, o):
+    @process.register(Grad)
+    @process.register(Div)
+    @process.register(Curl)
+    @process.register(ReferenceDiv)
+    @process.register(ReferenceCurl)
+    def _(self, o: Expr) -> Expr:
+        raise AssertionError(f"Not expected {o!r} at this stage.")
+
+    @process.register(Restricted)
+    @process.register(ReferenceGrad)
+    @process.register(ReferenceValue)
+    def _(self, o: Expr) -> Expr:
+        assert is_modified_terminal(o)
         mt = analyse_modified_terminal(o)
         t = mt.terminal
         r = mt.restriction
