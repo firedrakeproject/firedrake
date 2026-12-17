@@ -4,15 +4,15 @@ Scalar wave equation with higher-order mass lumping
 .. rst-class:: emphasis
 
     In this demo, we solve the scalar wave equation with a fully explicit, higher-order
-    (up to degree 5) mass lumping technique for triangular and tetrahedral meshes.
+    (up to degree 6) mass lumping technique for triangular and tetrahedral meshes.
 
     The demo was contributed by `Keith J. Roberts <mailto:krober@usp.br>`__.
 
 This scalar wave equation is widely used in seismology to model seismic waves and is especially popular
 in algorithms for geophysical exploration such as Full Waveform
 Inversion and Reverse Time Migration. This tutorial demonstrates how to
-use the mass-lumped triangular elements originally discovered in
-:cite:`Chin:1999` and later improved upon in :cite:`Geevers:2018` in the
+use the mass-lumped triangular elements from
+:cite:`Chin:1999` and later improved upon in :cite:`Geevers:2018` and :cite:`Mulder:2022` in the
 Firedrake computing environment.
 
 The scalar wave equation is:
@@ -41,7 +41,7 @@ where :math:`\langle \cdot, \cdot \rangle` denotes the pairing between :math:`V^
 
 We solve the above weak formulation using the finite element method.
 
-In the work of :cite:`Chin:1999` and later :cite:`Geevers:2018`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degree-of-freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 5 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the ``"KMV"`` finite element.
+In the work of :cite:`Chin:1999`, :cite:`Geevers:2018`, and later :cite:`Mulder:2022`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degree-of-freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 6 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the ``"KMV"`` finite element.
 
 We import Firedrake as usual:
 
@@ -70,7 +70,7 @@ We choose a degree 2 ``KMV`` continuous function space, set it up and then creat
     u_nm1 = Function(V)  # timestep n-1
 
 .. note::
-    The user can select orders up to p=5 for triangles and up to p=3 for tetrahedra.
+    The user can select orders up to p=6 for triangles and up to p=3 for tetrahedra.
 
 We create a list to hold snapshots of the solution:
 
@@ -87,7 +87,7 @@ Now we set the time-stepping variables performing a simulation for 1 second with
     t = Constant(0.0)
     step = 0
 
-Ricker wavelets are often used to excite the domain in seismology. They have one free parameter: a peak frequency :math:`\text{peak}`.
+Ricker wavelets are often used to excite the domain in seismology. They have one free parameter: a peak frequency :math:`\text{peak}`, which represents the frequency with peak amplitude, not the highest frequency in the wavelet.
 
 Here we inject a Ricker wavelet into the domain with a frequency of 6 Hz. For simplicity, we set the seismic velocity in the domain to be a constant:
 
