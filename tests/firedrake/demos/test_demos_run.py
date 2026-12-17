@@ -61,7 +61,7 @@ DEMO_PARAMS = [
     ),
     pytest.param(
         Demo(("higher_order_mass_lumping", "higher_order_mass_lumping")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot],
     ),
     pytest.param(
         Demo(("immersed_fem", "immersed_fem")),

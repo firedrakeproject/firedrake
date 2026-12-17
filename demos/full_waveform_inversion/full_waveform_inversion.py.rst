@@ -207,8 +207,6 @@ The forward wave equation solver is written as follows:
 
 .. code-block:: python
 
-    import finat
-    
     def wave_equation_solver(c, source_function, dt, V):
         u = TrialFunction(V)
         v = TestFunction(V)
@@ -216,11 +214,11 @@ The forward wave equation solver is written as follows:
         u_n = Function(V) # timestep n
         u_nm1 = Function(V) # timestep n-1
         # Quadrature rule for lumped mass matrix.
-        quad_rule = finat.quadrature.make_quadrature(V.finat_element.cell, V.ufl_element().degree(), "KMV")
+        dxlump = dx(scheme="lump", degree=V.ufl_element().degree())
         m = (1 / (c * c))
-        time_term =  m * (u - 2.0 * u_n + u_nm1) / Constant(dt**2) * v * dx(scheme=quad_rule)
+        time_term =  m * (u - 2.0 * u_n + u_nm1) / Constant(dt**2) * v * dxlump
         nf = (1 / c) * ((u_n - u_nm1) / dt) * v * ds
-        a = dot(grad(u_n), grad(v)) * dx(scheme=quad_rule)
+        a = dot(grad(u_n), grad(v)) * dxlump
         F = time_term + a + nf
         lin_var = LinearVariationalProblem(lhs(F), rhs(F) + source_function, u_np1)
         # Since the linear system matrix is diagonal, the solver parameters are set to construct a solver,

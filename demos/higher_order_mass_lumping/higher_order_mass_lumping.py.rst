@@ -11,9 +11,9 @@ in algorithms for geophysical exploration such as Full Waveform
 Inversion and Reverse Time Migration. This tutorial demonstrates how to
 use the mass-lumped triangular elements originally discovered in
 :cite:`Chin:1999` and later improved upon in :cite:`Geevers:2018` in the
-Firedrake computing environment.**
+Firedrake computing environment.
 
-*The short tutorial was prepared by `Keith J. Roberts <mailto:krober@usp.br>`__*
+*The short tutorial was prepared by* `Keith J. Roberts <mailto:krober@usp.br>`__
 
 
 The scalar wave equation is:
@@ -22,21 +22,19 @@ The scalar wave equation is:
 
     \rho \partial_{t}^2 u = \nabla \cdot c^2 \nabla u + f
 
-    u = 0
-
     u \vert_{t=0} = u_0
 
     \partial_{t} u \vert_{t=0} = v_0
 
-where :math:`c` is the scalar wave speed and :math:`rho` is the density (assumed to be 1 for simplicity).
+where :math:`c` is the scalar wave speed and :math:`\rho` is the density (assumed to be 1 for simplicity).
 
 The weak formulation is finding :math:`u \in V` such that:
 
 .. math::
 
-    <\partial_t(\rho \partial_t u), v> + a(u,v) = (f,w)
+    (\rho \partial_{t}^2 u, v) + a(u,v) = \langle f, v \rangle
 
-where :math:`<\cdot, \cdot>` denotes the pairing between :math:`H^{-1}(\Omega)` and :math:`H^{1}_{0}(\Omega)`, :math:`(\cdot, \cdot)` denotes the :math:`L^{2}(\Omega)` inner product, and :math:`a(\cdot, \cdot) : H^{1}_{0}(\Omega) \times H^{1}_{0}(\Omega)\rightarrow \mathbb{R}` is the elliptic operator given by:
+where :math:`\langle \cdot, \cdot \rangle` denotes the pairing between :math:`V^{*}` and :math:`V`, :math:`(\cdot, \cdot)` denotes the :math:`L^{2}(\Omega)` inner product, and :math:`a(\cdot, \cdot) : H^{1}(\Omega) \times H^{1}(\Omega)\rightarrow \mathbb{R}` is the elliptic operator given by:
 
 .. math::
 
@@ -44,16 +42,13 @@ where :math:`<\cdot, \cdot>` denotes the pairing between :math:`H^{-1}(\Omega)` 
 
 We solve the above weak formulation using the finite element method.
 
-In the work of :cite:`Chin:1999` and later :cite:`Geevers:2018`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degree-of-freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 5 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the "KMV" finite element.
+In the work of :cite:`Chin:1999` and later :cite:`Geevers:2018`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degree-of-freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 5 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the ``"KMV"`` finite element.
 
-In addition to importing firedrake as usual, we will need to construct the correct quadrature rules for the mass-lumping by hand. FInAT is responsible for providing these quadrature rules, so we import it here too.
+We import Firedrake as usual:
 
 .. code-block:: python
 
     from firedrake import *
-    import finat
-
-    import math
 
 A simple uniform triangular mesh is created:
 
@@ -61,11 +56,12 @@ A simple uniform triangular mesh is created:
 
     mesh = UnitSquareMesh(50, 50)
 
-We choose a degree 2 `KMV` continuous function space, set it up and then create some functions used in time-stepping:
+We choose a degree 2 ``KMV`` continuous function space, set it up and then create some functions used in time-stepping:
 
 .. code-block:: python
 
-    V = FunctionSpace(mesh, "KMV", 2)
+    degree = 2
+    V = FunctionSpace(mesh, "KMV", degree)
 
     u = TrialFunction(V)
     v = TestFunction(V)
@@ -77,11 +73,11 @@ We choose a degree 2 `KMV` continuous function space, set it up and then create 
 .. note::
     The user can select orders up to p=5 for triangles and up to p=3 for tetrahedra.
 
-We create an output file to hold the simulation results:
+We create a list to hold snapshots of the solution:
 
 .. code-block:: python
 
-    outfile = VTKFile("out.pvd")
+    snapshots = []
 
 Now we set the time-stepping variables performing a simulation for 1 second with a timestep of 0.001 seconds:
 
@@ -89,7 +85,7 @@ Now we set the time-stepping variables performing a simulation for 1 second with
 
     T = 1.0
     dt = 0.001
-    t = 0
+    t = Constant(0.0)
     step = 0
 
 Ricker wavelets are often used to excite the domain in seismology. They have one free parameter: a peak frequency :math:`\text{peak}`.
@@ -101,8 +97,7 @@ Here we inject a Ricker wavelet into the domain with a frequency of 6 Hz. For si
     freq = 6
     c = Constant(1.5)
 
-The following two functions are used to inject the Ricker wavelet source into the domain. We
-create a time-varying function to model the time evolution of the Ricker wavelet:
+We model the time evolution of the Ricker wavelet with a symbolic expression that depends on the time ``t``:
 
 .. code-block:: python
 
@@ -110,45 +105,29 @@ create a time-varying function to model the time evolution of the Ricker wavelet
         # Shift in time so the entire wavelet is injected
         t_shifted = t - 1.0 / freq  # Time shift to center the wavelet
 
-        factor = 1 - 2 * math.pi**2 * (freq**2) * (t_shifted**2)
-        envelope = math.exp(-math.pi**2 * (freq**2) * (t_shifted**2))
+        factor = 1 - 2 * pi**2 * (freq**2) * (t_shifted**2)
+        envelope = exp(-pi**2 * (freq**2) * (t_shifted**2))
 
         return amp * factor * envelope
 
-The spatial distribution of the source function is a Guassian kernel with a standard deviation
-of 2,000 so that it's sufficiently localized to emulate a Dirac delta function:
+To assemble the diagonal mass matrix, we need the matching colocated quadrature rule.
+We select it by passing ``scheme="lump"`` to the measure, along with the degree of the element:
 
 .. code-block:: python
 
-    def delta_expr(x0, x, y, sigma_x=2000.0):
-        sigma_x = Constant(sigma_x)
-        return exp(-sigma_x * ((x - x0[0]) ** 2 + (y - x0[1]) ** 2))
-
-To assemble the diagonal mass matrix, we need to create the matching colocated quadrature rule.
-FInAT implements custom "KMV" quadrature rules to do this. We obtain the appropriate cell from the function
-space, along with the degree of the element and construct the quadrature rule:
-
-.. code-block:: python
-
-    quad_rule = finat.quadrature.make_quadrature(V.finat_element.cell, V.ufl_element().degree(), "KMV")
-
-Then we make a new Measure object that uses this rule:
-
-.. code-block:: python
-
-    dxlump=dx(scheme=quad_rule)
+    dxlump = dx(scheme="lump", degree=degree)
 
 To discretize :math:`\partial_{t}^2 u` we use a central scheme
 
 .. math::
 
-    \partial_{t}^2 u = \frac{u^{n+1} - 2*u^{n} + u^{n-1}}{\Delta t^2}
+    \partial_{t}^2 u = \frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}
 
 Substituting the above into the time derivative term in the variational form leads to
 
 .. math::
 
-    \frac{u^{n+1} - 2*u^{n} + u^{n-1}}{\Delta t^2}), v> + a(u,v) = (f,w)
+    \left(\frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}, v\right) + a(u,v) = \langle f, v \rangle
 
 Using Firedrake, we specify the mass matrix using the special quadrature rule with the Measure object we created above like so:
 
@@ -157,7 +136,7 @@ Using Firedrake, we specify the mass matrix using the special quadrature rule wi
     m = (u - 2.0 * u_n + u_nm1) / Constant(dt * dt) * v * dxlump
 
 .. note::
-    Mass lumping is a common technique in finite elements to produce a diagonal mass matrix that can be trivially inverted resulting in a very efficient explicit time integration scheme. It's usually done with nodal basis functions and an inexact quadrature rule for the mass matrix. A diagonal matrix is obtained when the integration points coincide with the nodes of the basis function. However, when using elements of :math:`p \ge 2`, this technique does not result in a stable and accurate finite element scheme and new elements must be found such as those detailed in :cite:Chin:1999 .
+    Mass lumping is a common technique in finite elements to produce a diagonal mass matrix that can be trivially inverted resulting in a very efficient explicit time integration scheme. It's usually done with nodal basis functions and an inexact quadrature rule for the mass matrix. A diagonal matrix is obtained when the integration points coincide with the nodes of the basis function. However, when using elements of :math:`p \ge 2`, this technique does not result in a stable and accurate finite element scheme and new elements must be found such as those detailed in :cite:`Chin:1999`.
 
 The stiffness matrix :math:`a(u,v)` is formed using a standard quadrature rule and is treated explicitly:
 
@@ -165,62 +144,90 @@ The stiffness matrix :math:`a(u,v)` is formed using a standard quadrature rule a
 
     a = c*c*dot(grad(u_n), grad(v)) * dx
 
-The source is injected at the center of the unit square:
+The source is a Dirac delta function at the center :math:`x_0` of the unit square, scaled by the Ricker wavelet :math:`\psi(t)`:
+
+.. math::
+
+    \langle f, v \rangle = \psi(t) v(x_0)
+
+We represent the point :math:`x_0` with a :func:`.VertexOnlyMesh`, and define the source as a linear form on this mesh.
+To apply it to :math:`v`, we interpolate the test function at :math:`x_0`:
 
 .. code-block:: python
 
-    x, y = SpatialCoordinate(mesh)
-    source = Constant([0.5, 0.5])
-    ricker = Constant(0.0)
-    ricker.assign(RickerWavelet(t, freq))
+    source_mesh = VertexOnlyMesh(mesh, [[0.5, 0.5]])
+    V_s = FunctionSpace(source_mesh, "DG", 0)
+    v_s = TestFunction(V_s)
+    f = interpolate(v, RickerWavelet(t, freq) * v_s * dx)
 
-We also create a cofunction ``R`` to save the assembled RHS vector:
-
-.. code-block:: python
-
-    R = Cofunction(V.dual())
-
-Finally, we define the whole variational form :math:`F`, assemble it, and then create a cached PETSc ``LinearSolver`` object to efficiently timestep with:
+Next, we define the variational form :math:`F`, add the source term to its right-hand side, and create a :class:`.LinearVariationalSolver` to timestep with.
+The mass matrix does not change in time, so we set ``constant_jacobian=True`` to assemble it only once:
 
 .. code-block:: python
 
-    F = m + a -  delta_expr(source, x, y)*ricker * v * dx
-    a, r = lhs(F), rhs(F)
-    A = assemble(a)
-    solver = LinearSolver(A, solver_parameters={"ksp_type": "preonly", "pc_type": "jacobi"})
+    F = m + a
+    problem = LinearVariationalProblem(lhs(F), rhs(F) + f, u_np1, constant_jacobian=True)
+    solver = LinearVariationalSolver(problem, solver_parameters={"ksp_type": "preonly", "pc_type": "jacobi"})
 
 .. note::
-    Since we have arranged that the matrix A is diagonal, we can invert it with a single application of Jacobi iteration. We select this here using    appropriate solver parameters, which tell PETSc to construct a solver which just applies a single step of Jacobi preconditioning.
+    Since we have arranged that the mass matrix is diagonal, we can invert it with a single application of Jacobi iteration. We select this here using appropriate solver parameters, which tell PETSc to construct a solver which just applies a single step of Jacobi preconditioning.
 
 Now we are ready to start the time-stepping loop:
 
 .. code-block:: python
 
     step = 0
-    while t < T:
+    while float(t) < T:
         step += 1
-
-        # Update the RHS vector according to the current simulation time `t`
-
-        ricker.assign(RickerWavelet(t, freq))
-
-        R = assemble(r, tensor=R)
 
         # Call the solver object to do point-wise division to solve the system.
 
-        solver.solve(u_np1, R)
+        solver.solve()
 
         # Exchange the solution at the two time-stepping levels.
 
         u_nm1.assign(u_n)
         u_n.assign(u_np1)
 
-        # Increment the time and write the solution to the file for visualization in ParaView.
+        # Increment the time and store a snapshot of the solution for the animation.
 
-        t += dt
-        if step % 10 == 0:
-            print("Elapsed time is: "+str(t))
-            outfile.write(u_n, time=t)
+        t.assign(float(t) + dt)
+        if step % 20 == 0:
+            print("Elapsed time is: "+str(float(t)))
+            snapshots.append(u_n.copy(deepcopy=True))
+
+Finally, we plot each snapshot with matplotlib, and save the plots as an animation.
+We use filled contours because a GIF file is much smaller when the plots have few colors.
+The levels are closer together near zero, where most of the values of the solution lie, and consecutive levels are equally spaced in the colormap:
+
+.. code-block:: python
+
+    from firedrake.pyplot import tricontourf
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.animation import ArtistAnimation
+    from matplotlib.colors import BoundaryNorm
+
+    fig, axes = plt.subplots(figsize=(6, 5))
+    axes.set_aspect("equal")
+    s = np.linspace(-1, 1, 64)
+    levels = 0.04 * np.sign(s) * np.abs(s)**1.5
+    norm = BoundaryNorm(levels, 256, extend="both")
+    frames = [[tricontourf(u, levels=levels, norm=norm, cmap="coolwarm", extend="both", axes=axes)] for u in snapshots]
+    colorbar = fig.colorbar(frames[0][0], ticks=[-0.04, -0.02, -0.01, 0, 0.01, 0.02, 0.04])
+    colorbar.minorticks_off()
+    fig.tight_layout()
+
+    animation = ArtistAnimation(fig, frames)
+    animation.save("higher_order_mass_lumping.gif", writer="pillow", fps=10, dpi=80)
+
+.. only:: html
+
+    .. image:: higher_order_mass_lumping.gif
+        :align: center
+        :alt: wave that propagates from the center of the unit square
+
+A Python script version of this demo can be found :demo:`here <higher_order_mass_lumping.py>`.
 
 .. rubric:: References
 
