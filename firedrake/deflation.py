@@ -161,9 +161,20 @@ class DeflatedKSP:
 
 
 class Deflation:
-    """
-    The shifted deflation operator presented in doi:10.1137/140984798.
+    """The shifted deflation operator presented in doi:10.1137/140984798.
+
     Defaults to power 2, shift 1, and the L2 norm for distance.
+
+    Parameters
+    ----------
+    roots : collections.abc.Iterable[firedrake.function.Function] | None
+        The solutions to deflate.
+    power : float
+        The power of the deflation operator.
+    shift : float
+        The shift of the deflation operator.
+    op : collections.abc.Callable[[firedrake.function.Function, firedrake.function.Function], ufl.Form] | None
+        The form representing the squared distance between two solutions.
     """
     def __init__(self, roots=None, power=2, shift=1, op=None):
         self.power = power
@@ -183,7 +194,7 @@ class Deflation:
         return len(self.roots)
 
     def evaluate(self, y):
-        """Evaluate the value of the deflation operator, at the current guess y."""
+        """Evaluate the value of the deflation operator at the current guess ``y``."""
         from firedrake import assemble
 
         m = 1.0
@@ -195,7 +206,7 @@ class Deflation:
         return m
 
     def deriv(self, y):
-        """Evaluate the derivative of the deflation operator, at the current guess y."""
+        """Evaluate the derivative of the deflation operator at the current guess ``y``."""
         from firedrake import assemble, derivative
         from numpy import prod
 

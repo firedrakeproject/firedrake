@@ -9,6 +9,7 @@ import functools
 import numbers
 import os
 from functools import cached_property
+from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any
 
 import loopy as lp
@@ -48,6 +49,7 @@ from pyop3.insn.base import (
 
 
 if TYPE_CHECKING:
+    from pyop3.types import *
     from pyop3.insn.exec import ParsedCompilerParameters
 
 # FIXME this needs to be synchronised with TSFC, tricky
@@ -248,6 +250,8 @@ class LACallable(lp.ScalarCallable, metaclass=abc.ABCMeta):
     def emit_call_insn(self, insn, target, expression_to_code_mapper):
         assert self.is_ready_for_codegen()
         assert isinstance(insn, lp.CallInstruction)
+        assert self.arg_id_to_dtype is not None
+        assert self.arg_id_to_descr is not None
 
         parameters = insn.expression.parameters
 

@@ -157,29 +157,29 @@ class FunctionAssignBlock(Block):
         return self._replace_with_saved_output()
 
     def recompute_component(self, inputs, block_variable, idx, prepared=None):
-        """Recompute the assignment.
+        r"""Recompute the assignment.
 
         Parameters
         ----------
-        inputs : list of firedrake.function.Function or Constant
+        inputs : list[firedrake.function.Function | firedrake.constant.Constant]
             The variables in the RHS of the assignment.
         block_variable : pyadjoint.block_variable.BlockVariable
             The output block variable.
         idx : int
-            Index associated to the inputs list.
-        prepared :
+            Index associated with the inputs list.
+        prepared : object | None
             The precomputed RHS value.
-
-        Notes
-        -----
-        Recomputes the block_variable only if the checkpoint was not delegated
-        to another :class:`firedrake.function.Function`.
 
         Returns
         -------
         firedrake.function.Function
             Return either the firedrake function or `BlockVariable` checkpoint
-            to which was delegated the checkpointing.
+            to which the checkpointing was delegated.
+
+        Notes
+        -----
+        Recomputes the block_variable only if the checkpoint was not delegated
+        to another :class:`firedrake.function.Function`.
         """
         if isinstance(block_variable.checkpoint, DelegatedFunctionCheckpoint):
             return block_variable.checkpoint
@@ -306,16 +306,16 @@ class FunctionMergeBlock(Block):
 
 
 class CofunctionAssignBlock(Block):
-    """Class specifically for the case b.assign(a).
+    r"""Class specifically for the case b.assign(a).
 
     All other cofunction assignment operations are annotated via Assemble. In
     effect this means that this is the annotation of an identity operation.
 
     Parameters
     ----------
-    lhs:
+    lhs : firedrake.cofunction.Cofunction
         The target of the assignment.
-    rhs:
+    rhs : firedrake.cofunction.Cofunction
         The cofunction being assigned.
     """
 
@@ -340,29 +340,29 @@ class CofunctionAssignBlock(Block):
                 self._dependencies[0])
 
     def recompute_component(self, inputs, block_variable, idx, prepared=None):
-        """Recompute the assignment.
+        r"""Recompute the assignment.
 
         Parameters
         ----------
-        inputs : list of firedrake.function.Function or Constant
+        inputs : list[firedrake.function.Function | firedrake.constant.Constant]
             The variable in the RHS of the assignment.
         block_variable : pyadjoint.block_variable.BlockVariable
             The output block variable.
         idx : int
-            Index associated to the inputs list.
-        prepared :
+            Index associated with the inputs list.
+        prepared : object | None
             The precomputed RHS value.
+
+        Returns
+        -------
+        firedrake.cofunction.Cofunction
+            Return either the firedrake cofunction or `BlockVariable`
+            checkpoint to which the checkpointing was delegated.
 
         Notes
         -----
         Recomputes the block_variable only if the checkpoint was not delegated
         to another :class:`~firedrake.function.Function`.
-
-        Returns
-        -------
-        Cofunction
-            Return either the firedrake cofunction or `BlockVariable`
-            checkpoint to which was delegated the checkpointing.
         """
         assert idx == 0  # There must be only one RHS.
         if isinstance(block_variable.checkpoint, DelegatedFunctionCheckpoint):
