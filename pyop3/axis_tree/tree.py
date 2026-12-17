@@ -209,7 +209,7 @@ class AxisComponentRegion(pyop3.obj.Object):
     def collect_buffers(self, visitor):
         return visitor(self.size)
 
-    def __init__(self, size, label=None) -> None:
+    def __init__(self, size: IntegerT | pyop3.Scalar | pyop3.Dat, label=None) -> None:
         from pyop3 import Tensor
 
         if isinstance(label, str):
@@ -820,7 +820,7 @@ class AbstractAxisTree(LoopContextFreeAxisTreeLike):
 
         return self[self._region_slice(region_labels)]
 
-    def _region_slice(self, region_labels: set, *, path: PathT = idict()) -> IndexTree:
+    def _region_slice(self, region_labels: set, *, path: PathT = idict()) -> pyop3.IndexTree:
         from pyop3.index_tree import (
             AffineSliceComponent,
             IndexTree,
@@ -1171,7 +1171,7 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
     def targets(self) -> tuple[idict[ConcretePathT, tuple[AxisTarget, ...]], ...]:
         pass
 
-    def _block_indices(self, block_shape: Sequence[int, ...]) -> tuple[ScalarIndex, ...]:
+    def _block_indices(self, block_shape: Sequence[int, ...]) -> tuple[pyop3.ScalarIndex, ...]:
         from pyop3 import ScalarIndex
 
         indices = []

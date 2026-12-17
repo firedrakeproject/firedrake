@@ -53,7 +53,7 @@ from pyop3.cache import serial_cache
 class ContextBase(ProxyKernelInterface):
     """Common UFL -> GEM translation context."""
 
-    keywords = (
+    keywords: tuple[str, ...] = (
         'ufl_cell',
         'fiat_cell',
         'integration_dim',
