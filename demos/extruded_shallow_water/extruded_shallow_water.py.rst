@@ -87,7 +87,7 @@ into the plotting space for visualization.
 
   p_trial = TrialFunction(Xplot)
   p_test = TestFunction(Xplot)
-  solve(p_trial * p_test * dx == p_0 * p_test * dx, p_plot)
+  solve(inner(p_trial, p_test) * dx == inner(p_0, p_test) * dx, p_plot)
   file.write(p_plot, time=t)
 
   E_0 = assemble(0.5 * p_0 * p_0 * dx + 0.5 * dot(u_0, u_0) * dx)
@@ -110,8 +110,8 @@ from the start of the step :math:`p_0`. Mathematically, we find :math:`u_h \in W
 
 .. code-block:: text
 
-  a_1 = dot(w, u) * dx
-  L_1 = dot(w, u_0) * dx + 0.5 * dt * div(w) * p_0 * dx
+  a_1 = inner(u, w) * dx
+  L_1 = inner(u_0, w) * dx + 0.5 * dt * inner(p_0, div(w)) * dx
   solve(a_1 == L_1, u_h)
 
 **Step 2: Pressure Full-Step**
@@ -124,8 +124,8 @@ intermediate velocity :math:`u_h`. We find :math:`p_1 \in X` such that:
 
 .. code-block:: text
 
-  a_2 = phi * p * dx
-  L_2 = phi * p_0 * dx - dt * phi * div(u_h) * dx
+  a_2 = inner(p, phi) * dx
+  L_2 = inner(p_0, phi) * dx - dt * inner(div(u_h), phi) * dx
   solve(a_2 == L_2, p_1)
 
 **Step 3: Velocity Final Half-Step**
@@ -138,8 +138,8 @@ the updated pressure :math:`p_1`. We find :math:`u_1 \in W` such that:
 
 .. code-block:: text
 
-  a_3 = dot(w, u) * dx
-  L_3 = dot(w, u_h) * dx + 0.5 * dt * div(w) * p_1 * dx
+  a_3 = inner(u, w) * dx
+  L_3 = inner(u_h, w) * dx + 0.5 * dt * inner(p_1, div(w)) * dx
   solve(a_3 == L_3, u_1)
 
 Implementation in the Simulation Loop
@@ -154,20 +154,20 @@ We also print the current simulation time at each step for tracking progress.
   while t < T:
     u = TrialFunction(W)
     w = TestFunction(W)
-    a_1 = dot(w, u) * dx
-    L_1 = dot(w, u_0) * dx + 0.5 * dt * div(w) * p_0 * dx
+    a_1 = inner(u, w) * dx
+    L_1 = inner(u_0, w) * dx + 0.5 * dt * inner(p_0, div(w)) * dx
     solve(a_1 == L_1, u_h)
 
     p = TrialFunction(X)
     phi = TestFunction(X)
-    a_2 = phi * p * dx
-    L_2 = phi * p_0 * dx - dt * phi * div(u_h) * dx
+    a_2 = inner(p, phi) * dx
+    L_2 = inner(p_0, phi) * dx - dt * inner(div(u_h), phi) * dx
     solve(a_2 == L_2, p_1)
 
     u = TrialFunction(W)
     w = TestFunction(W)
-    a_3 = dot(w, u) * dx
-    L_3 = dot(w, u_h) * dx + 0.5 * dt * div(w) * p_1 * dx
+    a_3 = inner(u, w) * dx
+    L_3 = inner(u_h, w) * dx + 0.5 * dt * inner(p_1, div(w)) * dx
     solve(a_3 == L_3, u_1)
 
     u_0.assign(u_1)
@@ -177,7 +177,7 @@ We also print the current simulation time at each step for tracking progress.
     # project into P1 x P1 for plotting
     p_trial = TrialFunction(Xplot)
     p_test = TestFunction(Xplot)
-    solve(p_trial * p_test * dx == p_0 * p_test * dx, p_plot)
+    solve(inner(p_trial, p_test) * dx == inner(p_0, p_test) * dx, p_plot)
     file.write(p_plot, time=t)
     print(t)
 

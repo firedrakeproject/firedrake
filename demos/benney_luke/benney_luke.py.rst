@@ -137,8 +137,8 @@ Firstly, :math:`\phi` is updated to a half-step value using a nonlinear variatio
 
 .. code-block:: python
 
-  Fphi_h = ( v*(phi_h-phi0)/(0.5*dt) + 0.5*mu*inner(grad(v),grad((phi_h-phi0)/(0.5*dt)))
-             + v*eta0 + 0.5*epsilon*inner(grad(phi_h),grad(phi_h))*v )*dx
+  Fphi_h = ( inner((phi_h-phi0)/(0.5*dt), v) + 0.5*mu*inner(grad((phi_h-phi0)/(0.5*dt)), grad(v))
+             + inner(eta0, v) + 0.5*epsilon*inner(dot(grad(phi_h), grad(phi_h)), v) )*dx
 
   phi_problem_h = NonlinearVariationalProblem(Fphi_h,phi_h)
   phi_solver_h = NonlinearVariationalSolver(phi_problem_h)
@@ -147,8 +147,8 @@ followed by a calculation of a half-step solution :math:`q`, performed using a l
 
 .. code-block:: python
 
-  aq = v*q*dx
-  Lq_h = 2.0/3.0*inner(grad(v),grad(phi_h))*dx
+  aq = inner(q, v)*dx
+  Lq_h = 2.0/3.0*inner(grad(phi_h), grad(v))*dx
 
   q_problem_h = LinearVariationalProblem(aq,Lq_h,q_h)
   q_solver_h = LinearVariationalSolver(q_problem_h)
@@ -157,9 +157,9 @@ Then the nonlinear implicit equation for :math:`\eta` is solved:
 
 .. code-block:: python
 
-  Feta = ( v*(eta1-eta0)/dt + 0.5*mu*inner(grad(v),grad((eta1-eta0)/dt))
-           - 0.5*((1+epsilon*eta0)+(1+epsilon*eta1))*inner(grad(v),grad(phi_h))
-           - mu*inner(grad(v),grad(q_h)) )*dx
+  Feta = ( inner((eta1-eta0)/dt, v) + 0.5*mu*inner(grad((eta1-eta0)/dt), grad(v))
+           - 0.5*((1+epsilon*eta0)+(1+epsilon*eta1))*inner(grad(phi_h), grad(v))
+           - mu*inner(grad(q_h), grad(v)) )*dx
 
   eta_problem = NonlinearVariationalProblem(Feta,eta1)
   eta_solver = NonlinearVariationalSolver(eta_problem)
@@ -168,13 +168,13 @@ and finally the second half-step (explicit this time) for the equation of :math:
 
 .. code-block:: python
 
-  Fphi = ( v*(phi1-phi_h)/(0.5*dt) + 0.5*mu*inner(grad(v),grad((phi1-phi_h)/(0.5*dt)))
-           + v*eta1 + 0.5*epsilon*inner(grad(phi_h),grad(phi_h))*v )*dx
+  Fphi = ( inner((phi1-phi_h)/(0.5*dt), v) + 0.5*mu*inner(grad((phi1-phi_h)/(0.5*dt)), grad(v))
+           + inner(eta1, v) + 0.5*epsilon*inner(dot(grad(phi_h), grad(phi_h)), v) )*dx
 
   phi_problem = NonlinearVariationalProblem(Fphi,phi1)
   phi_solver = NonlinearVariationalSolver(phi_problem)
 
-  Lq = 2.0/3.0*inner(grad(v),grad(phi1))*dx
+  Lq = 2.0/3.0*inner(grad(phi1), grad(v))*dx
   q_problem = LinearVariationalProblem(aq,Lq,q1)
   q_solver = LinearVariationalSolver(q_problem)
 

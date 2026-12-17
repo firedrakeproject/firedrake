@@ -25,8 +25,8 @@ example is that of a lid-driven cavity.
   F = (
       1.0 / Re * inner(grad(u), grad(v)) * dx +
       inner(dot(grad(u), u), v) * dx -
-      p * div(v) * dx +
-      div(u) * q * dx
+      inner(p, div(v)) * dx +
+      inner(div(u), q) * dx
   )
 
   bcs = [DirichletBC(Z.sub(0), Constant((1, 0)), (4,)),

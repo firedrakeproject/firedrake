@@ -127,7 +127,7 @@ the inversion to a pointwise division:
 .. code-block:: python
 
       if lump_mass:
-          p.dat.data[:] += assemble(dt * inner(nabla_grad(v), nabla_grad(phi))*dx).dat.data_ro / assemble(v*dx).dat.data_ro
+          p.dat.data[:] += assemble(dt * inner(nabla_grad(phi), nabla_grad(v))*dx).dat.data_ro / assemble(inner(1, v)*dx).dat.data_ro
 
 In the mass lumped case, we must now ensure that the resulting
 solution for :math:`p` satisfies the boundary conditions:
@@ -141,7 +141,7 @@ Alternatively, we can invert the mass matrix using a linear solver:
 .. code-block:: python
 
       else:
-          solve(u * v * dx == v * p * dx + dt * inner(grad(v), grad(phi)) * dx,
+          solve(inner(u, v) * dx == inner(p, v) * dx + dt * inner(grad(phi), grad(v)) * dx,
                 p, bcs=bc, solver_parameters={'ksp_type': 'cg',
                                               'pc_type': 'sor',
                                               'pc_sor_symmetric': True})

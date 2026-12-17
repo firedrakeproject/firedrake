@@ -177,7 +177,7 @@ Now we will define all the parameters we are using in this tutorial.
   r = Constant('0.2')         # Bottom drag
   tau = Constant('0.001')     # Wind Forcing
   x = SpatialCoordinate(mesh)
-  Qwinds = Function(Vcg).interpolate(-tau * cos(pi * (x[1]/Ly - 0.5)))
+  Qwinds = -tau * cos(pi * (x[1]/Ly - 0.5))
 
 We can now define the Test Function and the Trial Function of this problem, both must be in the same function space:
 
@@ -200,8 +200,8 @@ Stommel equation.
 
 .. code-block:: python
 
-  a = - r * inner(grad(psi), grad(phi)) * dx - F * psi * phi * dx + beta * psi.dx(0) * phi * dx
-  L = Qwinds * phi * dx
+  a = - r * inner(grad(psi), grad(phi)) * dx - inner(F * psi, phi) * dx + inner(beta * psi.dx(0), phi) * dx
+  L = inner(Qwinds, phi) * dx
 
 We set-up an elliptic solver for this problem, and solve for the
 linear streamfunction,
@@ -225,10 +225,10 @@ that the problem is stated in residual form so there is no trial function.
 
 .. code-block:: python
 
-  G = - inner(grad(phi), perp(grad(psi_non))) * div(grad(psi_non)) * dx \
-      -r * inner(grad(psi_non), grad(phi)) * dx - F * psi_non * phi * dx \
-      + beta * psi_non.dx(0) * phi * dx \
-      - Qwinds * phi * dx
+  G = - inner(div(grad(psi_non)) * perp(grad(psi_non)), grad(phi)) * dx \
+      -r * inner(grad(psi_non), grad(phi)) * dx - inner(F * psi_non, phi) * dx \
+      + inner(beta * psi_non.dx(0), phi) * dx \
+      - inner(Qwinds, phi) * dx
 
 We solve for the nonlinear streamfunction now by setting up another
 elliptic solver,
