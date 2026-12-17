@@ -199,7 +199,7 @@ for i in range(num_vertices):
     # Create an index
     # We can reuse the same mesh label since both of our subspaces
     # are defined on the same mesh
-    vert_i = op3.ScalarIndex(M, 0, i)
+    vert_i = op3.ScalarIndex("mesh_0", 0, i)
     print(f"vertex {i}, u val {V0[vert_i, j].data_ro}, p val: {Q0[vert_i].data_ro}")
 
 
