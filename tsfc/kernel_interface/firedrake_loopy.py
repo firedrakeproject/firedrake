@@ -97,7 +97,6 @@ class Kernel:
 
 
 class KernelBuilderBase(_KernelBuilderBase):
-
     r"""
     An instance of KernelBuilderBase.
     """
