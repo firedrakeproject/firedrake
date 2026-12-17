@@ -125,7 +125,6 @@ class Interpolate(UFLInterpolate):
         # Argument 0 of the expression replaces Argument 0 of the dual slot.
         # Otherwise the dual slot contracts its highest-numbered primal argument.
         super().__init__(expr, V)
-        self.target_space = self._function_space
         if isinstance(expr, BaseForm):
             output_argument, = (a for a in expr.arguments() if is_dual(a))
             expr_shape = output_argument.ufl_shape
