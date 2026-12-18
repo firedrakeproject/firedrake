@@ -123,7 +123,7 @@ We round it down to :math:`\Delta t = 5` ms, so that the simulation time :math:`
 .. code-block:: python
 
     T = 1.0
-    dt = 0.005  # 200 timesteps
+    dt = T/200
     t = Constant(0.0)
     step = 0
 
