@@ -63,14 +63,17 @@ DEMO_PARAMS = [
         Demo(("higher_order_mass_lumping", "higher_order_mass_lumping")),
         marks=pytest.mark.skipvtk,
     ),
-    pytest.param(Demo(("immersed_fem", "immersed_fem"))),
+    pytest.param(
+        Demo(("immersed_fem", "immersed_fem")),
+        marks=pytest.mark.skipgmsh,
+    ),
     pytest.param(
         Demo(("linear_fluid_structure_interaction", "linear_fluid_structure_interaction")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk, pytest.mark.skipgmsh],
     ),
     pytest.param(
         Demo(("linear-wave-equation", "linear_wave_equation")),
-        marks=pytest.mark.skipvtk,
+        marks=[pytest.mark.skipvtk, pytest.mark.skipgmsh],
     ),
     pytest.param(
         Demo(("ma-demo", "ma-demo")),
@@ -197,11 +200,7 @@ def _prepare_demo(demo, monkeypatch, tmpdir):
         if os.path.exists(name):
             # No need to generate if it's already there
             continue
-        try:
-            subprocess.check_call(["gmsh", geo, "-format", "msh2", "-3", "-o", str(tmpdir.join(name))])
-        except (subprocess.CalledProcessError, OSError):
-            # Skip if unable to make mesh
-            pytest.skip("Unable to generate mesh file, skipping test")
+        subprocess.check_call(["gmsh", geo, "-format", "msh2", "-3", "-o", str(tmpdir.join(name))])
 
     # Get the name of the python file that pylit will make
     name = splitext(basename(rst_file))[0]

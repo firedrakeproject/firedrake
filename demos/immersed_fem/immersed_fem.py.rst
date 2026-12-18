@@ -313,6 +313,7 @@ TODO: add a function to automatically assign the lines to the physical groups.
    model.addPhysicalGroup(dim = 2, tags = [disc_obj_tag], tag = 4, name="Disc")
 
    gmsh.option.setNumber("Mesh.Algorithm", 6)
+   gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
    gmsh.model.mesh.generate(2)
    gmsh.write('gmsh_occ_demo.msh')
    gmsh.finalize()
