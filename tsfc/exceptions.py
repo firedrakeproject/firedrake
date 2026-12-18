@@ -1,4 +1,6 @@
 
 
 class MismatchingDomainError(Exception):
-    """Error raised for unsupported multidomain problems"""
+    r"""
+    Error raised for unsupported multidomain problems.
+    """
