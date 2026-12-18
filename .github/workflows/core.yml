@@ -587,7 +587,7 @@ jobs:
           : # DROP BEFORE MERGE: this job also installs Firedrake itself, so it
           : # needs its own copy of the FIAT stack.
           pip install --no-deps --force-reinstall --ignore-installed \
-            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/zany-matvec
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/coffee-scalar-factor
 
           firedrake-clean
           pip list
@@ -634,7 +634,7 @@ jobs:
           : # the FIAT stack, and for the same reason: firedrake-clean below
           : # imports Firedrake, and so the tsfc that needs those GEM changes.
           pip install --no-deps --force-reinstall --ignore-installed \
-            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/zany-matvec
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/coffee-scalar-factor
 
           firedrake-clean
           pip list
