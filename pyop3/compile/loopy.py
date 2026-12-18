@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import abc
+import collections
 import contextlib
 import ctypes
 import dataclasses
 import functools
 import numbers
 import os
-from collections.abc import Hashable
 from functools import cached_property
 from typing import Any
 
@@ -26,33 +26,22 @@ import pyop3.config
 import pyop3.constants
 import pyop3.dtypes
 import pyop3.expr
+import pyop3.insn
+import pyop3.compile.transform
 from pyop3 import mpi, utils
 from pyop3.buffer import (
-    NullBuffer,
     PetscMatBuffer,
 )
+from pyop3.compile.core import Pyop3Compiler, Executable
+from pyop3.insn.exec import ParsedCompilerParameters
+
 from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW, WRITE
 from pyop3.dtypes import IntType
 from pyop3.insn.base import (
-    AbstractAssignment,
     AssignmentType,
-    Exscan,
-    InstructionList,
-    Loop,
-    NonEmptyArrayAssignment,
-    NullInstruction,
-    StandaloneCalledFunction,
     assignment_type_as_intent,
 )
 
-from pyop3.compile.context import Executable, Pyop3Compiler
-
-# TODO: import other way around?
-from pyop3.compile.transform import (
-    with_attach_debugger,
-    with_likwid_markers,
-    with_petsc_event,
-)
 
 # FIXME this needs to be synchronised with TSFC, tricky
 # shared base package? or both set by Firedrake - better solution
@@ -60,27 +49,38 @@ LOOPY_TARGET = lp.CWithGNULibcTarget()
 LOOPY_LANG_VERSION = (2018, 2)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class LoopyExecutable(Executable):
+    """A callable function.
+
+    Parameters
+    ----------
+    translation_unit : loopy.TranslationUnit
+        Loopy kernel of the computation to be performed.
+
+    """
 
     translation_unit: lp.TranslationUnit
-    petsc_events: tuple
 
-    def __init__(self, translation_unit, petsc_events=(), **kwargs):
-        self.translation_unit = translation_unit
-        self.petsc_events = petsc_events
+    def __init__(self, translation_unit, **kwargs):
+        object.__setattr__(self, "translation_unit", translation_unit)
         super().__init__(**kwargs)
 
     @cached_property
     def _callable(self) -> collections.abc.Callable[[int, ...], None]:
         """Compile the code and return a function pointer."""
         # ideally move this logic somewhere else
-        cppargs = tuple(f"-I{incdir}" for incdir in self.compiler_options.include_dirs)
+        cppargs = (
+            *petsctools.get_petsc_dirs(prefix="-I", subdir="include"),
+            *(f"-I{incdir}" for incdir in self.extra_compiler_options.include_dirs),
+        )
         ldargs = (
-            *(f"-L{libdir}" for libdir in self.compiler_options.lib_dirs),
-            *(f"-Wl,-rpath,{libdir}" for libdir in self.compiler_options.lib_dirs),
-            *(f"-l{lib}" for lib in self.compiler_options.libs),
+            *petsctools.get_petsc_dirs(prefix="-L", subdir="lib"),
+            *petsctools.get_petsc_dirs(prefix="-Wl,-rpath,", subdir="lib"),
+            "-lpetsc",
             "-lm",
+            *(f"-L{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
+            *(f"-l{lib}" for lib in self.extra_compiler_options.libs),
         )
 
         # NOTE: no - instead of this inspect the compiler parameters!!!
@@ -103,9 +103,7 @@ class LoopyExecutable(Executable):
 
     @cached_property
     def _device_code(self):
-        # Not cached: loopy translation units have unsafe hashes, for example the
-        # assumptions can be either "[p_0, p_1] -> {  :  }" or "[p_1, p_0] -> {  :  }"
-        return lp.generate_code_v2(self.translation_unit).device_code()
+        return _loopy_to_c_string(self)
 
     @cached_property
     def arguments(self):  # arg_names
@@ -121,171 +119,61 @@ class LoopyExecutable(Executable):
 
     @staticmethod
     def as_callable_arg(buffer_view: Any, /, **kwargs) -> int:
-        return _handle_as_callable_arg(buffer_view.handle)
+        return LoopyExecutable._handle_as_callable_arg(buffer_view.handle)
+
+    @functools.singledispatchmethod
+    @staticmethod
+    def _handle_as_callable_arg(handle: Any, /) -> int:
+        utils.raise_missing_dispatch_handler(handle)
+
+    @_handle_as_callable_arg.register
+    @staticmethod
+    def _(arr: np.ndarray, /) -> int:
+        return arr.ctypes.data
+
+    @_handle_as_callable_arg.register
+    @staticmethod
+    def _(mat: PETSc.Mat, /) -> int:
+        assert mat.type != PETSc.Mat.Type.PYTHON, \
+            "Python-type mats should be unpacked by now"
+        return mat.handle
+
+
+# TODO: This should probably get folded into '_compile_static', otherwise we
+# have to get the translation unit from cache, hash it, then get the thing
+# we actually want from the cache.
+@pyop3.cache.memory_cache(
+    hashkey=lambda ex: utils._loopy_key_builder(ex.translation_unit),
+    get_comm=lambda ex: ex.comm,
+)
+@pyop3.cache.disk_only_cache(
+    hashkey=lambda ex: utils._loopy_key_builder(ex.translation_unit),
+    get_comm=lambda ex: ex.comm,
+    bcast=True,
+)
+def _loopy_to_c_string(executable: LoopyExecutable) -> str:
+    return lp.generate_code_v2(executable.translation_unit).device_code()
 
 
 @functools.singledispatch
-def _handle_as_callable_arg(handle: Any, /) -> int:
-    utils.raise_missing_dispatch_handler(handle)
-
-
-@_handle_as_callable_arg.register
-def _(arr: np.ndarray, /) -> int:
-    return arr.ctypes.data
-
-
-@_handle_as_callable_arg.register
-def _(mat: PETSc.Mat, /) -> int:
-    assert mat.type != PETSc.Mat.Type.PYTHON, \
-        "Python-type mats should be unpacked by now"
-    return mat.handle
-
-
-@functools.singledispatch
-def _cast_loopy_arg_to_ctypes_type(obj: Any, /) -> type:
+def _cast_loopy_arg_to_ctypes_type(obj: Any) -> type:
     utils.raise_missing_dispatch_handler(obj)
 
 
-@_cast_loopy_arg_to_ctypes_type.register
-def _(arg: lp.ArrayArg, /) -> type:
+@_cast_loopy_arg_to_ctypes_type.register(lp.ArrayArg)
+def _(arg: lp.ArrayArg) -> type:
     return ctypes.c_voidp
 
 
-@_cast_loopy_arg_to_ctypes_type.register
-def _(arg: lp.ValueArg, /) -> type:
+@_cast_loopy_arg_to_ctypes_type.register(lp.ValueArg)
+def _(arg: lp.ValueArg):
     if isinstance(arg.dtype, pyop3.dtypes.OpaqueType):
         return ctypes.c_voidp
     else:
         return np.ctypeslib.as_ctypes_type(arg.dtype)
 
 
-# TODO: use overloadedexpressionevaluator
-@functools.singledispatch
-def _lower_expr(obj: Any, /, *args, **kwargs) -> pym.Expression:
-    raise TypeError(f"No handler defined for {type(obj).__name__}")
-
-@_lower_expr.register(numbers.Number)
-def _(num: numbers.Number, /, *args, **kwargs) -> numbers.Number:
-    return num
-
-@_lower_expr.register(pyop3.expr.Add)
-def _(add: pyop3.expr.Add, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(add.a, *args, **kwargs) + _lower_expr(add.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Sub)
-def _(sub: pyop3.expr.Sub, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(sub.a, *args, **kwargs) - _lower_expr(sub.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Mul)
-def _(mul: pyop3.expr.Mul, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(mul.a, *args, **kwargs) * _lower_expr(mul.b, *args, **kwargs)
-
-
-@_lower_expr.register
-def _(mod: pyop3.expr.Modulo, /, *args, **kwargs):
-    return _lower_expr(mod.a, *args, **kwargs) % _lower_expr(mod.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Or)
-def _(or_: pyop3.expr.Or, /, *args, **kwargs) -> pym.Expression:
-    return pym.primitives.LogicalOr((_lower_expr(or_.a, *args, **kwargs), _lower_expr(or_.b, *args, **kwargs)))
-
-
-@_lower_expr.register(pyop3.expr.Neg)
-def _(neg: pyop3.expr.Neg, /, *args, **kwargs) -> pym.Expression:
-    return -_lower_expr(neg.a, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.FloorDiv)
-def _(fdiv: pyop3.expr.FloorDiv, /, *args, **kwargs) -> pym.Expression:
-    return _lower_expr(fdiv.a, *args, **kwargs) // _lower_expr(fdiv.b, *args, **kwargs)
-
-
-@_lower_expr.register(pyop3.expr.Comparison)
-def _(cond, /, *args, **kwargs) -> pym.Expression:
-    return pym.primitives.Comparison(
-        _lower_expr(cond.a, *args, **kwargs),
-        cond._symbol,
-        _lower_expr(cond.b, *args, **kwargs),
-    )
-
-@_lower_expr.register(pyop3.expr.Conditional)
-def _(cond: pyop3.expr.Conditional, /, *args, **kwargs) -> pym.Expression:
-    return pym.primitives.If(_lower_expr(cond.a, *args, **kwargs), _lower_expr(cond.b, *args, **kwargs), _lower_expr(cond.c, *args, **kwargs))
-
-@_lower_expr.register(pyop3.expr.AxisVar)
-def _(axis_var: pyop3.expr.AxisVar, /, iname_maps, *args, **kwargs) -> pym.Expression:
-    active_indices = utils.just_one(iname_maps)
-    iname = active_indices[axis_var.axis.label]
-    return pym.var(iname) if iname is not None else 0
-
-
-@_lower_expr.register(pyop3.expr.LoopIndexVar)
-def _(loop_var: pyop3.expr.LoopIndexVar, /, iname_maps, loop_indices, *args, **kwargs) -> pym.Expression:
-    iname = loop_indices[(loop_var.loop_index.id, loop_var.axis.label)]
-    return pym.var(iname) if iname is not None else 0
-
-
-@_lower_expr.register(pyop3.expr.ScalarBufferExpression)
-def _(
-    expr: pyop3.expr.ScalarBufferExpression,
-    /,
-    iname_maps,
-    loop_indices,
-    *,
-    intent,
-    context,
-    **kwargs,
-) -> pym.ExpressionNode:
-    return context.lower_buffer_access(expr.buffer_view, [0], iname_maps, intent=intent)
-
-
-@_lower_expr.register(pyop3.expr.LinearDatBufferExpression)
-def _(expr: pyop3.expr.LinearDatBufferExpression, /, iname_maps, loop_indices, *, intent, context, **kwargs) -> pym.Expression:
-    return context.lower_buffer_access(expr.buffer_view, [expr.layout], iname_maps, intent=intent)
-
-
-@_lower_expr.register(pyop3.expr.NonlinearDatBufferExpression)
-def _(expr: pyop3.expr.NonlinearDatBufferExpression, /, iname_maps, loop_indices, *, intent, paths, context, **kwargs) -> pym.Expression:
-    path = utils.just_one(paths)
-    return context.lower_buffer_access(
-        expr.buffer_view,
-        [expr.layouts[path]],
-        iname_maps,
-        intent=intent,
-    )
-
-
-@_lower_expr.register(pyop3.expr.MatPetscMatBufferExpression)
-def _(mat_expr: pyop3.expr.MatPetscMatBufferExpression, /, iname_maps, loop_indices, *, intent, paths, context) -> pym.Expression:
-    row_path, column_path = paths
-    layouts = (
-        mat_expr.row_layout.linearize(row_path),
-        mat_expr.column_layout.linearize(column_path),
-    )
-    return context.lower_buffer_access(
-        mat_expr.buffer_view,
-        layouts,
-        iname_maps,
-        intent=intent,
-    )
-
-
-@_lower_expr.register(pyop3.expr.MatArrayBufferExpression)
-def _(expr: pyop3.expr.MatArrayBufferExpression, /, iname_maps, loop_indices, *, intent, paths, context) -> pym.Expression:
-    row_path, column_path = paths
-    layouts = (expr.row_layouts[row_path], expr.column_layouts[column_path])
-    return context.lower_buffer_access(
-        expr.buffer_view,
-        layouts,
-        iname_maps,
-        intent=intent,
-    )
-
 class _MinSubscriptOffsetMapper(pym.mapper.IdentityMapper):
-
     def __init__(self):
         self.subscript_found = False
         super().__init__()
@@ -301,7 +189,7 @@ class _MinSubscriptOffsetMapper(pym.mapper.IdentityMapper):
         return utils.just_one(expr.index_tuple)
 
 
-def _min_subscript_offset(expr: pym.ExpressionNode) -> pym.ExpressionNode | None:
+def _min_subscript_offset(expr: pym.Expression) -> pym.Expression | None:
     """Return an expression for the minimum subscript offset in an expression.
 
     This is important because we sometimes need to be able to check if we are
@@ -316,6 +204,7 @@ def _min_subscript_offset(expr: pym.ExpressionNode) -> pym.ExpressionNode | None
         return mapped_expr
     else:
         return None
+
 
 class LACallable(lp.ScalarCallable, metaclass=abc.ABCMeta):
     """
@@ -434,10 +323,10 @@ class LoopyCompiler(Pyop3Compiler):
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self._within_inames = frozenset()
-        self._last_insn_id = None # determine dependence
+        self._last_insn_id = None  # determine dependence
 
         # initializer hash -> temporary name
-        self._reusable_temporaries: dict[Hashable, str] = {}
+        self._reusable_temporaries: dict[int, str] = {}
 
         # Local kernels can call C standard library functions (e.g. 'creal') without including their headers.
         self._preambles: dict[str, str] = {
@@ -505,7 +394,6 @@ class LoopyCompiler(Pyop3Compiler):
         self._add_instruction(cinsn)
         self._last_insn_id = cinsn.id
 
-
     def add_temporary(self, prefix="t", dtype=IntType, *, shape=(), initializer: np.ndarray = None, read_only: bool = False) -> str:
         # If multiple temporaries with the same initializer are used then they
         # can be shared.
@@ -565,7 +453,7 @@ class LoopyCompiler(Pyop3Compiler):
         iname_maps,
         *,
         intent,
-    ):
+    ) -> pym.Expression:
         name_in_kernel = self.add_buffer(buffer_view, intent)
 
         buffer = buffer_view.buffer
@@ -665,15 +553,188 @@ class LoopyCompiler(Pyop3Compiler):
 
         self.add_assignment(lexpr, rexpr)
 
-    def lower_expr(self, expr, iname_maps, *, intent=READ, paths=None) -> pym.Expression:
-        # TODO: move into this class
-        return _lower_expr(expr, iname_maps, self.loop_indices, intent=intent, paths=paths, context=self)
+    def lower_expr(self, expr, iname_maps, *, intent=READ, paths=None):
+        return self._lower_expr(expr, iname_maps=iname_maps, intent=intent, paths=paths)
 
-    def finalize_kernel(self, function_name, compiler_parameters, compiler_options):
+    @functools.singledispatchmethod
+    def _lower_expr(self, expr, /, **kwargs):
+        utils.raise_missing_dispatch_handler(expr)
+
+    @_lower_expr.register
+    def _(self, num: numbers.Number, /, **kwargs) -> numbers.Number:
+        return num
+
+    @_lower_expr.register
+    def _(self, add: pyop3.expr.Add, /, **kwargs):
+        return (
+            self._lower_expr(add.a, **kwargs)
+            + self._lower_expr(add.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, sub: pyop3.expr.Sub, /, **kwargs):
+        return (
+            self._lower_expr(sub.a, **kwargs)
+            - self._lower_expr(sub.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, mul: pyop3.expr.Mul, /, **kwargs):
+        return (
+            self._lower_expr(mul.a, **kwargs)
+            * self._lower_expr(mul.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, mod: pyop3.expr.Modulo, /, **kwargs):
+        return (
+            self._lower_expr(mod.a, **kwargs)
+            % self._lower_expr(mod.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, or_: pyop3.expr.Or, /, **kwargs):
+        return pym.primitives.LogicalOr((
+            self._lower_expr(or_.a, **kwargs),
+            self._lower_expr(or_.b, **kwargs),
+        ))
+
+    @_lower_expr.register
+    def _(self, neg: pyop3.expr.Neg, /, **kwargs):
+        return -self._lower_expr(neg.a, **kwargs)
+
+    @_lower_expr.register
+    def _(self, fdiv: pyop3.expr.FloorDiv, /, **kwargs):
+        return (
+            self._lower_expr(fdiv.a, **kwargs)
+            // self._lower_expr(fdiv.b, **kwargs)
+        )
+
+    @_lower_expr.register
+    def _(self, cond: pyop3.expr.Comparison, /, **kwargs):
+        return pym.primitives.Comparison(
+            self._lower_expr(cond.a, **kwargs),
+            cond._symbol,
+            self._lower_expr(cond.b, **kwargs),
+        )
+
+    @_lower_expr.register
+    def _(self, cond: pyop3.expr.Conditional, /, **kwargs):
+        return pym.primitives.If(
+            self._lower_expr(cond.a, **kwargs),
+            self._lower_expr(cond.b, **kwargs),
+            self._lower_expr(cond.c, **kwargs),
+        )
+
+    @_lower_expr.register
+    def _(self, axis_var: pyop3.expr.AxisVar, /, *, iname_maps, **kwargs):
+        active_indices = utils.just_one(iname_maps)
+        iname = active_indices[axis_var.axis.label]
+        return pym.var(iname) if iname is not None else 0
+
+    @_lower_expr.register
+    def _(self, loop_var: pyop3.expr.LoopIndexVar, /, **kwargs):
+        iname = self.loop_indices[(loop_var.loop_index.id, loop_var.axis.label)]
+        return pym.var(iname) if iname is not None else 0
+
+    @_lower_expr.register
+    def _(
+        self,
+        expr: pyop3.expr.ScalarBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        **kwargs,
+    ):
+        return self.lower_buffer_access(expr.buffer_view, [0], iname_maps, intent=intent)
+
+    @_lower_expr.register
+    def _(
+        self,
+        expr: pyop3.expr.LinearDatBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        **kwargs,
+    ):
+        return self.lower_buffer_access(
+            expr.buffer_view,
+            [expr.layout],
+            iname_maps,
+            intent=intent,
+        )
+
+    @_lower_expr.register
+    def _(
+        self,
+        expr: pyop3.expr.NonlinearDatBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        paths,
+    ):
+        path = utils.just_one(paths)
+        return self.lower_buffer_access(
+            expr.buffer_view,
+            [expr.layouts[path]],
+            iname_maps,
+            intent=intent,
+        )
+
+    @_lower_expr.register
+    def _(
+        self,
+        mat_expr: pyop3.expr.MatPetscMatBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        paths,
+    ):
+        row_path, column_path = paths
+        layouts = (
+            mat_expr.row_layout.linearize(row_path),
+            mat_expr.column_layout.linearize(column_path),
+        )
+        return self.lower_buffer_access(
+            mat_expr.buffer_view,
+            layouts,
+            iname_maps,
+            intent=intent,
+        )
+
+    @_lower_expr.register(pyop3.expr.MatArrayBufferExpression)
+    def _(
+        self,
+        expr: pyop3.expr.MatArrayBufferExpression,
+        /,
+        *,
+        iname_maps,
+        intent,
+        paths,
+    ):
+        row_path, column_path = paths
+        layouts = (expr.row_layouts[row_path], expr.column_layouts[column_path])
+        return self.lower_buffer_access(
+            expr.buffer_view,
+            layouts,
+            iname_maps,
+            intent=intent,
+        )
+
+    def finalize_kernel(
+        self,
+        function_name: str,
+        compiler_parameters: ParsedCompilerParameters,
+        cc_options: pyop3.cc.CompilerOptions,
+    ) -> lp.TranslationUnit:
         # Include the headers of every library that the code is linked against.
         preambles = {
             **self._preambles,
-            **{f"30_{header}": f"#include <{header}>" for header in compiler_options.headers},
+            **{f"30_{header}": f"#include <{header}>" for header in cc_options.headers},
         }
 
         # add a no-op instruction touching all of the kernel arguments so they are
@@ -701,28 +762,37 @@ class LoopyCompiler(Pyop3Compiler):
 
         entrypoint = translation_unit.default_entrypoint
         if compiler_parameters.add_likwid_markers:
-            entrypoint = with_likwid_markers(entrypoint)
+            entrypoint = pyop3.compile.transform.with_likwid_markers(entrypoint)
         if compiler_parameters.add_petsc_event:
-            entrypoint = with_petsc_event(entrypoint)
+            entrypoint = pyop3.compile.transform.with_petsc_event(entrypoint)
         if compiler_parameters.attach_debugger:
-            entrypoint = with_attach_debugger(entrypoint)
+            entrypoint = pyop3.compile.transform.with_attach_debugger(entrypoint)
+        translation_unit = translation_unit.with_kernel(entrypoint)
+
         translation_unit = translation_unit.with_kernel(entrypoint)
 
         if compiler_parameters.add_petsc_event:
-            petsc_events = (function_name,)
+            petsc_events = (translation_unit.default_entrypoint.name,)
         else:
             petsc_events = ()
 
+        # Match arguments to the calling order for the kernel and drop any
+        # temporaries
         kernel_name_to_buffer_map = utils.invert_mapping(self.kernel_names)
         sorted_kernel_names = {}
         for key in sorted(kernel_name_to_buffer_map.keys()):
-            sorted_kernel_names[key] = kernel_name_to_buffer_map[key]
+            buf_view = kernel_name_to_buffer_map[key]
+            if isinstance(buf_view.buffer, pyop3.buffer.ConcreteBuffer):
+                sorted_kernel_names[key] = buf_view
+            else:
+                assert isinstance(buf_view.buffer, pyop3.buffer.NullBuffer)
 
         return (
             LoopyExecutable(
                 translation_unit.with_kernel(entrypoint),
+                _comm=None,
+                extra_compiler_options=cc_options,
                 petsc_events=petsc_events,
-                compiler_options=compiler_options,
             ),
             sorted_kernel_names,
             self.buffer_intents,
@@ -731,7 +801,6 @@ class LoopyCompiler(Pyop3Compiler):
     @functools.singledispatchmethod
     def register_extent(self, obj: Any, *args, **kwargs):
         raise TypeError(f"No handler defined for {type(obj).__name__}")
-
 
     @register_extent.register(numbers.Integral)
     def _(self, num: numbers.Integral, *args, **kwargs):
@@ -748,12 +817,10 @@ class LoopyCompiler(Pyop3Compiler):
     def process(self, obj, /, *args, **kwargs):
         return super().process(obj, *args, **kwargs)
 
-    @process.register(StandaloneCalledFunction)
+    @process.register(pyop3.insn.StandaloneCalledFunction)
     def _(self, call):
         args = [(arg, spec) for arg, spec in zip(call.arguments, call.argspec, strict=True)]
-
         code = call.function.code
-
         input_refs = []
         output_refs = []
         loopy_args = code.default_entrypoint.args
@@ -773,7 +840,6 @@ class LoopyCompiler(Pyop3Compiler):
             else:
                 assert isinstance(loopy_arg, lp.ValueArg)
                 ref = pym.var(name_in_kernel)
-
             if isinstance(loopy_arg.dtype, lp.types.OpaqueType):
                 # no packing, passthrough arg, don't treat as written
                 input_refs.append(ref)
@@ -782,12 +848,10 @@ class LoopyCompiler(Pyop3Compiler):
                     input_refs.append(ref)
                 if spec.intent in {WRITE, RW, INC, MIN_RW, MIN_WRITE, MAX_RW, MAX_WRITE}:
                     output_refs.append(ref)
-
         assignees = tuple(output_refs)
         expression = pym.primitives.Call(
             pym.var(code.default_entrypoint.name), tuple(input_refs)
         )
-
         insn = lp.CallInstruction(
             assignees,
             expression,
@@ -797,23 +861,19 @@ class LoopyCompiler(Pyop3Compiler):
             depends_on=self._depends_on,
             depends_on_is_final=True,
         )
-
         self._add_instruction(insn)
         self._last_insn_id = insn.id
-
         subkernel = code.with_entrypoints(frozenset())
         self.add_subkernel(subkernel)
 
-    @process.register(Exscan)
+    @process.register(pyop3.insn.Exscan)
     def _(self, exscan):
-        if exscan.scan_type != "+": 
-            raise NotImplementedError 
-
+        if exscan.scan_type != "+":
+            raise NotImplementedError
         domain_var = self.register_extent(
             exscan.extent,
             {},
         )
-
         iname = self.unique_name("i")
         self.add_domain(iname, domain_var)
 
@@ -826,10 +886,7 @@ class LoopyCompiler(Pyop3Compiler):
         lexpr = pym.substitute(lexpr, {iname: iname_var+1})
         self.add_assignment(lexpr, rexpr)
 
-    def _compile_petsc_mat(
-            self,
-        assignment,
-    ):
+    def _compile_petsc_mat(self, assignment):
         # We need to know whether the matrix is the assignee or not because we need
         # to know whether to put MatGetValues or MatSetValues
         if isinstance(assignment.assignee.buffer_view.buffer, PetscMatBuffer):
@@ -844,7 +901,6 @@ class LoopyCompiler(Pyop3Compiler):
         row_axis_tree, column_axis_tree = assignment.axis_trees
 
         assert isinstance(expr, pyop3.expr.BufferExpression)
-
         # now emit the right line of code, this should properly be a lp.ScalarCallable
         # https://petsc.org/release/manualpages/Mat/MatGetValuesLocal/
         mat_name = self.add_buffer(mat.buffer_view, assignment_type_as_intent(assignment.assignment_type))
@@ -852,19 +908,17 @@ class LoopyCompiler(Pyop3Compiler):
 
         rsize = row_axis_tree.size
         csize = column_axis_tree.size
-
         # these sizes can be expressions that need evaluating
         rsize_var = self.register_extent(
             rsize,
             {},
         )
-
         csize_var = self.register_extent(
             csize,
             {},
         )
 
-        # convert the generic expressions to 
+        # convert the generic expressions to
         # for example:
         #
         #   map0[3*i0 + i1]

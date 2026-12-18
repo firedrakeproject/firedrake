@@ -1,11 +1,8 @@
 """Coordinate the execution of instructions."""
 from __future__ import annotations
 
-import collections
-import ctypes
 import dataclasses
 import functools
-import os
 import re
 import weakref
 from collections.abc import Callable, Hashable, Mapping
@@ -278,7 +275,6 @@ class InstructionExecutionContext:
         assert num_buffers == len(self.preprocessed_buffers)
 
         compiler_parameters = parse_compiler_parameters(self.compiler_parameters)
-
         executable, kernel_name_to_buffer_info, buffer_intents = \
             _compile_static(self, compiler_parameters)
 
@@ -465,7 +461,7 @@ class CompiledCodeExecutor:
 
     def __init__(
         self,
-        executable: Executable,
+        executable: pyop3.compile.Executable,
         kernel_name_to_buffer_info,
         buffer_intents,
     ):

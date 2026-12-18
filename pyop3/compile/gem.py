@@ -53,7 +53,7 @@ from pyop3.insn.base import (
 
 from pyop3.device import get_current_device, offloading
 
-from pyop3.compile.context import Executable, LoopVisitor, Pyop3Compiler
+from pyop3.compile.core import Executable, LoopVisitor, Pyop3Compiler
 from pyop3.compile.mlir import MLIRBuilder
 from pyop3.compile.passes.impero import apply_passes
 from pyop3.compile.passes.mlir import apply_xdsl_passes
@@ -61,7 +61,6 @@ from pyop3.compile.passes.impero.utils import temporary
 from pyop3.insn.exec import ParsedCompilerParameters
 
 
-@dataclasses.dataclass
 class GemExecutable(Executable):
 
     instructions: tuple
@@ -77,10 +76,10 @@ class GemExecutable(Executable):
         parallel_indices: frozenset,
         **kwargs,
     ):
-        self.instructions = instructions
-        self.arguments = arguments
-        self.compiler_parameters = compiler_parameters
-        self.parallel_indices = parallel_indices
+        object.__setattr__(self, "instructions", instructions)
+        object.__setattr__(self, "arguments", arguments)
+        object.__setattr__(self, "compiler_parameters", compiler_parameters)
+        object.__setattr__(self, "parallel_indices", parallel_indices)
         super().__init__(**kwargs)
 
     @cached_property
@@ -92,9 +91,9 @@ class GemExecutable(Executable):
         cppargs = (
         )
         ldargs = (
-            *(f"-L{libdir}" for libdir in self.compiler_options.lib_dirs),
-            *(f"-Wl,-rpath,{libdir}" for libdir in self.compiler_options.lib_dirs),
-            *(f"-l{lib}" for lib in self.compiler_options.libs),
+            *(f"-L{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
+            *(f"-Wl,-rpath,{libdir}" for libdir in self.extra_compiler_options.lib_dirs),
+            *(f"-l{lib}" for lib in self.extra_compiler_options.libs),
             "-lm",
         )
 
@@ -529,14 +528,13 @@ class GemCompiler(Pyop3Compiler):
             buffer_arguments,
             compiler_parameters,
             frozenset(self._parallel_indices),
-            compiler_options=compiler_options,
+            _comm=None,
+            extra_compiler_options=compiler_options,
         )
 
-        return (
-            executable,
-            buffer_arguments,
-            self.buffer_intents,
-        )
+        # Temporaries are not kernel arguments
+        kernel_arguments = {name: buf for name, buf in buffer_arguments.items() if not name.startswith("t_")}
+        return executable, kernel_arguments, self.buffer_intents
 
 
 class _MemRef(ctypes.Structure):

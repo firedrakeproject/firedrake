@@ -15,6 +15,7 @@ from pyop3 import utils
 class ObjectVisitor(pyop3.node.NodeVisitor):
     pass
 
+
 class IdentityVisitor(ObjectVisitor):
     """Visitor that reproduces an unchanged pyop3 object.
 

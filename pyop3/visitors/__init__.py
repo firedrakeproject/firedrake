@@ -21,6 +21,7 @@ from pyop3.visitors.identity import ObjectVisitor  # noqa: F401
 from pyop3.visitors.comm import common_comm, get_comm, single_comm  # noqa: F401
 from pyop3.visitors.compress_indirections import materialize_indirections  # noqa: F401
 from pyop3.visitors.concretize import concretize  # noqa: F401
+from pyop3.visitors.identity import ObjectVisitor, IdentityVisitor  # noqa: F401
 from pyop3.visitors.relabel import Relabeler, relabel  # noqa: F401
 from pyop3.visitors.replace import replace  # noqa: F401
 
