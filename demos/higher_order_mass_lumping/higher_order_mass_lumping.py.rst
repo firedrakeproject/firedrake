@@ -229,11 +229,11 @@ The KMV degree 4 element includes degree 5 bubble functions, therefore, adequate
 
 .. code-block:: python
 
-    from firedrake.pyplot import tricontourf
-    import matplotlib.pyplot as plt
     import numpy as np
+    import matplotlib.pyplot as plt
     from matplotlib.animation import ArtistAnimation
     from matplotlib.colors import BoundaryNorm
+    from firedrake.pyplot import tricontourf
 
     fig, axes = plt.subplots(figsize=(6, 5))
     axes.set_aspect("equal")
