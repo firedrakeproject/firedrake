@@ -2147,7 +2147,7 @@ def PeriodicUnitCubeMesh(
     hexahedral : bool
         Whether to make hexahedral mesh or not.
     reorder : bool | None
-        Should the mesh be reordered?
+        Whether to reorder the mesh or not.
     distribution_parameters : dict | None
         Options controlling mesh distribution. See :func:`.Mesh` for details.
     comm : mpi4py.MPI.Comm

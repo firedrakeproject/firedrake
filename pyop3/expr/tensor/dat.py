@@ -745,12 +745,12 @@ class Dat(Tensor):
         Parameters
         ----------
         axes
-            XXX (type?)
+            XXX (type?).
 
         Returns
         -------
         Dat
-            XXX
+            XXX.
 
         """
         return self.with_axis_trees([axes])

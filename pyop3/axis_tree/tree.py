@@ -330,11 +330,11 @@ class AxisComponent(LabeledNodeComponent):
     Parameters
     ----------
     regions
-        regions
+        Regions.
     label
-        label
+        Label.
     sf
-        sf
+        SF.
     size
         This is useful if we know a-priori that the region sizes sum to something.
         For example the number of unconstrained+constrained dofs will always add to 3.

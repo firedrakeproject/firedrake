@@ -1032,7 +1032,7 @@ class AbstractMeshTopology(abc.ABC):
         intersect_meshes : collections.abc.Sequence[firedrake.mesh.topology.AbstractMeshTopology] | None
             Other meshes to intersect the iteration set with.
         include_ghosts : bool
-            Should the iteration include ghost points?
+            Whether to include ghost points in the iteration. Defaults to False.
 
         Returns
         -------
@@ -2743,8 +2743,7 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
     dm_indices : numpy.ndarray
         The DM indices represented by the iteration.
     include_ghosts : bool
-        Is the iteration also over ghost points?
-
+        Whether the iteration is also over ghost points or not.
     """
 
     def __init__(

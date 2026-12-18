@@ -52,15 +52,16 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
     Parameters
     ----------
     form : ufl.classes.Form
-        UFL form
+        The UFL form.
     prefix : str
-        Kernel name will start with this string
+        Kernel name will start with this string.
     parameters : dict
-        Parameters object
+        The parameters object.
     dont_split_numbers : tuple
         Coefficient numbers of coefficients that are not to be split into components by form compiler.
     diagonal : bool
-        Are we building a kernel for the diagonal of a rank-2 element tensor?
+        Whether we are assembling the diagonal of a rank-2 element tensor.
+        Defaults to ``False``.
     return_increments : bool
         Whether kernels increment their output arguments instead of assigning
         their complete local result.
@@ -149,7 +150,8 @@ def compile_integral(integral_data, form_data, prefix, parameters, *, diagonal=F
     parameters : dict
         Parameters object.
     diagonal : bool
-        Are we building a kernel for the diagonal of a rank-2 element tensor?
+        Whether we are building a kernel for the diagonal of a rank-2 element tensor.
+        Defaults to ``False``.
 
     Returns
     -------

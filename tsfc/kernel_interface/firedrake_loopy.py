@@ -385,7 +385,9 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         log : bool
             Bool if the Kernel should be profiled with Log events.
         return_increments : bool
-            Does codegen for Return nodes increment the output argument, or assign to it?
+            If ``True``, codegen for Return nodes increment the output argument. 
+            If ``False``, then codegen for Return nodes assign to the output argument.
+            Defaults to ``True``.
 
         Returns
         -------
@@ -559,7 +561,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         kernel_arg_type : KernelArg
             Type of `KernelArg`.
         dtype : numpy.dtype
-            dtype.
+            The dtype.
 
         Returns
         -------

@@ -102,7 +102,7 @@ class TSFCKernel:
     access : pyop3.constants.Intent
         The access descriptor of the output tensor.
     diagonal : bool
-        If assembling a matrix is it diagonal?
+        If ``True``, the kernel only computes diagonal entries of the matrix. Defaults to ``False``.
     """
 
     def __init__(
@@ -204,7 +204,9 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
     dont_split : tuple
         Coefficients that are not to be split into components by form compiler.
     diagonal : bool
-        If assembling a matrix is it diagonal?
+        If ``True``, the kernel only computes diagonal entries of the matrix.
+        When splitting mixed forms, only compile the diagonal blocks.
+        Defaults to ``False``.
     access : pyop3.constants.Intent
         The access descriptor of the output tensor.
 

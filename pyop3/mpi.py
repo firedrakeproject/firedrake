@@ -367,14 +367,14 @@ def internal_comm(comm: MPI.Comm, obj: Any) -> MPI.Comm:
     Parameters
     ----------
     comm :
-        The communicator
+        The communicator.
     obj :
-        The object which the comm is an attribute of (usually `self`)
+        The object which the comm is an attribute of (usually `self`).
 
     Returns
     -------
     mpi4py.MPI.Comm
-        A pyop3 internal communicator
+        A pyop3 internal communicator.
     """
     # Parse inputs
     if comm is None:

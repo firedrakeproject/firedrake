@@ -9,9 +9,9 @@ class _fake_module:
     Parameters
     ----------
     new_location :
-        Where to find old functionality
+        Where to find old functionality.
     functions :
-        List of functions that have moved
+        List of functions that have moved.
 
     """
     def __init__(self, new_location, functions, new_functions=None):

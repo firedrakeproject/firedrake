@@ -251,7 +251,9 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
     index_names : dict
         Pre-assigned index names.
     return_increments : bool
-        Does codegen for Return nodes increment the lvalue, or assign?
+        If ``True``, codegen for Return nodes increment the lvalue. 
+        If ``False``, then codegen for Return nodes assign to the lvalue.
+        Defaults to ``True``.
     log : bool
         Bool if the Kernel should be profiled with Log events.
 

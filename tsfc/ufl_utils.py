@@ -99,7 +99,7 @@ def preprocess_interpolate(ufl_interpolate: ufl.Interpolate,
     domain
         The domain the operand is evaluated on.
     complex_mode
-        Is the scalar type complex?
+        Whether the scalar type is complex.
 
     Returns
     -------
@@ -220,9 +220,9 @@ def preprocess_expression(expression, complex_mode=False,
     Parameters
     ----------
     complex_mode : bool
-        Are we in complex UFL mode?
+        Whether we are in complex UFL mode.
     do_apply_restrictions : bool
-        Propagate restrictions to terminals?
+        Whether to propagate restrictions to terminals.
 
     Notes
     -----
@@ -335,7 +335,7 @@ def _simplify_abs(o, self, in_abs):
     self : collections.abc.Callable
         Callback handler for recursion.
     in_abs : bool
-        Is ``o`` inside an absolute value?
+        Whether ``o`` is inside an absolute value.
 
     Notes
     -----

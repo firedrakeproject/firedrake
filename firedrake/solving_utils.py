@@ -38,9 +38,9 @@ def set_defaults(solver_parameters, arguments, *, ksp_defaults=None, snes_defaul
     Parameters
     ----------
     solver_parameters : dict
-        dict of user solver parameters to override/extend defaults
+        Dictionary of user solver parameters to override/extend defaults.
     arguments : tuple[ufl.argument.BaseArgument, ...]
-        arguments for the bilinear form (need to know if we have a Real block).
+        Arguments for the bilinear form (need to know if we have a Real block).
     ksp_defaults : dict | None
         Default KSP parameters.
     snes_defaults : dict | None
@@ -699,9 +699,9 @@ class _SNESContext:
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            A PETSc SNES object.
         X : petsc4py.PETSc.Vec
-            the current guess (a Vec)
+            The current guess.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -724,11 +724,11 @@ class _SNESContext:
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            A PETSc SNES object.
         X : petsc4py.PETSc.Vec
-            the current guess (a Vec)
+            The current guess.
         F : petsc4py.PETSc.Vec
-            the residual at X (a Vec)
+            The residual at X.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -770,13 +770,13 @@ class _SNESContext:
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            A PETSc SNES object.
         X : petsc4py.PETSc.Vec
-            the current guess (a Vec)
+            The current guess.
         J : petsc4py.PETSc.Mat
-            the Jacobian (a Mat)
+            The Jacobian.
         P : petsc4py.PETSc.Mat
-            the preconditioner matrix (a Mat)
+            The preconditioner matrix.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -828,11 +828,11 @@ class _SNESContext:
         Parameters
         ----------
         ksp : petsc4py.PETSc.KSP
-            a PETSc KSP object
+            A PETSc KSP object.
         J : petsc4py.PETSc.Mat
-            the Jacobian (a Mat)
+            The Jacobian.
         P : petsc4py.PETSc.Mat
-            the preconditioner matrix (a Mat)
+            The preconditioner matrix.
         """
         dm = ksp.getDM()
         ctx = dmhooks.get_appctx(dm)

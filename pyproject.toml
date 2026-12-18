@@ -229,8 +229,6 @@ checks = [
   "RT03",  # return section description
   "GL03",  # double line break
   "SA04",  # see also section description
-  "PR09",  # parameter description punctuation
-  "PR08",  # parameter description capital letter
   "YD01",  # missing Yields section
   "SS01",  # missing summary
   "SS05",  # summary must start with infinitive verb
