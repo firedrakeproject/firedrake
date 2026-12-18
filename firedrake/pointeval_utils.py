@@ -3,7 +3,6 @@ from firedrake.utils import IntType, as_cstr
 
 from finat.ufl import MixedElement
 
-from ufl.corealg.map_dag import map_expr_dags
 from ufl.algorithms import extract_arguments, extract_coefficients
 from ufl.domain import extract_unique_domain
 
@@ -93,8 +92,7 @@ def compile_element(expression, coordinates, parameters=None):
     expression = tsfc.ufl_utils.simplify_abs(expression, utils.complex_mode)
 
     # Translate UFL -> GEM
-    translator = tsfc.fem.Translator(context)
-    result, = map_expr_dags(translator, [expression])
+    result = context.translator(expression)
 
     tensor_indices = ()
     if expression.ufl_shape:
