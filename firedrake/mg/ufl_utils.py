@@ -353,6 +353,9 @@ def refine_eigenproblem(problem, self, coefficient_mapping=None):
         A, M, bcs=bcs, bc_shift=problem.bc_shift, restrict=problem.restrict, Jp=Jp,
         form_compiler_parameters=problem.form_compiler_parameters,
     )
+    # Refine the output space separately because the arguments of A can
+    # belong to a restricted space that excludes the boundary nodes.
+    new_problem.output_space = self(problem.output_space, self)
     attach_relative(self, problem, new_problem)
     return new_problem
 
