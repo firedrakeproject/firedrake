@@ -107,7 +107,6 @@ def _compile_static(op, compiler_parameters: ParsedCompilerParameters) -> tuple:
         )
         for ex in cs_expr:
             for e in pyop3.collections.as_tuple(ex):  # TODO: get rid of this loop
-                compiler.set_temporary_shapes(_collect_temporary_shapes(e))
                 compiler(e)
 
     executable, arguments, buffer_intents = compiler.finalize_kernel(function_name, compiler_parameters, compiler_options)
@@ -158,9 +157,6 @@ def _(assignment: AbstractAssignment, /) -> idict:
 
 @_collect_temporary_shapes.register
 def _(call: StandaloneCalledFunction):
-    # GEM kernels carry no Loopy arguments
-    if not isinstance(call.function.code, lp.TranslationUnit):
-        return idict()
     return idict(
         {
             arg.buffer: lp_arg.shape
@@ -423,6 +419,7 @@ class Pyop3Compiler(LoopVisitor):
         self._arguments = []
         self._subkernels = []
         self._last_insn_id = None  # determine dependence
+        self._temporary_shapes = idict()
 
         self._name_generator = utils.UniqueNameGenerator()
 
