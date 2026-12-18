@@ -127,12 +127,6 @@ dependency_skip_markers_and_reasons = (
 )
 
 
-# This allows us to check test dependencies within tests e.g. the demo tests
-@pytest.fixture
-def skip_dependency():
-    return _skip_test_dependency, dependency_skip_markers_and_reasons
-
-
 def pytest_configure(config):
     """Register an additional marker."""
     config.addinivalue_line(
@@ -166,6 +160,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "skipreal: mark as skipped unless in complex mode"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skipirksome: mark as skipped if irksome is not installed"
     )
     config.addinivalue_line(
         "markers",
@@ -217,6 +215,15 @@ def pytest_collection_modifyitems(session, config, items):
         if device_matrix_type(warn=False) is None:
             if item.get_closest_marker("skipnogpu") is not None:
                 item.add_marker(pytest.mark.skip(reason="Test requires GPU hardware to run."))
+
+        # We test irksome demos/notebooks in a separate CI step. This means that
+        # we actually do have to skip the test even if FIREDRAKE_CI=1, unlike things
+        # like skipplot.
+        if item.get_closest_marker("skipirksome") is not None:
+            try:
+                import irksome  # noqa: F401
+            except ImportError:
+                item.add_marker(pytest.mark.skip(reason="Test requires irksome to run."))
 
         for dep, marker, reason in dependency_skip_markers_and_reasons:
             if item.get_closest_marker(marker) is not None and _skip_test_dependency(dep):

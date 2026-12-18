@@ -262,6 +262,16 @@ jobs:
           make -C g-adopt-repo/demos/mantle_convection/base_case check
         timeout-minutes: 5
 
+      # TODO: Add Irksome smoke tests
+      - name: Run Irksome demos/notebooks
+        if: success() || steps.install.conclusion == 'success'
+        run: |
+          . venv/bin/activate
+          git clone --depth 1 https://github.com/firedrakeproject/irksome.git irksome-repo
+          pip install --verbose ./irksome-repo
+          python -m pytest -m skipirksome firedrake-repo/tests/firedrake
+        timeout-minutes: 5
+
       - name: Upload log files
         uses: actions/upload-artifact@v4
         if: success() || steps.install.conclusion == 'success'
@@ -620,8 +630,8 @@ jobs:
         id: install
         run: |
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
-          CC=mpicc CXX=mpicxx \
-            pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          pip install --verbose git+https://github.com/firedrakeproject/irksome.git
           firedrake-clean
           pip list
 
