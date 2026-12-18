@@ -126,9 +126,9 @@ a Function, w.
   I = Identity(mesh.geometric_dimension)
 
   L = inner(sigma, tau)*dx
-  L += (inner(div(tau), grad(u))*dx
-        - (tau[0, 1]*n[1]*u.dx(0) + tau[1, 0]*n[0]*u.dx(1))*ds)
-  L -= (det(I + sigma) - f)*v*dx
+  L += (inner(grad(u), div(tau))*dx
+        - (inner(n[1]*u.dx(0), tau[0, 1]) + inner(n[0]*u.dx(1), tau[1, 0]))*ds)
+  L -= inner(det(I + sigma) - f, v)*dx
 
 We must specify the nullspace for the operator. First we define a constant
 nullspace,

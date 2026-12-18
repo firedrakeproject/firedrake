@@ -20,20 +20,23 @@ DEMO_DIR = join(CWD, "..", "..", "..", "demos")
 DEMO_PARAMS = [
     pytest.param(
         Demo(("adaptive_multigrid", "adaptive_multigrid")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipplot, pytest.mark.skipnetgen, pytest.mark.skipvtk],
     ),
-    pytest.param(Demo(("benney_luke", "benney_luke")), marks=pytest.mark.skipvtk),
+    pytest.param(
+        Demo(("benney_luke", "benney_luke")),
+        marks=pytest.mark.skipvtk,
+    ),
     pytest.param(
         Demo(("boussinesq", "boussinesq")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipnetgen, pytest.mark.skipvtk],
     ),
     pytest.param(
         Demo(("burgers", "burgers")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("camassa-holm", "camassaholm")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("deflation", "deflation")),
@@ -41,47 +44,44 @@ DEMO_PARAMS = [
     ),
     pytest.param(
         Demo(("DG_advection", "DG_advection")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot],
+        marks=pytest.mark.skipplot,
     ),
     pytest.param(
         Demo(("eigenvalues_QG_basinmodes", "qgbasinmodes")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipslepc, pytest.mark.skipvtk]
+        marks=[pytest.mark.skipplot, pytest.mark.skipslepc, pytest.mark.skipvtk]
     ),
-    pytest.param(
-        Demo(("extruded_continuity", "extruded_continuity")),
-        marks=pytest.mark.skipcomplex,
-    ),
+    pytest.param(Demo(("extruded_continuity", "extruded_continuity"))),
     pytest.param(
         Demo(("extruded_shallow_water", "extruded_shallow_water")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("helmholtz", "helmholtz")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("higher_order_mass_lumping", "higher_order_mass_lumping")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("immersed_fem", "immersed_fem")),
-        marks=pytest.mark.skipcomplex,
+        marks=pytest.mark.skipgmsh,
     ),
     pytest.param(
         Demo(("linear_fluid_structure_interaction", "linear_fluid_structure_interaction")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk, pytest.mark.skipgmsh],
     ),
     pytest.param(
         Demo(("linear-wave-equation", "linear_wave_equation")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipvtk, pytest.mark.skipgmsh],
     ),
     pytest.param(
         Demo(("ma-demo", "ma-demo")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("matrix_free", "navier_stokes")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipmumps, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipmumps, pytest.mark.skipvtk],
     ),
     pytest.param(Demo(("matrix_free", "poisson"))),
     pytest.param(
@@ -94,11 +94,11 @@ DEMO_PARAMS = [
     ),
     pytest.param(
         Demo(("multicomponent", "multicomponent")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipnetgen, pytest.mark.skipvtk],
     ),
     pytest.param(
         Demo(("multigrid", "geometric_multigrid")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("netgen", "netgen_mesh")),
@@ -106,36 +106,21 @@ DEMO_PARAMS = [
     ),
     pytest.param(
         Demo(("nonlinear_QG_winddrivengyre", "qg_winddrivengyre")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
-    pytest.param(
-        Demo(("parallel-printing", "parprint")),
-        marks=pytest.mark.skipcomplex,
-    ),
+    pytest.param(Demo(("parallel-printing", "parprint"))),
     pytest.param(
         Demo(("poisson", "poisson_mixed")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("poisson_adaptive_eigenvalue", "poisson_adaptive_eigenvalue")),
         marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipslepc, pytest.mark.skipvtk],
     ),
-    pytest.param(
-        Demo(("patch", "poisson_mg_patches")),
-        marks=pytest.mark.skipcomplex,
-    ),
-    pytest.param(
-        Demo(("patch", "stokes_vanka_patches")),
-        marks=pytest.mark.skipcomplex,
-    ),
-    pytest.param(
-        Demo(("patch", "hcurl_riesz_star")),
-        marks=pytest.mark.skipcomplex,
-    ),
-    pytest.param(
-        Demo(("patch", "hdiv_riesz_star")),
-        marks=pytest.mark.skipcomplex,
-    ),
+    pytest.param(Demo(("patch", "poisson_mg_patches"))),
+    pytest.param(Demo(("patch", "stokes_vanka_patches"))),
+    pytest.param(Demo(("patch", "hcurl_riesz_star"))),
+    pytest.param(Demo(("patch", "hdiv_riesz_star"))),
     pytest.param(
         Demo(("quasigeostrophy_1layer", "qg_1layer_wave")),
         marks=[pytest.mark.skipcomplex, pytest.mark.skiphypre, pytest.mark.skipvtk],
@@ -146,11 +131,11 @@ DEMO_PARAMS = [
     ),
     pytest.param(
         Demo(("fast_diagonalisation", "fast_diagonalisation_poisson")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipmumps],
+        marks=pytest.mark.skipmumps,
     ),
     pytest.param(
         Demo(("vlasov_poisson_1d", "vp1d")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
+        marks=pytest.mark.skipvtk,
     ),
     pytest.param(
         Demo(("shape_optimization", "shape_optimization")),
@@ -158,12 +143,9 @@ DEMO_PARAMS = [
     ),
     pytest.param(
         Demo(("submesh_reaction_diffusion", "submesh_reaction_diffusion")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipvtk],
+        marks=[pytest.mark.skipnetgen, pytest.mark.skipvtk],
     ),
-    pytest.param(
-        Demo(("nonlinear_pc", "nonlinear_pc_allen_cahn")),
-        marks=pytest.mark.skipcomplex,
-    ),
+    pytest.param(Demo(("nonlinear_pc", "nonlinear_pc_allen_cahn"))),
     pytest.param(
         Demo(("reynolds_robust_navier_stokes_hdiv", "reynolds_robust_navier_stokes_hdiv")),
         marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
@@ -218,11 +200,7 @@ def _prepare_demo(demo, monkeypatch, tmpdir):
         if os.path.exists(name):
             # No need to generate if it's already there
             continue
-        try:
-            subprocess.check_call(["gmsh", geo, "-format", "msh2", "-3", "-o", str(tmpdir.join(name))])
-        except (subprocess.CalledProcessError, OSError):
-            # Skip if unable to make mesh
-            pytest.skip("Unable to generate mesh file, skipping test")
+        subprocess.check_call(["gmsh", geo, "-format", "msh2", "-3", "-o", str(tmpdir.join(name))])
 
     # Get the name of the python file that pylit will make
     name = splitext(basename(rst_file))[0]

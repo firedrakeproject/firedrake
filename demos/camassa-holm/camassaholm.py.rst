@@ -135,8 +135,8 @@ solver since the problem is one dimensional).
   p = TestFunction(V)
   m = TrialFunction(V)
 
-  am = p*m*dx
-  Lm = (p*u0 + alphasq*p.dx(0)*u0.dx(0))*dx
+  am = inner(m, p)*dx
+  Lm = (inner(u0, p) + alphasq*inner(u0.dx(0), p.dx(0)))*dx
 
   solve(am == Lm, m0, solver_parameters={
         'ksp_type': 'preonly',
@@ -167,8 +167,8 @@ expression.
   uh = 0.5*(u1 + u0)
 
   L = (
-  (q*u1 + alphasq*q.dx(0)*u1.dx(0) - q*m1)*dx +
-  (p*(m1-m0) + Dt*(p*uh.dx(0)*mh -p.dx(0)*uh*mh))*dx
+  (inner(u1, q) + alphasq*inner(u1.dx(0), q.dx(0)) - inner(m1, q))*dx +
+  (inner(m1-m0, p) + Dt*(inner(uh.dx(0)*mh, p) - inner(uh*mh, p.dx(0))))*dx
   )
 
 Since we are in one dimension, we use a direct solver for the linear
