@@ -229,17 +229,11 @@ checks = [
   "RT03",  # return section description
   "GL03",  # double line break
   "SA04",  # see also section description
-  "PR09",  # parameter description punctuation
-  "PR08",  # parameter description capital letter
   "YD01",  # missing Yields section
-  "PR10",  # paramter requires space before colon
   "SS01",  # missing summary
   "GL07",  # sections in wrong order
-  "GL06",  # found unknown section
   "SS05",  # summary must start with infinitive verb
-  "SS02",  # summary must start with capital letter
   "PR07",  # parameter has no description
-  "RT04",  # return value description must start with capital letter
   # don't require summary, See Also, and Examples sections
   "ES01",
   "SA01",

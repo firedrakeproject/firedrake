@@ -70,7 +70,7 @@ def check_element(element, top=True):
         The :class:`UFL element
         <finat.ufl.finiteelementbase.FiniteElementBase>` to check.
     top : bool
-        Are we at the top element (in which case the modifier is legal)?
+        Whether ``element`` is the outermost element. Defaults to ``True``.
 
     Returns
     -------

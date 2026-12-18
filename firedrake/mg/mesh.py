@@ -56,7 +56,7 @@ class HierarchyBase(object):
     refinements_per_level : int
         Number of mesh refinements each multigrid level should "see".
     nested : bool
-        Is this mesh hierarchy nested?
+        ``True`` if this mesh hierarchy is nested, ``False`` otherwise.
     fine_to_coarse_points : dict[int | fractions.Fraction, numpy.ndarray | None] | None
         Dict of numpy arrays for each level that was refined from the level
         below it. Each array maps fine DMPlex points to their coarse DMPlex

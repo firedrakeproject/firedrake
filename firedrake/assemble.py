@@ -88,7 +88,9 @@ def assemble(expr, *args, **kwargs):
         output tensor to zero rather than to the values prescribed by the
         boundary condition. Default is `True`.
     diagonal : bool
-        If assembling a matrix is it diagonal?
+        If ``True``, assemble only the diagonal of a bilinear form and
+        return it as a ``Cofunction``. The test and trial spaces must match.
+        Defaults to ``False``.
     access : pyop3.constants.Intent
         Access descriptor for combining updates to the output tensor.
     weight : float
@@ -1759,7 +1761,7 @@ class ParloopBuilder:
     all_integer_subdomain_ids : collections.abc.Mapping[str, tuple[int, ...]]
         See `tsfc_interface.gather_integer_subdomain_ids`.
     diagonal : bool
-        Are we assembling the diagonal of a 2-form?
+        Whether the parloop assembles only the diagonal of a bilinear form.
     """
     def __init__(self, form, tensor, bcs, local_knl, subdomain_id,
                  all_integer_subdomain_ids, diagonal):

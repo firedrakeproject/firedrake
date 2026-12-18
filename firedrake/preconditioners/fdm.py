@@ -187,9 +187,10 @@ class FDMPC(PCBase):
         pmat_type : petsc4py.PETSc.Mat.Type
             The `petsc4py.PETSc.Mat.Type` for the blocks in the diagonal.
         use_static_condensation : bool
-            Are we assembling the statically-condensed Schur complement on facets?
+            ``True`` if we are assembling the statically-condensed Schur complement on facets,
+            ``False`` otherwise.
         use_amat : bool
-            Are we computing the Schur complement exactly?
+            ``True`` if we are computing the Schur complement exactly, ``False`` otherwise.
 
         Returns
         -------
@@ -454,7 +455,8 @@ class FDMPC(PCBase):
         fcp : dict | None
             Form compiler parameters to assemble the diagonal of the mass matrices.
         block_diagonal : bool
-            Are we assembling the block diagonal of the mass matrices?
+            True if we are assembling the block diagonal of the mass matrices,
+            false otherwise.
 
         Returns
         -------
@@ -1910,7 +1912,8 @@ class SparseAssembler:
         Parameters
         ----------
         triu : bool
-            Are we inserting onto the upper triangular part of the matrix?
+            True if we are inserting onto the upper triangular part of the matrix,
+            false otherwise.
 
         Returns
         -------

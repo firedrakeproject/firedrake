@@ -260,6 +260,8 @@ def _la_solve(A, x, b, **kwargs):
         Whether the boundary conditions are applied to the right hand side
         before the solve.
 
+    Notes
+    -----
     .. note::
 
         This function no longer accepts :class:`.DirichletBC`\s or

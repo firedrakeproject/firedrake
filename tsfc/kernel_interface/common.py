@@ -713,7 +713,8 @@ def prepare_arguments(arguments, multiindices, domain_integral_type_map, diagona
     domain_integral_type_map : dict
         Map from domain to integral_type.
     diagonal : bool
-        Are we assembling the diagonal of a rank-2 element tensor?
+        Whether we are assembling the diagonal of a rank-2 element tensor.
+        Defaults to ``False``.
 
     Returns
     -------

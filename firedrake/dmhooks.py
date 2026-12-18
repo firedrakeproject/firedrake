@@ -188,9 +188,9 @@ def add_hook(dm, setup=None, teardown=None, call_setup=False, call_teardown=Fals
     teardown : collections.abc.Callable[[], None] | None
         Function of no arguments to call to remove subproblem data.
     call_setup : bool
-        Should the setup function be called now?
+        Whether the setup function should be called now.
     call_teardown : bool
-        Should the teardown function be called now?
+        Whether the teardown function should be called now.
 
     Notes
     -----

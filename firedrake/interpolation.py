@@ -326,7 +326,7 @@ class Interpolator(abc.ABC):
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
         pyop3_compiler_parameters : dict | None
-            pyop3 compiler parameters for interpolators that use them.
+            The pyop3 compiler parameters for interpolators that use them.
         """
         pass
 
@@ -377,7 +377,7 @@ class Interpolator(abc.ABC):
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
         pyop3_compiler_parameters : dict | None
-            pyop3 compiler parameters for interpolators that use them.
+            The pyop3 compiler parameters for interpolators that use them.
 
         Returns
         -------

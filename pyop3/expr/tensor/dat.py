@@ -745,12 +745,12 @@ class Dat(Tensor):
         Parameters
         ----------
         axes
-            XXX (type?)
+            XXX (type?).
 
         Returns
         -------
         Dat
-            XXX
+            XXX.
 
         """
         return self.with_axis_trees([axes])
@@ -762,8 +762,8 @@ class Dat(Tensor):
 # TODO: rename to SymbolicDat
 @pyop3.record.frozenrecord()
 class CompositeDat(Terminal):
+    """CompositeDat.
 
-    """
     exprs: expression per leaf path
     TODO check only leaf paths allowed, I think so?
     """
