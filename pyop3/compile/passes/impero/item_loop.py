@@ -10,8 +10,9 @@ from __future__ import annotations
 import itertools
 import numbers
 
-from gem import gem, impero as imp, replace
-from gem.impero_utils import ImperoC, gem_nodes, map_terminals, rewrite_terminal, terminals
+from gem import gem, replace
+from tsfc import impero as imp
+from tsfc.impero_utils import ImperoC, gem_nodes, map_terminals, rewrite_terminal, terminals
 from gem.node import pre_traversal
 
 from pyop3.compile.passes.impero.linear import needs_atomic
@@ -109,7 +110,7 @@ def batch_items(tree: imp.Block) -> imp.Block:
     This is single-cell-per-thread (SCPT) parallelism, which achieves better performance for lower
     order elements (where memory per thread is less) 
 
-    The loop becomes an `gem.impero.ItemBatch` whose body is the loop body.
+    The loop becomes an `tsfc.impero.ItemBatch` whose body is the loop body.
     """
 
     # Confirming that there is only a single item-loop in the Impero tree.

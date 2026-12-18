@@ -10,8 +10,9 @@ from typing import Any
 
 import numpy as np
 
-from gem import gem, impero as imp, replace
-from gem.impero_utils import gem_nodes
+from gem import gem, replace
+from tsfc import impero as imp
+from tsfc.impero_utils import gem_nodes
 
 from pyop3 import utils
 from pyop3.dtypes import ScalarType

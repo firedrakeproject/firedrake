@@ -12,7 +12,8 @@ from functools import cached_property
 from typing import Any
 
 import gem
-import gem.impero
+import tsfc.impero
+import tsfc.impero_utils
 import numpy as np
 import cupy as cp
 from immutabledict import immutabledict as idict
@@ -112,23 +113,23 @@ class GemExecutable(Executable):
 
 
     @cached_property
-    def _impero(self) -> gem.impero_utils.ImperoC:
+    def _impero(self) -> tsfc.impero_utils.ImperoC:
         """The Impero code of the instructions."""
         insns = []
         for insn in self.instructions:
             # TODO: Can't put these together atm as it causes bug. Should investigate 
-            new_expr, = gem.impero_utils.preprocess_gem([insn.expression])
-            new_insn, = gem.impero_utils.preprocess_gem([insn.assignee])
+            new_expr, = tsfc.impero_utils.preprocess_gem([insn.expression])
+            new_insn, = tsfc.impero_utils.preprocess_gem([insn.assignee])
             assert "ComponentTensor" not in repr(new_expr)
             assert "ComponentTensor" not in repr(new_insn)
 
-            new_insn = gem.impero.Assignment(
+            new_insn = tsfc.impero.Assignment(
                 assignee=new_insn,
                 expression=new_expr,
                 mode=insn.mode,
             )
             insns.append(new_insn)
-        return gem.impero_utils.compile_gem_new(insns, (), parallel_indices=self.parallel_indices)
+        return tsfc.impero_utils.compile_gem_new(insns, (), parallel_indices=self.parallel_indices)
 
     @cached_property
     def _mlir_build(self) -> tuple[str, list, str, idict]:
@@ -321,7 +322,7 @@ class GemCompiler(Pyop3Compiler):
                 case _:
                     raise NotImplementedError
 
-            insn = gem.impero.Assignment(new_lhs, new_rhs, mode)
+            insn = tsfc.impero.Assignment(new_lhs, new_rhs, mode)
             self._add_instruction(insn)
 
     def arg(self, name, dtype, shape):
@@ -357,7 +358,7 @@ class GemCompiler(Pyop3Compiler):
             case _:
                 raise NotImplementedError
 
-        insn = gem.impero.Assignment(assignee, expression, mode)
+        insn = tsfc.impero.Assignment(assignee, expression, mode)
         self._add_instruction(insn)
 
     def add_temporary(self, prefix="t", dtype=IntType, *, shape=(), initializer: np.ndarray = None, read_only: bool = False) -> str:

@@ -12,6 +12,7 @@ Trivia:
 
 from abc import ABCMeta, abstractmethod
 
+from gem.gem import Index, as_gem
 from gem.node import Node as NodeBase
 from gem.pprint import Context as PPrintContext, to_str as gem_to_str
 
@@ -124,13 +125,19 @@ class Return(Terminal):
     __front__ = ('variable', 'expression')
 
     def __init__(self, variable, expression):
-        assert set(variable.free_indices) >= set(expression.free_indices)
+        # TODO: I expect this to fail for things like x[i, j] <- 0
+        # assert set(variable.free_indices) == set(expression.free_indices),
+        #     "LHS and RHS must 'see' the same loops"
 
         self.variable = variable
         self.expression = expression
 
     def loop_shape(self, free_indices):
-        return free_indices(self.variable)
+        import pyop3.collections
+        indices = pyop3.collections.OrderedSet()
+        for obj in [self.variable, self.expression]:
+            indices.update(free_indices(obj))
+        return tuple(indices)
 
     def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.variable, ctx)
@@ -177,10 +184,11 @@ class For(Node):
     """For loop with an index which stores its extent, and a loop body
     expression which is usually a :class:`Block`."""
 
-    __slots__ = ('index', 'children')
+    __slots__ = ('index', 'children', 'is_parallel')
     __front__ = ('index',)
+    __back__ = ('is_parallel',)
 
-    def __new__(cls, index, statement):
+    def __new__(cls, index, statement, is_parallel=False):
         # In case of an empty loop, create a Noop instead.
         # Related: https://github.com/coneoproject/COFFEE/issues/98
         assert isinstance(statement, Block)
@@ -191,9 +199,10 @@ class For(Node):
         else:
             return super(For, cls).__new__(cls)
 
-    def __init__(self, index, statement):
+    def __init__(self, index, statement, is_parallel=False):
         self.index = index
         self.children = (statement,)
+        self.is_parallel = is_parallel
 
     @property
     def statement(self) -> Node:
@@ -205,3 +214,70 @@ class For(Node):
         body = self.statement._pretty_string(indent=indent+2, ctx=ctx)
         suffix = f"{' '*indent}}}"
         return "\n".join((prefix, body, suffix))
+
+
+class ItemBatch(Node):
+    """Node for the parallel execution of a loop on a GPU, one thread per item
+
+    Additional arguments:
+    batch_size: int - number of items (and threads) in each block
+    """
+
+    __slots__ = ('index', 'batch_size', 'children')
+    __front__ = ('index', 'batch_size')
+
+    def __init__(self, index: Index, batch_size: int, statement: Block) -> None:
+        self.index = index
+        self.batch_size = batch_size
+        self.children = (statement,)
+
+    @property
+    def statement(self) -> Block:
+        return self.children[0]
+
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
+        body = self.statement._pretty_string(indent=indent+2, ctx=ctx)
+        return f"{' '*indent}item_batch ({self.index}, batch_size={self.batch_size}) {{\n{body}\n{' '*indent}}}"
+
+
+class Assignment(Terminal):
+    __slots__ = ("assignee", "expression", "mode")
+
+    children = ()
+
+    def __init__(self, assignee, expression, mode):
+        self.assignee = as_gem(assignee)
+        self.expression = as_gem(expression)
+        self.mode = mode
+
+    def __eq__(self, other):
+        return type(other) == type(self) and other._key == self._key
+
+    def __hash__(self):
+        return hash(self._key)
+
+    @property
+    def _key(self):
+        return (type(self), self.assignee, self.expression, self.mode)
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self.assignee!r}, {self.expression!r}, {self.mode!r})"
+
+    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
+        match self.mode:
+            case "write":
+                infix = "="
+            case "inc":
+                infix = "+="
+            case _:
+                raise AssertionError
+
+        return f"{' '*indent}{gem_to_str(self.assignee, ctx)} {infix} {gem_to_str(self.expression, ctx)}"
+
+    def loop_shape(self, free_indices):
+        # possibly this is fine now...
+        import pyop3.collections
+        indices = pyop3.collections.OrderedSet()
+        for obj in [self.assignee, self.expression]:
+            indices.update(free_indices(obj))
+        return tuple(indices)

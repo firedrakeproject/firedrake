@@ -16,8 +16,9 @@ from pyop3.device import Device, HOST_DEVICE, get_current_device
 from pyop3.compile.passes.mlir.atomics import ATOMIC_RMW_KIND_ADDF, ATOMIC_RMW_KIND_ADDI
 from pyop3.compile.passes.impero.utils import is_temporary
 
-from gem import gem, impero as imp
-from gem.impero_utils import gem_nodes, terminals
+from gem import gem
+from tsfc import impero as imp
+from tsfc.impero_utils import gem_nodes, terminals
 from gem.node import pre_traversal
 
 from xdsl.dialects import arith, func, gpu, memref, scf, tensor

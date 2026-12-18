@@ -9,8 +9,8 @@ import collections
 from functools import singledispatch
 from itertools import chain, groupby
 
-from gem import gem, optimise
-from gem.node import traversal, collect_refcount
+from gem import gem, optimise, replace
+from gem.node import collect_refcount, pre_traversal, traversal
 
 from tsfc import impero as imp, scheduling
 
@@ -96,6 +96,149 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     return ImperoC(tree, temporaries, indices)
 
 
+def compile_gem_new(assignments, prefix_ordering, remove_zeros=False, parallel_indices=()):
+    """Compiles GEM to Impero.
+
+    :arg assignments: list of (return variable, expression DAG root) pairs
+    :arg prefix_ordering: outermost loop indices
+    :arg remove_zeros: remove zero assignment to return variables
+    :arg parallel_indices: indices whose loops have independent iterations.
+        The loops over these indices are marked as parallel.
+    """
+    # Remove zeros
+    if remove_zeros:
+        def nonzero(assignment):
+            variable, expression = assignment
+            return not isinstance(expression, gem.Zero)
+        assignments = list(filter(nonzero, assignments))
+
+    # Just the expressions
+    # expressions = [expression for variable, expression in assignments]
+
+    # Everything together
+    expressions = []
+    for a in assignments:
+        expressions.append(a.assignee)
+        expressions.append(a.expression)
+
+    # # Collect indices in a deterministic order
+    # ideps = []
+    # for node in traversal(expressions):
+    #     if isinstance(node, (gem.Indexed, gem.FlexiblyIndexed)):
+    #         io = node.index_ordering()
+    #         for i1, i2 in zip(io[:-1], io[1:]):
+    #             ideps.append((i1, i2))
+    # # drop duplicates
+    # ideps = list(collections.OrderedDict.fromkeys(ideps))
+    #
+    # # gather everything
+    # indices = list(collections.OrderedDict.fromkeys(chain.from_iterable(
+    #     node.index_ordering()
+    #     for node in traversal(expressions)
+    #     if isinstance(node, (gem.Indexed, gem.FlexiblyIndexed))
+    # )))
+    #
+    # indices = order_indices(indices, ideps)
+    #
+    # # algorithm for getting *all* indices needed by an expression by looking at the dependencies
+    # def alldeps(initial):
+    #     result = []
+    #     stack = list(reversed(initial))
+    #     while stack:
+    #         item = stack.pop(0)
+    #         result.append(item)
+    #         for dependency, depender in ideps:
+    #             if depender == item:
+    #                 stack.append(dependency)
+    #
+    #     # now order them
+    #     return tuple(order_indices(result, ideps))
+    indices = list(collections.OrderedDict.fromkeys(chain.from_iterable(
+        node.index_ordering()
+        for node in traversal(expressions)
+        if isinstance(node, (gem.Indexed, gem.FlexiblyIndexed))
+    )))
+
+
+    # Build ordered index map
+    index_ordering = make_prefix_ordering(indices, prefix_ordering)
+    apply_ordering = make_index_orderer(index_ordering)
+
+    # this basically is a function that returns the indices in the ordering described by 'indices'
+    get_indices = lambda expr: apply_ordering(expr.free_indices)
+
+    # Build operation ordering
+    ops = scheduling.emit_operations_new(assignments, get_indices)
+
+    # Empty kernel
+    if len(ops) == 0:
+        raise NoopError()
+
+    # Drop unnecessary temporaries
+    ops = inline_temporaries(expressions, ops)
+
+    # Build Impero AST
+    tree = make_loop_tree(ops, get_indices, parallel_indices=frozenset(parallel_indices))
+
+    # Collect temporaries
+    temporaries = collect_temporaries(tree)
+
+    # Determine declarations
+    indices = place_declarations(tree, temporaries, get_indices)
+
+    # Prepare ImperoC (Impero AST + other data for code generation)
+    return ImperoC(tree, temporaries, indices)
+
+
+# This was lifted from an LLM. It should be possible to use existing queue and refcount
+# code but I haven't figured out how yet.
+def order_indices(nodes, edges):
+    """
+    Perform a topological sort using Kahn's algorithm.
+
+    Parameters:
+        nodes: iterable of hashable items
+            The items to order.
+        edges: iterable of (a, b)
+            Constraints meaning 'a must come before b'.
+
+    Returns:
+        A list containing one valid topological ordering.
+
+    Raises:
+        ValueError: If the graph contains a cycle.
+    """
+    # Build adjacency list and in-degree count
+    graph = collections.defaultdict(list)
+    in_degree = {node: 0 for node in nodes}
+
+    for a, b in edges:
+        graph[a].append(b)
+        in_degree[b] = in_degree.get(b, 0) + 1
+        if a not in in_degree:
+            in_degree[a] = in_degree.get(a, 0)
+
+    # Start with all nodes that have no incoming edges
+    queue = collections.deque([node for node in in_degree if in_degree[node] == 0])
+
+    order = []
+
+    while queue:
+        node = queue.popleft()
+        order.append(node)
+
+        for neighbour in graph[node]:
+            in_degree[neighbour] -= 1
+            if in_degree[neighbour] == 0:
+                queue.append(neighbour)
+
+    # If we didn't process every node, there is a cycle
+    if len(order) != len(in_degree):
+        raise ValueError("Graph contains a cycle; no valid topological ordering exists.")
+
+    return order
+
+
 def make_prefix_ordering(indices, prefix_ordering):
     """Creates an ordering of ``indices`` which starts with those
     indices in ``prefix_ordering``."""
@@ -157,7 +300,7 @@ def collect_temporaries(tree):
     return result
 
 
-def make_loop_tree(ops, get_indices, level=0):
+def make_loop_tree(ops, get_indices, level=0, parallel_indices=frozenset()):
     """Creates an Impero AST with loops from a list of operations and
     their respective free indices.
 
@@ -165,14 +308,16 @@ def make_loop_tree(ops, get_indices, level=0):
     :arg get_indices: callable mapping from GEM nodes to an ordering
                       of free indices
     :arg level: depth of loop nesting
+    :arg parallel_indices: the indices whose loops are marked as parallel
     :returns: Impero AST with loops, without declarations
     """
     keyfunc = lambda op: op.loop_shape(get_indices)[level:level+1]
     statements = []
     for first_index, op_group in groupby(ops, keyfunc):
         if first_index:
-            inner_block = make_loop_tree(op_group, get_indices, level+1)
-            statements.append(imp.For(first_index[0], inner_block))
+            index, = first_index
+            inner_block = make_loop_tree(op_group, get_indices, level+1, parallel_indices)
+            statements.append(imp.For(index, inner_block, is_parallel=index in parallel_indices))
         else:
             statements.extend(op_group)
     # Remove no-op terminals from the tree
@@ -213,7 +358,7 @@ def place_declarations(tree, temporaries, get_indices):
                   counts for each temporary in the subtree whose root
                   is ``expr``
         """
-        return AssertionError("unsupported expression type %s" % type(expr))
+        raise AssertionError(f"unsupported expression type {type(expr).__name__}")
 
     @recurse.register(imp.Terminal)
     def recurse_terminal(expr, loop_indices):
@@ -289,9 +434,66 @@ def temp_refcount(temporaries, op):
         recurse(op.expression)
     elif isinstance(op, imp.ReturnAccumulate):
         recurse(op.indexsum.children[0])
+    elif isinstance(op, imp.Assignment):
+        recurse(op.expression)
     elif isinstance(op, imp.Noop):
         pass
     else:
         raise AssertionError("unhandled operation: %s" % type(op))
 
     return counter
+
+
+@singledispatch
+def map_terminals(node, function, loops=()):
+    """Rebuild an Impero tree with ``function(loops, terminal)`` in place of each terminal.
+
+    :arg node: the root of the Impero tree.
+    :arg function: a callable that takes the enclosing :class:`~.For` nodes of a
+        terminal, outermost first, and the terminal, and returns the node that
+        replaces the terminal.
+    :arg loops: the :class:`~.For` nodes that enclose ``node``.
+    """
+    return node.reconstruct(*(map_terminals(child, function, loops) for child in node.children))
+
+
+@map_terminals.register(imp.Block)
+def map_terminals_block(node, function, loops=()):
+    return imp.Block(map_terminals(child, function, loops) for child in node.children)
+
+
+@map_terminals.register(imp.For)
+def map_terminals_for(node, function, loops=()):
+    return node.reconstruct(map_terminals(node.statement, function, (*loops, node)))
+
+
+@map_terminals.register(imp.Terminal)
+def map_terminals_terminal(node, function, loops=()):
+    return function(loops, node)
+
+
+def terminals(node):
+    """Return each terminal below an Impero node with its enclosing :class:`~.For` nodes, in execution order."""
+    found = []
+
+    def visit(loops, terminal):
+        found.append((loops, terminal))
+        return terminal
+
+    map_terminals(node, visit)
+    return found
+
+
+def rewrite_terminal(terminal, mapping):
+    """Return an Impero terminal with :func:`gem.replace` by ``mapping`` applied to each of its GEM expressions."""
+    def rewrite(value):
+        return replace(value, mapping) if isinstance(value, gem.Node) else value
+
+    return type(terminal)(*(rewrite(getattr(terminal, slot)) for slot in terminal.__slots__))
+
+
+def gem_nodes(*nodes):
+    """Return an iterator over every GEM node that the terminals below the Impero ``nodes`` refer to."""
+    found = (n for n in pre_traversal(nodes) if isinstance(n, imp.Terminal))
+    values = (getattr(t, slot) for t in found for slot in t.__slots__)
+    return pre_traversal([v for v in values if isinstance(v, gem.Node)])

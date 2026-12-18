@@ -10,7 +10,6 @@ import numpy as np
 from mpi4py import MPI
 
 from pyop3 import utils
-from pyop3.dtypes import DTypeT
 
 try:
     import cupy as cp
@@ -55,12 +54,12 @@ class Device(abc.ABC):
         pass
 
     @abc.abstractmethod
-    def empty(self, shape: int | tuple[int, ...], *, dtype: DTypeT | None = None):
+    def empty(self, shape: int | tuple[int, ...], *, dtype=None):
         """Return a new array on this device whose values are not initialized.
         """
 
     @abc.abstractmethod
-    def zeros(self, shape: int | tuple[int, ...], *, dtype: DTypeT | None = None):
+    def zeros(self, shape: int | tuple[int, ...], *, dtype=None):
         """Return a new array on this device that is filled with zeros.
         """
 
@@ -70,13 +69,13 @@ class Device(abc.ABC):
         shape: int | tuple[int, ...],
         fill_value: numbers.Number,
         *,
-        dtype: DTypeT | None = None,
+        dtype=None,
     ):
         """Return a new array on this device that is filled with fill_value.
         """
 
     @abc.abstractmethod
-    def array(self, obj: Any, *, dtype: DTypeT | None = None):
+    def array(self, obj: Any, *, dtype=None):
         """Return a new array on this device that contains a copy of obj.
         """
 

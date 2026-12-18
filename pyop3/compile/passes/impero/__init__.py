@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from gem import impero as imp
-from gem.impero_utils import ImperoC
+from tsfc import impero as imp
+from tsfc.impero_utils import ImperoC
 
 from pyop3.compile.passes.impero.item_loop import (
     assign_crossing_values, batch_items, flatten_item_temporaries, mark_atomics,
@@ -26,7 +26,7 @@ def apply_passes(impero: ImperoC, device: Device) -> imp.Block:
     Parameters
     ----------
     impero
-        The Impero code of the kernel, as `gem.impero_utils.compile_gem_new` returns it.
+        The Impero code of the kernel, as `tsfc.impero_utils.compile_gem_new` returns it.
     device
         The device that the kernel runs on.
 

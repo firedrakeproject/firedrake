@@ -10,7 +10,8 @@ from typing import Any
 
 from immutabledict import immutabledict as idict
 
-from gem import gem, impero as imp
+from gem import gem
+from tsfc import impero as imp
 
 from pyop3.compile.passes.impero.utils import is_static, is_temporary, static_extent
 
