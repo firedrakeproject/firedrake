@@ -100,6 +100,23 @@ mass-lumping in the timestepping scheme:
 
   lump_mass = True
 
+To lump the mass, we integrate the mass matrix with a quadrature rule
+whose points are the vertices of each cell. Each basis function is
+nonzero at only one vertex, so the matrix is diagonal, and the Jacobi
+preconditioner inverts it exactly. The matrix does not change in time, so
+we create the solver once, for the increment ``dp`` of :math:`p`:
+
+.. code-block:: python
+
+  dp = Function(V)
+  lumped_problem = LinearVariationalProblem(
+      inner(u, v) * dx(scheme="KMV", degree=1),
+      dt * inner(grad(phi), grad(v)) * dx,
+      dp, constant_jacobian=True)
+  lumped_solver = LinearVariationalSolver(
+      lumped_problem, solver_parameters={'ksp_type': 'preonly',
+                                         'pc_type': 'jacobi'})
+
 Now we are ready to start the timestepping loop:
 
 .. code-block:: python
@@ -127,7 +144,8 @@ the inversion to a pointwise division:
 .. code-block:: python
 
       if lump_mass:
-          p.dat.data[:] += assemble(dt * inner(nabla_grad(phi), nabla_grad(v))*dx).dat.data_ro / assemble(inner(1, v)*dx).dat.data_ro
+          lumped_solver.solve()
+          p += dp
 
 In the mass lumped case, we must now ensure that the resulting
 solution for :math:`p` satisfies the boundary conditions:

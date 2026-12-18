@@ -104,10 +104,8 @@ Now we move on to defining parameters:
   mu = 0.01
   epsilon = 0.01
 
-  m = UnitIntervalMesh(Nx)
+  m = IntervalMesh(Nx, Lx)
   mesh = ExtrudedMesh(m, layers=Ny)
-  coords = mesh.coordinates
-  coords.dat.data[:,0] = Lx*coords.dat.data[:,0]
 
 The function space chosen consists of degree 2 continuous Lagrange polynomials, and the functions :math:`\eta,\,\phi` are initialised to take the exact soliton solutions for :math:`t=0`, centered around the middle of the domain, i.e. with :math:`x_0=\frac{1}{2}L_x`:
 
