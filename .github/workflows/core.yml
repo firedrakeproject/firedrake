@@ -585,9 +585,10 @@ jobs:
           pip install pyrefly
 
           : # DROP BEFORE MERGE: this job also installs Firedrake itself, so it
-          : # needs its own copy of the FIAT stack.
+          : # needs its own copy of the FIAT stack and the Loopy branch.
           pip install --no-deps --force-reinstall --ignore-installed \
-            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/coffee-scalar-factor
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/simplex-sum-factor \
+            git+https://github.com/pbrubeck/loopy.git@pbrubeck/specialize-iname-length
 
           firedrake-clean
           pip list
@@ -633,8 +634,10 @@ jobs:
           : # going through .github/actions/install, so it needs its own copy of
           : # the FIAT stack, and for the same reason: firedrake-clean below
           : # imports Firedrake, and so the tsfc that needs those GEM changes.
+          : # The TSFC changes also need the Loopy branch until its PR merges.
           pip install --no-deps --force-reinstall --ignore-installed \
-            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/coffee-scalar-factor
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/simplex-sum-factor \
+            git+https://github.com/pbrubeck/loopy.git@pbrubeck/specialize-iname-length
 
           firedrake-clean
           pip list
