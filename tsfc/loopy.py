@@ -545,25 +545,6 @@ def _expression_indexed(expr, ctx):
     return p.Subscript(var, rank)
 
 
-@_expression.register(gem.FlexiblyIndexed)
-def _expression_flexiblyindexed(expr, ctx):
-    var = expression(expr.children[0], ctx)
-
-    rank = []
-    for off, idxs in expr.dim2idxs:
-        rank_ = [expression(off, ctx)]
-        for index, stride in idxs:
-            if isinstance(index, gem.Index):
-                rank_.append(p.Product((ctx.active_indices[index], expression(stride, ctx))))
-            elif isinstance(index, gem.VariableIndex):
-                rank_.append(p.Product((expression(index.expression, ctx), expression(stride, ctx))))
-            else:
-                raise ValueError(f"Expecting Index or VariableIndex, not {type(index)}")
-        rank.append(p.Sum(tuple(rank_)))
-
-    return p.Subscript(var, tuple(rank))
-
-
 @_expression.register(Integral)
 def _expression_numbers_integral(expr, ctx):
     return expr
