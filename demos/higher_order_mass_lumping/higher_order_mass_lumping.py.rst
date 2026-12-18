@@ -222,8 +222,6 @@ Now we are ready to start the time-stepping loop:
             snapshots.append(u_n.copy(deepcopy=True))
 
 Finally, we plot each snapshot with matplotlib, and save the plots as an animation.
-We use filled contours because a GIF file is much smaller when the plots have few colors.
-The levels are closer together near zero, where most of the values of the solution lie, and consecutive levels are equally spaced in the colormap.
 
 The KMV degree 4 element includes degree 5 bubble functions, therefore, adequate plotting resolution is essential to represent the solution within each cell. The default in :func:`tricontourf <firedrake.pyplot.tricontourf>` of `num_sample_points=10` is too coarse for this purpose; we use `num_sample_points=64`:
 
