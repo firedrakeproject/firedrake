@@ -15,6 +15,8 @@ def mh():
 def test_poisson_gmg(mh, family, degree):
     test_params = {
         "ksp_type": "cg",
+        "ksp_norm_type": "natural",
+        "ksp_rtol": 1E-8,
         "ksp_max_it": 10,
         "pc_type": "mg",
         "mg_levels_ksp_type": "chebyshev",
@@ -36,5 +38,8 @@ def test_poisson_gmg(mh, family, degree):
     a = inner(grad(u), grad(v))*dx
     L = action(a, uex)
 
+    for bc in bcs:
+        bc.apply(uh)
+    initial_error = norm(grad(uex - uh))
     solve(a == L, uh, bcs=bcs, solver_parameters=test_params)
-    assert errornorm(uex, uh) / norm(uex) < 1E-8
+    assert norm(grad(uex - uh)) / initial_error < 1.5 * test_params["ksp_rtol"]
