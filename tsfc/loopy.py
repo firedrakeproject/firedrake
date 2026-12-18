@@ -628,7 +628,15 @@ def _expression_variable(expr, ctx):
 @_expression.register(gem.Indexed)
 def _expression_indexed(expr, ctx):
     rank = ctx.fetch_multiindex(expr.multiindex)
-    var = expression(expr.children[0], ctx)
+    aggregate = expr.aggregate
+    if isinstance(aggregate, gem.ComponentTensor) and aggregate not in ctx.gem_to_pymbolic:
+        body, = aggregate.children
+        replacements = dict(zip(aggregate.multiindex, expr.multiindex))
+        indices = tuple(replacements.get(i, i) for i in ctx.indices[body])
+        var = ctx.gem_to_pymbolic[body]
+        return p.Subscript(var, ctx.fetch_multiindex(indices)) if indices else var
+
+    var = expression(aggregate, ctx)
     if isinstance(var, p.Subscript):
         rank = var.index + rank
         var = var.aggregate

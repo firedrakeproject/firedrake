@@ -126,6 +126,21 @@ def test_linear_maps_with_reused_bound_index():
     assert numpy.array_equal(evaluate_monomials(terms, (i, j)), numpy.outer(sums, sums))
 
 
+def test_multiplicity_of_summands_in_linear_maps():
+    i, j = indices(2)
+    x = numpy.array([2., 3.])
+    y = numpy.array([1., 4.])
+    a = Literal(x)
+    b = Literal(y)
+    left = a[i] + b[i] + a[i]
+    right = a[j] + b[j] + b[j]
+    terms = MonomialSum()
+    terms.add((), (left, right), one)
+
+    expected = numpy.outer(2 * x + y, x + 2 * y)
+    assert numpy.array_equal(evaluate_monomials(terms, (i, j)), expected)
+
+
 if __name__ == "__main__":
     import os
     import sys
