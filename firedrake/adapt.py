@@ -657,27 +657,29 @@ class GoalOrientedMarker:
 class EigenvalueAdaptiveMarker:
     """Mark cells for adaptive refinement of an eigenvalue.
 
-    Estimate the error ``lambda - lambda_h`` in the first converged eigenvalue of a
-    symmetric eigenproblem ``A(u, v) = lambda M(u, v)``. The residual of the
-    discrete eigenpair ``(lambda_h, u_h)`` is
+    Estimate the error ``lambda - lambda_h`` in the first converged eigenvalue
+    of a real symmetric problem ``A(u, v) = lambda M(u, v)``. The discrete
+    eigenfunction satisfies ``M(u_h, u_h) = 1`` under mass normalisation.
+    Define the residual of the eigenvalue equation by
 
     .. math::
 
-        F(u_h; v) = A(u_h, v) - \\lambda_h M(u_h, v).
+        F(u_h, \\lambda_h; v) = A(u_h, v) - \\lambda_h M(u_h, v).
 
-    Since ``A`` is symmetric, ``F(u_h; u) = (lambda - lambda_h) M(u, u_h)`` for an
-    exact eigenpair ``(lambda, u)``. If ``u`` is scaled so that
-    ``M(u, u_h) = M(u_h, u_h)``, the error is
+    By symmetry, the exact eigenfunction also solves the dual problem.
+    Scale it to give ``w`` such that ``M(u_h, w) = M(u_h, u_h)``. Testing
+    the exact equation with ``u_h`` and splitting ``w = (w - u_h) + u_h``
+    gives
 
     .. math::
 
-        \\lambda - \\lambda_h = \\frac{F(u_h; u - u_h) + F(u_h; u_h)}{M(u_h, u_h)}.
+        \\lambda - \\lambda_h =
+        \\frac{F(u_h, \\lambda_h; w - u_h) + F(u_h, \\lambda_h; u_h)}{M(u_h, u_h)}.
 
-    ``u`` is replaced with the eigenfunction ``u_+`` computed in a space of
-    higher degree (Heuveline and Rannacher, 2001). The first term is the
-    discretisation error estimate, and it is distributed over the cells.
-    The second term is the solver error, which is zero when ``lambda_h`` is the
-    Rayleigh quotient of ``u_h``.
+    Approximate ``w`` by solving the same eigenproblem in a space of higher
+    degree and scaling the result. Distribute the first term over the cells
+    to estimate the discretisation error. The second term is the solver
+    error, which vanishes when ``lambda_h`` is the Rayleigh quotient of ``u_h``.
 
     Pass the marker as the ``marking_callback`` of a `~.LinearEigensolver`
     and set ``eps_grid_sequence``. The marker appends a `GoalEstimate` to
@@ -729,6 +731,10 @@ class EigenvalueAdaptiveMarker:
 
     References
     ----------
+    Bangerth, W. and Rannacher, R., 2003. Adaptive Finite Element Methods
+    for Differential Equations, equations (7.3) and (7.10).
+    https://doi.org/10.1007/978-3-0348-7605-6
+
     Heuveline, V. and Rannacher, R., 2001: "A posteriori error control for
     finite element approximations of elliptic eigenvalue problems".
     https://doi.org/10.1023/A:1014291224961
@@ -793,7 +799,7 @@ class EigenvalueAdaptiveMarker:
         scale = mass / assemble(_replace_arguments(problem.M, primal_high, current_solution))
         primal_error = Function(high_space).interpolate(scale * primal_high - current_solution)
 
-        # F(u_h; v) = A(u_h, v) - lambda_h M(u_h, v), divided by M(u_h, u_h).
+        # Divide the residual by M(u_h, u_h) to allow for any scale of u_h.
         v, _ = problem.A.arguments()
         F = (1 / mass) * (_replace_arguments(problem.A, v, current_solution)
                           - eigenvalue * _replace_arguments(problem.M, v, current_solution))
@@ -813,7 +819,7 @@ class EigenvalueAdaptiveMarker:
             report = [("degrees of freedom", estimate.num_dofs),
                       ("eigenvalue", estimate.goal),
                       ("discretisation error", estimate.discretisation_error),
-                      ("solver error F(u_h; u_h)", estimate.solver_error),
+                      ("solver error", estimate.solver_error),
                       ("error estimate eta", estimate.error_estimate),
                       ("true error", estimate.true_error),
                       ("effectivity index", estimate.effectivity_index)]
