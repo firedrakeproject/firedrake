@@ -164,7 +164,9 @@ def compute_form_data(form,
 
 
 def extract_firedrake_constants(a):
-    """Build a sorted list of all constants in a"""
+    r"""
+    Build a sorted list of all constants in a.
+    """
     return sorted_by_count(extract_type(a, TSFCConstantMixin))
 
 
@@ -212,11 +214,18 @@ def entity_avg(integrand, measure, argument_multiindices):
 
 def preprocess_expression(expression, complex_mode=False,
                           do_apply_restrictions=False):
-    """Imitates the compute_form_data processing pipeline.
+    r"""
+    Imitate the compute_form_data processing pipeline.
 
-    :arg complex_mode: Are we in complex UFL mode?
-    :arg do_apply_restrictions: Propogate restrictions to terminals?
+    Parameters
+    ----------
+    complex_mode : bool
+        Are we in complex UFL mode?
+    do_apply_restrictions : bool
+        Propagate restrictions to terminals?
 
+    Notes
+    -----
     Useful, for example, to preprocess non-scalar expressions, which
     are not and cannot be forms.
     """
@@ -250,9 +259,15 @@ class PickRestriction(DAGTraverser):
     """Pick out parts of an expression with specified restrictions on
     the arguments.
 
-    :arg test: The restriction on the test function.
-    :arg trial:  The restriction on the trial function.
+    Parameters
+    ----------
+    test : str | None
+        The restriction on the test function.
+    trial : str | None
+        The restriction on the trial function.
 
+    Notes
+    -----
     Returns those parts of the expression that have the requested
     restrictions, or else :class:`ufl.classes.Zero` if no such part
     exists.
@@ -310,12 +325,20 @@ def ufl_reuse_if_untouched(o, *ops):
 
 @singledispatch
 def _simplify_abs(o, self, in_abs):
-    """Single-dispatch function to simplify absolute values.
+    r"""
+    Simplify absolute values using single dispatch.
 
-    :arg o: UFL node
-    :arg self: Callback handler for recursion
-    :arg in_abs: Is ``o`` inside an absolute value?
+    Parameters
+    ----------
+    o : ufl.core.expr.Expr
+        UFL node.
+    self : collections.abc.Callable
+        Callback handler for recursion.
+    in_abs : bool
+        Is ``o`` inside an absolute value?
 
+    Notes
+    -----
     When ``in_abs`` we must return a non-negative value, potentially
     by wrapping the returned node with ``Abs``.
     """
@@ -400,7 +423,9 @@ def simplify_abs(expression, complex_mode):
 
 
 class TSFCConstantMixin:
-    """ Mixin class to identify Constants """
+    r"""
+    Mixin class to identify Constants.
+    """
 
     def __init__(self):
         pass
