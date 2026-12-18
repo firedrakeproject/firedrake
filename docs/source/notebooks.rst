@@ -130,3 +130,4 @@ The notebooks
    notebooks/10-sum-factorisation
    notebooks/11-extract-adjoint-solutions
    notebooks/12-HPC_demo
+   notebooks/14-pyop3-advanced
