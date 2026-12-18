@@ -200,3 +200,14 @@ def test_submesh_base_facet_integral_hex_2_processes(family_degree, nelem):
 @pytest.mark.parametrize('nelem', [2, 4, 8])
 def test_submesh_base_facet_integral_hex_4_processes(family_degree, nelem):
     _test_submesh_base_facet_integral_hex(family_degree, nelem)
+
+
+@pytest.mark.parallel([1, 2])
+def test_submesh_selects_named_facets():
+    mesh = UnitSquareMesh(1, 1, facet_subdomain_names={"region": [1, 2]})
+    V = FunctionSpace(mesh, "DG", 0)
+    cells = Function(V).assign(1)
+    mesh.mark_entities(cells, 3, label_name="region")
+
+    submesh = Submesh(mesh, subdim=1, subdomain_id="region")
+    assert assemble(1 * dx(domain=submesh)) == pytest.approx(2)

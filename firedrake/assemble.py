@@ -943,9 +943,14 @@ class ParloopFormAssembler(FormAssembler):
         self._needs_zeroing = needs_zeroing
         self._pyop3_compiler_parameters = pyop3_compiler_parameters or {}
         self._access = access
-        self._parloops = {}
+        self._mesh_topologies = get_mesh_topologies(form)
 
-    @with_heavy_caches(lambda self, *a, **kw: get_mesh_topologies(self._form))
+    @op3.cache.cached_property_until(lambda self: tuple(mesh._label_version for mesh in self._mesh_topologies))
+    def _parloops(self) -> dict:
+        """Cache loops until a label changes the points over which they iterate."""
+        return {}
+
+    @with_heavy_caches(lambda self, *a, **kw: self._mesh_topologies)
     def assemble(self, tensor=None, current_state=None):
         """Assemble the form.
 
@@ -1054,7 +1059,8 @@ class ParloopFormAssembler(FormAssembler):
         # example, a subfunction of a mixed function needs different loops from
         # a standalone function on the same space.
         key = self._as_pyop3_type(tensor).axis_trees
-        parloops_ = self._parloops.get(key)
+        cache = self._parloops
+        parloops_ = cache.get(key)
         if parloops_ is None:
             parloops_ = []
             for local_kernel, subdomain_id in self.local_kernels:
@@ -1076,7 +1082,7 @@ class ParloopFormAssembler(FormAssembler):
                     parloop_builder.setup_callables,
                     subtensor.name,
                 ))
-            self._parloops[key] = parloops_
+            cache[key] = parloops_
 
         return parloops_
 
@@ -1379,7 +1385,8 @@ def _sparsity_cache_key(test, trial, mat_spec, maps_and_regions):
     if isinstance(mat_spec, op3.NestedPetscMatInitBufferSpec):
         # The blocks of a nested spec are stored in an array that cannot be hashed
         mat_spec = tuple(map(tuple, mat_spec.submat_specs))
-    return (test.function_space(), trial.function_space(), mat_spec, maps_and_regions)
+    label_versions = tuple(mesh.topology._label_version for (mesh, _, _), _ in maps_and_regions)
+    return (test.function_space(), trial.function_space(), mat_spec, maps_and_regions, label_versions)
 
 
 class ExplicitMatrixAssembler(ParloopFormAssembler):

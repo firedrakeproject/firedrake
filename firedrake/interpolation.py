@@ -59,9 +59,10 @@ class InterpolateOptions:
 
     Parameters
     ----------
-    subdomain_id : int | tuple[int, ...] | str
-        The subdomain IDs of the target cells over which to interpolate.
-        Strings must be ``"everywhere"`` or ``"otherwise"``.
+    subdomain_id : int | str | tuple[int | str, ...]
+        Select target cells by integer marker or PETSc label name.
+        A name selects all cells that have a value in the label.
+        The special names ``"everywhere"`` and ``"otherwise"`` select all cells.
         The default is ``"everywhere"``, which selects all target cells.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
@@ -90,7 +91,7 @@ class InterpolateOptions:
         the :meth:`interpolate` method or (b) set to zero.
         Ignored if interpolating within the same mesh or onto a :func:`.VertexOnlyMesh`.
     """
-    subdomain_id: int | tuple[int, ...] | Literal["everywhere", "otherwise"] = "everywhere"
+    subdomain_id: int | str | tuple[int | str, ...] = "everywhere"
     access: op3.Intent | None = None
     allow_missing_dofs: bool = False
     default_missing_val: float | None = None

@@ -205,3 +205,12 @@ def test_high_order_location_extruded():
     mesh = Mesh(f)
     cells = mesh.comm.allgather(mesh.locate_cell([0.25, -0.6, 0.1], tolerance=0.001))
     assert any(c is not None for c in cells)
+
+
+def test_mesh_from_coordinates_uses_tolerance():
+    base = UnitSquareMesh(1, 1)
+    V = base.coordinates.function_space()
+    x = Function(V).interpolate(SpatialCoordinate(base))
+    mesh = Mesh(x, tolerance=0.01)
+
+    assert mesh.locate_cell([1.1, 0.5]) is None
