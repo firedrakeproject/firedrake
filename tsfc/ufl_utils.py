@@ -24,12 +24,13 @@ from ufl.corealg.dag_traverser import DAGTraverser
 from ufl.geometry import QuadratureWeight
 from ufl.geometry import Jacobian, JacobianDeterminant, JacobianInverse
 from ufl.classes import (Abs, Argument, CellOrientation,
-                         Expr, FloatValue, Division,
+                         Expr, FloatValue, Division, FormArgument,
                          Curl, Div, Grad, MultiIndex, Product, ReferenceCurl,
                          ReferenceDiv, ReferenceGrad, ReferenceValue, Restricted, Terminal,
                          ScalarValue, Sqrt, Zero, CellVolume, FacetArea)
 from ufl.utils.sorting import sorted_by_count
 from ufl.domain import extract_domains
+from ufl.functionspace import AbstractFunctionSpace
 
 import gem
 from gem.node import MemoizerArg
@@ -256,8 +257,8 @@ def preprocess_expression(expression, complex_mode=False,
 
 
 class PickRestriction(DAGTraverser):
-    """Pick out parts of an expression with specified restrictions on
-    the arguments.
+    r"""
+    A UFL traverser that selects terms by their argument restrictions.
 
     Parameters
     ----------
@@ -265,16 +266,22 @@ class PickRestriction(DAGTraverser):
         The restriction on the test function.
     trial : str | None
         The restriction on the trial function.
+    derivative_orders : dict | None
+        The highest derivative order for each function space and restriction.
+        If supplied, update this dictionary as the traversal visits each
+        modified terminal.
 
     Notes
     -----
-    Returns those parts of the expression that have the requested
-    restrictions, or else :class:`ufl.classes.Zero` if no such part
-    exists.
+    Keep the terms with the requested restrictions and replace the others
+    with :class:`ufl.classes.Zero`.
     """
-    def __init__(self, test=None, trial=None):
+
+    def __init__(self, test: str | None = None, trial: str | None = None, *,
+                 derivative_orders: dict[tuple[AbstractFunctionSpace, str | None], int] | None = None) -> None:
         super().__init__()
         self.restrictions = {0: test, 1: trial}
+        self.derivative_orders = derivative_orders
 
     @singledispatchmethod
     def process(self, o: Expr) -> Expr:
@@ -306,13 +313,12 @@ class PickRestriction(DAGTraverser):
         mt = analyse_modified_terminal(o)
         t = mt.terminal
         r = mt.restriction
-        if isinstance(t, Argument) and r in ['+', '-']:
-            if r == self.restrictions[t.number()]:
-                return o
-            else:
-                return Zero(o.ufl_shape, o.ufl_free_indices, o.ufl_index_dimensions)
-        else:
-            return o
+        if isinstance(t, Argument) and r is not None and r != self.restrictions[t.number()]:
+            return Zero(o.ufl_shape, o.ufl_free_indices, o.ufl_index_dimensions)
+        if self.derivative_orders is not None and mt.local_derivatives and isinstance(t, FormArgument):
+            key = (t.ufl_function_space(), r)
+            self.derivative_orders[key] = max(mt.local_derivatives, self.derivative_orders.get(key, 0))
+        return o
 
 
 def ufl_reuse_if_untouched(o, *ops):
