@@ -234,17 +234,17 @@ def detect_os() -> "OS":
         except OSError:
             pass
         else:
-            if os_info["NAME"] == "Ubuntu":
-                if os_info["VERSION_ID"] == "24.04":
-                    if platform.machine() == "x86_64":
-                        return OS.UBUNTU_2404_X86_64
-                    elif platform.machine() == "aarch64":
-                        return OS.UBUNTU_2404_AARCH64
-                if os_info["VERSION_ID"] == "26.04":
-                    if platform.machine() == "x86_64":
-                        return OS.UBUNTU_2604_X86_64
-                    elif platform.machine() == "aarch64":
-                        return OS.UBUNTU_2604_AARCH64
+            ubuntu_codename = os_info.get("UBUNTU_CODENAME")
+            if ubuntu_codename == "noble":  # 24.04
+                if platform.machine() == "x86_64":
+                    return OS.UBUNTU_2404_X86_64
+                elif platform.machine() == "aarch64":
+                    return OS.UBUNTU_2404_AARCH64
+            elif ubuntu_codename == "resolute":  # 26.04
+                if platform.machine() == "x86_64":
+                    return OS.UBUNTU_2604_X86_64
+                elif platform.machine() == "aarch64":
+                    return OS.UBUNTU_2604_AARCH64
             elif os_info["NAME"] == "Fedora Linux":
                 if os_info["VERSION_ID"] == "44":
                     if platform.machine() == "x86_64":
