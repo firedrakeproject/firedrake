@@ -96,18 +96,11 @@ def _compile_static(op, compiler_parameters: ParsedCompilerParameters) -> tuple:
     executable, arguments, buffer_intents = compiler.finalize_kernel(function_name, compiler_parameters, compiler_options)
     del compiler  # the compiler is done, don't touch it again
 
-    # Replace buffers with their indices, dropping any temporaries. Also
-    # match the calling order for the kernel.
-    # NOTE: The kernel_name_to_buffer_info attr can be figured out by the context at finalisation
+    # Replace buffers with their indices, so the result can be cached to disk
     kernel_name_to_buffer_info = {}
     buffer_intents_by_index = {}
-    for kernel_arg_name in arguments.keys():
-        # hack
-        if kernel_arg_name.startswith("t_"):
-            continue
-        buf_view = arguments[kernel_arg_name]
+    for kernel_arg_name, buf_view in arguments.items():
         buf_index = op.preprocessed_buffers.index(buf_view.buffer)
-
         kernel_name_to_buffer_info[kernel_arg_name] = (buf_index, buf_view.nest_indices)
         buffer_intents_by_index[buf_index] = buffer_intents[buf_view.buffer]
 

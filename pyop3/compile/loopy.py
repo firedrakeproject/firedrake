@@ -764,10 +764,16 @@ class LoopyCompiler(Pyop3Compiler):
         else:
             petsc_events = ()
 
+        # Match arguments to the calling order for the kernel and drop any
+        # temporaries
         kernel_name_to_buffer_map = utils.invert_mapping(self.kernel_names)
         sorted_kernel_names = {}
         for key in sorted(kernel_name_to_buffer_map.keys()):
-            sorted_kernel_names[key] = kernel_name_to_buffer_map[key]
+            buf_view = kernel_name_to_buffer_map[key]
+            if isinstance(buf_view.buffer, pyop3.buffer.ConcreteBuffer):
+                sorted_kernel_names[key] = buf_view
+            else:
+                assert isinstance(buf_view.buffer, pyop3.buffer.NullBuffer)
 
         return (
             LoopyExecutable(
