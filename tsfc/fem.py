@@ -95,15 +95,18 @@ class ContextBase(ProxyKernelInterface):
         return is_complex(self.scalar_type)
 
     def entity_selector(self, callback, domain, restriction):
-        """Selects code for the correct entity at run-time.  Callback
+        r"""
+        Select code for the correct entity at run-time.  Callback
         generates code for a specified entity.
 
         This function passes ``callback`` the entity number.
 
-        :arg callback: A function to be called with an entity number
-                       that generates code for that entity.
-        :arg restriction: Restriction of the modified terminal, used
-                          for entity selection.
+        Parameters
+        ----------
+        callback : collections.abc.Callable
+            A function to be called with an entity number that generates code for that entity.
+        restriction : str | None
+            Restriction of the modified terminal, used for entity selection.
         """
         if len(self.entity_ids(domain)) == 1:
             return callback(self.entity_ids(domain)[0])
@@ -118,10 +121,15 @@ class ContextBase(ProxyKernelInterface):
         return {}
 
     def dual_evaluation_config(self, domain, restriction):
-        """Kernel config for dual-evaluating a nested Interpolate at ``domain``.
+        r"""
+        Configure the kernel for dual-evaluating a nested Interpolate at ``domain``.
 
-        :arg domain: the domain the nested Interpolate is evaluated on.
-        :arg restriction: restriction of the modified terminal wrapping it.
+        Parameters
+        ----------
+        domain : ufl.domain.Mesh | None
+            The domain the nested Interpolate is evaluated on.
+        restriction : str | None
+            Restriction of the modified terminal wrapping it.
         """
         return dict(
             interface=CellVolumeKernelInterface(self, domain, restriction),
@@ -195,14 +203,18 @@ class CellVolumeKernelInterface(CellKernelInterface):
 
 
 class CoordinateMapping(PhysicalGeometry):
-    """Callback class that provides physical geometry to FInAT elements.
+    r"""
+    Callback class that provides physical geometry to FInAT elements.
 
     Required for elements whose basis transformation requires physical
     geometry such as Argyris and Hermite.
 
-    :arg mt: The modified terminal whose element will be tabulated.
-    :arg interface: The interface carrying information (generally a
-        :class:`PointSetContext`).
+    Parameters
+    ----------
+    mt : tsfc.modified_terminals.ModifiedTerminal
+        The modified terminal whose element will be tabulated.
+    interface : tsfc.fem.PointSetContext
+        The interface carrying information (generally a :class:`PointSetContext`).
     """
     def __init__(self, mt, interface):
         super().__init__()
@@ -210,11 +222,20 @@ class CoordinateMapping(PhysicalGeometry):
         self.interface = interface
 
     def preprocess(self, expr, context):
-        """Preprocess a UFL expression for translation.
+        r"""
+        Preprocess a UFL expression for translation.
 
-        :arg expr: A UFL expression
-        :arg context: The translation context.
-        :returns: A new UFL expression
+        Parameters
+        ----------
+        expr : ufl.core.expr.Expr
+            A UFL expression.
+        context : tsfc.fem.ContextBase
+            The translation context.
+
+        Returns
+        -------
+        ufl.core.expr.Expr
+            A new UFL expression.
         """
         domain = extract_unique_domain(self.mt.terminal)
         ifacet = self.interface.domain_integral_type_map[domain].startswith("interior_facet")
@@ -321,7 +342,9 @@ class CoordinateMapping(PhysicalGeometry):
         return self.translate_point_expression(expr)
 
     def physical_points(self, point_set, entity=None):
-        """Converts point_set from reference to physical space"""
+        r"""
+        Converts point_set from reference to physical space.
+        """
         expr = SpatialCoordinate(extract_unique_domain(self.mt.terminal))
         point_shape, = point_set.expression.shape
         if entity is not None:
@@ -731,12 +754,22 @@ class Translator(DAGTraverser):
 
 @singledispatch
 def translate(terminal, mt, ctx):
-    """Translates modified terminals into GEM.
+    r"""
+    Translate modified terminals into GEM.
 
-    :arg terminal: terminal, for dispatching
-    :arg mt: analysed modified terminal
-    :arg ctx: translator context
-    :returns: GEM translation of the modified terminal
+    Parameters
+    ----------
+    terminal : ufl.core.expr.Expr
+        Terminal, for dispatching.
+    mt : tsfc.modified_terminals.ModifiedTerminal
+        Analysed modified terminal.
+    ctx : object
+        Translator context.
+
+    Returns
+    -------
+    gem.node.Node
+        GEM translation of the modified terminal.
     """
     raise AssertionError(f"Cannot handle terminal type: {type(terminal)}")
 
@@ -1136,14 +1169,18 @@ def _make_quad_multiindex_permuted(domain, mt, ctx):
 
 
 def compile_ufl(expression, context, point_sum=False):
-    """Translate a UFL expression to GEM.
+    r"""
+    Translate a UFL expression to GEM.
 
-    :arg expression: The UFL expression to compile.
-    :arg context: translation context - either a :class:`GemPointContext`
-        or :class:`PointSetContext`
-    :arg point_sum: If ``true``, return a `gem.IndexSum` of the final
-        gem expression along the ``context.point_indices`` (if present).
-   """
+    Parameters
+    ----------
+    expression : ufl.core.expr.Expr
+        The UFL expression to compile.
+    context : tsfc.fem.ContextBase
+        Translation context - either a :class:`GemPointContext` or :class:`PointSetContext`.
+    point_sum : bool
+        If ``true``, return a `gem.IndexSum` of the final gem expression along the ``context.point_indices`` (if present).
+    """
 
     # Abs-simplification
     expression = simplify_abs(expression, context.complex_mode)
