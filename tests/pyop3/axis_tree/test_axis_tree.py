@@ -83,3 +83,23 @@ def test_axis_forest_getitem_cache_is_bounded():
     gc.collect()
 
     assert sum(ref() is not None for ref in refs) < nindices
+
+
+def test_build_axis_tree_from_iterable():
+    a = op3.AxisComponent(2, "a")
+    b = op3.AxisComponent(4, "b")
+    c = op3.AxisComponent(6, "c")
+    axis_1 = op3.Axis([c], "axis_1")
+    axis_2 = op3.Axis([a, b], "axis_2")
+
+    # This is a valid tree since only the leaf is
+    # a multi-component axis
+    tree = op3.AxisTree.from_iterable([axis_1, axis_2])
+    expected_tree = op3.AxisTree.from_nest({axis_1: [axis_2]})
+
+    assert tree == expected_tree
+
+    # This isn't a valid tree since the multi-component axis
+    # isn't a leaf, so we expect this to raise
+    with pytest.raises(op3.labeled_tree.InvalidTreeException):
+        op3.AxisTree.from_iterable([axis_2, axis_1])
