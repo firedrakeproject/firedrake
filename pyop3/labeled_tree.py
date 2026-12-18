@@ -150,7 +150,6 @@ class LabeledTree(AbstractLabeledTreeLike):
         node_map = {}
         path = idict()
         for i, node in enumerate(nodes):
-            assert node.label is not DECIDE, "old API"
             node_map.update({path: node})
             if i < len(nodes) - 1:
                 if node.degree != 1:
