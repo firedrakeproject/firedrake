@@ -6,22 +6,64 @@ What this module does is independent of the generated code target.
 """
 
 import collections
+from collections.abc import Iterable, Sequence
 from functools import singledispatch
 from itertools import chain, groupby
+from math import prod
+from typing import NamedTuple
 
 from gem import gem, optimise
+from gem.jagged import compact_index_layout
 from gem.node import collect_refcount, post_traversal, traversal, traversal_children
 
 from tsfc import impero as imp, scheduling
 
 
-# ImperoC is named tuple for C code generation.
-#
-# Attributes:
-#     tree        - Impero AST describing the loop structure and operations
-#     temporaries - List of GEM expressions which have assigned temporaries
-#     indices     - Indices for declarations and referencing values
-ImperoC = collections.namedtuple('ImperoC', ['tree', 'temporaries', 'indices'])
+class ImperoC(NamedTuple):
+    r"""
+    An Impero loop tree and the storage for its temporaries.
+
+    Attributes
+    ----------
+    tree : tsfc.impero.Block
+        The outermost block of the loop tree.
+    temporaries : list[gem.gem.Node]
+        The expressions to store, in order of evaluation.
+    indices : dict[gem.gem.Node, tuple[gem.gem.Index, ...]]
+        The loop indices that distinguish the stored values of each expression.
+    """
+
+    tree: imp.Block
+    temporaries: list[gem.Node]
+    indices: dict[gem.Node, tuple[gem.Index, ...]]
+
+    def temporary_layout(self, temporary: gem.Node) -> tuple[tuple[int, ...], tuple]:
+        r"""
+        Return the shape and indices for a temporary.
+
+        Parameters
+        ----------
+        temporary : gem.gem.Node
+            The expression to store.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The shape of the array, including the value shape of the expression.
+        tuple
+            The loop indices for each axis before the value axes. A tuple of
+            indices selects one entry on a compact simplex lattice.
+        """
+        shape, indices = compact_index_layout(self.indices[temporary])
+        return shape + temporary.shape, indices
+
+    @property
+    def storage_cost(self) -> int:
+        r"""
+        The number of scalar entries in writable temporaries.
+        """
+        return sum(prod(self.temporary_layout(t)[0]) for t in self.temporaries
+                   if not isinstance(t, gem.Constant))
 
 
 class NoopError(Exception):
@@ -79,7 +121,9 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     get_indices = lambda expr: apply_ordering(expr.free_indices)
     output_indices = {i for variable, _ in assignments for i in variable.free_indices}
 
-    def get_loop_indices(expr: gem.Node) -> tuple[gem.Index, ...]:
+    has_lattice = any(isinstance(i, gem.JaggedIndex) for i in index_ordering)
+
+    def get_loop_indices(expr: gem.Node, reduction: tuple[gem.Index, ...] = ()) -> tuple[gem.Index, ...]:
         r"""
         Return the indices of the loops that evaluate an expression.
 
@@ -94,6 +138,11 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
         ----------
         expr : gem.gem.Node
             The expression to evaluate.
+        reduction : tuple[gem.gem.Index, ...]
+            The indices over which the expression is accumulated. On a lattice,
+            put these loops inside the others, so that each entry of the result
+            is a short sum that the code generator can unroll. An index whose
+            parent is in the reduction must remain inside the loop of its parent.
 
         Returns
         -------
@@ -104,7 +153,12 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
         if (isinstance(expr, gem.ComponentTensor)
                 and output_indices.isdisjoint(expr.multiindex)):
             indices = (*indices, *expr.multiindex)
-        return apply_ordering(indices)
+        indices = apply_ordering(indices)
+        if has_lattice and reduction:
+            outer = tuple(i for i in indices if i not in reduction)
+            if not any(p in reduction for i in outer for p in i.parents):
+                return outer + apply_ordering(reduction)
+        return indices
 
     # Build operation ordering
     ops = scheduling.emit_operations(
@@ -130,13 +184,123 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     return ImperoC(tree, temporaries, indices)
 
 
-def make_prefix_ordering(indices, prefix_ordering):
+def compile_integrals(assignments: Sequence[tuple[gem.Node, gem.Node]],
+                      quadrature_indices: Sequence[gem.Index], return_increments: bool) -> ImperoC:
     r"""
-    Create an ordering of ``indices`` which starts with those
-    indices in ``prefix_ordering``.
+    Compile the integrals with the loop order that uses the least storage.
+
+    Parameters
+    ----------
+    assignments : collections.abc.Sequence[tuple[gem.gem.Node, gem.gem.Node]]
+        The output variables and their integrands.
+    quadrature_indices : collections.abc.Sequence[gem.gem.Index]
+        The indices of the quadrature points.
+    return_increments : bool
+        Whether the kernel will add to the output.
+
+    Returns
+    -------
+    tsfc.impero_utils.ImperoC
+        The loop tree and its temporaries.
     """
-    # Need to return deterministically ordered indices
-    return tuple(prefix_ordering) + tuple(k for k in indices if k not in prefix_ordering)
+    orders = index_orderings(assignments, quadrature_indices)
+    candidates = (compile_gem(assignments, order, remove_zeros=return_increments,
+                              emit_return_accumulate=return_increments)
+                  for order in orders)
+    if len(orders) == 1:
+        return next(candidates)
+    return min(candidates, key=lambda program: program.storage_cost)
+
+
+def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
+                    quadrature_indices: Sequence[gem.Index]) -> tuple[tuple[gem.Index, ...], ...]:
+    r"""
+    Return candidate loop orders for the integrals.
+
+    Parameters
+    ----------
+    assignments : collections.abc.Sequence[tuple[gem.gem.Node, gem.gem.Node]]
+        The output variables and their integrands.
+    quadrature_indices : collections.abc.Sequence[gem.gem.Index]
+        The indices of the quadrature points.
+
+    Returns
+    -------
+    tuple[tuple[gem.gem.Index, ...], ...]
+        The loop orders in order of preference for equal storage.
+    """
+    quadrature_indices = tuple(dict.fromkeys(quadrature_indices))
+    expressions = [expr for _, expr in assignments]
+    # An unrolled scatter stores the lattice in a tensor. Its indices no
+    # longer appear in the output variable.
+    outputs = (i for var, _ in assignments for i in var.index_ordering())
+    tensors = gem.extract_type(expressions, gem.ComponentTensor)
+    stored = (i for tensor in tensors for i in tensor.multiindex if isinstance(i, gem.JaggedIndex))
+    arguments = tuple(dict.fromkeys(chain(outputs, stored)))
+    modes = tuple(i for i in arguments if isinstance(i, gem.JaggedIndex))
+    if modes and any(i.extent > 1 for i in quadrature_indices):
+        # Put the lattice indices outside the quadrature loops so that
+        # each inner loop reads a contiguous row of the basis table.
+        sums = gem.extract_type(expressions, gem.IndexSum)
+        summed = (i for node in sums for i in node.multiindex if isinstance(i, gem.JaggedIndex))
+        lattice = tuple(dict.fromkeys(chain(modes, summed)))
+        remaining = tuple(i for i in arguments if i not in modes)
+        return (lattice + quadrature_indices + remaining,)
+
+    # For T[i, q] = sum_r B[i, r] * f[q, r], the order q, i, r lets
+    # the inner loop accumulate into a scalar. Also try the order of
+    # nested reductions and the original order of the quadrature points.
+    quadrature = set(quadrature_indices)
+    orderings = {}
+    for variable, expression in assignments:
+        free = set(variable.free_indices)
+        direct = isinstance(expression, gem.IndexSum) and set(expression.free_indices) == free
+        available = free | quadrature
+        reductions = {}
+        for node in gem.extract_type((expression,), gem.IndexSum):
+            if quadrature.isdisjoint(node.multiindex) or not available.issuperset(node.free_indices):
+                continue
+            reductions.update((i, None) for i in node.multiindex if i in quadrature)
+            if not direct:
+                outer = tuple(i for i in quadrature_indices if i in node.free_indices)
+                inner = tuple(i for i in quadrature_indices if i not in node.free_indices)
+                orderings[outer + arguments + inner] = None
+        if len(reductions) == len(quadrature):
+            orderings[tuple(reductions) + arguments] = None
+    orderings[quadrature_indices + arguments] = None
+    return tuple(orderings)
+
+
+def make_prefix_ordering(indices: Iterable[gem.Index],
+                         prefix_ordering: Iterable[gem.Index]) -> tuple[gem.Index, ...]:
+    r"""
+    Order the indices so that each loop encloses its dependent loops.
+
+    Parameters
+    ----------
+    indices : collections.abc.Iterable[gem.gem.Index]
+        The indices in the expressions.
+    prefix_ordering : collections.abc.Iterable[gem.gem.Index]
+        The preferred order of the outer loops.
+
+    Returns
+    -------
+    tuple[gem.gem.Index, ...]
+        The loop indices, outermost first.
+    """
+    ordering = dict.fromkeys(chain(prefix_ordering, indices))
+    result = {}
+
+    def visit(index: gem.Index) -> None:
+        if index not in result:
+            for parent in index.parents:
+                if parent in ordering:
+                    visit(parent)
+            result[index] = None
+
+    for index in ordering:
+        visit(index)
+    return tuple(result)
 
 
 def make_index_orderer(index_ordering):

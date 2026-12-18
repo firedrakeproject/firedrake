@@ -99,7 +99,7 @@ class Accumulate(Terminal):
         self.indexsum = indexsum
 
     def loop_shape(self, free_indices):
-        return free_indices(self.indexsum.children[0])
+        return free_indices(self.indexsum.children[0], self.indexsum.multiindex)
 
     def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         return f"{' ' * indent}acc({gem_to_str(self.indexsum, ctx)})"
@@ -159,7 +159,7 @@ class ReturnAccumulate(Terminal):
         self.indexsum = indexsum
 
     def loop_shape(self, free_indices):
-        return free_indices(self.indexsum.children[0])
+        return free_indices(self.indexsum.children[0], self.indexsum.multiindex)
 
     def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.variable, ctx)

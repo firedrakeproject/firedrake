@@ -2,12 +2,15 @@
 
 This is the final stage of code generation in TSFC."""
 
+from collections.abc import Iterable
 from numbers import Integral
 import numpy
 from functools import singledispatch
+from itertools import chain
 from collections import defaultdict, OrderedDict
 
 from gem import gem
+from gem.jagged import simplex_lattice_ranks
 from gem.node import Memoizer
 
 import islpy as isl
@@ -130,12 +133,16 @@ def assign_dtypes(expressions, scalar_type):
 
 class LoopyContext(object):
     def __init__(self, target=None):
-        self.indices = {}  # indices for declarations and referencing values, from ImperoC
         self.active_indices = {}  # gem index -> pymbolic variable
         self.index_extent = OrderedDict()  # pymbolic variable for indices -> extent
+        self.index_parents = {}  # iname -> parent inames bounding a jagged index
         self.gem_to_pymbolic = {}  # gem node -> pymbolic variable
+        self.compact_indices = {}  # temporary -> compact index layout
+        self.lattice_offsets = {}  # lattice shape -> row offsets
         self.name_gen = UniqueNameGenerator()
         self.target = target
+        self.reduction_inames = {}  # reduction -> first loop that shares its length
+        self.vector_inames = set()
         self.loop_priorities = set()  # used to avoid disadvantageous loop interchanges
 
     def fetch_multiindex(self, multiindex):
@@ -180,13 +187,33 @@ class LoopyContext(object):
         else:
             return pym, ()
 
-    # Generate pym variable or subscript
-    def pymbolic_variable(self, node):
+    def pymbolic_variable(self, node: gem.Node,
+                          replacements: dict[gem.Index, p.ExpressionNode | int] | None = None
+                          ) -> p.Variable | p.Subscript:
+        r"""
+        Return the variable or subscript for a GEM node.
+
+        Parameters
+        ----------
+        node : gem.gem.Node
+            The variable or temporary to read.
+        replacements : dict | None
+            The values to replace the bound indices of an inlined
+            component tensor when computing the compact lattice rank.
+
+        Returns
+        -------
+        pymbolic.primitives.Variable | pymbolic.primitives.Subscript
+            The expression for the stored value.
+        """
         pym = self._gem_to_pym_var(node)
-        if node in self.indices:
-            indices = self.fetch_multiindex(self.indices[node])
-            if indices:
-                return p.Subscript(pym, indices)
+        if node in self.compact_indices:
+            active = self.active_indices if replacements is None else self.active_indices | replacements
+            indices = tuple(
+                self.lattice_rank(item, active) if isinstance(item, tuple)
+                else active[item]
+                for item in self.compact_indices[node])
+            return p.Subscript(pym, indices) if indices else pym
         return pym
 
     def _gem_to_pym_var(self, node):
@@ -197,6 +224,35 @@ class LoopyContext(object):
             pym = p.Variable(name)
             self.gem_to_pymbolic[node] = pym
         return pym
+
+    def lattice_rank(self, component: tuple[gem.JaggedIndex, ...],
+                     active: dict[gem.Index, p.ExpressionNode | int]) -> p.Sum:
+        r"""
+        Return the compact rank of a point on a simplex lattice.
+
+        Parameters
+        ----------
+        component : tuple[gem.gem.JaggedIndex, ...]
+            The indices of the lattice in loop order.
+        active : dict
+            The mapping from each lattice index to its value at this access.
+
+        Returns
+        -------
+        pymbolic.primitives.Sum
+            The index of the point in lexicographic order.
+        """
+        # Store the rank of the first point of each row. The last index
+        # then selects consecutive entries without an indirect lookup.
+        shape = (component[0].extent, len(component))
+        if shape not in self.lattice_offsets:
+            offsets = simplex_lattice_ranks(component)[..., 0].copy()
+            self.lattice_offsets[shape] = lp.TemporaryVariable(
+                self.name_gen("lattice_offset"), shape=offsets.shape, dtype=offsets.dtype,
+                initializer=offsets, address_space=lp.AddressSpace.LOCAL, read_only=True)
+        table = self.lattice_offsets[shape]
+        *prefix, last = (active[index] for index in component)
+        return p.Subscript(p.Variable(table.name), tuple(prefix)) + last
 
     def active_inames(self):
         # Return all active indices
@@ -261,7 +317,6 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         Loopy kernel.
     """
     ctx = LoopyContext(target=target)
-    ctx.indices = impero_c.indices
     ctx.index_names = defaultdict(lambda: "i", index_names)
     ctx.epsilon = numpy.finfo(scalar_type).resolution
     ctx.scalar_type = scalar_type
@@ -274,12 +329,14 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         if isinstance(temp, gem.Constant):
             data.append(lp.TemporaryVariable(name, shape=temp.shape, dtype=dtype, initializer=temp.array, address_space=lp.AddressSpace.LOCAL, read_only=True))
         else:
-            shape = tuple([i.extent for i in ctx.indices[temp]]) + temp.shape
-            data.append(lp.TemporaryVariable(name, shape=shape, dtype=dtype, initializer=None, address_space=lp.AddressSpace.LOCAL, read_only=False))
+            shape, ctx.compact_indices[temp] = impero_c.temporary_layout(temp)
+            data.append(lp.TemporaryVariable(name, shape=shape, dtype=dtype, address_space=lp.AddressSpace.LOCAL))
         ctx.gem_to_pymbolic[temp] = p.Variable(name)
 
     # Create instructions
     instructions = statement(impero_c.tree, ctx)
+
+    data.extend(ctx.lattice_offsets.values())
 
     # add a no-op touching all kernel arguments to make sure they
     # are not silently dropped
@@ -292,7 +349,7 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
     instructions, event_name, preamble = profile_insns(kernel_name, instructions, log)
 
     # Create domains
-    domains = create_domains(ctx.index_extent.items())
+    domains = create_domains(ctx.index_extent.items(), ctx.index_parents)
 
     # Create loopy kernel
     knl = lp.make_kernel(
@@ -308,28 +365,46 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         loop_priority=frozenset(ctx.loop_priorities),
     )
 
-    return knl, event_name
+    # Keep GCC from unrolling short loops that it can vectorize after
+    # Loopy unrolls the reduction.
+    tags = [(name, "unr_hint.1") for name in ctx.vector_inames - ctx.reduction_inames.keys()]
+    for name, outer in ctx.reduction_inames.items():
+        if name in ctx.index_parents:
+            tags.append((outer, lp.UnrollByLengthTag(name)))
+        else:
+            tags.append((name, "unr"))
+    return lp.tag_inames(knl, tags), event_name
 
 
-def create_domains(indices):
+def create_domains(indices: Iterable[tuple[str, int]],
+                   index_parents: dict[str, tuple[str, ...]] | None = None) -> list[isl.Set | isl.BasicSet]:
     r"""
-    Create ISL domains from indices.
+    Create ISL domains for independent and dependent indices.
 
     Parameters
     ----------
     indices : collections.abc.Iterable
-        Iterable of (index_name, extent) pairs.
+        Pairs of an index name and its static extent.
+    index_parents : dict | None
+        Map from the name of a jagged index to the names of its parents,
+        whose sum reduces its bound.
 
     Returns
     -------
-    list[``islpy.BasicSet``]
-        A list of ISL sets representing the iteration domain of the indices.
+    list[islpy.Set | islpy.BasicSet]
+        Iteration domains for Loopy.
     """
-
+    if index_parents is None:
+        index_parents = {}
     domains = []
     for idx, extent in indices:
-        inames = isl.make_zero_and_vars([idx])
-        domains.append(((inames[0].le_set(inames[idx])) & (inames[idx].lt_set(inames[0] + extent))))
+        parents = index_parents.get(idx, ())
+        inames = isl.make_zero_and_vars([idx], parents)
+        bound = inames[0] + extent
+        for parent in parents:
+            bound = bound - inames[parent]
+        domains.append(inames[0].le_set(inames[idx])
+                       & inames[idx].lt_set(bound))
 
     if not domains:
         domains = [isl.BasicSet("[] -> {[]}")]
@@ -359,8 +434,7 @@ def statement(tree, ctx):
 
 @statement.register(imp.Block)
 def statement_block(tree, ctx):
-    from itertools import chain
-    return list(chain(*(statement(child, ctx) for child in tree.children)))
+    return list(chain.from_iterable(statement(child, ctx) for child in tree.children))
 
 
 @statement.register(imp.For)
@@ -369,6 +443,11 @@ def statement_for(tree, ctx):
     assert extent
     idx = ctx.name_gen(ctx.index_names[tree.index])
     ctx.index_extent[idx] = extent
+    # Use the full extent when a parent is out of scope. The product
+    # of the factors vanishes outside the lattice.
+    parents = tree.index.parents
+    if parents and all(parent in ctx.active_indices for parent in parents):
+        ctx.index_parents[idx] = tuple(ctx.active_indices[parent].name for parent in parents)
     with active_indices({tree.index: p.Variable(idx)}, ctx) as ctx_active:
         return statement(tree.children[0], ctx_active)
 
@@ -382,6 +461,16 @@ def statement_initialise(leaf, ctx):
 def statement_accumulate(leaf, ctx):
     lhs = expression(leaf.indexsum, ctx)
     rhs = lhs + expression(leaf.indexsum.children[0], ctx)
+    *outer, inner = ctx.active_indices
+    if inner in leaf.indexsum.multiindex and any(isinstance(i, gem.JaggedIndex) for i in ctx.active_indices):
+        # Select the length once, just inside the last loop that determines it.
+        depth = max((k + 1 for k, i in enumerate(outer) if i in inner.parents), default=0)
+        inames = [i.name for i in ctx.active_indices.values()]
+        ctx.reduction_inames[inames[-1]] = inames[depth]
+        # Keep the adjacent loop for vectorisation if it has a fixed bound
+        # and can fill a vector of four doubles.
+        if outer and outer[-1].extent >= 4 and not set(outer[-1].parents).intersection(outer):
+            ctx.vector_inames.add(inames[-2])
     return [lp.Assignment(lhs, rhs, within_inames=ctx.active_inames())]
 
 
@@ -631,10 +720,7 @@ def _expression_indexed(expr, ctx):
     aggregate = expr.aggregate
     if isinstance(aggregate, gem.ComponentTensor) and aggregate not in ctx.gem_to_pymbolic:
         body, = aggregate.children
-        replacements = dict(zip(aggregate.multiindex, expr.multiindex))
-        indices = tuple(replacements.get(i, i) for i in ctx.indices[body])
-        var = ctx.gem_to_pymbolic[body]
-        return p.Subscript(var, ctx.fetch_multiindex(indices)) if indices else var
+        return ctx.pymbolic_variable(body, dict(zip(aggregate.multiindex, rank)))
 
     var = expression(aggregate, ctx)
     if isinstance(var, p.Subscript):
