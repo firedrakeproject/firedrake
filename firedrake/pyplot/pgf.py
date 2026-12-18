@@ -1,4 +1,4 @@
-r"""pgfplot
+r"""Module for producing PGF plots.
 
 Notes
 -----

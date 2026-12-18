@@ -279,7 +279,8 @@ def _(num: IntegerT, /) -> tuple[AxisComponentRegion, ...]:
 
 
 def _partition_regions(regions: Sequence[AxisComponentRegion], sf: AbstractStarForest) -> tuple[AxisComponentRegion, ...]:
-    """
+    """Partition into owned and ghost regions.
+
     examples:
 
     (a, 5) and sf: {2 owned and 3 ghost -> (a_owned, 2), (a_ghost, 3)

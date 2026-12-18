@@ -1430,7 +1430,7 @@ class DensePythonMatContext:
         #     y.array[...]
 
     def multTransposeAdd(self, mat, x, y, z):
-        ''' z = y + mat^Tx '''
+        '''Set ``z = y + mat^Tx``. '''
         raise NotImplementedError
         # if self.mode == "row":
         # if self.sizes[0][0] is None:

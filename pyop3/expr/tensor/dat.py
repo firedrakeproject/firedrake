@@ -762,8 +762,8 @@ class Dat(Tensor):
 # TODO: rename to SymbolicDat
 @pyop3.record.frozenrecord()
 class CompositeDat(Terminal):
+    """CompositeDat.
 
-    """
     exprs: expression per leaf path
     TODO check only leaf paths allowed, I think so?
     """

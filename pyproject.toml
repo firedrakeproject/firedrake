@@ -237,7 +237,6 @@ checks = [
   "GL07",  # sections in wrong order
   "GL06",  # found unknown section
   "SS05",  # summary must start with infinitive verb
-  "SS02",  # summary must start with capital letter
   "PR07",  # parameter has no description
   # don't require summary, See Also, and Examples sections
   "ES01",
