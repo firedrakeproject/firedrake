@@ -231,6 +231,7 @@ checks = [
   "SA04",  # see also section description
   "YD01",  # missing Yields section
   "SS01",  # missing summary
+  "GL07",  # sections in wrong order
   "SS05",  # summary must start with infinitive verb
   "PR07",  # parameter has no description
   # don't require summary, See Also, and Examples sections
