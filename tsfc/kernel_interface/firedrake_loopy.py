@@ -385,7 +385,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         log : bool
             Bool if the Kernel should be profiled with Log events.
         return_increments : bool
-            If ``True``, codegen for Return nodes increment the output argument. 
+            If ``True``, codegen for Return nodes increment the output argument.
             If ``False``, then codegen for Return nodes assign to the output argument.
             Defaults to ``True``.
 
