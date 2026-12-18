@@ -198,9 +198,7 @@ nitpick_ignore_regex = [
     # Ignore missing docs from external dependencies
     (r'py:.*', r'dolfin_adjoint_common\..*'),
     (r'py:.*', r'pyadjoint\..*'),
-    (r'py:.*', r'tsfc\..*'),
     (r'py:.*', r'ufl\..*'),
-    (r'py:.*', r'PETSc\..*'),
     (r'py:.*', r'progress\..*'),
     (r'py:.*', r'loopy.kernel\..*'),
     (r'py:.*', r'loopy.symbolic\..*'),
@@ -229,6 +227,9 @@ suppress_warnings = [
 
 # Dodgy links
 linkcheck_ignore = [
+    # TEMPORARY ONLY
+    'https://gmsh.info',
+
     # journals and institutions
     r'https://zenodo.org/.*',
     r'https://doi\.org/.*',

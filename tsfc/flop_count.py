@@ -6,10 +6,18 @@ import tsfc.impero as imp
 
 
 def count_flops(impero_c):
-    """An approximation to flops required for a scheduled impero_c tree.
+    r"""
+    Approximate the flops required for a scheduled impero_c tree.
 
-    :arg impero_c: a :class:`~.Impero_C` object.
-    :returns: approximate flop count for the tree.
+    Parameters
+    ----------
+    impero_c : tsfc.impero_utils.ImperoC
+        A :class:`tsfc.impero_utils.ImperoC` object.
+
+    Returns
+    -------
+    int
+        Approximate flop count for the tree.
     """
     try:
         return statement(impero_c.tree, set(impero_c.temporaries))

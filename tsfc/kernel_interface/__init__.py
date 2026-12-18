@@ -1,6 +1,30 @@
 from abc import ABCMeta, abstractmethod, abstractproperty
 
-from gem.utils import make_proxy_class
+
+def make_proxy_class(name, cls):
+    r"""
+    Construct a proxy class for a given class.
+
+    Parameters
+    ----------
+    name : str
+        Name of the new proxy class.
+    cls : type
+        The wrapee class to create a proxy for.
+    """
+    def __init__(self, wrapee):
+        self._wrapee = wrapee
+
+    def make_proxy_property(name):
+        def getter(self):
+            return getattr(self._wrapee, name)
+        return property(getter)
+
+    dct = {'__init__': __init__}
+    for attr in dir(cls):
+        if not attr.startswith('_'):
+            dct[attr] = make_proxy_property(attr)
+    return type(name, (), dct)
 
 
 class KernelInterface(metaclass=ABCMeta):
@@ -8,13 +32,13 @@ class KernelInterface(metaclass=ABCMeta):
     to kernel arguments."""
 
     @abstractmethod
-    def coordinate(self, ufl_domain):
-        """A function that maps :class:`ufl.Domain`s to coordinate
-        :class:`ufl.Coefficient`s."""
+    def coordinate(self, domain):
+        """A function that maps :class:`ufl.Domain` to coordinate
+        :class:`ufl.Coefficient`."""
 
     @abstractmethod
     def coefficient(self, ufl_coefficient, restriction):
-        """A function that maps :class:`ufl.Coefficient`s to GEM
+        """A function that maps :class:`ufl.Coefficient` to GEM
         expressions."""
 
     @abstractmethod
@@ -57,7 +81,9 @@ class KernelInterface(metaclass=ABCMeta):
 
     @abstractproperty
     def domain_integral_type_map(self):
-        """domain integral_type map."""
+        r"""
+        Domain integral_type map.
+        """
 
 
 ProxyKernelInterface = make_proxy_class('ProxyKernelInterface', KernelInterface)

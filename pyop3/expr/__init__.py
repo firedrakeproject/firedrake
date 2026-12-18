@@ -7,7 +7,6 @@ from .base import (  # noqa: F401
     Conditional,
     Div,
     Expression,
-    ExpressionT,
     FloorDiv,
     GreaterThan,
     GreaterThanOrEqual,

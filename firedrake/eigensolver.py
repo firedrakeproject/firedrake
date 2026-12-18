@@ -33,14 +33,14 @@ class LinearEigenproblem(LinearVariationalProblem):
     ----------
     A : ufl.Form
         The bilinear form A(u, v).
-    M : ufl.Form
-        The mass form M(u, v),  defaults to inner(u, v) * dx.
-    bcs : DirichletBC or list of DirichletBC
+    M : ufl.Form | None
+        The mass form M(u, v). Defaults to ``inner(u, v) * dx``.
+    bcs : firedrake.bcs.DirichletBC | collections.abc.Sequence[firedrake.bcs.DirichletBC] | None
         The boundary conditions.
-    bc_shift: float
+    bc_shift : float
         The value to shift the boundary condition eigenvalues by. This value
-        will be ignored if restrict==True.
-    restrict: bool
+        will be ignored if ``restrict == True``.
+    restrict : bool
         If True, replace the function spaces of u and v with their restricted
         version. The output space remains unchanged.
     Jp : ufl.Form | None
@@ -53,7 +53,7 @@ class LinearEigenproblem(LinearVariationalProblem):
 
     Notes
     -----
-    If restrict==True, the arguments of A and M will be replaced, such that
+    If ``restrict == True``, the arguments of A and M will be replaced, such that
     their function space is replaced by the equivalent RestrictedFunctionSpace
     class. This avoids the computation of eigenvalues associated with the
     Dirichlet boundary conditions. This in turn prevents convergence failures,
@@ -65,7 +65,7 @@ class LinearEigenproblem(LinearVariationalProblem):
     :meth:`~.NonlinearVariationalProblem.rediscretise` act on the linear
     variational problem with this operator.
 
-    If restrict==False and Dirichlet boundary conditions are supplied, then
+    If ``restrict == False`` and Dirichlet boundary conditions are supplied, then
     these conditions will result in the eigenproblem having a nullspace spanned
     by the basis functions with support on the boundary. To facilitate
     solution, this is shifted by the specified amount. It is the user's
@@ -119,22 +119,22 @@ class LinearEigenproblem(LinearVariationalProblem):
 
 
 class LinearEigensolver(OptionsManager):
-    r"""Solve a LinearEigenproblem.
+    r"""A solver for a LinearEigenproblem.
 
     Parameters
     ----------
-    problem : LinearEigenproblem
+    problem : firedrake.eigensolver.LinearEigenproblem
         The eigenproblem to solve.
     n_evals : int
         The number of eigenvalues to compute.
-    options_prefix : str
+    options_prefix : str | None
         The options prefix to use for the eigensolver.
-    solver_parameters : dict
+    solver_parameters : dict | None
         PETSc options for the eigenvalue problem.
-    ncv : int
+    ncv : int | None
         Maximum dimension of the subspace to be used by the solver. See
         `SLEPc.EPS.setDimensions`.
-    mpd : int
+    mpd : int | None
         Maximum dimension allowed for the projected problem. See
         `SLEPc.EPS.setDimensions`.
     marking_callback : collections.abc.Callable | None
@@ -148,7 +148,6 @@ class LinearEigensolver(OptionsManager):
 
     Notes
     -----
-
     Users will typically wish to set solver parameters specifying the symmetry
     of the eigenproblem and which eigenvalues to search for first.
 
@@ -242,7 +241,7 @@ class LinearEigensolver(OptionsManager):
         Returns
         -------
         int
-            The number of Eigenvalues found.
+            The number of eigenvalues found.
         """
         self.es.setDimensions(nev=self.n_evals, ncv=self.ncv, mpd=self.mpd)
         with dmhooks.add_hooks(self._problem.dm, self, appctx=self._ctx), self.inserted_options():
@@ -259,15 +258,26 @@ class LinearEigensolver(OptionsManager):
         return nconv
 
     def eigenvalue(self, i):
-        r"""Return the i-th eigenvalue of the solved problem."""
+        r"""Return the i-th eigenvalue of the solved problem.
+
+        Parameters
+        ----------
+        i : int
+            The eigenvalue index.
+        """
         return self.es.getEigenvalue(i)
 
     def eigenfunction(self, i):
         r"""Return the i-th eigenfunction of the solved problem.
 
+        Parameters
+        ----------
+        i : int
+            The eigenfunction index.
+
         Returns
         -------
-        (firedrake.function.Function, firedrake.function.Function)
+        tuple[firedrake.function.Function, firedrake.function.Function]
             The real and imaginary parts of the eigenfunction.
         """
         return _get_eigenfunction(self.es, self._problem, i)

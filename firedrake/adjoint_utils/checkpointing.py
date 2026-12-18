@@ -24,7 +24,7 @@ def current_checkpoint_file(init=None):
 
     Parameters
     ----------
-    init : bool
+    init : bool | None
         If True, return the current checkpoint file for input data. If False,
         return the current checkpoint file for block outputs.
     """
@@ -38,7 +38,7 @@ def current_checkpoint_file(init=None):
 
 
 class checkpoint_init_data:
-    """Inside this context manager, checkpoint to the init file."""
+    r"""A context manager for checkpointing to the init file."""
 
     def __enter__(self):
         global _checkpoint_init_data
@@ -52,36 +52,14 @@ class checkpoint_init_data:
 
 def enable_disk_checkpointing(dirname=None, comm=COMM_WORLD, cleanup=True,
                               checkpoint_comm=None, checkpoint_dir=None):
-    """Add a DiskCheckpointer to the current tape.
-
-    Disk checkpointing is fully enabled by calling::
-
-        enable_disk_checkpointing()
-        tape = get_working_tape()
-        tape.enable_checkpointing(schedule)
-
-    Here, ``schedule`` is a checkpointing schedule from the `checkpoint_schedules
-    package <https://www.firedrakeproject.org/checkpoint_schedules/>`_. For example,
-    to checkpoint every timestep on disk, use::
-
-        from checkpoint_schedules import SingleDiskStorageSchedule
-        schedule = SingleDiskStorageSchedule()
-
-    `checkpoint_schedules` provides other schedules for checkpointing to memory, disk,
-    or a combination of both.
-
-    For HPC systems with fast node-local storage, function data can be
-    checkpointed on a sub-communicator to avoid parallel HDF5 overhead::
-
-        enable_disk_checkpointing(checkpoint_comm=MPI.COMM_SELF,
-                                  checkpoint_dir="/local/scratch")
+    r"""Add a DiskCheckpointer to the current tape.
 
     Parameters
     ----------
-    dirname : str
-        The directory in which the shared disk checkpoints should be stored.
-        If not specified then the current working directory is used.
-        Checkpoints are stored in a temporary subdirectory of this directory.
+    dirname : str | None
+        The directory in which the shared disk checkpoints should be stored. If
+        not specified then the current working directory is used. Checkpoints
+        are stored in a temporary subdirectory of this directory.
     comm : mpi4py.MPI.Intracomm
         The MPI communicator over which the computation to be disk checkpointed
         is defined. This will usually match the communicator on which the
@@ -89,23 +67,47 @@ def enable_disk_checkpointing(dirname=None, comm=COMM_WORLD, cleanup=True,
     cleanup : bool
         If set to False, checkpoint files will not be deleted when no longer
         required. This is usually only useful for debugging.
-    checkpoint_comm : mpi4py.MPI.Intracomm or None
-        If specified, function data is checkpointed using PETSc Vec I/O on
-        this communicator instead of using Firedrake's CheckpointFile. This
-        bypasses parallel HDF5 and is ideal for node-local storage on HPC
-        systems. Passing ``MPI.COMM_SELF`` gives each rank its own file,
-        while a shared node communicator groups ranks that share storage.
-        The mesh checkpoint (via ``checkpointable_mesh``) always uses shared
-        storage. Requires the same communicator layout on restore.
-    checkpoint_dir : str or None
-        The directory in which checkpoint_comm files are stored. Only used
-        when ``checkpoint_comm`` is not None. Each group of ranks sharing
-        a checkpoint_comm creates a temporary subdirectory here. This
-        directory must be accessible from all ranks within each
-        checkpoint_comm group. For example, using a node-local path like
-        /tmp is safe when checkpoint_comm groups ranks on the same node,
-        but would fail if checkpoint_comm spans nodes whose filesystems
-        are not shared.
+    checkpoint_comm : mpi4py.MPI.Intracomm | None
+        If specified, function data is checkpointed using PETSc Vec I/O on this
+        communicator instead of using Firedrake's CheckpointFile. This bypasses
+        parallel HDF5 and is ideal for node-local storage on HPC systems.
+        Passing ``MPI.COMM_SELF`` gives each rank its own file, while a shared
+        node communicator groups ranks that share storage. The mesh checkpoint
+        (via ``checkpointable_mesh``) always uses shared storage. Requires the
+        same communicator layout on restore.
+    checkpoint_dir : str | None
+        The directory in which checkpoint_comm files are stored. Only used when
+        ``checkpoint_comm`` is not None. Each group of ranks sharing a
+        checkpoint_comm creates a temporary subdirectory here. This directory
+        must be accessible from all ranks within each checkpoint_comm group.
+        For example, using a node-local path like /tmp is safe when
+        checkpoint_comm groups ranks on the same node, but would fail if
+        checkpoint_comm spans nodes whose filesystems are not shared.
+
+    Examples
+    --------
+    Disk checkpointing is fully enabled by calling::
+
+        enable_disk_checkpointing()
+        tape = get_working_tape()
+        tape.enable_checkpointing(schedule)
+
+    Here, ``schedule`` is a checkpointing schedule from the
+    `checkpoint_schedules package
+    <https://www.firedrakeproject.org/checkpoint_schedules/>`_. For example, to
+    checkpoint every timestep on disk, use::
+
+        from checkpoint_schedules import SingleDiskStorageSchedule
+        schedule = SingleDiskStorageSchedule()
+
+    ``checkpoint_schedules`` provides other schedules for checkpointing to
+    memory, disk, or a combination of both.
+
+    For HPC systems with fast node-local storage, function data can be
+    checkpointed on a sub-communicator to avoid parallel HDF5 overhead::
+
+        enable_disk_checkpointing(checkpoint_comm=MPI.COMM_SELF,
+                                  checkpoint_dir="/local/scratch")
     """
     tape = get_working_tape()
     if "firedrake" not in tape._package_data:
@@ -173,11 +175,11 @@ class CheckPointFileReference:
 
 
 class DiskCheckpointer(TapePackageData):
-    """Manager for the disk checkpointing process.
+    r"""Manager for the disk checkpointing process.
 
     Parameters
     ----------
-    dirname : str
+    dirname : str | None
         The directory in which the shared disk checkpoints should be stored.
         If not specified then the current working directory is used.
         Checkpoints are stored in a temporary subdirectory of this directory.
@@ -188,9 +190,9 @@ class DiskCheckpointer(TapePackageData):
     cleanup : bool
         If set to False, checkpoint files will not be deleted when no longer
         required. This is usually only useful for debugging.
-    checkpoint_comm : mpi4py.MPI.Intracomm or None
+    checkpoint_comm : mpi4py.MPI.Intracomm | None
         If specified, function data is checkpointed on this communicator.
-    checkpoint_dir : str or None
+    checkpoint_dir : str | None
         Directory for checkpoint_comm files. This directory must be
         accessible from all ranks within each checkpoint_comm group.
         For example, using a node-local path like /tmp is safe when
@@ -251,7 +253,7 @@ class DiskCheckpointer(TapePackageData):
         self.current_checkpoint_file = self._new_checkpoint_file()
 
     def __del__(self):
-        """Cleanup TemporaryDirectory if one was created"""
+        r"""Clean up TemporaryDirectory if one was created."""
         if self.cleanup:
             if self._local_tmpdir is not None:
                 self._local_tmpdir.cleanup()
@@ -350,7 +352,7 @@ class DiskCheckpointer(TapePackageData):
 
 
 def checkpointable_mesh(mesh):
-    """Write a mesh to disk and read it back.
+    r"""Write a mesh to disk and read it back.
 
     Since a mesh will be repartitioned by being written to disk and reread,
     only meshes read from a checkpoint file are safe to use with disk
@@ -362,12 +364,12 @@ def checkpointable_mesh(mesh):
 
     Parameters
     ----------
-    mesh : firedrake.mesh.MeshGeometry
+    mesh : firedrake.mesh.geometry.MeshGeometry
         The mesh to be checkpointed.
 
     Returns
     -------
-    firedrake.mesh.MeshGeometry
+    firedrake.mesh.geometry.MeshGeometry
         The checkpointed mesh to be used in the rest of the computation.
     """
     from firedrake.checkpointing import CheckpointFile
@@ -396,7 +398,7 @@ class CheckpointBase(ABC):
 
 
 class CheckpointFunction(CheckpointBase, OverloadedType):
-    """Metadata for a Function checkpointed to disk.
+    r"""Metadata for a Function checkpointed to disk.
 
     An object of this class replaces the :class:`firedrake.function.Function` stored as
     the checkpoint value in a `pyadjoint.BlockVariable`.
@@ -502,7 +504,7 @@ class DelegatedFunctionCheckpoint(CheckpointBase, OverloadedType):
 
     Parameters
     ----------
-    other: BlockVariable
+    other : pyadjoint.block_variable.BlockVariable
         The block variable to which we delegate checkpointing.
     """
     def __init__(self, other):

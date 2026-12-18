@@ -42,7 +42,7 @@ def test_facet_area(basecell, mesh):
     expect = {"interval": 4.0,
               "triangle": 4.5,
               "quadrilateral": 6.0}[basecell]
-    assert np.allclose(assemble(FacetArea(mesh)*(ds_b + ds_t + ds_v)), expect)
+    assert np.allclose(assemble(FacetArea(mesh)*(ds_tb + ds_v)), expect)
 
 
 def test_miscellaneous():

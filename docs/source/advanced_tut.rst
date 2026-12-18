@@ -42,3 +42,4 @@ element systems.
    Eigenvalue problem with guaranteed bounds and adaptive refinement.<demos/poisson_adaptive_eigenvalue.py>
    Adaptive refinement for an eigenvalue problem.<demos/adaptive_eigensolver.py>
    Plate bending with nonconforming elements and interpolation operators.<demos/plate_bending.py>
+   Complex-shifted Laplacian preconditioning for the Helmholtz equation.<demos/complex_shifted_helmholtz.py>

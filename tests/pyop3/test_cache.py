@@ -433,5 +433,40 @@ def test_no_spmd_strict_disk_cache_race_condition(bcast, slow_rank, tmpdir):
         parallel_assert(lambda: received == sent)
 
 
+@pytest.mark.parallel([2, 3])
+@pytest.mark.parametrize("warm_rank", [0, 1])
+def test_compile_with_different_disk_caches_on_each_rank(warm_rank, tmpdir, monkeypatch):
+    """Load the right library on every rank when only one rank has it on disk."""
+    # Each rank has its own tmpdir, so each rank has its own disk cache.
+    monkeypatch.setattr(pyop3.config, "cache_dir", str(tmpdir))
+
+    def code(value):
+        return f"int f(int x) {{ return x + {value}; }}\n"
+
+    # Communicators made after the change of 'cache_dir' use the new directory.
+    comm = COMM_WORLD.Dup()
+    # Create the compilation communicator before the disk caches differ.
+    load(code(0), "c", comm=comm)
+    if COMM_WORLD.rank == warm_rank:
+        self_comm = COMM_SELF.Dup()
+        load(code(100), "c", comm=self_comm)
+        self_comm.Free()
+    first = load(code(100), "c", comm=comm).f(0)
+    second = load(code(200), "c", comm=comm).f(0)
+    parallel_assert(first == 100 and second == 200)
+    comm.Free()
+
+
+def test_disk_cache_damaged_file_is_a_miss(tmpdir):
+    def twice(x, comm):
+        return 2 * x
+
+    cached_twice = disk_only_cache(cachedir=str(tmpdir))(twice)
+    cached_twice(1, COMM_SELF)
+    (filename,) = tmpdir.visit("*.pickle")
+    filename.write_binary(b"")
+    assert cached_twice(1, COMM_SELF) == 2
+
+
 if __name__ == '__main__':
     pytest.main(os.path.abspath(__file__))
