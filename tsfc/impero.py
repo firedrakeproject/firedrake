@@ -233,7 +233,7 @@ class Assignment(Node):
         self.assignee = assignee
         self.expression = gem.as_gem(expression)
 
-    def __eq__(self, other, /) -> bool:
+    def __eq__(self, other) -> bool:
         return type(other) == type(self) and other._key == self._key
 
     def __hash__(self, /) -> int:
@@ -282,7 +282,7 @@ class Call(Node):
         self.expressions = tuple(map(gem.as_gem, expressions))
         self.flop_count = flop_count
 
-    def __eq__(self, other, /) -> bool:
+    def __eq__(self, other) -> bool:
         return type(other) == type(self) and other._key == self._key
 
     def __hash__(self, /) -> int:
