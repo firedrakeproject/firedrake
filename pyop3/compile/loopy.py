@@ -119,12 +119,24 @@ class LoopyExecutable(Executable):
 
     @staticmethod
     def as_callable_arg(buffer_view: Any, /, **kwargs) -> int:
-        handle = buffer_view.handle
-        if isinstance(handle, PETSc.Mat):
-            assert handle.type != PETSc.Mat.Type.PYTHON, \
-                "Python-type mats should be unpacked by now"
-            return handle.handle
-        return handle.ctypes.data
+        return LoopyExecutable._handle_as_callable_arg(buffer_view.handle)
+
+    @functools.singledispatchmethod
+    @staticmethod
+    def _handle_as_callable_arg(handle: Any, /) -> int:
+        utils.raise_missing_dispatch_handler(handle)
+
+    @_handle_as_callable_arg.register
+    @staticmethod
+    def _(arr: np.ndarray, /) -> int:
+        return arr.ctypes.data
+
+    @_handle_as_callable_arg.register
+    @staticmethod
+    def _(mat: PETSc.Mat, /) -> int:
+        assert mat.type != PETSc.Mat.Type.PYTHON, \
+            "Python-type mats should be unpacked by now"
+        return mat.handle
 
 
 # TODO: This should probably get folded into '_compile_static', otherwise we
