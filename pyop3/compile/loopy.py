@@ -51,6 +51,14 @@ LOOPY_LANG_VERSION = (2018, 2)
 
 @dataclasses.dataclass(frozen=True)
 class LoopyExecutable(Executable):
+    """A callable function.
+
+    Parameters
+    ----------
+    translation_unit : loopy.TranslationUnit
+        Loopy kernel of the computation to be performed.
+
+    """
 
     translation_unit: lp.TranslationUnit
 
