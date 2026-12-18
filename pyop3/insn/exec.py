@@ -459,7 +459,7 @@ class CompiledCodeExecutor:
 
     def __init__(
         self,
-        executable: Executable,
+        executable: pyop3.compile.Executable,
         kernel_name_to_buffer_info,
         buffer_intents,
     ):

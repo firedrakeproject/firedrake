@@ -9,8 +9,7 @@ import functools
 import numbers
 import os
 from functools import cached_property
-from collections.abc import Hashable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import loopy as lp
 import numpy as np
@@ -28,18 +27,14 @@ import pyop3.constants
 import pyop3.dtypes
 import pyop3.expr
 import pyop3.insn
+import pyop3.compile.transform
 from pyop3 import mpi, utils
 from pyop3.buffer import (
     PetscMatBuffer,
 )
-from pyop3.compile.context import Pyop3Compiler, Executable
+from pyop3.compile.core import Pyop3Compiler, Executable
+from pyop3.insn.exec import ParsedCompilerParameters
 
-# TODO: import other way around?
-from pyop3.compile.transform import (
-    with_attach_debugger,
-    with_likwid_markers,
-    with_petsc_event,
-)
 from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW, WRITE
 from pyop3.dtypes import IntType
 from pyop3.insn.base import (
@@ -47,10 +42,6 @@ from pyop3.insn.base import (
     assignment_type_as_intent,
 )
 
-
-if TYPE_CHECKING:
-    from pyop3.types import *
-    from pyop3.insn.exec import ParsedCompilerParameters
 
 # FIXME this needs to be synchronised with TSFC, tricky
 # shared base package? or both set by Firedrake - better solution
@@ -759,11 +750,11 @@ class LoopyCompiler(Pyop3Compiler):
 
         entrypoint = translation_unit.default_entrypoint
         if compiler_parameters.add_likwid_markers:
-            entrypoint = with_likwid_markers(entrypoint)
+            entrypoint = pyop3.compile.transform.with_likwid_markers(entrypoint)
         if compiler_parameters.add_petsc_event:
-            entrypoint = with_petsc_event(entrypoint)
+            entrypoint = pyop3.compile.transform.with_petsc_event(entrypoint)
         if compiler_parameters.attach_debugger:
-            entrypoint = with_attach_debugger(entrypoint)
+            entrypoint = pyop3.compile.transform.with_attach_debugger(entrypoint)
         translation_unit = translation_unit.with_kernel(entrypoint)
 
         translation_unit = translation_unit.with_kernel(entrypoint)
