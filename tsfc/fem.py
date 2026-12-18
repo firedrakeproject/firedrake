@@ -3,22 +3,25 @@ geometric quantities into GEM expressions."""
 
 import collections
 import itertools
-from functools import cached_property, singledispatch
+from itertools import chain
+from functools import cached_property, singledispatch, singledispatchmethod, partial
 
+import finat
 import gem
 import numpy
 import ufl
 from FIAT.orientation_utils import Orientation as FIATOrientation
 from FIAT.reference_element import UFCHexahedron, UFCQuadrilateral, UFCSimplex, make_affine_mapping
 from FIAT.reference_element import TensorProductCell
-from finat.physically_mapped import (NeedsCoordinateMappingElement,
-                                     PhysicalGeometry)
+from finat.physically_mapped import PhysicalGeometry
+from finat.finiteelementbase import FiniteElementBase
 from finat.point_set import PointSet, PointSingleton
+from finat.point_set import AbstractPointSet, UnknownPointSet
 from finat.quadrature import make_quadrature
 from finat.element_factory import as_fiat_cell, create_element
 from gem.node import traversal
-from gem.optimise import constant_fold_zero, ffc_rounding
-from gem.unconcatenate import unconcatenate
+from gem.optimise import constant_fold_zero, factorise_list_tensors, ffc_rounding
+from gem.unconcatenate import split_contraction
 from ufl.classes import (Argument, CellCoordinate, CellEdgeVectors,
                          CellFacetJacobian, CellOrientation, CellOrigin,
                          CellVertices, CellVolume, Coefficient, FacetArea,
@@ -28,18 +31,18 @@ from ufl.classes import (Argument, CellCoordinate, CellEdgeVectors,
                          ReferenceCellEdgeVectors, ReferenceCellVolume,
                          ReferenceFacetVolume, ReferenceNormal,
                          SpatialCoordinate)
-from ufl.corealg.map_dag import map_expr_dag, map_expr_dags
-from ufl.corealg.multifunction import MultiFunction
-from ufl.domain import extract_unique_domain
+from ufl.corealg.dag_traverser import DAGTraverser
+from ufl.domain import extract_unique_domain, join_domains
 from ufl.algorithms import extract_arguments
 
-from tsfc import ufl2gem
 from tsfc.kernel_interface import ProxyKernelInterface
-from tsfc.kernel_interface.common import lower_integral_type
+from tsfc.kernel_interface import common
 from tsfc.modified_terminals import (analyse_modified_terminal,
-                                     construct_modified_terminal)
+                                     ModifiedTerminal,
+                                     construct_modified_terminal,
+                                     is_modified_terminal)
 from tsfc.parameters import is_complex
-from tsfc.ufl_utils import (ModifiedTerminalMixin, PickRestriction,
+from tsfc.ufl_utils import (PickRestriction,
                             TSFCConstantMixin, entity_avg, one_times,
                             preprocess_expression, simplify_abs)
 
@@ -49,7 +52,7 @@ from pyop3.cache import serial_cache
 class ContextBase(ProxyKernelInterface):
     """Common UFL -> GEM translation context."""
 
-    keywords = (
+    keywords: tuple[str, ...] = (
         'ufl_cell',
         'fiat_cell',
         'integration_dim',
@@ -65,7 +68,7 @@ class ContextBase(ProxyKernelInterface):
 
         invalid_keywords = set(kwargs.keys()) - set(self.keywords)
         if invalid_keywords:
-            raise ValueError("unexpected keyword argument '{0}'".format(invalid_keywords.pop()))
+            raise ValueError(f"unexpected keyword argument '{invalid_keywords.pop()}'")
         self.__dict__.update(kwargs)
 
     @cached_property
@@ -78,7 +81,7 @@ class ContextBase(ProxyKernelInterface):
         for domain, integral_type in self.domain_integral_type_map.items():
             cell = domain.ufl_cell()
             fiat_cell = as_fiat_cell(cell)
-            integration_dim, _ = lower_integral_type(fiat_cell, integral_type)
+            integration_dim, _ = common.lower_integral_type(fiat_cell, integral_type)
             integration_dims.add(integration_dim)
         integration_dim, = integration_dims
         return integration_dim
@@ -113,6 +116,21 @@ class ContextBase(ProxyKernelInterface):
     @cached_property
     def index_cache(self):
         return {}
+
+    def dual_evaluation_config(self, domain, restriction):
+        """Kernel config for dual-evaluating a nested Interpolate at ``domain``.
+
+        :arg domain: the domain the nested Interpolate is evaluated on.
+        :arg restriction: restriction of the modified terminal wrapping it.
+        """
+        return dict(
+            interface=CellVolumeKernelInterface(self, domain, restriction),
+            ufl_cell=domain.ufl_cell(),
+            integration_dim=as_fiat_cell(domain.ufl_cell()).get_dimension(),
+            argument_multiindices=self.argument_multiindices,
+            index_cache=self.index_cache,
+            scalar_type=self.scalar_type,
+        )
 
     @cached_property
     def translator(self):
@@ -171,6 +189,10 @@ class CellVolumeKernelInterface(CellKernelInterface):
         assert r is None
         return self._wrapee.coefficient(ufl_coefficient, self.restriction)
 
+    def coefficient_components(self, ufl_coefficient, r):
+        assert r is None
+        return self._wrapee.coefficient_components(ufl_coefficient, self.restriction)
+
 
 class CoordinateMapping(PhysicalGeometry):
     """Callback class that provides physical geometry to FInAT elements.
@@ -223,7 +245,7 @@ class CoordinateMapping(PhysicalGeometry):
             config.update(interface=interface)
         context = PointSetContext(**config)
         expr = self.preprocess(expr, context)
-        return map_expr_dag(context.translator, expr)
+        return context.translator(expr)
 
     def cell_size(self):
         return self.interface.cell_size(extract_unique_domain(self.mt.terminal), self.mt.restriction)
@@ -319,7 +341,7 @@ class CoordinateMapping(PhysicalGeometry):
         config.update(use_canonical_quadrature_point_ordering=False)  # quad point ordering not relevant.
         context = PointSetContext(**config)
         expr = self.preprocess(expr, context)
-        mapped = map_expr_dag(context.translator, expr)
+        mapped = context.translator(expr)
         indices = tuple(gem.Index() for _ in mapped.shape)
         return gem.ComponentTensor(gem.Indexed(mapped, indices), point_set.indices + indices)
 
@@ -332,8 +354,92 @@ def needs_coordinate_mapping(element):
     """Does this UFL element require a CoordinateMapping for translation?"""
     if element.family() == 'Real':
         return False
+    return create_element(element).needs_coordinate_mapping
+
+
+def dual_evaluate(operand: ufl.core.expr.Expr, dual_arg: ufl.Coargument | ufl.Cofunction,
+                  to_element: FiniteElementBase,
+                  kernel_cfg: dict) -> list[tuple[gem.Node, tuple, tuple]]:
+    """Translate an interpolation operand and evaluate its target dual basis.
+
+    Parameters
+    ----------
+    operand
+        Expression to evaluate against the target dual basis.
+    dual_arg
+        Dual argument from the interpolation that owns ``operand``.
+    to_element
+        Target FInAT element.
+    kernel_cfg
+        Configuration for the point-evaluation translation context.
+
+    Returns
+    -------
+    list[tuple]
+        One triple for each summand of the dual basis: the GEM expression for
+        the local interpolated values, the quadrature indices to sum it over,
+        and the basis indices that remain uncontracted.
+
+    """
+    if isinstance(to_element, finat.QuadratureElement):
+        kernel_cfg = dict(kernel_cfg, quadrature_rule=to_element._rule)
+
+    fn = DualEvaluationCallable(operand, kernel_cfg)
+
+    if to_element.needs_coordinate_mapping:
+        ctx = PointSetContext(**kernel_cfg)
+        coefficient = ufl.Coefficient(dual_arg.ufl_function_space().dual())
+        coordinate_mapping = CoordinateMapping(analyse_modified_terminal(coefficient), ctx)
     else:
-        return isinstance(create_element(element), NeedsCoordinateMappingElement)
+        coordinate_mapping = None
+    if isinstance(dual_arg, ufl.Cofunction):
+        gem_duals = kernel_cfg["interface"].coefficient_components(dual_arg, None)
+    else:
+        gem_duals = ()
+
+    if not gem_duals:
+        evaluation, quadrature_indices, basis_indices = to_element.dual_evaluation(fn, coordinate_mapping)
+        return [(evaluation, tuple(quadrature_indices), basis_indices)]
+
+    # A mixed dual argument has one component per sub-element.
+    elements = to_element.elements if len(gem_duals) > 1 else (to_element,)
+    evaluations = []
+    for element, gem_dual in zip(elements, gem_duals, strict=True):
+        evaluation, quadrature_indices, basis_indices = element.dual_evaluation(fn, coordinate_mapping)
+        if is_complex(kernel_cfg["scalar_type"]):
+            evaluation = gem.MathFunction("conj", evaluation)
+        # The dual argument contracts over the nodes, so the basis indices
+        # reduce here instead of indexing the return value.
+        contraction = gem.Product(evaluation, gem_dual[basis_indices])
+        for expr, indices in split_contraction(contraction, basis_indices, kernel_cfg["index_cache"]):
+            evaluations.append((expr, tuple(quadrature_indices) + indices, ()))
+    return evaluations
+
+
+class DualEvaluationCallable:
+    """Translate an expression at points requested by a FInAT dual basis."""
+
+    def __init__(self, operand: ufl.core.expr.Expr, kernel_cfg: dict) -> None:
+        self.operand = operand
+        self.kernel_cfg = kernel_cfg
+
+    def __call__(self, point_set: AbstractPointSet) -> gem.Node:
+        if not isinstance(point_set, AbstractPointSet):
+            raise ValueError("Callable argument not a point set!")
+
+        kernel_cfg = self.kernel_cfg.copy()
+        if isinstance(point_set, UnknownPointSet):
+            kernel_cfg.update(point_indices=point_set.indices,
+                              point_expr=point_set.expression)
+            kernel_cfg.pop("quadrature_rule", None)
+            translation_context = GemPointContext(**kernel_cfg)
+        else:
+            kernel_cfg.update(point_set=point_set)
+            translation_context = PointSetContext(**kernel_cfg)
+
+        gem_expr, = compile_ufl(self.operand, translation_context, point_sum=False)
+        assert set(gem_expr.free_indices) <= set(chain(point_set.indices, *kernel_cfg["argument_multiindices"]))
+        return gem_expr
 
 
 @serial_cache(hashkey=lambda *args: args)
@@ -375,7 +481,7 @@ class PointSetContext(ContextBase):
     @staticmethod
     def _make_basis_evaluation_key(finat_element, mt, entity_id):
         ufl_element = mt.terminal.ufl_element()
-        domain = extract_unique_domain(mt.terminal)
+        domain, = join_domains([mt.terminal.ufl_function_space().ufl_domain()])
         coordinate_element = domain.ufl_coordinate_element()
         # This way of caching is fragile.
         # Should implement _hash_key_() in ModifiedTerminal and include the entire mt in the key,
@@ -416,25 +522,166 @@ class GemPointContext(ContextBase):
                                               CoordinateMapping(mt, self))
 
 
-class Translator(MultiFunction, ModifiedTerminalMixin, ufl2gem.Mixin):
-    """Multifunction for translating UFL -> GEM.  Incorporates ufl2gem.Mixin, and
-    dispatches on terminal type when reaching modified terminals."""
+def _apply_componentwise(operation, *operands):
+    """Apply the scalar operation componentwise to the operands."""
+    indices = gem.indices(len(operands[0].shape))
+    components = (gem.Indexed(operand, indices) for operand in operands)
+    return gem.ComponentTensor(operation(*components), indices)
+
+
+class Translator(DAGTraverser):
+    """Translate UFL expressions into GEM."""
 
     def __init__(self, context):
-        # MultiFunction.__init__ does not call further __init__
-        # methods, but ufl2gem.Mixin must be initialised.
-        # (ModifiedTerminalMixin requires no initialisation.)
-        MultiFunction.__init__(self)
-        ufl2gem.Mixin.__init__(self)
-
-        # Need context during translation!
+        super().__init__()
         self.context = context
+        self.index_map = collections.defaultdict(gem.Index)
 
-    # We just use the provided quadrature rule to
-    # perform the integration.
-    # Can't put these in the ufl2gem mixin, since they (unlike
-    # everything else) want access to the translation context.
-    def cell_avg(self, o):
+    @singledispatchmethod
+    def process(self, o: ufl.classes.Expr):
+        """Translate a UFL expression into GEM."""
+        return super().process(o)
+
+    @process.register(ufl.classes.ScalarValue)
+    def _(self, o):
+        return gem.Literal(o.value())
+
+    @process.register(ufl.classes.Identity)
+    def _(self, o):
+        return gem.Identity(o._dim)
+
+    @process.register(ufl.classes.Zero)
+    def _(self, o):
+        return gem.Zero(o.ufl_shape)
+
+    @process.register(ufl.classes.Sum)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return _apply_componentwise(gem.Sum, *ops)
+
+    @process.register(ufl.classes.Product)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        assert o.ufl_shape == ()
+        return gem.Product(*ops)
+
+    @process.register(ufl.classes.Division)
+    @DAGTraverser.postorder
+    def _(self, o, numerator, denominator):
+        return gem.Division(numerator, denominator)
+
+    @process.register(ufl.classes.Real)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "real"), expr)
+
+    @process.register(ufl.classes.Imag)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "imag"), expr)
+
+    @process.register(ufl.classes.Conj)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "conj"), expr)
+
+    @process.register(ufl.classes.Abs)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "abs"), expr)
+
+    @process.register(ufl.classes.Power)
+    @DAGTraverser.postorder
+    def _(self, o, base, exponent):
+        return gem.Power(base, exponent)
+
+    @process.register(ufl.classes.MathFunction)
+    @process.register(ufl.classes.BesselFunction)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.MathFunction(o._name, *ops)
+
+    @process.register(ufl.classes.Atan2)
+    @DAGTraverser.postorder
+    def _(self, o, y, x):
+        return gem.MathFunction("atan2", y, x)
+
+    @process.register(ufl.classes.MinValue)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.MinValue(*ops)
+
+    @process.register(ufl.classes.MaxValue)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.MaxValue(*ops)
+
+    @process.register(ufl.classes.BinaryCondition)
+    @DAGTraverser.postorder
+    def _(self, o, left, right):
+        return gem.Comparison(o._name, left, right)
+
+    @process.register(ufl.classes.NotCondition)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return gem.LogicalNot(expr)
+
+    @process.register(ufl.classes.AndCondition)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.LogicalAnd(*ops)
+
+    @process.register(ufl.classes.OrCondition)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.LogicalOr(*ops)
+
+    @process.register(ufl.classes.Conditional)
+    @DAGTraverser.postorder
+    def _(self, o, condition, then, else_):
+        assert condition.shape == ()
+        return _apply_componentwise(partial(gem.Conditional, condition), then, else_)
+
+    @process.register(ufl.classes.MultiIndex)
+    def _(self, o):
+        indices = []
+        for i in o:
+            if isinstance(i, ufl.classes.FixedIndex):
+                indices.append(int(i))
+            elif isinstance(i, ufl.classes.Index):
+                indices.append(self.index_map[i.count()])
+        return tuple(indices)
+
+    @process.register(ufl.classes.Indexed)
+    @DAGTraverser.postorder
+    def _(self, o, aggregate, index):
+        return gem.Indexed(aggregate, index)
+
+    @process.register(ufl.classes.ListTensor)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.ListTensor(ops)
+
+    @process.register(ufl.classes.ComponentTensor)
+    @DAGTraverser.postorder
+    def _(self, o, expression, index):
+        return gem.ComponentTensor(expression, index)
+
+    @process.register(ufl.classes.IndexSum)
+    @DAGTraverser.postorder
+    def _(self, o, summand, indices):
+        # ufl.IndexSum technically has a MultiIndex, but it must have
+        # exactly one index in it.
+        index, = indices
+        return _apply_componentwise(partial(gem.IndexSum, multiindex=(index,)), summand)
+
+    @process.register(ufl.classes.Variable)
+    def _(self, o):
+        expression, _ = o.ufl_operands
+        return self(expression)
+
+    @process.register(ufl.classes.CellAvg)
+    def _(self, o):
         domain = extract_unique_domain(o)
         integral_type = self.context.domain_integral_type_map[domain]
         if integral_type != "cell":
@@ -453,7 +700,8 @@ class Translator(MultiFunction, ModifiedTerminalMixin, ufl2gem.Mixin):
         expr, = compile_ufl(integrand, PointSetContext(**config), point_sum=True)
         return expr
 
-    def facet_avg(self, o):
+    @process.register(ufl.classes.FacetAvg)
+    def _(self, o):
         domain = extract_unique_domain(o)
         integral_type = self.context.domain_integral_type_map[domain]
         if integral_type == "cell":
@@ -470,9 +718,13 @@ class Translator(MultiFunction, ModifiedTerminalMixin, ufl2gem.Mixin):
         expr, = compile_ufl(integrand, PointSetContext(**config), point_sum=True)
         return expr
 
-    def modified_terminal(self, o):
-        """Overrides the modified terminal handler from
-        :class:`ModifiedTerminalMixin`."""
+    @process.register(ufl.classes.Terminal)
+    @process.register(ufl.Interpolate)
+    @process.register(ufl.classes.Restricted)
+    @process.register(ufl.classes.ReferenceGrad)
+    @process.register(ufl.classes.ReferenceValue)
+    def _(self, o):
+        assert is_modified_terminal(o)
         mt = analyse_modified_terminal(o)
         return translate(mt.terminal, mt, self.context)
 
@@ -486,7 +738,7 @@ def translate(terminal, mt, ctx):
     :arg ctx: translator context
     :returns: GEM translation of the modified terminal
     """
-    raise AssertionError("Cannot handle terminal type: %s" % type(terminal))
+    raise AssertionError(f"Cannot handle terminal type: {type(terminal)}")
 
 
 @translate.register(QuadratureWeight)
@@ -496,7 +748,7 @@ def translate_quadratureweight(terminal, mt, ctx):
 
 @translate.register(GeometricQuantity)
 def translate_geometricquantity(terminal, mt, ctx):
-    raise NotImplementedError("Cannot handle geometric quantity type: %s" % type(terminal))
+    raise NotImplementedError(f"Cannot handle geometric quantity type: {type(terminal)}")
 
 
 @translate.register(CellOrientation)
@@ -733,10 +985,11 @@ def translate_argument(terminal, mt, ctx):
         # A numerical hack that FFC used to apply on FIAT tables still
         # lives on after ditching FFC and switching to FInAT.
         return ffc_rounding(square, ctx.epsilon)
-    table = ctx.entity_selector(callback, extract_unique_domain(terminal), mt.restriction)
+    domain = extract_unique_domain(terminal)
+    table = ctx.entity_selector(callback, domain, mt.restriction)
     if ctx.use_canonical_quadrature_point_ordering:
         quad_multiindex = ctx.quadrature_rule.point_set.indices
-        quad_multiindex_permuted = _make_quad_multiindex_permuted(terminal, mt, ctx)
+        quad_multiindex_permuted = _make_quad_multiindex_permuted(domain, mt, ctx)
         mapper = gem.node.MemoizerArg(gem.optimise.filtered_replace_indices)
         table = mapper(table, tuple(zip(quad_multiindex, quad_multiindex_permuted)))
     argument_multiindex = ctx.argument_multiindices[terminal.number()]
@@ -748,11 +1001,35 @@ def translate_constant_value(terminal, mt, ctx):
     return ctx.constant(terminal)
 
 
+@translate.register(ufl.Interpolate)
+def translate_interpolate(terminal: ufl.Interpolate, mt: ModifiedTerminal, ctx: ContextBase) -> gem.Node:
+    dual_arg, operand = terminal.argument_slots()
+    target_domain, = join_domains([dual_arg.ufl_domain()])
+    source_domain = extract_unique_domain(operand) or target_domain
+    ufl_element = dual_arg.ufl_element()
+    element = ctx.create_element(ufl_element, restriction=mt.restriction)
+    kernel_cfg = ctx.dual_evaluation_config(source_domain, mt.restriction)
+    vec = gem.Sum(*(
+        gem.ComponentTensor(evaluation, basis_indices)
+        for evaluation, _, basis_indices
+        in dual_evaluate(operand, dual_arg, element, kernel_cfg)
+    ))
+    return translate_ufl_element(ufl_element, target_domain, mt, ctx, vec)
+
+
 @translate.register(Coefficient)
 def translate_coefficient(terminal, mt, ctx):
-    domain = extract_unique_domain(terminal)
     vec = ctx.coefficient(terminal, mt.restriction)
-    element = ctx.create_element(terminal.ufl_element(), restriction=mt.restriction)
+    return translate_ufl_element(terminal.ufl_element(), extract_unique_domain(terminal), mt, ctx, vec)
+
+
+def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
+                          domain: ufl.AbstractDomain,
+                          mt: ModifiedTerminal,
+                          ctx: ContextBase,
+                          vec: gem.Node) -> gem.Node:
+    """Tabulate the basis functions of ``ufl_element`` and contract them with ``vec``."""
+    element = ctx.create_element(ufl_element, restriction=mt.restriction)
 
     # Collect FInAT tabulation for all entities
     per_derivative = collections.defaultdict(list)
@@ -779,25 +1056,43 @@ def translate_coefficient(terminal, mt, ctx):
         per_derivative = {alpha: gem.select_expression(tables, f)
                           for alpha, tables in per_derivative.items()}
 
+    if ctx.use_canonical_quadrature_point_ordering:
+        # Permute the tables from reference to physical quadrature point order
+        # before they are contracted with ``vec``.
+        # The facet orientation then does not change ``vec``.
+        quad_multiindex = ctx.quadrature_rule.point_set.indices
+        quad_multiindex_permuted = _make_quad_multiindex_permuted(domain, mt, ctx)
+        mapper = gem.node.MemoizerArg(gem.optimise.filtered_replace_indices)
+        per_derivative = {alpha: mapper(table, tuple(zip(quad_multiindex, quad_multiindex_permuted)))
+                          for alpha, table in per_derivative.items()}
+
     # Coefficient evaluation
-    beta = ctx.index_cache.setdefault(terminal.ufl_element(), element.get_indices())
+    beta = ctx.index_cache.setdefault(ufl_element, element.get_indices())
     zeta = element.get_value_indices()
-    vec_beta, = gem.optimise.remove_componenttensors([gem.Indexed(vec, beta)])
+    vec_beta = gem.Indexed(vec, beta)
+    # The value indices, the form's own quadrature points and the argument
+    # indices are bound outside this contraction, so they stay free.  An
+    # interpolated value also carries its interpolation points, which are
+    # summed here.
+    unsummed_indices = set(chain(zeta, ctx.point_indices, *ctx.argument_multiindices))
+    unsummed_indices.update(ctx.unsummed_coefficient_indices)
     value_dict = {}
     for alpha, table in per_derivative.items():
         table_qi = gem.Indexed(table, beta + zeta)
         summands = []
-        for var, expr in unconcatenate([(vec_beta, table_qi)], ctx.index_cache):
-            indices = tuple(i for i in var.index_ordering() if i not in ctx.unsummed_coefficient_indices)
-            value = gem.IndexSum(gem.Product(expr, var), indices)
-            summands.append(gem.optimise.contraction(value))
+        for expr, indices in split_contraction(gem.Product(table_qi, vec_beta), beta, ctx.index_cache):
+            indices += tuple(i for i in expr.free_indices
+                             if i not in unsummed_indices and i not in indices)
+            summands.append(gem.optimise.contraction(gem.IndexSum(expr, indices)))
         optimised_value = gem.optimise.make_sum(summands)
         value_dict[alpha] = gem.ComponentTensor(optimised_value, zeta)
 
     # Change from FIAT to UFL arrangement
     result = fiat_to_ufl(value_dict, mt.local_derivatives)
     assert result.shape == mt.expr.ufl_shape
-    assert set(result.free_indices) - ctx.unsummed_coefficient_indices <= set(ctx.point_indices)
+    allowed_indices = set(chain(ctx.point_indices, *ctx.argument_multiindices))
+    unexpected_indices = set(result.free_indices) - ctx.unsummed_coefficient_indices - allowed_indices
+    assert not unexpected_indices
 
     # Detect Jacobian of affine cells
     if not result.free_indices and all(numpy.count_nonzero(node.array) <= 2
@@ -805,15 +1100,10 @@ def translate_coefficient(terminal, mt, ctx):
                                        if isinstance(node, gem.Literal)):
         result = gem.optimise.aggressive_unroll(result)
 
-    if ctx.use_canonical_quadrature_point_ordering:
-        quad_multiindex = ctx.quadrature_rule.point_set.indices
-        quad_multiindex_permuted = _make_quad_multiindex_permuted(terminal, mt, ctx)
-        mapper = gem.node.MemoizerArg(gem.optimise.filtered_replace_indices)
-        result = mapper(result, tuple(zip(quad_multiindex, quad_multiindex_permuted)))
     return result
 
 
-def _make_quad_multiindex_permuted(terminal, mt, ctx):
+def _make_quad_multiindex_permuted(domain, mt, ctx):
     quad_rule = ctx.quadrature_rule
     # Note that each quad index here represents quad points on a physical
     # cell axis, but the table is indexed by indices representing the points
@@ -826,7 +1116,6 @@ def _make_quad_multiindex_permuted(terminal, mt, ctx):
             if len(extents) != 1:
                 raise ValueError("Must have the same number of quadrature points in each symmetric axis")
     quad_multiindex_permuted = []
-    domain = extract_unique_domain(terminal)
     o = ctx.entity_orientation(domain, mt.restriction)
     if not isinstance(o, FIATOrientation):
         raise ValueError(f"Expecting an instance of FIATOrientation : got {o}")
@@ -835,6 +1124,10 @@ def _make_quad_multiindex_permuted(terminal, mt, ctx):
     for ref_axis in range(len(quad_multiindex)):
         io = cell.extract_intrinsic_orientation(o, ref_axis)
         io_perm_map = gem.Literal(quad_rule.intrinsic_orientation_permutation_map_tuple[ref_axis], dtype=gem.uint_type)
+        if io_perm_map.shape[-1] == 1:
+            # The only permutation of a single point is the identity.
+            quad_multiindex_permuted.append(0)
+            continue
         # Effectively swap axes if needed.
         ref_index = tuple((phys_index, gem.Indexed(eo_perm_map, (eo, ref_axis, phys_axis))) for phys_axis, phys_index in enumerate(quad_multiindex))
         quad_index_permuted = gem.VariableIndex(gem.FlexiblyIndexed(io_perm_map, ((0, ((io, 1), )), (0, ref_index))))
@@ -858,9 +1151,9 @@ def compile_ufl(expression, context, point_sum=False):
     domains = [extract_unique_domain(argument) for argument in arguments]
     integral_types = [context.domain_integral_type_map[domain] for domain in domains]
     rs_tuples = [("+", "-") if integral_type.startswith("interior_facet") else (None, ) for integral_type in integral_types]
-    expressions = [map_expr_dag(PickRestriction(*rs), expression) for rs in itertools.product(*rs_tuples)]
+    expressions = [PickRestriction(*rs)(expression) for rs in itertools.product(*rs_tuples)]
     # Translate UFL to GEM, lowering finite element specific nodes
-    result = map_expr_dags(context.translator, expressions)
+    result = [context.translator(expr) for expr in expressions]
     if point_sum:
         result = [gem.index_sum(expr, context.point_indices) for expr in result]
-    return constant_fold_zero(result)
+    return factorise_list_tensors(constant_fold_zero(result))

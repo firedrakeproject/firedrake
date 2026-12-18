@@ -1,34 +1,30 @@
+from __future__ import annotations
+
 import enum
 import functools
-import numbers
-import operator
 import types
 import warnings
 from functools import cached_property
-from typing import Any, Literal, Callable
+from typing import TYPE_CHECKING, Any, Callable, Hashable
 
 import numpy as np
-from immutabledict import immutabledict as idict
 from mpi4py import MPI
 
 from pyadjoint.tape import annotate_tape
-import finat.ufl
-import numpy as np
 import pyop3 as op3
-import pytools
 import ufl.classes
-from pyadjoint.tape import annotate_tape
-from ufl.algorithms import extract_coefficients
 from ufl.constantvalue import as_ufl
 from ufl.corealg.dag_traverser import DAGTraverser
 
 import firedrake.ufl_expr
-from firedrake import utils
 from firedrake.cofunction import Cofunction
 from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.petsc import PETSc
-from firedrake.utils import IntType, ScalarType, split_by
+from firedrake.utils import IntType
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 class AssignExprBuilder(DAGTraverser):
@@ -37,9 +33,11 @@ class AssignExprBuilder(DAGTraverser):
     def __init__(
         self,
         function_space: firedrake.functionspaceimpl.WithGeometry,
+        assignee_axes: op3.IndexedAxisTree | op3.UnitIndexedAxisTree | op3.AxisForest,
         loop_index: op3.LoopIndex | None,
     ) -> None:
         self.function_space = function_space
+        self.assignee_axes = assignee_axes
         self.loop_index = loop_index
         self.array_assign_safe = True
         super().__init__()
@@ -50,10 +48,22 @@ class AssignExprBuilder(DAGTraverser):
 
     @process.register
     def _(self, func: Function | Cofunction, /) -> op3.Dat:
-        if (
-            func.ufl_element().family() != "Real"
-            and func.ufl_element() != self.function_space.ufl_element()
-        ):
+        if func.ufl_element().family() == "Real":
+            if not func.ufl_shape:
+                # Scalars can be broadcast to vector/tensor-valued spaces, so
+                # we don't care about axes in that case.
+                return op3.Scalar(func.dat.global_data.item()), False
+            elif self.loop_index is None:
+                # Doing assignment using arrays, assignee_axes is not packed and
+                # cannot be used.
+                axes = op3.AxisTree.from_iterable(func.function_space().shape or (1,))
+            else:
+                # Doing assignment with code generation, assignee_axes are packed and
+                # we have to make sure that the axes agree.
+                axes = self.assignee_axes.materialize()
+            return (op3.Dat(axes, data=func.dat.global_data), False)
+
+        if func.ufl_element() != self.function_space.ufl_element():
             raise ValueError(
                 "All functions in the expression must have the same element as the assignee"
             )
@@ -102,88 +112,66 @@ class AssignExprBuilder(DAGTraverser):
             ):
                 self.array_assign_safe = False
 
-        # NOTE: Is it really valid to consider Real a scalar type here?
-        is_scalar = func.ufl_element().family() == "Real"
-        is_vector = not is_scalar
-
-        return op3_expr, is_scalar, is_vector
+        return op3_expr, True
 
     @process.register(Constant)
     def _(self, const) -> tuple[op3.Dat, bool, bool]:
-        # TODO: Might want to restrict the allowed shapes here to only scalar and
-        # self.function_space.shape
-        return const.dat, True, False
+        return const.dat, False
 
     @process.register(ufl.classes.ScalarValue)
-    def _(self, num) -> numbers.Number:
-        return num.value(), True, False
+    def _(self, num) -> NumberT:
+        return num.value(), False
 
     @process.register(ufl.classes.Zero)
-    def _(self, zero) -> numbers.Number:
-        return 0, True, False
+    def _(self, zero) -> NumberT:
+        return 0, False
 
     @process.register
     @DAGTraverser.postorder
     def _(self, _: ufl.classes.Product, a, b):
-        a_expr, a_is_scalar, a_is_vector = a
-        b_expr, b_is_scalar, b_is_vector = b
+        a_expr, a_is_vector = a
+        b_expr, b_is_vector = b
 
         if a_is_vector and b_is_vector:
             raise ValueError("Expressions containing the product of two vector-valued "
                              "subexpressions cannot be used for assignment. Consider using "
                              "interpolate instead.")
 
-        is_scalar = a_is_scalar and b_is_scalar
-        is_vector = a_is_vector or b_is_vector
-
-        return a_expr * b_expr, is_scalar, is_vector
+        return a_expr * b_expr, a_is_vector or b_is_vector
 
     @process.register(ufl.classes.Division)
     @DAGTraverser.postorder
     def _(self, o, a, b):
-        a_expr, a_is_scalar, a_is_vector = a
-        b_expr, b_is_scalar, b_is_vector = b
+        a_expr, a_is_vector = a
+        b_expr, b_is_vector = b
 
         if b_is_vector:
             raise ValueError("Expressions involving division by a vector-valued subexpression "
                              "cannot be used for assignment. Consider using interpolate instead.")
 
-        is_scalar = a_is_scalar and b_is_scalar
-        is_vector = a_is_vector
-
-        return a_expr / b_expr, is_scalar, is_vector
+        return a_expr / b_expr, a_is_vector
 
     @process.register
     @DAGTraverser.postorder
     def _(self, _: ufl.classes.Sum, a, b):
-        a_expr, a_is_scalar, a_is_vector = a
-        b_expr, b_is_scalar, b_is_vector = b
+        a_expr, a_is_vector = a
+        b_expr, b_is_vector = b
 
-        is_scalar = a_is_scalar and b_is_scalar
-        is_vector = a_is_vector or b_is_vector
-
-        return a_expr + b_expr, is_scalar, is_vector
+        return a_expr + b_expr, a_is_vector or b_is_vector
 
     @process.register
     @DAGTraverser.postorder
     def _(self, _: ufl.classes.Power, a, b):
-        a_expr, a_is_scalar, a_is_vector = a
-        b_expr, b_is_scalar, b_is_vector = b
-
-        is_scalar = a_is_scalar and b_is_scalar
-        is_vector = a_is_vector or b_is_vector
-
-        # Only valid if a and b are scalars
-        assert is_scalar
-
-        return a_expr ** b_expr, is_scalar, is_vector
+        a_expr, a_is_vector = a
+        b_expr, b_is_vector = b
+        assert not a_is_vector and not b_is_vector, "Only valid if a and b are scalars"
+        return a_expr ** b_expr, False
 
     @process.register
     @DAGTraverser.postorder
     def _(self, _: ufl.classes.Abs, a):
-        a_expr, is_scalar, is_vector = a
-        assert is_scalar
-        return abs(a_expr), is_scalar, is_vector
+        a_expr, is_vector = a
+        return abs(a_expr), is_vector
 
     @process.register
     def _(self, _: ufl.classes.MultiIndex):
@@ -214,18 +202,17 @@ class Assigner:
 
     Parameters
     ----------
-    assignee
+    assignee : firedrake.function.Function | firedrake.cofunction.Cofunction
         Function or cofunction being assigned to.
-    expression
+    expression : ufl.core.expr.Expr | ufl.form.BaseForm
         Expression to be assigned.
-    subset
+    subset : pyop3.index_tree.tree.Slice | types.EllipsisType
         Subset to apply the assignment over.
-    mode
+    mode : firedrake.assign.AssignmentMode
         The assignment mode (standard, iadd, isub, imul or idiv).
-    allow_missing_dofs
+    allow_missing_dofs : bool
         Permit assignment between objects with mismatching nodes. If `True` then
         assignee nodes with no matching assigner nodes are ignored.
-
     """
     def __init__(
         self,
@@ -249,9 +236,8 @@ class Assigner:
 
         Parameters
         ----------
-        allow_missing_dofs
+        allow_missing_dofs : bool | None
             Deprecated option. See the `Assigner` constructor instead.
-
         """
         if annotate_tape():
             raise NotImplementedError(
@@ -269,16 +255,72 @@ class Assigner:
     def _cross_mesh(self) -> bool:
         """Return whether the expression and assignee are on different (sub)meshes."""
         expr_meshes = firedrake.ufl_expr.extract_domains(self.expression)
-        if (
-            not expr_meshes
-            or len(expr_meshes) == 1 and expr_meshes[0] == self.assignee.function_space().mesh().unique()
-        ):
-            return False
-        else:
-            return True
+        assignee_meshes = self.assignee.function_space().mesh()
+        return any(mesh not in assignee_meshes for mesh in expr_meshes)
 
     @cached_property
     def _assign_op(self) -> Callable[[], None]:
+        # Write a bare number with the eager assignment, because generated code
+        # contains the value of the number and every new value would need new
+        # code.
+        if self.mode == AssignmentMode.STANDARD and isinstance(self.expression, ufl.classes.ScalarValue):
+            lhs = self.assignee.dat[self.subset]
+            return functools.partial(lhs.assign, self.expression.value(), eager=True)
+
+        # Reuse the assignment built for an earlier call with the same subset
+        # and the same expression structure, and call it with the dats of this
+        # call. Skip cross-mesh assignments, because they run in a function
+        # that holds the assignee and swaps its buffer around the loop. Skip
+        # distinct dats that share a buffer, because the call would map two
+        # placeholders to that buffer and only one of their intents would apply.
+        if self.subset is not Ellipsis and not self._cross_mesh:
+            dats = {self.assignee.dat: 0}
+            structure = _expression_structure(self.expression, dats)
+            if structure is not None and len({dat.buffer for dat in dats}) == len(dats):
+                key = (self.subset, self.mode, structure, tuple((dat.axes, dat.dtype) for dat in dats))
+                assignment, names = self._cached_assignment(key, tuple(dats))
+                return functools.partial(assignment, **dict(zip(names, dats)))
+
+        return self._build_assign_op()
+
+    # Hold the cache on the topological space of the assignee, so that all
+    # functions and cofunctions of the space share it.
+    @op3.cache.cached_on(
+        lambda self, key, dats: self.assignee.function_space().topological,
+        get_key=lambda self, key, dats: key,
+        make_cache=lambda: op3.cache.LRUCache(16),
+    )
+    def _cached_assignment(self, key: tuple, dats: tuple[op3.Dat, ...]) -> tuple[op3.Assignment, tuple[str, ...]]:
+        """Build the subset assignment with placeholder dats.
+
+        The assignment uses placeholders in place of the dats of this call, so
+        that the cache does not keep the functions alive.
+
+        Parameters
+        ----------
+        key : tuple
+            The cache key.
+        dats : tuple[pyop3.expr.tensor.dat.Dat, ...]
+            The dats of the assignee and of the expression.
+
+        Returns
+        -------
+        tuple[pyop3.insn.base.Assignment, tuple[str, ...]]
+            The assignment, and the name of the placeholder of each dat in
+            ``dats`` for the keyword arguments of a call.
+        """
+        placeholders = {dat: op3.Dat.zeros_like(dat, prefix="placeholder") for dat in dats}
+        assignment = self._build_assign_op(placeholders)
+        return assignment, tuple(p.name for p in placeholders.values())
+
+    def _build_assign_op(self, placeholders: dict[op3.Dat, op3.Dat] | None = None) -> Callable[[], None]:
+        """Build the operation that performs the assignment.
+
+        Parameters
+        ----------
+        placeholders : dict[pyop3.expr.tensor.dat.Dat, pyop3.expr.tensor.dat.Dat] | None
+            Dats that replace the dats of the assignee and of the expression.
+        """
         if self._cross_mesh:
             # If we are assigning between submeshes then we have to generate a
             # full parloop in order to be able to include maps. For example:
@@ -291,8 +333,12 @@ class Assigner:
             loop_index = None
             op3_assignee = self.assignee.dat[self.subset]
 
-        expr_builder = AssignExprBuilder(self.assignee.function_space(), loop_index)
-        op3_expr, is_scalar, _ = expr_builder(self.expression)
+        expr_builder = AssignExprBuilder(self.assignee.function_space(), op3_assignee.axes, loop_index)
+        op3_expr, _ = expr_builder(self.expression)
+
+        if placeholders is not None:
+            op3_assignee = placeholders[self.assignee.dat][self.subset]
+            op3_expr = op3.replace(op3_expr, placeholders)
 
         match self.mode:
             case AssignmentMode.STANDARD:
@@ -302,10 +348,8 @@ class Assigner:
             case AssignmentMode.ISUB:
                 op3_expr = op3_assignee - op3_expr
             case AssignmentMode.IMUL:
-                assert is_scalar
                 op3_expr = op3_assignee * op3_expr
             case AssignmentMode.IDIV:
-                assert is_scalar
                 op3_expr = op3_assignee / op3_expr
             case _:
                 raise NotImplementedError
@@ -383,6 +427,39 @@ class Assigner:
         return assign_op
 
 
+def _expression_structure(expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int]) -> Hashable | None:
+    """Return the structure of an expression for the cache key of `Assigner`.
+
+    Parameters
+    ----------
+    expr : ufl.core.expr.Expr
+        The expression.
+    dats : dict[pyop3.expr.tensor.dat.Dat, int]
+        The dats found so far, each mapped to its position. This function adds
+        the dats of the functions and constants in ``expr``.
+
+    Returns
+    -------
+    collections.abc.Hashable | None
+        The expression with each function and constant replaced by the
+        position of its dat, or `None` if the assignment cannot be cached.
+    """
+    if isinstance(expr, (Function, Cofunction)) and expr.ufl_element().family() == "Real":
+        # AssignExprBuilder copies the value of a Real function into a new Dat
+        return None
+    elif isinstance(expr, (Function, Cofunction, Constant)):
+        # Tag the position so that it cannot compare equal to a number
+        return ("dat", dats.setdefault(expr.dat, len(dats)))
+    elif isinstance(expr, ufl.classes.MultiIndex):
+        # AssignExprBuilder does not use the indices
+        return ()
+    elif not expr.ufl_operands:
+        return expr
+    else:
+        operands = tuple(_expression_structure(op, dats) for op in expr.ufl_operands)
+        return None if None in operands else (type(expr), *operands)
+
+
 @functools.singledispatch
 def parse_subset(obj: Any) -> op3.Slice | types.EllipsisType:
     raise TypeError
@@ -410,7 +487,8 @@ def _(subset: op3.SubsetSliceComponent) -> op3.Slice:
 
 @parse_subset.register(list)
 @parse_subset.register(tuple)
-def _(subset: list | tuple) -> op3.Slice:
+@parse_subset.register(np.ndarray)
+def _(subset: list | tuple | np.ndarray) -> op3.Slice:
     subset_dat = op3.Dat.from_sequence(subset, dtype=IntType)
     subset = op3.SubsetSliceComponent(None, subset_dat)
     return parse_subset(subset)

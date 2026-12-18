@@ -1,8 +1,10 @@
 import pytest
 import numpy as np
 from firedrake import *
+from firedrake.bcs import extract_subdomain_ids
 from firedrake.mesh import plex_from_cell_list
 from firedrake.utils import IntType
+from pytest_mpi.parallel_assert import parallel_assert
 
 
 @pytest.fixture(scope='module', params=[False, True])
@@ -50,13 +52,36 @@ def test_init_bcs_illegal(mesh, v):
         DirichletBC(FunctionSpace(mesh, "CG", 1), v, 0)
 
 
+@pytest.mark.parallel([1, 2])
+def test_morley_constant_bc():
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "Morley", 2)
+    u = Function(V)
+    bc = DirichletBC(V, 1, "on_boundary")
+    bc.apply(u)
+
+    # The linear Lagrange interpolant keeps the values at the vertices.
+    P = FunctionSpace(mesh, "CG", 1)
+    u_linear = Function(P).interpolate(u)
+    error = u_linear - 1
+    assert sqrt(assemble(inner(error, error) * ds).real) < 1e-7
+
+    # The normal derivative of a constant is zero.
+    T = FunctionSpace(mesh, "HDiv Trace", 0)
+    q = TestFunction(T)
+    n = FacetNormal(mesh)
+    moments = assemble(inner(dot(grad(u), n), q) * ds)
+    parallel_assert(np.allclose(moments.dat.data_ro, 0, atol=1e-7),
+                    msg="The mean normal derivative is not zero on a boundary edge")
+
+
 @pytest.mark.parametrize('measure', [dx, ds])
 def test_assemble_bcs_wrong_fs(V, measure):
     "Assemble a Matrix with a DirichletBC on an incompatible FunctionSpace."
     u, v = TrialFunction(V), TestFunction(V)
     W = FunctionSpace(V.mesh(), "CG", 2)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(MismatchingFunctionSpaceError):
         assemble(inner(u, v)*measure, bcs=[DirichletBC(W, 32, 1)])
 
 
@@ -65,7 +90,7 @@ def test_assemble_bcs_wrong_fs_interior(V):
     u, v = TrialFunction(V), TestFunction(V)
     W = FunctionSpace(V.mesh(), "CG", 2)
     n = FacetNormal(V.mesh())
-    with pytest.raises(RuntimeError):
+    with pytest.raises(MismatchingFunctionSpaceError):
         assemble(inner(jump(u, n), jump(v, n))*dS, bcs=[DirichletBC(W, 32, 1)])
 
 
@@ -83,17 +108,29 @@ def test_zero_bcs_wrong_fs(V, f2):
         bc.zero(f2)
 
 
-def test_init_bcs_wrong_fs(V, f2):
-    "Initialise a DirichletBC with a Function on an incompatible FunctionSpace."
-    with pytest.raises(RuntimeError):
-        DirichletBC(V, f2, 1)
+def test_init_bcs_mismatching_fs(V, f2):
+    "Initialise a DirichletBC with a Function on a different FunctionSpace."
+    if V.value_shape == f2.ufl_shape:
+        bc = DirichletBC(V, f2, 1)
+        g = bc.function_arg
+        assert g.function_space() == V
+        assert errornorm(f2, g) < 1E-12
+    else:
+        with pytest.raises(RuntimeError):
+            DirichletBC(V, f2, 1)
 
 
-def test_set_bcs_wrong_fs(V, f2):
-    "Set a DirichletBC to a Function on an incompatible FunctionSpace."
+def test_set_bcs_mismatching_fs(V, f2):
+    "Set a DirichletBC to a Function on a different FunctionSpace."
     bc = DirichletBC(V, 32, 1)
-    with pytest.raises(RuntimeError):
+    if V.value_shape == f2.ufl_shape:
         bc.set_value(f2)
+        g = bc.function_arg
+        assert g.function_space() == V
+        assert errornorm(f2, g) < 1E-12
+    else:
+        with pytest.raises(RuntimeError):
+            bc.set_value(f2)
 
 
 def test_homogeneous_bcs(a, u, V):
@@ -464,3 +501,24 @@ def test_homogeneous_bc_residual():
 
     interior = np.setdiff1d(range(r_data.shape[0]), bc.nodes)
     assert np.allclose(r_data[interior], 333)
+
+
+def test_extract_subdomain_ids_mixed():
+    V = FunctionSpace(UnitIntervalMesh(2), "CG", 1)
+    W = V * V
+    bc = DirichletBC(W.sub(1), 0, 1)
+    assert extract_subdomain_ids([bc]) == ((), (1,))
+
+
+def test_solve_mixed_bcs_restrict():
+    V = FunctionSpace(UnitIntervalMesh(5), "CG", 1)
+    W = V * V
+    u = TrialFunction(W)
+    v = TestFunction(W)
+    w = Function(W)
+    bc = DirichletBC(W.sub(1), 2, "on_boundary")
+    a = inner(grad(u), grad(v)) * dx + inner(u, v) * dx
+    L = replace(a, {u: as_vector([1, 2])})
+    solve(a == L, w, bcs=bc, restrict=True)
+    assert np.allclose(w.subfunctions[0].dat.data_ro, 1)
+    assert np.allclose(w.subfunctions[1].dat.data_ro, 2)

@@ -120,7 +120,7 @@ def test_different_meshes(mesh, pvd):
         pvd.write(mesh.coordinates, mesh2.coordinates)
 
 
-@pytest.mark.skip(reason="pyop3 TODO: 4D extrusion")
+@pytest.mark.xfail(reason="pyop3 TODO: 4D extrusion")
 @pytest.mark.skipvtk
 def test_bad_cell(pvd):
     mesh = UnitCubeMesh(1, 1, 1)
@@ -133,13 +133,13 @@ def test_bad_cell(pvd):
 @pytest.mark.skipvtk
 def test_not_function(mesh, pvd):
     c = Constant(1)
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         pvd.write(c)
 
     V = FunctionSpace(mesh, "DG", 0)
     f = Function(V)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         pvd.write(grad(f))
 
 

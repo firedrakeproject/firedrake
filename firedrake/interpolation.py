@@ -1,59 +1,43 @@
 from __future__ import annotations
 
-import enum
-from threading import local
 import numpy
-import os
-import tempfile
 import abc
+import warnings
 
 import dataclasses
 from functools import cached_property, partial
-from typing import Hashable, Literal, Callable, Iterable
+from typing import TYPE_CHECKING, Literal, Callable, Iterable
 from dataclasses import dataclass
-from numbers import Number
 
 from ufl.algorithms import extract_arguments, replace
+from ufl.algorithms.restructure_base_form import restructure_base_form
 from ufl.domain import extract_unique_domain
 from ufl.classes import Expr
 from ufl.duals import is_dual
-from ufl.constantvalue import zero, as_ufl
+from ufl.constantvalue import as_ufl
 from ufl.form import ZeroBaseForm, BaseForm
 from ufl.core.interpolate import Interpolate as UFLInterpolate
 
 import pyop3 as op3
-from pyop3.cache import memory_and_disk_cache, with_heavy_caches
+from pyop3.cache import cached_on, with_heavy_caches
 from pyop3.dtypes import get_mpi_dtype
 
 from finat.ufl import TensorElement, VectorElement, MixedElement, FiniteElementBase
-from finat.element_factory import create_element
 
-from tsfc.driver import compile_expression_dual_evaluation
-from tsfc.ufl_utils import extract_firedrake_constants, hash_expr
+from tsfc import kernel_args
+from tsfc.ufl_utils import RUNTIME_POINT_VARIABLE
 
-import gem
-import finat
-
-from firedrake import utils
-from firedrake.pack import pack, modified_lgmaps
-from firedrake.utils import IntType, ScalarType, tuplify
-from firedrake.pointeval_utils import runtime_quadrature_element
-from firedrake.tsfc_interface import extract_numbered_coefficients, _cachedir
-from firedrake.ufl_expr import Argument, Coargument, action
+from firedrake.utils import IntType
 from firedrake.mesh import MissingPointsBehaviour, VertexOnlyMeshTopology, MeshGeometry, MeshTopology, VertexOnlyMesh
-from firedrake.utils import IntType, ScalarType, tuplify
-from firedrake.pointeval_utils import runtime_quadrature_element
-from firedrake.tsfc_interface import extract_numbered_coefficients, _cachedir
-from firedrake.ufl_expr import Argument, Coargument, TrialFunction, TestFunction, action
+from firedrake.ufl_expr import Argument, Coargument, TrialFunction, TestFunction, action, extract_domains
 from firedrake.petsc import PETSc
 from firedrake.functionspaceimpl import WithGeometry
-from firedrake.mesh import get_mesh_topologies
+from firedrake.mesh import get_mesh_topologies, MeshLoopIndex
 from firedrake.matrix import ImplicitMatrix, MatrixBase, Matrix
 from firedrake.matrix_free.operators import ImplicitMatrixContext
 from firedrake.bcs import DirichletBC
-from firedrake.formmanipulation import split_form
+from firedrake.formmanipulation import ExtractSubBlock
 from firedrake.functionspace import VectorFunctionSpace, TensorFunctionSpace, FunctionSpace
-from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
 from firedrake.exceptions import (
@@ -65,13 +49,8 @@ from mpi4py import MPI
 
 from pyadjoint.tape import no_annotations
 
-__all__ = (
-    "interpolate",
-    "Interpolate",
-    "get_interpolator",
-    "InterpolateOptions",
-    "Interpolator"
-)
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 @dataclass(kw_only=True)
@@ -80,16 +59,18 @@ class InterpolateOptions:
 
     Parameters
     ----------
-    subset : pyop2.types.set.Subset or None
-        An optional subset to apply the interpolation over.
+    subdomain_id : int | tuple[int, ...] | str
+        The subdomain IDs of the target cells over which to interpolate.
+        Strings must be ``"everywhere"`` or ``"otherwise"``.
+        The default is ``"everywhere"``, which selects all target cells.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
-    access : pyop2.types.access.Access or None
-        The pyop2 access descriptor for combining updates to shared
+    access : pyop3.constants.Intent | None
+        The pyop3 access descriptor for combining updates to shared
         DoFs. Possible values include ``WRITE``, ``MIN``, ``MAX``, and ``INC``.
-        Only ``WRITE`` is supported at present when interpolating across meshes
-        unless the target mesh is a :func:`.VertexOnlyMesh`. Only ``INC`` is
-        supported for the matrix-free adjoint interpolation.
+        ``WRITE``, ``MIN``, and ``MAX`` are supported when interpolating across
+        meshes. Only ``INC`` is supported for the matrix-free adjoint
+        interpolation.
     allow_missing_dofs : bool
         For interpolation across meshes: allow degrees of freedom (aka DoFs/nodes)
         in the target mesh that cannot be defined on the source mesh.
@@ -102,35 +83,36 @@ class InterpolateOptions:
         This does not affect adjoint interpolation. Ignored if interpolating within
         the same mesh or onto a :func:`.VertexOnlyMesh` (the behaviour of a
         :func:`.VertexOnlyMesh` in this scenario is, at present, set when it is created).
-    default_missing_val : float or None
+    default_missing_val : float | None
         For interpolation across meshes: the optional value to assign to DoFs
         in the target mesh that are outside the source mesh. If this is not set
         then the values are either (a) unchanged if some ``output`` is given to
         the :meth:`interpolate` method or (b) set to zero.
         Ignored if interpolating within the same mesh or onto a :func:`.VertexOnlyMesh`.
     """
-    subset: op2.Subset | None = None
-    access: Literal[op2.WRITE, op2.MIN, op2.MAX, op2.INC] | None = None
+    subdomain_id: int | tuple[int, ...] | Literal["everywhere", "otherwise"] = "everywhere"
+    access: op3.Intent | None = None
     allow_missing_dofs: bool = False
     default_missing_val: float | None = None
 
 
 class Interpolate(UFLInterpolate):
 
-    def __init__(self, expr: Expr, V: WithGeometry | BaseForm, **kwargs):
-        """Symbolic representation of the interpolation operator.
+    r"""A symbolic representation of the interpolation operator.
 
-        Parameters
-        ----------
-        expr : ufl.core.expr.Expr
-               The UFL expression to interpolate.
-        V : firedrake.functionspaceimpl.WithGeometry or ufl.BaseForm
-            The function space to interpolate into or the coargument defined
-            on the dual of the function space to interpolate into.
-        **kwargs
-            Additional interpolation options. See :class:`InterpolateOptions`
-            for available parameters and their descriptions.
-        """
+    Parameters
+    ----------
+    expr : ufl.core.expr.Expr
+        The UFL expression to interpolate.
+    V : firedrake.functionspaceimpl.WithGeometry | ufl.BaseForm
+        The function space to interpolate into or the coargument defined
+        on the dual of the function space to interpolate into.
+    **kwargs
+        Additional interpolation options. See :class:`InterpolateOptions`
+        for available parameters and their descriptions.
+    """
+
+    def __init__(self, expr: Expr, V: WithGeometry | BaseForm, **kwargs):
         expr = as_ufl(expr)
         expr_args = expr.arguments()[1:] if isinstance(expr, BaseForm) else extract_arguments(expr)
         expr_arg_numbers = {arg.number() for arg in expr_args}
@@ -139,12 +121,25 @@ class Interpolate(UFLInterpolate):
             # Need to create a Firedrake Argument so that it has a .function_space() method
             V = Argument(V.dual(), 1 if self.is_adjoint else 0)
 
-        self.target_space = V.arguments()[0].function_space()
+        # Argument 0 of the expression replaces Argument 0 of the dual slot.
+        # Otherwise the dual slot contracts its highest-numbered primal argument.
+        *_, highest = primal_args = [a for a in V.arguments() if not is_dual(a)]
+        contracted = next((a for a in primal_args if a.number() == 0 and 0 in expr_arg_numbers), highest)
+        self.target_space = contracted.function_space()
         if expr.ufl_shape != self.target_space.value_shape:
             raise ValueError(f"Shape mismatch: Expression shape {expr.ufl_shape}, FunctionSpace shape {self.target_space.value_shape}.")
 
         super().__init__(expr, V)
 
+        subset = kwargs.pop("subset", None)
+        if subset is not None:
+            warnings.warn(
+                "The 'subset' argument is deprecated and will be removed in a future release. "
+                "Please pass 'subdomain_id' instead.", FutureWarning,
+            )
+            if "subdomain_id" in kwargs:
+                raise ValueError("Cannot supply both 'subset' and 'subdomain_id'.")
+            kwargs["subdomain_id"] = subset
         self._options = InterpolateOptions(**kwargs)
 
     function_space = UFLInterpolate.ufl_function_space
@@ -172,6 +167,11 @@ class Interpolate(UFLInterpolate):
         """
         return self._options
 
+    def subdomain_data(self):
+        """Return the loop over the target cells that the interpolation reaches."""
+        domain = self.target_space.mesh().unique()
+        return {domain: {"cell": [self._interpolator._loop_index]}}
+
     @cached_property
     def _interpolator(self):
         """Access the numerical interpolator.
@@ -184,8 +184,6 @@ class Interpolate(UFLInterpolate):
         """
         arguments = self.arguments()
         has_mixed_arguments = any(len(arg.function_space()) > 1 for arg in arguments)
-        if len(arguments) == 2 and has_mixed_arguments:
-            return MixedInterpolator(self)
 
         operand, = self.ufl_operands
         target_mesh = self.target_space.mesh()
@@ -229,13 +227,13 @@ class Interpolate(UFLInterpolate):
 @PETSc.Log.EventDecorator()
 @with_heavy_caches(lambda expr, *a, **kw: get_mesh_topologies(expr))
 def interpolate(expr: Expr, V: WithGeometry | BaseForm, **kwargs) -> Interpolate:
-    """Returns a UFL expression for the interpolation operation of ``expr`` into ``V``.
+    """Return a UFL expression for the interpolation operation of ``expr`` into ``V``.
 
     Parameters
     ----------
     expr : ufl.core.expr.Expr
         The UFL expression to interpolate.
-    V : firedrake.functionspaceimpl.WithGeometry or ufl.BaseForm
+    V : firedrake.functionspaceimpl.WithGeometry | ufl.BaseForm
         The function space to interpolate into or the coargument defined
         on the dual of the function space to interpolate into.
     **kwargs
@@ -276,10 +274,19 @@ class Interpolator(abc.ABC):
         """The primal space we are interpolating into."""
 
         # Interpolation options
-        self.subset = expr.options.subset
+        self.subdomain_id = expr.options.subdomain_id
         self.allow_missing_dofs = expr.options.allow_missing_dofs
         self.default_missing_val = expr.options.default_missing_val
-        self.access = expr.options.access
+        # An interpolation kernel never reads the output, it only reduces its
+        # results into it. Therefore, MIN and MAX are the WRITE reductions.
+        # FIXME: Clarify the public MIN/MAX access modes for interpolation.
+        # https://github.com/firedrakeproject/firedrake/issues/5647
+        access = expr.options.access
+        if access is op3.MIN_RW:
+            access = op3.MIN_WRITE
+        elif access is op3.MAX_RW:
+            access = op3.MAX_WRITE
+        self.access = access
 
     @abc.abstractmethod
     def _get_callable(
@@ -288,43 +295,45 @@ class Interpolator(abc.ABC):
         bcs: Iterable[DirichletBC] | None = None,
         mat_type: Literal["aij", "baij", "nest", "matfree"] | None = None,
         sub_mat_type: Literal["aij", "baij"] | None = None,
-        pyop3_compiler_parameters = None,
-    ) -> Callable[[], Function | Cofunction | PETSc.Mat | Number]:
+        pyop3_compiler_parameters=None,
+    ) -> Callable[[], Function | Cofunction | MatrixBase | NumberT]:
         """Return a callable to perform interpolation.
 
-        If ``self.rank == 2``, then the callable must return a PETSc matrix.
+        If ``self.rank == 2``, then the callable must return a ``MatrixBase``.
+        This is ``tensor`` when the interpolator can assemble into it.
         If ``self.rank == 1``, then the callable must return a ``Function``
         or ``Cofunction`` (in the forward and adjoint cases respectively).
         If ``self.rank == 0``, then the callable must return a number.
 
         Parameters
         ----------
-        tensor
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.matrix.MatrixBase | None
             Optional tensor to store the result in, by default None.
-        bcs
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
             An optional list of boundary conditions to zero-out in the
             output function space. Interpolator rows or columns which are
             associated with boundary condition nodes are zeroed out when this is
             specified. By default None.
-        mat_type
+        mat_type : str | None
             The PETSc matrix type to use when assembling a rank 2 interpolation.
             For cross-mesh interpolation, only ``"aij"`` is supported. For same-mesh
             interpolation, ``"aij"`` and ``"baij"`` are supported. For same/cross mesh interpolation
             between :func:`.MixedFunctionSpace`, ``"aij"`` and ``"nest"`` are supported.
             For interpolation between input-ordering linked :func:`.VertexOnlyMesh`,
             ``"aij"``, ``"baij"``, and ``"matfree"`` are supported.
-        sub_mat_type
+        sub_mat_type : str | None
             The PETSc sub-matrix type to use when assembling a rank 2 interpolation between
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
+        pyop3_compiler_parameters : dict | None
+            pyop3 compiler parameters for interpolators that use them.
         """
         pass
 
     @property
     @abc.abstractmethod
     def _allowed_mat_types(self) -> set[Literal["aij", "baij", "nest", "matfree"]]:
-        """Returns a set of valid matrix types for assembly of two-forms.
-        """
+        """Return a set of valid matrix types for assembly of two-forms."""
         pass
 
     # TODO: compiler params not universally handled
@@ -334,8 +343,8 @@ class Interpolator(abc.ABC):
         bcs: Iterable[DirichletBC] | None = None,
         mat_type: Literal["aij", "baij", "nest", "matfree"] | None = None,
         sub_mat_type: Literal["aij", "baij"] | None = None,
-        pyop3_compiler_parameters = None,
-    ) -> Function | Cofunction | MatrixBase | Number:
+        pyop3_compiler_parameters=None,
+    ) -> Function | Cofunction | MatrixBase | NumberT:
         """Assemble the interpolation. The result depends on the rank (number of arguments)
         of the :class:`Interpolate` expression:
 
@@ -345,31 +354,34 @@ class Interpolator(abc.ABC):
 
         Parameters
         ----------
-        tensor
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.matrix.MatrixBase | None
             Optional tensor to store the interpolated result. For rank 2
             expressions this is expected to be a subclass of
             :class:`~firedrake.matrix.MatrixBase`. For rank 1 expressions
-            this is a :class:`~firedrake.function.Function` or :class:`~firedrake.cofunction.Cofunction`,
+            this is a :class:`firedrake.function.Function` or :class:`firedrake.cofunction.Cofunction`,
             for forward and adjoint interpolation respectively.
-        bcs
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
             An optional list of boundary conditions to zero-out in the
             output function space. Interpolator rows or columns which are
             associated with boundary condition nodes are zeroed out when this is
             specified. By default None.
-        mat_type
+        mat_type : str | None
             The PETSc matrix type to use when assembling a rank 2 interpolation.
             For cross-mesh interpolation, ``"aij"`` and ``"matfree"`` are supported. For same-mesh
             interpolation, ``"aij"``, ``"baij"``, and ``"matfree"`` are supported. For same/cross mesh interpolation
             between :func:`.MixedFunctionSpace`, ``"aij"`` and ``"nest"`` are supported.
             For interpolation between input-ordering linked :func:`.VertexOnlyMesh`,
             ``"aij"``, ``"baij"``, and ``"matfree"`` are supported.
-        sub_mat_type
+        sub_mat_type : str | None
             The PETSc sub-matrix type to use when assembling a rank 2 interpolation between
             :func:`.MixedFunctionSpace` with ``mat_type="nest"``. Only ``"aij"`` and ``"baij"``
             are supported.
+        pyop3_compiler_parameters : dict | None
+            pyop3 compiler parameters for interpolators that use them.
+
         Returns
         -------
-        Function | Cofunction | MatrixBase | numbers.Number
+        firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.matrix.MatrixBase | numbers.Number
             The function, cofunction, matrix, or scalar resulting from the
             interpolation.
         """
@@ -391,12 +403,11 @@ class Interpolator(abc.ABC):
         if self.rank == 2:
             # Assembling the operator
             assert isinstance(tensor, MatrixBase | None)
-            assert isinstance(result, PETSc.Mat)
-            if tensor:
-                result.copy(tensor.petscmat)
+            assert isinstance(result, MatrixBase)
+            if tensor and result is not tensor:
+                result.petscmat.copy(tensor.petscmat)
                 return tensor
-            else:
-                return Matrix(self.ufl_interpolate, result, bcs=bcs)
+            return result
         else:
             assert isinstance(tensor, Function | Cofunction | None)
             return tensor.assign(result) if tensor else result
@@ -409,7 +420,7 @@ class Interpolator(abc.ABC):
 
         Parameters
         ----------
-        mat_type
+        mat_type : str | None
             The PETSc matrix type to check.
 
         Raises
@@ -440,7 +451,7 @@ def get_interpolator(expr: Interpolate) -> Interpolator:
 
 class CrossMeshInterpolator(Interpolator):
     """
-    Interpolate a function from one mesh and function space to another.
+    An interpolator from one mesh and function space to another.
 
     For arguments, see :class:`.Interpolator`.
     """
@@ -450,12 +461,11 @@ class CrossMeshInterpolator(Interpolator):
         self.source_mesh = source_mesh
         self.target_mesh = target_mesh
 
-        if self.access and self.access != op3.WRITE:
+        if self.access == op3.INC:
             raise NotImplementedError(
-                "Access other than op3.WRITE not implemented for cross-mesh interpolation."
+                "Increment access is not implemented for cross-mesh interpolation."
             )
-        else:
-            self.access = op3.WRITE
+        self.access = self.access or op3.WRITE
 
         if self.allow_missing_dofs:
             self.missing_points_behaviour = MissingPointsBehaviour.IGNORE
@@ -469,7 +479,7 @@ class CrossMeshInterpolator(Interpolator):
         if into_quadrature_space := not self.target_space.finat_element.has_pointwise_dual_basis:
             self.original_target_space = self.target_space
             r"""The original target space for interpolation, as specified by the user."""
-            self.target_space = self.target_space.quadrature_space()
+            self.target_space = self.target_space.quadrature_space
             r"""The target space for the cross-mesh interpolation. Must have point-evaluation dofs.
             If ``self.original_target_space`` does not have point-evaluation dofs, then this is
             an intermediate quadrature space."""
@@ -478,12 +488,12 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _target_space_element(self) -> FiniteElementBase:
-        """The element of `self.target_space`. If `self.target_space` is tensor/vector valued,
+        """Return the element of `self.target_space`. If `self.target_space` is tensor/vector valued,
         the base scalar element.
 
         Returns
         -------
-        FiniteElementBase
+        finat.ufl.finiteelementbase.FiniteElementBase
             The base element of `self.target_space`.
         """
         dest_element = self.target_space.ufl_element()
@@ -499,11 +509,11 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _target_space_type(self) -> Callable[..., WithGeometry]:
-        """Returns a callable which returns a function space matching the type of `self.target_space`.
+        """Return a callable which returns a function space matching the type of `self.target_space`.
 
         Returns
         -------
-        Callable
+        collections.abc.Callable[..., firedrake.functionspaceimpl.WithGeometry]
             A callable which returns a :class:`.WithGeometry` matching the type of `self.target_space`.
         """
         # Get the correct type of function space
@@ -518,7 +528,7 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _symbolic_expressions(self) -> tuple[Interpolate, Interpolate]:
-        """The symbolic ``Interpolate`` expressions for point evaluation of `self.target_space`s
+        """Return the symbolic ``Interpolate`` expressions for point evaluation of the target space's
         dofs in the source mesh, and the corresponding input-ordering interpolation.
 
         Returns
@@ -529,9 +539,9 @@ class CrossMeshInterpolator(Interpolator):
 
         Raises
         ------
-        DoFNotDefinedError
-            If any of the target spaces dofs cannot be defined in the source mesh.
-        DoFTypeError
+        firedrake.exceptions.DofNotDefinedError
+            If any of the target space's dofs cannot be defined in the source mesh.
+        firedrake.exceptions.DofTypeError
             If the target space does not have point-evaluation dofs.
         """
         from firedrake.assemble import assemble
@@ -572,7 +582,7 @@ class CrossMeshInterpolator(Interpolator):
 
     @cached_property
     def _interpolate_from_quadrature(self) -> Interpolate:
-        """Returns symbolic expression for interpolation from the intermediate quadrature
+        """Return symbolic expression for interpolation from the intermediate quadrature
         space into the user-provided target space. Only relevant if `self.into_quadrature_space` is True.
 
         Returns
@@ -594,11 +604,6 @@ class CrossMeshInterpolator(Interpolator):
             raise NotImplementedError("bcs not implemented for cross-mesh interpolation.")
         mat_type = mat_type or "aij"
 
-        if self.into_quadrature_space:
-            f = Function(self.target_space.dual() if self.ufl_interpolate.is_adjoint else self.target_space)
-        else:
-            f = tensor or Function(self.ufl_interpolate.function_space() or self.target_space)
-
         point_eval, point_eval_input_ordering = self._symbolic_expressions
         P0DG_vom_input_ordering = point_eval_input_ordering.argument_slots()[0].function_space().dual()
 
@@ -612,18 +617,17 @@ class CrossMeshInterpolator(Interpolator):
             else:
                 interp_expr = action(point_eval_input_ordering, point_eval)
 
-            def callable() -> PETSc.Mat:
+            def callable() -> Matrix:
                 res = assemble(interp_expr, mat_type=mat_type).petscmat
                 if self.into_quadrature_space:
                     source_space = self.operand.function_space()
                     if self.ufl_interpolate.is_adjoint:
                         I = Matrix(interpolate(TestFunction(source_space), self.target_space), res)
-                        return assemble(action(I, self._interpolate_from_quadrature)).petscmat
+                        res = assemble(action(I, self._interpolate_from_quadrature)).petscmat
                     else:
                         I = Matrix(interpolate(TrialFunction(source_space), self.target_space), res)
-                        return assemble(action(self._interpolate_from_quadrature, I)).petscmat
-                else:
-                    return res
+                        res = assemble(action(self._interpolate_from_quadrature, I)).petscmat
+                return Matrix(self.ufl_interpolate, res)
 
         elif self.ufl_interpolate.is_adjoint:
             assert self.rank == 1
@@ -631,10 +635,8 @@ class CrossMeshInterpolator(Interpolator):
             def callable() -> Cofunction:
                 if self.into_quadrature_space:
                     cofunc = assemble(self._interpolate_from_quadrature)
-                    f_target = Cofunction(point_eval.function_space())
                 else:
                     cofunc = self.dual_arg
-                    f_target = f
 
                 assert isinstance(cofunc, Cofunction)
 
@@ -649,12 +651,16 @@ class CrossMeshInterpolator(Interpolator):
                 # because we're going from the input ordering VOM to the original VOM
                 # and all points from the input ordering VOM are in the original.
                 f_src_at_src_node_coords = assemble(action(point_eval_input_ordering, f_input_ordering))
-                assemble(action(point_eval, f_src_at_src_node_coords), tensor=f_target)
-                return f_target
+                return assemble(action(point_eval, f_src_at_src_node_coords), tensor=tensor)
         else:
             assert self.rank in {0, 1}
 
-            def callable() -> Function | Number:
+            if self.into_quadrature_space:
+                f = Function(self.target_space)
+            else:
+                f = tensor or Function(self.ufl_interpolate.function_space() or self.target_space)
+
+            def callable() -> Function | NumberT:
                 # We create the input-ordering Function before interpolating so we can
                 # set default missing values if required.
                 f_point_eval_input_ordering = Function(P0DG_vom_input_ordering)
@@ -672,9 +678,13 @@ class CrossMeshInterpolator(Interpolator):
                 if self.allow_missing_dofs and self.default_missing_val is None:
                     f.dat.buffer.sync_roots()
                     indices = numpy.where(~numpy.isnan(f_point_eval_input_ordering.dat.data_ro))[0]
-                    f.dat.data_wo[indices] = f_point_eval_input_ordering.dat.data_ro[indices]
                 else:
-                    f.dat.data_wo[:] = f_point_eval_input_ordering.dat.data_ro[:]
+                    indices = slice(None)
+                values = f_point_eval_input_ordering.dat.data_ro[indices]
+                if f is tensor and self.access in {op3.MIN_WRITE, op3.MAX_WRITE}:
+                    reduction = numpy.minimum if self.access is op3.MIN_WRITE else numpy.maximum
+                    values = reduction(f.dat.data_ro[indices], values)
+                f.dat.data_wo[indices] = values
 
                 if self.into_quadrature_space:
                     f_target = Function(self.original_target_space)
@@ -718,146 +728,168 @@ class SameMeshInterpolator(Interpolator):
             # Default access for forward 1-form or 2-form (forward and adjoint)
             self.access = op3.WRITE
 
-    def _get_tensor(self, mat_type: Literal["aij", "baij"]) -> op3.Mat | Function | Cofunction:
-        """Return a suitable tensor to interpolate into.
+    @property
+    def _needs_adjoint_weighting(self):
+        return (isinstance(self.dual_arg, Cofunction)
+                and any(V.ufl_element().family() == "Real" or not V.finat_element.is_dg()
+                        for V in self.target_space))
 
-        Parameters
-        ----------
-        mat_type
-            The PETSc matrix type to use when assembling a rank 2 interpolation.
-            Only ``"aij"`` and ``"baij"`` are currently allowed.
+    @cached_property
+    def _weighted_dual_arg(self):
+        return Function(self.dual_arg.function_space())
 
-        Returns
-        -------
-        op2.Mat | Function | Cofunction
-            The tensor to interpolate into.
-        """
-        if self.rank == 0:
-            R = FunctionSpace(self.target_mesh.unique(), "Real", 0)
-            f = Function(R, dtype=ScalarType)
-        elif self.rank == 1:
-            f = Function(self.ufl_interpolate.function_space())
-            if self.access in {op3.MIN_WRITE, op3.MAX_WRITE}:
-                finfo = numpy.finfo(f.dat.dtype)
-                if self.access == op3.MIN_WRITE:
-                    val = Constant(finfo.max)
-                else:
-                    val = Constant(finfo.min)
-                f.assign(val)
-        elif self.rank == 2:
-            sparsity = self._get_monolithic_sparsity(mat_type)
-            f = op3.Mat.from_sparsity(sparsity)
+    @cached_property
+    def _loop_index(self) -> MeshLoopIndex:
+        """Return the loop over the target cells that the interpolation reaches."""
+        target_mesh = self.target_mesh.unique()
+        source_mesh = self.source_mesh.unique()
+        if source_mesh is not target_mesh and source_mesh.submesh_youngest_common_ancestor(target_mesh):
+            # Only the target cells that the source mesh covers are reached.
+            return target_mesh.iter("cell", subdomain_id=self.subdomain_id, intersect_meshes=[source_mesh])
         else:
-            raise ValueError(f"Cannot interpolate an expression with {self.rank} arguments")
-        return f
+            return target_mesh.iter("cell", subdomain_id=self.subdomain_id)
 
-    def _get_monolithic_sparsity(self, mat_type: Literal["aij", "baij"]) -> op3.Sparsity:
-        """Returns op2.Sparsity for the interpolation matrix. Only mat_type 'aij' and 'baij'
-        are currently supported.
+    @cached_property
+    def covers_target(self) -> bool:
+        """Return whether the interpolation reaches every target cell.
+
+        An interpolation from a submesh that is not an ancestor of the target
+        mesh can miss some target cells. This check does not count the cells,
+        so it does not need an MPI reduction.
+        """
+        if self.subdomain_id != "everywhere":
+            return False
+        source = self.source_mesh.unique().topology
+        common = source.submesh_youngest_common_ancestor(self.target_mesh.unique().topology)
+        return common is None or common is source
+
+    def _loop_target_nodes(self, f: Function | Cofunction, value: float,
+                           mode: Literal["inc", "min", "max"]) -> None:
+        """Combine ``value`` with each node of ``f`` in the cells of the iteration set.
 
         Parameters
         ----------
-        mat_type
-            The PETSc matrix type to use when assembling a rank 2 interpolation.
-            Only ``"aij"`` and ``"baij"`` are currently allowed.
-
-        Returns
-        -------
-        op2.Sparsity
-            The sparsity pattern for the interpolation matrix.
+        f : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The function or cofunction on the target space to update.
+        value : float
+            The value to combine with the nodes.
+        mode : str
+            How ``value`` is combined with the current node values.
         """
-        Vrow = self.interpolate_args[0].function_space()
-        Vcol = self.interpolate_args[1].function_space()
-        if len(Vrow) > 1 or len(Vcol) > 1:
-            raise NotImplementedError("Interpolation matrix with MixedFunctionSpace requires MixedInterpolator")
-        # Pretend that we are assembling the operator to populate the sparsity.
-        block_shape = (Vrow.block_shape, Vcol.block_shape)
-        buffer_spec = op3.MonolithicPetscMatInitBufferSpec(mat_type, block_shape)
-        sparsity = op3.Mat.sparsity(Vrow.axes, Vcol.axes, buffer_spec=buffer_spec)
-        loop_index = self.target_mesh.iter("cell")
-        op3.loop(
-            c := loop_index,
-            pack(sparsity, loop_index, Vrow, Vcol).assign(666),
-            eager=True,
-        )
-        return sparsity
+        target_mesh = self.target_mesh.unique()
+        for fk in f.subfunctions:
+            op3.loop(
+                c := self._loop_index,
+                fk.dat[target_mesh.closure(c)].assign(value, mode, _weakref=False),
+                eager=True,
+            )
+
+    def _initialize_minmax(self, tensor: Function | Cofunction) -> None:
+        """Set the identity of the MIN or MAX reduction on the nodes that the interpolation reaches.
+
+        The other nodes keep the zero of a newly allocated tensor.
+        """
+        finfo = numpy.finfo(tensor.dat.dtype)
+        identity = finfo.max if self.access is op3.MIN_WRITE else finfo.min
+        if self.covers_target:
+            # The interpolation reaches every node, including the ghost nodes.
+            # Therefore, we set the identity directly and do not generate a loop.
+            tensor.dat.data_wo_with_halos[...] = identity
+            return
+        # A node can be reached only from the halo cells of its owner. The
+        # opposite reduction carries the identity from the halo copies to the
+        # owner. Therefore, the MIN identity is written with a MAX reduction,
+        # and the MAX identity with a MIN reduction.
+        mode = "max" if self.access is op3.MIN_WRITE else "min"
+        self._loop_target_nodes(tensor, float(identity), mode)
+        # Finish the halo reduction before interpolation starts.
+        tensor.dat.buffer.sync_roots()
+
+    @cached_on(
+        get_obj=lambda self: self.source_mesh.unique().topology,
+        get_key=lambda self: (self.dual_arg.function_space(), self.subdomain_id),
+    )
+    def _adjoint_weight(self) -> op3.Dat:
+        """Return the reciprocal of the number of cells in the iteration set whose closure contains each node of the dual argument."""
+        weight = Function(self.dual_arg.function_space())
+        self._loop_target_nodes(weight, 1.0, "inc")
+        with weight.dat.vec_rw as weight_vec:
+            weight_vec.reciprocal()
+        return weight.dat
+
+    @cached_property
+    def _interpolate_to_assemble(self):
+        """Return the interpolation that is handed to the assembler.
+
+        This is the user's `Interpolate` carrying the assembly options, and the
+        weighted copy of the dual argument when the adjoint needs one.
+        """
+        if not self._needs_adjoint_weighting:
+            return self.ufl_interpolate
+        return self.ufl_interpolate._ufl_expr_reconstruct_(self.operand, v=self._weighted_dual_arg,
+                                                           subdomain_id=self.subdomain_id, access=self.access)
+
+    def _update_weighted_dual_arg(self):
+        self._weighted_dual_arg.dat.assign(self.dual_arg.dat, eager=True)
+        with self._adjoint_weight().vec_ro as weight, self._weighted_dual_arg.dat.vec_rw as dual:
+            dual.pointwiseMult(dual, weight)
 
     def _get_callable(self, tensor=None, bcs=None, mat_type=None, sub_mat_type=None,
-        pyop3_compiler_parameters = None,
-    ):
-        if pyop3_compiler_parameters is None:
-            pyop3_compiler_parameters = {}
+                      pyop3_compiler_parameters=None):
+        from firedrake.assemble import get_form_assembler
 
-        mat_type = mat_type or "aij"
-        if (
-            isinstance(tensor, Cofunction)
-            and isinstance(self.dual_arg, Cofunction)
-            and tensor.dat.buffer == self.dual_arg.dat.buffer
-        ):
-            # adjoint one-form case: we need an empty tensor, so if it shares dats with
-            # the dual_arg we cannot use it directly, so we store it
-            f = self._get_tensor(mat_type)
-            copyout = (lambda: tensor.dat.assign(f.dat, eager=True),)
-        else:
-            f = tensor or self._get_tensor(mat_type)
-            copyout = ()
+        # The output tensor can share a dat with an input. Then the kernel would
+        # overwrite input values that it has not read yet. Therefore, the kernel
+        # must write into a temporary, and we copy the temporary into the output
+        # after assembly.
+        output = None
+        reads_output = False
+        if isinstance(tensor, Function | Cofunction):
+            inputs = {coefficient.dat.buffer for coefficient in self._interpolate_to_assemble.coefficients()}
+            inputs.update(mesh.coordinates.dat.buffer for mesh in extract_domains(self._interpolate_to_assemble))
+            if tensor.dat.buffer in inputs:
+                output = tensor
+                reads_output = self.access in {op3.MIN_WRITE, op3.MAX_WRITE} or self.subdomain_id != "everywhere"
 
-        op2_tensor = f if isinstance(f, op3.Mat) else f.dat
-        loops = []
-        if self.access is op3.INC:
-            loops.append(lambda: op2_tensor.zero(eager=True))
+        assembler = get_form_assembler(self._interpolate_to_assemble, bcs=bcs,
+                                       mat_type=mat_type, sub_mat_type=sub_mat_type,
+                                       pyop3_compiler_parameters=pyop3_compiler_parameters,
+                                       needs_zeroing=(self.rank == 2), access=self.access)
 
-        # Arguments in the operand are allowed to be from a MixedFunctionSpace
-        # We need to split the target space V and generate separate kernels
-        if self.rank == 2:
-            expressions = {(None,): self.ufl_interpolate}
-        elif isinstance(self.dual_arg, Coargument):
-            # Split in the coargument
-            expressions = dict(split_form(self.ufl_interpolate))
-        else:
-            assert isinstance(self.dual_arg, Cofunction)
-            # Split in the cofunction: split_form can only split in the coargument
-            # Replace the cofunction with a coargument to construct the Jacobian
-            interp = self.ufl_interpolate._ufl_expr_reconstruct_(self.operand, self.target_space)
-            # Split the Jacobian into blocks
-            interp_split = dict(split_form(interp))
-            # Split the cofunction
-            dual_split = dict(split_form(self.dual_arg))
-            # Combine the splits by taking their action
-            expressions = {i: action(interp_split[i], dual_split[i[-1:]]) for i in interp_split}
+        copy_input = None
+        copy_output = None
+        if output is not None:
+            tensor = assembler.allocate()
+            if reads_output:
+                copy_input = partial(tensor.dat.assign, output.dat, eager=True)
+            copy_output = partial(output.dat.assign, tensor.dat, eager=True)
+        elif tensor is None and self.access in {op3.MIN_WRITE, op3.MAX_WRITE}:
+            tensor = assembler.allocate()
+            self._initialize_minmax(tensor)
 
-        # Interpolate each sub expression into each function space
-        for indices, sub_expr in expressions.items():
-            if self.rank == 1:
-                # indices[0] is None if the target space is not a MixedFunctionSpace
-                index = Ellipsis if indices[0] is None else self.ufl_interpolate.function_space().field_axis.component_labels[indices[0]]
-                sub_op2_tensor = op2_tensor[index]
-            else:
-                sub_op2_tensor = op2_tensor
-            loops.extend(_build_interpolation_callables(
-                sub_expr, sub_op2_tensor, self.access, self.subset, bcs, pyop3_compiler_parameters=pyop3_compiler_parameters))
+        # INC adds the contributions to the current output values. A zero
+        # interpolation has no local kernels to write a WRITE output.
+        # Therefore, we must zero the output explicitly in both cases.
+        needs_zeroing = tensor is not None and (
+            self.access is op3.INC or (self.access is op3.WRITE and not assembler.local_kernels))
 
-        if bcs and self.rank == 1:
-            loops.extend(partial(bc.apply, f) for bc in bcs)
-
-        loops.extend(copyout)
-
-        def callable() -> Function | Cofunction | PETSc.Mat | Number:
-            with op3.cache.heavy_caches(get_mesh_topologies(self.ufl_interpolate)):
-                for l in loops:
-                    l()
-            if self.rank == 0:
-                return float(f)
-            elif self.rank == 2:
-                return f.handle  # In this case f is an op2.Mat
-            else:
-                return f
+        def callable():
+            if self._needs_adjoint_weighting:
+                self._update_weighted_dual_arg()
+            if copy_input is not None:
+                copy_input()
+            if needs_zeroing:
+                tensor.zero()
+            result = assembler.assemble(tensor=tensor)
+            if copy_output is not None:
+                copy_output()
+            return output if copy_output is not None else result
 
         return callable
 
     @property
     def _allowed_mat_types(self):
-        return {"aij", "baij", "matfree", None}
+        return {"aij", "baij", "nest", "matfree", None}
 
 
 class VomOntoVomInterpolator(SameMeshInterpolator):
@@ -879,14 +911,13 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
             )
 
     def _get_callable(self, tensor=None, bcs=None, mat_type=None, sub_mat_type=None,
-        pyop3_compiler_parameters = None,
-    ):
+                      pyop3_compiler_parameters=None):
         if bcs:
             raise NotImplementedError("bcs not implemented for vom-to-vom interpolation.")
         mat_type = mat_type or "matfree"
 
         if self.rank == 1:
-            f = tensor or self._get_tensor(mat_type)
+            f = tensor or Function(self.ufl_interpolate.function_space())
             self.mat = self._build_python_mat(get_mpi_dtype(f.dat.dtype, f.function_space().block_size)[0])
             if self.ufl_interpolate.is_adjoint:
                 assert isinstance(self.dual_arg, Cofunction)
@@ -914,8 +945,8 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
             else:
                 self.mat = self._create_permutation_mat(mat_type)
 
-            def callable() -> PETSc.Mat:
-                return self.mat
+            def callable() -> Matrix:
+                return Matrix(self.ufl_interpolate, self.mat)
 
         return callable
 
@@ -924,7 +955,7 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
         # to perform the permutation.
         source_size, target_size, _, _ = self._get_mat_sizes()
         ctx = VomOntoVomMatContext(
-            self.original_vom.input_ordering_without_halos_sf,
+            self.original_vom.input_ordering_sf,
             self.forward_reduce,
             self.target_space,
             self.source_mesh,
@@ -947,10 +978,15 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
         """Create the PETSc matrix that represents the interpolation operator from a vertex-only mesh to
         its input ordering vertex-only mesh.
 
+        Parameters
+        ----------
+        mat_type : str
+            The PETSc matrix type to create.
+
         Returns
         -------
-        PETSc.Mat
-            PETSc seqaij matrix
+        petsc4py.PETSc.Mat
+            PETSc seqaij matrix.
         """
         # Get correct local and global sizes for the matrix
         source_size, target_size, nleaves, local_sizes = self._get_mat_sizes()
@@ -971,7 +1007,7 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
         end = start + source_size[0]
         contiguous_indices = numpy.arange(start, end, dtype=IntType)
         perm = numpy.zeros(nleaves, dtype=IntType)  # result stored in here
-        sf = self.original_vom.input_ordering_without_halos_sf
+        sf = self.original_vom.input_ordering_sf
         mpi_int = MPI._typedict[numpy.dtype(IntType).char]
         sf.bcastBegin(mpi_int, contiguous_indices, perm, MPI.REPLACE)
         sf.bcastEnd(mpi_int, contiguous_indices, perm, MPI.REPLACE)
@@ -990,7 +1026,7 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
         return mat
 
     def _get_mat_sizes(self):
-        nroots, leaves, _ = self.original_vom.input_ordering_without_halos_sf.getGraph()
+        nroots, leaves, _ = self.original_vom.input_ordering_sf.getGraph()
         nleaves = len(leaves)
         local_sizes = self.target_space.comm.allgather(nroots)
         source_size = (self.target_space.block_size * nroots, self.target_space.block_size * sum(local_sizes))
@@ -1005,350 +1041,37 @@ class VomOntoVomInterpolator(SameMeshInterpolator):
         return {"aij", "baij", "matfree", None}
 
 
-def _build_interpolation_callables(
-    expr: Interpolate | ZeroBaseForm,
-    tensor: op2.Dat | op2.Mat | op2.Global,
-    access: Literal[op2.WRITE, op2.MIN, op2.MAX, op2.INC],
-    subset: op2.Subset | None = None,
-    bcs: Iterable[DirichletBC] | None = None,
-    pyop3_compiler_parameters=None,
-) -> tuple[Callable, ...]:
-    """Return a tuple of callables which calculate the interpolation.
+def get_runtime_tabulation_coordinates(arg: kernel_args.TabulationKernelArg,
+                                       mesh: MeshGeometry) -> Function:
+    """Return the reference coordinates that a kernel tabulates its runtime point at.
 
     Parameters
     ----------
-    expr : ufl.Interpolate | ufl.ZeroBaseForm
-        The symbolic interpolation expression, or a ZeroBaseForm. ZeroBaseForms
-        are simplified here to avoid code generation when access is WRITE or INC.
-    tensor : op2.Dat | op2.Mat | op2.Global
-        Object to hold the result of the interpolation.
-    access : Literal[op2.WRITE, op2.MIN, op2.MAX, op2.INC]
-        op2 access descriptor
-    subset : op2.Subset | None
-        An optional subset to apply the interpolation over, by default None.
-    bcs : Iterable[DirichletBC] | None
-        An optional list of boundary conditions to zero-out in the
-        output function space. Interpolator rows or columns which are
-        associated with boundary condition nodes are zeroed out when this is
-        specified. By default None, by default None.
+    arg : tsfc.kernel_args.TabulationKernelArg
+        The kernel argument that receives the runtime points.
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        The mesh that the kernel iterates over.
 
     Returns
     -------
-    tuple[Callable, ...]
-        Tuple of callables which perform the interpolation.
+    firedrake.function.Function
+        The coordinates of the points of ``mesh`` in the reference cell of
+        its parent mesh.
+
+    Raises
+    ------
+    ValueError
+        If ``arg`` is not the runtime tabulation argument.
+    TypeError
+        If ``mesh`` is not a :func:`~firedrake.mesh.vertexonly.VertexOnlyMesh`.
     """
-    if pyop3_compiler_parameters is None:
-        pyop3_compiler_parameters = {}
-
-    if isinstance(expr, ZeroBaseForm):
-        # Zero simplification, avoid code-generation
-        if access is op3.INC:
-            return ()
-        elif access is op3.WRITE:
-            return (partial(tensor.zero, subset=subset),)
-        # Unclear how to avoid codegen for MIN and MAX
-        # Reconstruct the expression as an Interpolate
-        V = expr.arguments()[-1].function_space().dual()
-        expr = interpolate(zero(V.value_shape), V)
-
-    if not isinstance(expr, Interpolate):
-        raise ValueError("Expecting to interpolate a symbolic Interpolate expression.")
-
-    dual_arg, operand = expr.argument_slots()
-    assert isinstance(dual_arg, Cofunction | Coargument)
-    V = dual_arg.function_space().dual()
-
-    if access is op3.READ:
-        raise ValueError("Can't have READ access for output function")
-
-    target_mesh = V.mesh()
-    source_mesh = extract_unique_domain(operand) or target_mesh
-
-    # The parloop is always over the target mesh cells. If interpolating
-    # between submeshes then we intersect the source and target cells.
-    if (
-        source_mesh is not target_mesh
-        and source_mesh.submesh_youngest_common_ancestor(target_mesh)
-    ):
-        if subset is not None:
-            raise NotImplementedError("TODO")
-
-        loop_index = target_mesh.iter("cell", intersect_meshes=[source_mesh])
-    else:
-        if subset is not None:
-            loop_index = target_mesh.iter("cell", subdomain_id=subset)
-        else:
-            loop_index = target_mesh.iter("cell")
-
-    target_element = V.ufl_element()
-    if isinstance(target_mesh.topology, VertexOnlyMeshTopology):
-        # For interpolation onto a VOM, we use a FInAT QuadratureElement as the
-        # target element with runtime point set expressions as their
-        # quadrature rule point set.
-        rt_var_name = "rt_X"
-        target_element = runtime_quadrature_element(source_mesh, target_element,
-                                                    rt_var_name=rt_var_name)
-
-    parameters = {"scalar_type": ScalarType}
-
-    copyin = ()
-    copyout = ()
-
-    # For the matfree adjoint 1-form and the 0-form, the cellwise kernel will add multiple
-    # contributions from the facet DOFs of the dual argument.
-    # The incoming Cofunction needs to be weighted by the reciprocal of the DOF multiplicity.
-    if isinstance(dual_arg, Cofunction) and not create_element(target_element).is_dg():
-        # Create a buffer for the weighted Cofunction
-        W = dual_arg.function_space()
-        v = Function(W)
-        expr = expr._ufl_expr_reconstruct_(operand, v=v)
-        copyin += (lambda: v.dat.assign(dual_arg.dat, eager=True),)
-
-        weight = Function(W)
-        op3.loop(
-            c := loop_index,
-            weight.dat[target_mesh.closure(c)].iassign(1),
-            eager=True,
-        )
-        with weight.dat.vec_rw as w:
-            w.reciprocal()
-
-        # Create a callable to apply the weight
-        with weight.dat.vec_ro as w, v.dat.vec_wo as y:
-            copyin += (lambda: y.pointwiseMult(y, w),)
-
-    kernel = compile_expression(target_mesh.comm, expr, target_element,
-                                domain=source_mesh, parameters=parameters)
-
-    local_kernel_args = []
-
-    coefficients = extract_numbered_coefficients(expr, kernel.coefficient_numbers)
-    if kernel.needs_external_coords:
-        coefficients = [source_mesh.coordinates] + coefficients
-
-    if any(c.dat.buffer == tensor.buffer for c in coefficients):
-        output = tensor
-        tensor = op3.Dat.empty_like(tensor)
-        if access is not op3.WRITE:
-            copyin += (lambda: tensor.assign(output, eager=True),)
-        copyout += (lambda: output.assign(tensor, eager=True),)
-
-    lgmaps = None
-    arguments = expr.arguments()
-    if not arguments:
-        V_dest = FunctionSpace(target_mesh, "Real", 0)
-        packed_tensor = pack(tensor, loop_index, V_dest)
-        local_kernel_args.append(packed_tensor)
-    elif len(arguments) < 2:
-        V_dest = utils.just_one(arguments).function_space()
-        packed_tensor = pack(tensor, loop_index, V_dest)
-        local_kernel_args.append(packed_tensor)
-    else:
-        assert access == op3.WRITE  # Other access descriptors not done for Matrices.
-        Vrow = arguments[0].function_space()
-        Vcol = arguments[1].function_space()
-        assert tensor.handle.getSize() == (Vrow.dim(), Vcol.dim())
-
-        if bcs:
-            # NOTE: Probably shouldn't overwrite Vrow and Vcol here...
-            if is_dual(Vrow):
-                Vrow = Vrow.dual()
-            if is_dual(Vcol):
-                Vcol = Vcol.dual()
-            bc_rows = [bc for bc in bcs if bc.function_space() == Vrow]
-            bc_cols = [bc for bc in bcs if bc.function_space() == Vcol]
-            lgmaps = (Vrow.lgmap(bc_rows), Vcol.lgmap(bc_cols))
-
-        packed_tensor = pack(tensor, loop_index, Vrow, Vcol)
-        local_kernel_args.append(packed_tensor)
-
-    if kernel.oriented:
-        local_kernel_args.append(pack(source_mesh.cell_orientations(), loop_index))
-
-    if kernel.needs_cell_sizes:
-        local_kernel_args.append(pack(source_mesh.cell_sizes, loop_index))
-
-    for coefficient in coefficients:
-        local_kernel_args.append(pack(coefficient, loop_index))
-
-    for const in extract_firedrake_constants(expr):
-        local_kernel_args.append(const.dat)
-
-    # Finally, add the target mesh reference coordinates if they appear in the kernel
-    if isinstance(target_mesh.topology, VertexOnlyMeshTopology):
-        if target_mesh is not source_mesh:
-            # NOTE: TSFC will sometimes drop run-time arguments in generated
-            # kernels if they are deemed not-necessary.
-            # FIXME: Checking for argument name in the inner kernel to decide
-            # whether to add an extra coefficient is a stopgap until
-            # compile_expression_dual_evaluation
-            #   (a) outputs a coefficient map to indicate argument ordering in
-            #       parloops as `compile_form` does and
-            #   (b) allows the dual evaluation related coefficients to be supplied to
-            #       them rather than having to be added post-hoc (likely by
-            #       replacing `to_element` with a CoFunction/CoArgument as the
-            #       target `dual` which would contain `dual` related
-            #       coefficient(s))
-            if rt_var_name in [arg.name for arg in kernel.ast[kernel.name].args]:
-                # Add the coordinates of the target mesh quadrature points in the
-                # source mesh's reference cell as an extra argument for the inner
-                # loop. (With a vertex only mesh this is a single point for each
-                # vertex cell.)
-                local_kernel_args.append(pack(target_mesh.reference_coordinates, loop_index))
-
-    expression_kernel = op3.Function(kernel.ast, [access] + [op3.READ for _ in local_kernel_args[1:]])
-    parloop = op3.loop(loop_index, expression_kernel(*local_kernel_args))
-
-    pyop3_compiler_parameters = {"optimize": True} | pyop3_compiler_parameters
-
-    def parloop_callable():
-        with modified_lgmaps(tensor, lgmaps):
-            parloop(compiler_parameters=pyop3_compiler_parameters)
-
-    if isinstance(tensor, op3.Mat):
-        return parloop_callable, tensor.assemble
-    else:
-        return copyin + (parloop_callable, ) + copyout
-
-
-try:
-    _expr_cachedir = os.environ["FIREDRAKE_TSFC_KERNEL_CACHE_DIR"]
-except KeyError:
-    _expr_cachedir = os.path.join(tempfile.gettempdir(),
-                                  f"firedrake-tsfc-expression-kernel-cache-uid{os.getuid()}")
-
-
-def _compile_expression_key(comm, expr, ufl_element, domain, parameters) -> tuple[Hashable, ...]:
-    """Generate a cache key suitable for :func:`tsfc.compile_expression_dual_evaluation`."""
-    dual_arg, operand = expr.argument_slots()
-    return (hash_expr(operand), type(dual_arg), hash(ufl_element), tuplify(parameters))
-
-
-@memory_and_disk_cache(
-    hashkey=_compile_expression_key,
-    cachedir=_cachedir
-)
-@PETSc.Log.EventDecorator()
-def compile_expression(comm, *args, **kwargs):
-    return compile_expression_dual_evaluation(*args, **kwargs)
-
-
-def vom_cell_parent_node_map_extruded(vertex_only_mesh: MeshGeometry, extruded_cell_node_map: op2.Map) -> op2.Map:
-    """Build a map from the cells of a vertex only mesh to the nodes of the
-    nodes on the source mesh where the source mesh is extruded.
-
-    Parameters
-    ----------
-    vertex_only_mesh : :class:`mesh.MeshGeometry`
-        The ``mesh.VertexOnlyMesh`` whose cells we iterate over.
-    extruded_cell_node_map : :class:`pyop2.Map`
-        The cell node map of the function space on the extruded mesh within
-        which the ``mesh.VertexOnlyMesh`` is immersed.
-
-    Returns
-    -------
-    :class:`pyop2.Map`
-        The map from the cells of the vertex only mesh to the nodes of the
-        source mesh's cell node map. The map iterset is the
-        ``vertex_only_mesh.cell_set`` and the map toset is the
-        ``extruded_cell_node_map.toset``.
-
-    Notes
-    -----
-
-    For an extruded mesh the cell node map is a map from a
-    :class:`pyop2.ExtrudedSet` (the cells of the extruded mesh) to a
-    :class:`pyop2.Set` (the nodes of the extruded mesh).
-
-    Take for example
-
-    ``mx = ExtrudedMesh(UnitIntervalMesh(2), 3)`` with
-    ``mx.layers = 4``
-
-    which looks like
-
-    .. code-block:: text
-
-        -------------------layer 4-------------------
-        | parent_cell_num =  2 | parent_cell_num =  5 |
-        |                      |                      |
-        | extrusion_height = 2 | extrusion_height = 2 |
-        -------------------layer 3-------------------
-        | parent_cell_num =  1 | parent_cell_num =  4 |
-        |                      |                      |
-        | extrusion_height = 1 | extrusion_height = 1 |
-        -------------------layer 2-------------------
-        | parent_cell_num =  0 | parent_cell_num =  3 |
-        |                      |                      |
-        | extrusion_height = 0 | extrusion_height = 0 |
-        -------------------layer 1-------------------
-          base_cell_num = 0      base_cell_num = 1
-
-
-    If we declare ``FunctionSpace(mx, "CG", 2)`` then the node numbering (i.e.
-    Degree of Freedom/DoF numbering) is
-
-    .. code-block:: text
-
-        6 ---------13----------20---------27---------34
-        |                       |                     |
-        5          12          19         26         33
-        |                       |                     |
-        4 ---------11----------18---------25---------32
-        |                       |                     |
-        3          10          17         24         31
-        |                       |                     |
-        2 ---------9-----------16---------23---------30
-        |                       |                     |
-        1          8           15         22         29
-        |                       |                     |
-        0 ---------7-----------14---------21---------28
-          base_cell_num = 0       base_cell_num = 1
-
-    Cell node map values for an extruded mesh are indexed by the base cell
-    number (rows) and the degree of freedom (DoF) index (columns). So
-    ``extruded_cell_node_map.values[0] = [14, 15, 16,  0,  1,  2,  7,  8,  9]``
-    are all the DoF/node numbers for the ``base_cell_num = 0``.
-    Similarly
-    ``extruded_cell_node_map.values[1] = [28, 29, 30, 21, 22, 23, 14, 15, 16]``
-    contain all 9 of the DoFs for ``base_cell_num = 1``.
-    To get the DoFs/nodes for the rest of the  cells we need to include the
-    ``extruded_cell_node_map.offset``, which tells us how far each cell's
-    DoFs/nodes are translated up from the first layer to the second, and
-    multiply these by the the given ``extrusion_height``. So in our example
-    ``extruded_cell_node_map.offset = [2, 2, 2, 2, 2, 2, 2, 2, 2]`` (we index
-    this with the DoF/node index - it's an array because each DoF/node in the
-    extruded mesh cell, in principal, can be offset upwards by a different
-    amount).
-    For ``base_cell_num = 0`` with ``extrusion_height = 1``
-    (``parent_cell_num = 1``) we add ``1*2 = 2`` to each of the DoFs/nodes in
-    ``extruded_cell_node_map.values[0]`` to get
-    ``extruded_cell_node_map.values[0] + 1 * extruded_cell_node_map.offset[0] =
-    [16, 17, 18,  2,  3,  4,  9, 10, 11]`` where ``0`` is the DoF/node index.
-
-    For each cell (vertex) of a vertex only mesh immersed in a parent
-    extruded mesh, we can can get the corresponding ``base_cell_num`` and
-    ``extrusion_height`` of the parent extruded mesh. Armed with this
-    information we use the above to work out the corresponding DoFs/nodes on
-    the parent extruded mesh.
-
-    """
-    if not isinstance(vertex_only_mesh.topology, VertexOnlyMeshTopology):
-        raise TypeError("The input mesh must be a VertexOnlyMesh")
-    cnm = extruded_cell_node_map
-    vmx = vertex_only_mesh
-    dofs_per_target_cell = cnm.arity
-    base_cells = vmx.cell_parent_base_cell_list
-    heights = vmx.cell_parent_extrusion_height_list
-    assert cnm.values_with_halo.shape[1] == dofs_per_target_cell
-    assert len(cnm.offset) == dofs_per_target_cell
-    target_cell_parent_node_list = [
-        cnm.values_with_halo[base_cell, :] + height * cnm.offset[:]
-        for base_cell, height in zip(base_cells, heights)
-    ]
-    return op2.Map(
-        vmx.cell_set, cnm.toset, dofs_per_target_cell, target_cell_parent_node_list
-    )
+    # FIXME: name-matching is a stopgap; get this from a coefficient map handed
+    # down by compile_expression_dual_evaluation, or a Cofunction/Coargument target.
+    if arg.loopy_arg.name != RUNTIME_POINT_VARIABLE:
+        raise ValueError(f"Expecting the runtime tabulation argument {RUNTIME_POINT_VARIABLE}: got {arg.loopy_arg.name}")
+    if not isinstance(mesh.topology, VertexOnlyMeshTopology):
+        raise TypeError(f"Runtime tabulation is only supported on a VertexOnlyMesh: got {type(mesh.topology).__name__}")
+    return mesh.reference_coordinates
 
 
 @no_annotations
@@ -1365,22 +1088,22 @@ def expr_as_coeff(
 
     Parameters
     ----------
-    target_space : WithGeometry
+    target_space : firedrake.functionspaceimpl.WithGeometry
         The function space on the target mesh which the expression is being
         interpolated into.
-    operand : Expr
+    operand : ufl.core.expr.Expr
         The expression being interpolated.
     is_adjoint : bool
         Whether the interpolation is an adjoint interpolation.
-    source_mesh : MeshGeometry
+    source_mesh : firedrake.mesh.geometry.MeshGeometry
         The source vertex-only mesh on which the expression should be evaluated.
-    source_vec : PETSc.Vec | None, optional
+    source_vec : petsc4py.PETSc.Vec | None
         Optional vector used to replace arguments in the expression.
         By default None.
 
     Returns
     -------
-    Function
+    firedrake.function.Function
         A Function representing the expression as a coefficient on the
         source vertex-only mesh.
 
@@ -1419,15 +1142,15 @@ class VomOntoVomMatContext:
 
     Parameters
     ----------
-    sf : PETSc.SF
+    sf : petsc4py.PETSc.SF
         The PETSc Star Forest representing the permutation between the VOMs.
     forward_reduce : bool
         True if the forward interpolation is a reduction, False if it is a broadcast.
-    target_space : WithGeometry
+    target_space : firedrake.functionspaceimpl.WithGeometry
         The FunctionSpace being interpolated into.
-    source_vom : MeshGeometry
+    source_vom : firedrake.mesh.geometry.MeshGeometry
         The VOM being interpolated from.
-    operand : Expr
+    operand : ufl.core.expr.Expr
         The expression being interpolated.
     is_adjoint : bool
         Whether the interpolation is an adjoint interpolation.
@@ -1456,8 +1179,7 @@ class VomOntoVomMatContext:
 
     @property
     def mpi_type(self):
-        """
-        The MPI type to use for the PETSc SF.
+        """Return the MPI type to use for the PETSc SF.
 
         Should correspond to the underlying data type of the PETSc Vec.
         """
@@ -1472,9 +1194,9 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to reduce.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         source_arr = source_vec.getArray(readonly=True)
@@ -1498,9 +1220,9 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to broadcast.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         source_arr = source_vec.getArray(readonly=True)
@@ -1524,11 +1246,11 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat
+        mat : petsc4py.PETSc.Mat
             Required by petsc4py but unused.
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to interpolate.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         # Need to convert the expression into a coefficient
@@ -1547,26 +1269,26 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat
+        mat : petsc4py.PETSc.Mat
             Required by petsc4py but unused.
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to adjoint interpolate.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
         """
         self.multTranspose(mat, source_vec, target_vec)
 
     def multTranspose(self, mat: PETSc.Mat, source_vec: PETSc.Vec, target_vec: PETSc.Vec) -> None:
-        """Apply the tranpose of the interpolation operator to source_vec, storing the
+        """Apply the transpose of the interpolation operator to source_vec, storing the
         result in target_vec. Called by `self.multHermitian`.
 
         Parameters
         ----------
-        mat : PETSc.Mat
+        mat : petsc4py.PETSc.Mat
             Required by petsc4py but unused.
-        source_vec : PETSc.Vec
+        source_vec : petsc4py.PETSc.Vec
             The vector to transpose interpolate.
-        target_vec : PETSc.Vec
+        target_vec : petsc4py.PETSc.Vec
             The vector to store the result in.
 
         """
@@ -1590,14 +1312,14 @@ class VomOntoVomMatContext:
 
         Parameters
         ----------
-        mat : PETSc.Mat | None, optional
-            Unused, by default None
-        op : PETSc.Mat.DuplicateOption | None, optional
-            Unused, by default None
+        mat : petsc4py.PETSc.Mat | None
+            Unused, by default None.
+        op : petsc4py.PETSc.Mat.DuplicateOption | None
+            Unused, by default None.
 
         Returns
         -------
-        PETSc.Mat
+        petsc4py.PETSc.Mat
             VomOntoVomMatContext wrapped as a PETSc Mat of type python.
         """
         return self
@@ -1609,12 +1331,17 @@ class MixedInterpolator(Interpolator):
     def _get_sub_interpolators(
             self, bcs: Iterable[DirichletBC] | None = None
     ) -> dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[DirichletBC]]]:
-        """Gets `Interpolator`s and boundary conditions for each sub-Interpolate
+        """Return `Interpolator`s and boundary conditions for each sub-Interpolate
         in the mixed expression.
+
+        Parameters
+        ----------
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
+            Boundary conditions to distribute to the sub-interpolators.
 
         Returns
         -------
-        dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[DirichletBC]]]
+        dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[firedrake.bcs.DirichletBC]]]
             A map from block index tuples to `Interpolator`s and bcs.
         """
         # Get the primal spaces
@@ -1625,28 +1352,33 @@ class MixedInterpolator(Interpolator):
         # See https://github.com/firedrakeproject/firedrake/issues/4668
         space_equals = lambda V1, V2: V1 == V2 and V1.parent == V2.parent and V1.index == V2.index
 
-        # We need a Coargument in order to split the Interpolate
-        needs_action = not any(isinstance(a, Coargument) for a in self.interpolate_args)
-        if needs_action:
-            # Split the dual argument
-            dual_split = dict(split_form(self.dual_arg))
-            # Create the Jacobian to be split into blocks
-            self.ufl_interpolate = self.ufl_interpolate._ufl_expr_reconstruct_(self.operand, self.target_space)
+        # Interpolation onto a mixed space is the sum of the interpolations onto
+        # its subspaces. The Jacobian has the target as an argument, so each of
+        # its blocks interpolates onto one target subspace.
+        jacobian = self.ufl_interpolate._ufl_expr_reconstruct_(self.operand, self.target_space)
+        target = jacobian.argument_slots()[0].number()
+        splitter = ExtractSubBlock()
 
         # Get sub-interpolators and sub-bcs for each block
         Isub: dict[tuple[int] | tuple[int, int], tuple[Interpolator, list[DirichletBC]]] = {}
-        for indices, form in split_form(self.ufl_interpolate):
-            if isinstance(form, ZeroBaseForm):
+        for indices in numpy.ndindex(tuple(len(a.function_space()) for a in jacobian.arguments())):
+            block = splitter.split(jacobian, indices)
+            if not isinstance(self.dual_arg, Coargument):
+                # Contract the block with the dual argument on the same target subspace
+                block = restructure_base_form(action(block, splitter.split(self.dual_arg, indices[target:target + 1])))
+            if isinstance(block, ZeroBaseForm):
                 # Ensure block sparsity
                 continue
             sub_bcs = []
             for space, index in zip(spaces, indices):
-                subspace = space.sub(index) if index is not None else space
-                sub_bcs.extend(bc for bc in bcs if space_equals(bc.function_space(), subspace))
-            if needs_action:
-                # Take the action of each sub-cofunction against each block
-                form = action(form, dual_split[indices[-1:]])
-            Isub[indices] = (get_interpolator(form), sub_bcs)
+                subspace = space.sub(index)
+                # filter the bcs and drop index information because the sub interpolate
+                # doesn't know that it's part of a bigger expression
+                sub_bcs.extend(
+                    bc.reconstruct(V=subspace.collapse())
+                    for bc in bcs if space_equals(bc.function_space(), subspace)
+                )
+            Isub[indices] = (get_interpolator(block), sub_bcs)
 
         return Isub
 
@@ -1659,12 +1391,8 @@ class MixedInterpolator(Interpolator):
         spaces = tuple(a.function_space() for a in self.interpolate_args)
         shape = tuple(len(V) for V in spaces)
         blocks = numpy.full(shape, PETSc.Mat(), dtype=object)
-        for (ridx, cidx), (interp, sub_bcs) in Isub.items():
-            if ridx is None:
-                ridx = 0
-            if cidx is None:
-                cidx = 0
-            blocks[ridx, cidx] = interp._get_callable(bcs=sub_bcs, mat_type=sub_mat_type)()
+        for indices, (interp, sub_bcs) in Isub.items():
+            blocks[indices] = interp._get_callable(bcs=sub_bcs, mat_type=sub_mat_type)().petscmat
         isrows, iscols = (V.field_ises for V in spaces)
         return PETSc.Mat().createNest(blocks, isrows=isrows, iscols=iscols, comm=self.target_space.comm)
 
@@ -1679,7 +1407,7 @@ class MixedInterpolator(Interpolator):
 
     def _get_callable(
         self, tensor=None, bcs=None, mat_type=None, sub_mat_type=None,
-        pyop3_compiler_parameters = None,
+        pyop3_compiler_parameters=None,
     ):
         mat_type = mat_type or "aij"
         sub_mat_type = sub_mat_type or "aij"
@@ -1688,10 +1416,13 @@ class MixedInterpolator(Interpolator):
         f = tensor or Function(V_dest)
         if self.rank == 2:
             if mat_type == "nest":
-                callable = partial(self._build_matnest, Isub, sub_mat_type)
+                build = partial(self._build_matnest, Isub, sub_mat_type)
             else:
                 assert mat_type == "aij"
-                callable = partial(self._build_aij, Isub)
+                build = partial(self._build_aij, Isub)
+
+            def callable() -> Matrix:
+                return Matrix(self.ufl_interpolate, build(), bcs=bcs)
         elif self.rank == 1:
             def callable() -> Function | Cofunction:
                 for k, sub_tensor in enumerate(f.subfunctions):
@@ -1700,7 +1431,7 @@ class MixedInterpolator(Interpolator):
                     ))
                 return f
         else:
-            def callable() -> Number:
+            def callable() -> NumberT:
                 return sum(interp.assemble(bcs=sub_bcs) for (interp, sub_bcs) in Isub.values())
         return callable
 

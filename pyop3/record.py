@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 from typing import Any
 
 import pyop3.cache
@@ -61,11 +62,15 @@ def _make_record_class(**kwargs):
 
         # Make sure that we call all the finalisers after initialisation
         if cls.__init__ is object.__init__:
+
+            @functools.wraps(cls.__init__)
             def init_with_finalizers(self, *args, **kwargs):
                 object.__init__(self)
                 _finalize_obj(self)
         else:
             orig_init = cls.__init__
+
+            @functools.wraps(cls.__init__)
             def init_with_finalizers(self, *args, **kwargs):
                 orig_init(self, *args, **kwargs)
                 _finalize_obj(self)
@@ -77,6 +82,7 @@ def _make_record_class(**kwargs):
         # Cache the hash for frozen objects
         if cls.__dataclass_params__.frozen:
             orig_hash = cls.__hash__
+
             def frozen_hash(self):
                 if not hasattr(self, "_record_cached_hash"):
                     object.__setattr__(self, "_record_cached_hash", orig_hash(self))

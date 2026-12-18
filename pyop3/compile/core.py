@@ -1,33 +1,26 @@
 from __future__ import annotations
 
-import abc
-import contextlib
 import functools
-import numbers
-import os
-from typing import Any
+from collections.abc import Hashable
+from typing import TYPE_CHECKING, Any
 
 import loopy as lp
-import numpy as np
 import pymbolic as pym
 from immutabledict import immutabledict as idict
-from petsc4py import PETSc
 
 import pyop3.axis_tree
 import pyop3.buffer
 import pyop3.cache
+import pyop3.cc
 import pyop3.config
 import pyop3.constants
 import pyop3.dtypes
 import pyop3.expr
-from pyop3 import mpi, utils
+from pyop3 import utils
 from pyop3.axis_tree.tree import (
     UNIT_AXIS_TREE,
-    IndexedAxisTree,
 )
 from pyop3.buffer import (
-    AbstractBuffer,
-    NullBuffer,
     PetscMatBuffer,
 )
 from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW, WRITE
@@ -44,11 +37,12 @@ from pyop3.insn.base import (
     StandaloneCalledFunction,
     assignment_type_as_intent,
 )
+from pyop3.insn.visitors import collect_compiler_options
 
 
-def _compile_static_hashkey(op: PreprocessedOperation, compiler_parameters: ParsedCompilerParameters, cc_options) -> Hashable:
+def _compile_static_hashkey(op, compiler_parameters: ParsedCompilerParameters) -> Hashable:
     # The kernel is generated for the current device
-    return (op.disk_cache_key, compiler_parameters, cc_options, pyop3.config, get_current_device())
+    return (op.disk_cache_key, compiler_parameters, pyop3.config, get_current_device())
 
 # FIXME: can't currently pickle things
 # @pyop3.cache.memory_and_disk_cache(
@@ -56,12 +50,11 @@ def _compile_static_hashkey(op: PreprocessedOperation, compiler_parameters: Pars
     hashkey=_compile_static_hashkey,
     get_comm=lambda op, *a, **kw: op.comm,
 )
-# TODO: put cc_options inside compiler_parameters
-def _compile_static(op: InstructionExecutionContext, compiler_parameters: ParsedCompilerParameters, cc_options) -> tuple:
+def _compile_static(op, compiler_parameters: ParsedCompilerParameters) -> tuple:
     """Compile the operation without regard for specific data values.
 
     This function is therefore suitable for disk caching.
-    Function passes compilation process to compiler-specified backend 
+    Function passes compilation process to compiler-specified backend
 
     Returns
     -------
@@ -70,6 +63,11 @@ def _compile_static(op: InstructionExecutionContext, compiler_parameters: Parsed
 
     """
     insn = op.preprocess()
+
+    compiler_options = collect_compiler_options(insn)
+    # Recording a PETSc log event and attaching the debugger both call PETSc.
+    if compiler_parameters.add_petsc_event or compiler_parameters.attach_debugger:
+        compiler_options += pyop3.cc.CompilerOptions(libraries=(pyop3.cc.LIBPETSC,))
     function_name = "pyop3_loop"  # TODO: Provide as kwarg
 
     if isinstance(insn, InstructionList):
@@ -114,7 +112,7 @@ def _compile_static(op: InstructionExecutionContext, compiler_parameters: Parsed
                 # we want to do at the top-level vs recursively
                 compiler(e)
 
-    executable, arguments, buffer_intents = compiler.finalize_kernel(function_name, compiler_parameters, cc_options)
+    executable, arguments, buffer_intents = compiler.finalize_kernel(function_name, compiler_parameters, compiler_options)
     del compiler  # the compiler is done, don't touch it again
 
     # Replace buffers with their indices, dropping any temporaries. Also
@@ -137,14 +135,17 @@ def _compile_static(op: InstructionExecutionContext, compiler_parameters: Parsed
 
 
 
+
 # NOTE: Make this overloaded function into class?
 @functools.singledispatch
 def _collect_temporary_shapes(expr):
     raise TypeError(f"No handler defined for {type(expr).__name__}")
 
+
 @_collect_temporary_shapes.register(InstructionList)
 def _(insn_list):
     return utils.merge_dicts(_collect_temporary_shapes(insn) for insn in insn_list)
+
 
 @_collect_temporary_shapes.register(Loop)
 def _(loop):
@@ -159,11 +160,13 @@ def _(loop):
                 shapes[temp] = shape
     return shapes
 
+
 @_collect_temporary_shapes.register(AbstractAssignment)
 @_collect_temporary_shapes.register(NullInstruction)
 @_collect_temporary_shapes.register(Exscan)
 def _(assignment: AbstractAssignment, /) -> idict:
     return idict()
+
 
 @_collect_temporary_shapes.register
 def _(call: StandaloneCalledFunction):
@@ -181,6 +184,7 @@ def _(call: StandaloneCalledFunction):
         )
     else:
         return idict()
+
 
 def _petsc_mat_load(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
     if blocked:

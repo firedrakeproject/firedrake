@@ -6,9 +6,9 @@ import enum
 import textwrap
 import typing
 import weakref
-from collections.abc import Hashable, Iterable, Mapping, Iterator
+from collections.abc import Hashable, Iterable
 from functools import cached_property
-from typing import Any, ClassVar
+from typing import Any
 
 import loopy as lp
 import loopy.tools
@@ -28,12 +28,13 @@ from pyop3.cache import (
     with_self_heavy_cache,
 )
 from pyop3.collections import OrderedFrozenSet
-from pyop3.constants import MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, Intent
-from pyop3.exceptions import Pyop3Exception
-from pyop3.expr import BufferExpression, Tensor
+from pyop3.constants import Intent
+from pyop3.exceptions import InvalidScalarTypeException, Pyop3Exception
+from pyop3.expr import Tensor
 from pyop3.node import Node, Operator, Terminal
 
 if typing.TYPE_CHECKING:
+    from pyop3.types import *
     from .exec import InstructionExecutionContext
 
 
@@ -149,6 +150,11 @@ class TerminalInstruction(Instruction, Terminal, abc.ABC):
 
     @property
     @abc.abstractmethod
+    def with_arguments(self, arguments):
+        pass
+
+    @property
+    @abc.abstractmethod
     def compiler_options(self) -> pyop3.cc.CompilerOptions:
         """Extra options needed to compile this terminal."""
 
@@ -169,10 +175,11 @@ _DEFAULT_LOOP_NAME = "pyop3_loop"
 
 @pyop3.record.frozenrecord()
 class Loop(NonTerminalInstruction):
+    """A loop."""
 
     # {{{ instance attrs
 
-    index: LoopIndex
+    index: pyop3.LoopIndex
     statements: tuple[Instruction, ...]
 
     def collect_buffers(self, visitor):
@@ -306,10 +313,6 @@ class InstructionList(NonTerminalInstruction):
     def __str__(self) -> str:
         return "\n".join(map(str, self.instructions))
 
-    @cached_property
-    def datamap(self):
-        return utils.merge_dicts(insn.datamap for insn in self.instructions)
-
 
 def enlist(insn: Instruction) -> InstructionList:
     if isinstance(insn, InstructionList):
@@ -348,7 +351,7 @@ class NonEmptyTerminal(TerminalInstruction, metaclass=abc.ABCMeta):
 
     @property
     @abc.abstractmethod
-    def axis_trees(self) -> AxisTree:
+    def axis_trees(self):
         pass
 
     @property
@@ -361,7 +364,6 @@ class NonEmptyTerminal(TerminalInstruction, metaclass=abc.ABCMeta):
 class ArgumentSpec:
     intent: Intent
     dtype: np.dtype
-    space: tuple[int]  # TODO: definitely am not using this...
 
 
 class FunctionArgument(abc.ABC):
@@ -370,7 +372,19 @@ class FunctionArgument(abc.ABC):
 
 @pyop3.record.frozenrecord()
 class Function(pyop3.obj.Object):
-    """A callable function."""
+    """A callable function.
+
+    Parameters
+    ----------
+    loopy_kernel
+        The loopy kernel that implements the function.
+    access_descrs
+        The access descriptor of each kernel argument.
+    libraries
+        The libraries that the kernel is compiled and linked against, for
+        example `pyop3.cc.LIBPETSC` for a kernel that uses PETSc.
+
+    """
 
     # {{{ instance attrs
 
@@ -392,9 +406,7 @@ class Function(pyop3.obj.Object):
         code,
         access_descrs,
         *,
-        include_dirs: Iterable[str] = (),
-        lib_dirs: Iterable[str] = (),
-        libs: Iterable[str] = (),
+        libraries: Iterable[pyop3.cc.Library] = (),
     ):
         if isinstance(code, lp.TranslationUnit):
             lpy_args = code.default_entrypoint.args
@@ -404,11 +416,7 @@ class Function(pyop3.obj.Object):
 
         access_descrs = tuple(access_descrs)
 
-        compiler_options = pyop3.cc.CompilerOptions(
-            include_dirs=tuple(include_dirs),
-            lib_dirs=tuple(lib_dirs),
-            libs=tuple(libs),
-        )
+        compiler_options = pyop3.cc.CompilerOptions(libraries=tuple(libraries))
 
         object.__setattr__(self, "code", code)
         object.__setattr__(self, "_access_descrs", access_descrs)
@@ -434,7 +442,7 @@ class Function(pyop3.obj.Object):
         /,
         name: str,
         c_code: str,
-        args: Iterable[tuple[str, DTypeT, Intent]],
+        args: Iterable[tuple[str, np.dtype, Intent]],
         *,
         preambles=(),
         **kwargs,
@@ -473,10 +481,7 @@ class Function(pyop3.obj.Object):
             [loopy_insn],
             loopy_args,
             name=name,
-            preambles=[
-                ("20_petsc", "#include <petsc.h>"),
-                *preambles,
-            ],
+            preambles=preambles,
             target=LOOPY_TARGET,
             lang_version=LOOPY_LANG_VERSION,
         )
@@ -509,12 +514,11 @@ class Function(pyop3.obj.Object):
             for access, arg in zip(
                 self._access_descrs, self.code.default_entrypoint.args, strict=True
             ):
-                shape = arg.shape if not isinstance(arg, lp.ValueArg) else ()
-                spec.append(ArgumentSpec(access, arg.dtype, shape))
+                spec.append(ArgumentSpec(access, arg.dtype))
         else:
             spec = []
             for access, arg in zip(self._access_descrs, self.code[1], strict=True):
-                spec.append(ArgumentSpec(access, "TODO DTYPE", "TODO SHAPE"))
+                spec.append(ArgumentSpec(access, "TODO DTYPE"))
         return tuple(spec)
 
     @property
@@ -534,7 +538,7 @@ class Function(pyop3.obj.Object):
 
 class AbstractCalledFunction(NonEmptyTerminal, metaclass=abc.ABCMeta):
 
-    __abstract_record_attrs = ("function",)
+    __abstract_record_attrs = ("function", "_arguments")
 
     # {{{ interface impls
 
@@ -549,9 +553,7 @@ class AbstractCalledFunction(NonEmptyTerminal, metaclass=abc.ABCMeta):
         return f"{self.name}({', '.join(arg.name for arg in self.arguments)})"
 
     # or an empty tuple?
-    @property
-    def axis_trees(self) -> tuple[AxisTree, ...]:
-        return (UNIT_AXIS_TREE,)
+    axis_trees = (UNIT_AXIS_TREE,)
 
     shape = ()
 
@@ -571,7 +573,7 @@ class AbstractCalledFunction(NonEmptyTerminal, metaclass=abc.ABCMeta):
     def argument_intents(self):
         return tuple(
             (arg, intent)
-            for arg, intent in zip(self.arguments, self.function.intents, strict=True)
+            for arg, intent in zip(self._arguments, self.function.intents, strict=True)
         )
 
     @property
@@ -580,6 +582,9 @@ class AbstractCalledFunction(NonEmptyTerminal, metaclass=abc.ABCMeta):
             arg.shape if not isinstance(arg, lp.ValueArg) else ()
             for arg in self.function.code.default_entrypoint.args
         )
+
+    def with_arguments(self, arguments):
+        return self.record_new(_arguments=tuple(arguments))
 
 
 @pyop3.record.frozenrecord()
@@ -616,8 +621,6 @@ class CalledFunction(AbstractCalledFunction):
 
     # }}}
 
-    arguments: ClassVar[property] = pyop3.record.attr("_arguments")
-
     @classmethod
     def _fixup_function_argument_shapes(cls, function, arguments):
         loopy_kernel = function.code.default_entrypoint
@@ -638,12 +641,9 @@ class CalledFunction(AbstractCalledFunction):
         )
 
 
-
 @pyop3.record.frozenrecord()
 class StandaloneCalledFunction(AbstractCalledFunction):
     """A called function whose arguments do not need packing/unpacking."""
-
-    # {{{ instance attrs
 
     function: Function
     _arguments: Iterable[FunctionArgument]
@@ -656,16 +656,12 @@ class StandaloneCalledFunction(AbstractCalledFunction):
         )
 
     def collect_buffers(self, visitor):
-        return OrderedFrozenSet().union(*(map(visitor, self._arguments)))
+        return OrderedFrozenSet().union(*(map(visitor, self.arguments)))
 
     def __init__(self, function: Function, arguments: Iterable) -> None:
         arguments = tuple(arguments)
         object.__setattr__(self, "function", function)
         object.__setattr__(self, "_arguments", arguments)
-
-    # }}}
-
-    arguments: ClassVar[property] = property(lambda self: self._arguments)
 
 
 # TODO: Make this a singleton like UNIT_AXIS_TREE
@@ -725,26 +721,34 @@ class AbstractAssignmentLike(TerminalInstruction):
 
 class AbstractAssignment(AbstractAssignmentLike):
 
-    @property
-    @abc.abstractmethod
-    def assignment_type(self) -> AssignmentType:
-        pass
+    __abstract_record_attrs = ("assignment_type",)
+
+    def __record_post_init(self) -> None:
+        # Complex numbers are not ordered, so min and max reductions are not defined for them.
+        if self.assignment_type in (AssignmentType.MAX, AssignmentType.MIN):
+            if np.issubdtype(self.assignee.dtype, np.complexfloating):
+                raise InvalidScalarTypeException(
+                    f"'{self.assignment_type.value}' assignment is not supported "
+                    f"for complex data (dtype '{self.assignee.dtype}')"
+                )
 
     @cached_property
     def argument_intents(self) -> dict:
-        if self.assignment_type == AssignmentType.WRITE:
-            assignee_intent = Intent.WRITE
-        else:
-            assert self.assignment_type == AssignmentType.INC
-            assignee_intent = Intent.INC
+        assignee_intent = assignment_type_as_intent(self.assignment_type)
         return ((self._assignee, assignee_intent), (self.expression, Intent.READ))
 
     def __str__(self) -> str:
-        if self.assignment_type == AssignmentType.WRITE:
-            operator = "="
-        else:
-            assert self.assignment_type == AssignmentType.INC
-            operator = "+="
+        match self.assignment_type:
+            case AssignmentType.WRITE:
+                operator = "="
+            case AssignmentType.INC:
+                operator = "+="
+            case AssignmentType.MAX:
+                operator = "max="
+            case AssignmentType.MIN:
+                operator = "min="
+            case _:
+                raise AssertionError(f"{self.assignment_type} not recognised")
 
         # 'assignee' and 'expression' might be multi-component and thus have
         # multi-line representations. We want to line these up.
@@ -781,7 +785,6 @@ class AbstractAssignment(AbstractAssignmentLike):
                 return f"{utils.just_one(assignee_strs)} {operator} {utils.just_one(expression_strs)}"
 
 
-
 @pyop3.record.frozenrecord()
 class Assignment(AbstractAssignment):
 
@@ -789,14 +792,27 @@ class Assignment(AbstractAssignment):
 
     _assignee: Any
     expression: Any
-    _assignment_type: AssignmentType
+    assignment_type: AssignmentType
+
+    @property
+    def assignee(self):
+        if isinstance(self._assignee, weakref.ReferenceType):
+            assignee_ = self._assignee()
+            if assignee_ is None:
+                raise ReferenceError(
+                    "Assignment assignee has been destroyed. You may need to "
+                    "pass `_weakref=False`."
+                )
+            return assignee_
+        else:
+            return self._assignee
 
     def get_instruction_executor_cache_key(self, visitor) -> Hashable:
         return (
             type(self),
             visitor(self.assignee),
             visitor(self.expression),
-            self._assignment_type,
+            self.assignment_type,
         )
 
     def __init__(self, assignee: Any, expression: Any, assignment_type: AssignmentType | str) -> None:
@@ -804,18 +820,13 @@ class Assignment(AbstractAssignment):
 
         object.__setattr__(self, "_assignee", assignee)
         object.__setattr__(self, "expression", expression)
-        object.__setattr__(self, "_assignment_type", assignment_type)
+        object.__setattr__(self, "assignment_type", assignment_type)
 
     # }}}
 
-    @property
-    def assignee(self):
-        if isinstance(self._assignee, weakref.ReferenceType):
-            assignee_ = self._assignee()
-            assert assignee_ is not None
-            return assignee_
-        else:
-            return self._assignee
+    def with_arguments(self, arguments):
+        assignee, expression = arguments
+        return self.record_new(_assignee=assignee, expression=expression)
 
     @cached_property
     def comm(self) -> MPI.Comm:
@@ -823,20 +834,16 @@ class Assignment(AbstractAssignment):
 
         return pyop3.visitors.common_comm([self.assignee, self.expression])
 
-    assignment_type: ClassVar[property] = pyop3.record.attr("_assignment_type")
-
-
 
 # TODO: rename NonEmptyAssignment, is this even needed?
 @pyop3.record.frozenrecord()
 class NonEmptyArrayAssignment(AbstractAssignment, NonEmptyTerminal):
-
-    # {{{ instance attrs
+    """Assignment type."""
 
     _assignee: Any
     expression: Any
     _axis_trees: tuple[AxisTree, ...]
-    _assignment_type: AssignmentType
+    assignment_type: AssignmentType
     # is this still needed?
     _comm: MPI.Comm = dataclasses.field(hash=False)
 
@@ -846,10 +853,10 @@ class NonEmptyArrayAssignment(AbstractAssignment, NonEmptyTerminal):
             visitor(self.assignee),
             visitor(self.expression),
             *(map(visitor, self._axis_trees)),
-            self._assignment_type,
+            self.assignment_type,
         )
 
-    def collect_buffers(self, visitor) -> OrderedFrozenSet[ConcreteBuffer]:
+    def collect_buffers(self, visitor) -> OrderedFrozenSet[pyop3.buffer.ConcreteBuffer]:
         return OrderedFrozenSet().union(
             visitor(self.assignee),
             visitor(self.expression),
@@ -870,25 +877,35 @@ class NonEmptyArrayAssignment(AbstractAssignment, NonEmptyTerminal):
         object.__setattr__(self, "_assignee", assignee)
         object.__setattr__(self, "expression", expression)
         object.__setattr__(self, "_axis_trees", axis_trees)
-        object.__setattr__(self, "_assignment_type", assignment_type)
+        object.__setattr__(self, "assignment_type", assignment_type)
         object.__setattr__(self, "_comm", comm)
 
     @property
     def assignee(self):
         return self._assignee
 
-    # }}}
+    @property
+    def axis_trees(self):
+        return self._axis_trees
 
     @property
     def comm(self) -> MPI.Comm:
         return self._comm
 
-    # {{{ interface impls
+    @cached_property
+    def is_mat_assignment(self) -> bool:
+        """Whether the assignee or the expression is a PETSc matrix."""
+        return any(isinstance(arg, pyop3.expr.MatPetscMatBufferExpression) for arg in self.arguments)
 
-    axis_trees = pyop3.record.attr("_axis_trees")
-    assignment_type = pyop3.record.attr("_assignment_type")
+    @cached_property
+    def compiler_options(self) -> pyop3.cc.CompilerOptions:
+        # Matrix assignments call PETSc to get or set the matrix values.
+        libraries = (pyop3.cc.LIBPETSC,) if self.is_mat_assignment else ()
+        return pyop3.cc.CompilerOptions(libraries=libraries)
 
-    # }}}
+    def with_arguments(self, arguments):
+        a, e = arguments
+        return self.record_new(_assignee=a, expression=e)
 
 
 @pyop3.record.frozenrecord()
@@ -897,9 +914,9 @@ class Exscan(AbstractAssignmentLike):
     # {{{ instance attrs
 
     _assignee: Any
-    expression: Any
+    expression: ExpressionT
     scan_type: Any
-    scan_axis: Axis
+    scan_axis: pyop3.Axis
     _comm: MPI.Comm = dataclasses.field(hash=False)
 
     def collect_buffers(self, visitor):
@@ -918,7 +935,7 @@ class Exscan(AbstractAssignmentLike):
             visitor(self.scan_axis),
         )
 
-    def get_instruction_executor_cache_key (self, visitor) -> Hashable:
+    def get_instruction_executor_cache_key(self, visitor) -> Hashable:
         assignee_key = visitor(self.assignee)
         expression_key = visitor(self.expression)
         with visitor.identity_hash_buffers():
@@ -949,6 +966,10 @@ class Exscan(AbstractAssignmentLike):
     def arguments(self) -> tuple[Any, Any]:
         return (self._assignee, self.expression)
 
+    def with_arguments(self, arguments):
+        a, e = arguments
+        return self.record_new(_assignee=a, expression=e)
+
     @cached_property
     def extent(self):
         return self.scan_axis.component.size - 1
@@ -961,7 +982,6 @@ class Exscan(AbstractAssignmentLike):
 def exscan(*args, eager: bool = False, **kwargs):
     expr = Exscan(*args, **kwargs)
     return expr() if eager else expr
-
 
 
 # The idea is basically RW isn't allowed here but READ is (unlike AssignmentType)

@@ -1,0 +1,70 @@
+#include <evaluate.h>
+
+PetscErrorCode locate_cell_from_candidates(struct Function *f,
+        double *x,
+        ref_cell_l1_dist try_candidate,
+        void *temp_ref_coords,
+        void *found_ref_coords,
+        PetscReal *found_ref_cell_dist_l1,
+        size_t nids,
+        const int64_t *ids,
+        size_t ncells_ignore,
+        const PetscInt *cells_ignore,
+        PetscInt *cell_out)
+{
+    bool cell_ignore_found = false;
+    /* NOTE: temp_ref_coords and found_ref_coords are actually of type
+    struct ReferenceCoords but can't be declared as such in the function
+    signature because the dimensions of the reference coordinates in the
+    ReferenceCoords struct are defined by python when the code which
+    surrounds this is declared in pointquery_utils.py. We cast when we use the
+    ref_coords_copy function and trust that the underlying memory which the
+    pointers refer to is updated as necessary. */
+    PetscReal best_distance = PETSC_MAX_REAL;
+    PetscInt best_cell = -1;
+    /* NOTE: `tolerance`, which is used throughout this function, is a static
+       variable defined outside this function when putting together all the C
+       code that needs to be compiled - see pointquery_utils.py */
+
+    *cell_out = -1;
+    for (size_t i = 0; i < nids; ++i) {
+        /* Check that casting the ids from int64 to PetscInt is safe (for 32 bit petsc builds). 
+        Since the ids are mesh cell ids this *should* always be safe, but better to check
+        and return an error if something goes wrong. */
+        if (ids[i] > (int64_t)PETSC_MAX_INT) {
+            return PETSC_ERR_ARG_OUTOFRANGE;
+        }
+        PetscInt candidate = (PetscInt)ids[i];
+        for (size_t j = 0; j < ncells_ignore; j++) {
+            if (candidate == cells_ignore[j]) {
+                cell_ignore_found = true;
+                break;
+            }
+        }
+        if (cell_ignore_found) {
+            cell_ignore_found = false;
+            continue;
+        }
+
+        PetscReal distance;
+        distance = (*try_candidate)(temp_ref_coords, f, candidate, x);
+        /* Select a cell by minimum L1 distance. */
+        if (distance < best_distance) {
+            best_distance = distance;
+            best_cell = candidate;
+            memcpy(found_ref_coords, temp_ref_coords, sizeof(struct ReferenceCoords));
+            /* If distance == 0.0, the point is inside the cell, so we break early.
+            * NOTE: FIAT's `distance_to_point_l1` returns exactly 0.0 for points inside the cell,
+            * so exact floating point comparison is intentional here. */
+            if (distance == 0.0) {
+                break;
+            }
+        }
+    }
+
+    if (best_cell != -1 && (best_distance <= 0.0 || best_distance < tolerance)) {
+        *cell_out = best_cell;
+        *found_ref_cell_dist_l1 = best_distance;
+    }
+    return PETSC_SUCCESS;
+}

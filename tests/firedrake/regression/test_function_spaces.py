@@ -1,5 +1,6 @@
 import pytest
 from firedrake import *
+from firedrake.bcs import restricted_function_space
 from firedrake.functionspace import DualSpace
 from ufl.duals import is_dual, is_primal
 
@@ -47,29 +48,6 @@ def dual(request):
     return request.param == "dual"
 
 
-@pytest.mark.skip(reason="pyop3 TODO")
-def test_function_space_cached(mesh):
-    "FunctionSpaces defined on the same mesh and element are cached."
-    assert FunctionSpace(mesh, "CG", 1) == FunctionSpace(mesh, "CG", 1)
-    assert FunctionSpace(mesh, "CG", 1).topological == FunctionSpace(mesh, "CG", 1).topological
-    assert FunctionSpace(mesh, "CG", 1)._shared_data == FunctionSpace(mesh, "CG", 1)._shared_data
-
-
-@pytest.mark.skip(reason="pyop3 TODO")
-def test_function_spaces_shared_data(mesh):
-    V = FunctionSpace(mesh, "CG", 1)
-    Q = VectorFunctionSpace(mesh, "Lagrange", 1)
-    assert V != Q
-    assert V.topological != Q.topological
-    assert V._shared_data == Q._shared_data
-    assert V.node_set is Q.node_set
-    assert V.dof_dset != Q.dof_dset
-    V_data = V._shared_data
-    Q_data = Q._shared_data
-    assert V_data.global_numbering is Q_data.global_numbering
-    assert V_data.map_cache is Q_data.map_cache
-
-
 def test_function_space_different_mesh_differ(mesh, mesh2):
     "FunctionSpaces defined on different meshes differ."
     assert FunctionSpace(mesh, "CG", 1) != FunctionSpace(mesh2, "CG", 1)
@@ -111,6 +89,34 @@ def test_mixed_function_space_split(fs):
 
 def test_function_space_collapse(cg1):
     assert cg1 == cg1.collapse()
+
+
+@pytest.mark.parametrize("restrict", [False, True])
+def test_collapsed_subspace_argument_hash(restrict):
+    # UFL hashes Arguments by repr, so collapsing a subspace must drop the
+    # proxy metadata that FunctionSpace.__eq__ ignores. Otherwise a collapsed
+    # subspace and the equal plain space carry Arguments that compare equal
+    # but hash apart, and replace() silently fails to substitute.
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, MixedElement([FiniteElement("CG", triangle, 1),
+                                          FiniteElement("DG", triangle, 0)]))
+    if restrict:
+        V = restricted_function_space(V, [{"on_boundary"}, frozenset()])
+
+    for Vsub in V:
+        W = Vsub.collapse()
+        P = FunctionSpace(mesh, Vsub.ufl_element())
+        if Vsub.boundary_set:
+            P = RestrictedFunctionSpace(P, boundary_set=Vsub.boundary_set)
+        assert W == P
+        assert repr(W) == repr(P)
+        assert hash(W) == hash(P)
+
+        u, w = TrialFunction(P), TrialFunction(W)
+        assert u == w and hash(u) == hash(w)
+        # The substitution must actually reach into the form.
+        a = replace(inner(u, TestFunction(P)) * dx, {u: w})
+        assert a.arguments()[1] is w
 
 
 @pytest.mark.parametrize("space",
@@ -486,3 +492,27 @@ def test_mixed_broken_space(mesh):
     expected = FunctionSpace(mesh, broken_elem)
 
     assert broken == expected
+
+
+@pytest.mark.parametrize(
+    "names,expected",
+    [
+        (("a", "b"), ("a", "b")),
+        (("a", None), ("a", "functionspace1")),
+        ((None, "b"), ("functionspace0", "b")),
+        ((None, None), ("functionspace0", "functionspace1")),
+        (("a", "a"), ("a", "a_0")),
+        (("a", "b", "a"), ("a", "b", "a_0")),
+        (("a", "a", "b", "a"), ("a", "a_0", "b", "a_1")),
+    ]
+)
+def test_mixed_space_labels_axes_with_subspace_names(names, expected):
+    mesh = UnitIntervalMesh(1)
+    W = None
+    for name in names:
+        V = FunctionSpace(mesh, "CG", 1, name=name)
+        if W is None:
+            W = V
+        else:
+            W *= V
+    assert W._labels == W.field_axis.component_labels == expected

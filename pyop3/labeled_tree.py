@@ -3,10 +3,10 @@ from __future__ import annotations
 import abc
 import functools
 import types
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from functools import cached_property
 from itertools import chain
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from immutabledict import immutabledict as idict
 
@@ -18,6 +18,9 @@ from pyop3.exceptions import Pyop3Exception
 from pyop3.utils import (
     Labeled,
 )
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 class NodeNotFoundException(Exception):
@@ -75,7 +78,6 @@ class AbstractLabeledTreeLike(pyop3.obj.Object):
     @abc.abstractmethod
     def is_linear(self) -> bool:
         pass
-
 
 
 @functools.singledispatch
@@ -139,7 +141,7 @@ class LabeledTree(AbstractLabeledTreeLike):
     # {{{ factory methods
 
     @classmethod
-    def from_iterable(cls, iterable: Iterable, comm: MPI.Comm | None = None) -> LabeledTree:
+    def from_iterable(cls, iterable: Iterable, *args, **kwargs) -> LabeledTree:
         raise NotImplementedError
 
     @classmethod
@@ -160,10 +162,7 @@ class LabeledTree(AbstractLabeledTreeLike):
 
     @classmethod
     def _node_map_from_nest(
-        cls,
-        nest: Mapping[NodeLike, Sequence[Mapping | NodeLike]] | NodeLike,
-        *,
-        _path: ConcretePathT = idict(),
+        cls, nest, *, _path: ConcretePathT = idict()
     ) -> dict:
         def as_labeled_node(nodelike):
             node = cls._as_node(nodelike)
@@ -204,13 +203,7 @@ class LabeledTree(AbstractLabeledTreeLike):
             raise InvalidTreeException("There are orphaned entries in the node map")
         return idict(final_node_map)
 
-    @classmethod
-    def _as_node(cls, nodelike) -> Node:
-        """Convert an object into a tree node."""
-        raise NotImplementedError
-
     # }}}
-
 
     def __str__(self) -> str:
         if self.is_empty:
@@ -263,22 +256,6 @@ class LabeledTree(AbstractLabeledTreeLike):
         node = self._as_node(node)
         return self.child_to_parent[node]
 
-    def children(self, path: PathT) -> tuple[Node | None]:
-        """"Return the child nodes from a path.
-
-        If the path points to a leaf then the children may include `None`.
-
-        """
-        path = as_path(path)
-
-        children_ = []
-        node = self.node_map[path]
-        for component_label in node.component_labels:
-            child_path = path | {node.label: component_label}
-            child = self.node_map[child_path]
-            children.append(child)
-        return tuple(children)
-
     def _stringify(
         self,
         *,
@@ -311,13 +288,15 @@ class LabeledTree(AbstractLabeledTreeLike):
 
     @cached_property
     def leaves(self) -> tuple[Node]:
-        return tuple(self.node_map[parent_path(leaf_path)] for leaf_path in self.leaf_paths)
+        assert False, "old code"
+    #     # Note that this doesn't quite do the right thing for multicomponent axes
+    #     return tuple(self.node_map[parent_path(leaf_path)] for leaf_path in self.leaf_paths)
 
     @property
     def is_linear(self) -> bool:
         return len(self.leaf_paths) == 1
 
-    def visited_nodes(self, path: PathT) -> tuple[tuple[Node, ComponentLabelT], ...]:
+    def visited_nodes(self, path: PathT) -> tuple[tuple[Node, NodeComponentLabelT], ...]:
         path = as_path(path)
 
         ordered_path = utils.just_one(
@@ -486,7 +465,6 @@ class LabeledTree(AbstractLabeledTreeLike):
         return idict(nest)
 
 
-
 class MutableLabeledTreeMixin:
     def add_node(self, path: PathT | None, node: Node) -> MutableLabeledTreeMixin:
         """Return a new tree with ``node`` attached at ``path``."""
@@ -594,8 +572,13 @@ class MutableLabeledTreeMixin:
         to_drop = self.node_map[path]
 
         above = self.drop_subtree(path, allow_empty_subtree=True)
-        below = self.subtree(path | {to_drop.label: to_drop.component_label})
-        return above.add_subtree(path, below)
+
+        if path in {parent_path(lp) for lp in self.leaf_paths}:
+            # We are dropping a leaf node, nothing below to add back
+            return above
+        else:
+            below = self.subtree(path | {to_drop.label: to_drop.component_label})
+            return above.add_subtree(path, below)
 
 
 def as_component_label(component):
@@ -624,12 +607,11 @@ def previsit(
 def postvisit(tree, fn, path: PathT = idict(), **kwargs) -> Any:
     """Traverse the tree in postorder.
 
-    # TODO rewrite
     Parameters
     ----------
-    tree: Tree
+    tree: LabeledTree
         The tree to be visited.
-    fn: function(node, *fn_children)
+    fn: collections.abc.Callable
         A function to be applied at each node. The function should take
         the node to be visited as its first argument, and the results of
         visiting its children as any further arguments.

@@ -1,8 +1,7 @@
-'''
-This module contains all the functions related to wrapping NGSolve meshes to Firedrake
+"""This module contains all the functions related to wrapping NGSolve meshes to Firedrake.
 
 This file was copied from ngsPETSc.
-'''
+"""
 import numpy as np
 from scipy.spatial.distance import cdist
 
@@ -23,29 +22,29 @@ try:
     import ngsolve as ngs
 except ImportError:
     class ngs:
-        "dummy class"
+        """Dummy class."""
         class comp:
-            "dummy class"
+            """Dummy class."""
             Mesh = type(None)
 
 
 def netgen_distribute(V: firedrake.functionspaceimpl.WithGeometryBase, Vscalar,
                       netgen_data: np.ndarray):
-    """
-    Distribute data from the netgen layout into the DMPlex layout.
+    """Distribute data from the netgen layout into the DMPlex layout.
 
     Parameters
     ----------
-    V
+    V : firedrake.functionspaceimpl.WithGeometryBase
         The target function space defining the DMPlex layout.
-    netgen_data
+    Vscalar : firedrake.functionspaceimpl.WithGeometryBase
+        The scalar function space used to obtain the local section.
+    netgen_data : numpy.ndarray
         The data in the layout of the underlying netgen mesh.
 
     Returns
     -------
-    ``np.ndarray``
+    numpy.ndarray
         The data in the target DMPlex layout.
-
     """
     netgen_data = np.asarray(netgen_data)
     mesh = V.mesh()
@@ -81,15 +80,16 @@ def netgen_distribute(V: firedrake.functionspaceimpl.WithGeometryBase, Vscalar,
 
 @PETSc.Log.EventDecorator()
 def find_permutation(points_a: np.ndarray, points_b: np.ndarray):
-    """ Find all permutations between a list of two sets of points.
+    """Find all permutations between a list of two sets of points.
 
+    Examples
+    --------
     Given two numpy arrays of shape (ncells, npoints, dim) containing
     floating point coordinates for each cell, determine each index
-    permutation that takes `points_a` to `points_b`. Ie:
-    ```
-    permutation = find_permutation(points_a, points_b)
-    assert np.allclose(points_a[permutation], points_b, rtol=0, atol=tol)
-    ```
+    permutation that takes ``points_a`` to ``points_b``. I.e.::
+
+        permutation = find_permutation(points_a, points_b)
+        assert np.allclose(points_a[permutation], points_b, rtol=0, atol=tol)
     """
     if points_a.shape != points_b.shape:
         raise ValueError("`points_a` and `points_b` must have the same shape.")
@@ -129,39 +129,64 @@ def find_permutation(points_a: np.ndarray, points_b: np.ndarray):
     return permutation
 
 
-def _transfer_high_order_coordinates(coarse_mesh, fine_mesh, order):
-    """Transfer high-order coordinates from a Netgen geometry to a refined mesh.
+def _snap_to_netgen(plex: PETSc.DMPlex, geometry: "ngm.Mesh") -> "ngm.Mesh":
+    """Project the boundary vertices of a refined DMPlex onto a Netgen geometry.
 
-    ``fine_mesh`` is a straight-edged (order 1) refinement of ``coarse_mesh``.
-    This rebuilds its Netgen mesh from ``coarse_mesh``'s geometry and curves
-    it to the requested ``order``, so that the curved fine mesh follows the
-    same underlying CAD geometry as the coarse one, rather than just
-    interpolating the coarse mesh's straight-edged coordinates.
+    A refined DMPlex must be snapped before it is refined again, so that each
+    level subdivides a mesh that already lies on the geometry.
 
     Parameters
     ----------
-    coarse_mesh : MeshGeometry
-        The coarse mesh, carrying the Netgen geometry to curve against.
-    fine_mesh : MeshGeometry
-        A straight-edged refinement of ``coarse_mesh``. Its Netgen attributes
-        are set here, as they are required to curve it.
-    order : int
-        The polynomial order of the curved coordinate field.
+    plex : petsc4py.PETSc.DMPlex
+        A DMPlex with linear coordinates. Its coordinates are modified in place.
+    geometry : ``netgen.meshing.Mesh``
+        The Netgen mesh of the coarse mesh.
 
     Returns
     -------
-    MeshGeometry
-        A mesh sharing ``fine_mesh``'s topology, with coordinates curved to
-        ``order`` against ``coarse_mesh``'s geometry.
-
+    ``netgen.meshing.Mesh``
+        The Netgen mesh of the local part of ``plex``.
     """
-    fine_mesh.netgen_mesh = createNetgenMesh(fine_mesh.topology_dm, coarse_mesh.netgen_mesh)
-    fine_mesh.netgen_flags = getattr(coarse_mesh, "netgen_flags", {})
-    cg_field = not coarse_mesh.coordinates.function_space().finat_element.is_dg()
-    curved_coordinates = fine_mesh.curve_field(order=order, cg_field=cg_field)
-    curved_mesh = firedrake.Mesh(curved_coordinates, name=fine_mesh.name)
-    curved_mesh.netgen_mesh = fine_mesh.netgen_mesh
-    curved_mesh.netgen_flags = fine_mesh.netgen_flags
+    ngmesh = createNetgenMesh(plex, geometry)
+    coordinates = plex.getCoordinatesLocal()
+    coordinates.array[:] = ngmesh.Coordinates().reshape(-1)
+    plex.setCoordinatesLocal(coordinates)
+    return ngmesh
+
+
+def _curve_netgen_mesh(mesh, order, cg_field=None):
+    """Curve the coordinates of a mesh that has a Netgen mesh.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        A mesh with Netgen attributes.
+    order : int
+        The polynomial degree of the curved coordinates.
+    cg_field : bool | None
+        Whether the curved coordinates are continuous. Defaults to the
+        continuity of the coordinates of ``mesh``.
+
+    Returns
+    -------
+    firedrake.mesh.geometry.MeshGeometry
+        A mesh that shares the topology of ``mesh``.
+    """
+    if order == mesh.coordinates.function_space().ufl_element().degree():
+        return mesh
+    coordinates = mesh.curve_field(order=order, cg_field=cg_field)
+    curved_mesh = firedrake.Mesh(coordinates,
+                                 name=mesh.name,
+                                 reorder=None,
+                                 distribution_parameters=firedrake.mesh.DISTRIBUTION_PARAMETERS_NOOP,
+                                 tolerance=mesh.tolerance,
+                                 comm=mesh.comm)
+    curved_mesh.netgen_mesh = mesh.netgen_mesh
+    curved_mesh.netgen_flags = mesh.netgen_flags
+    curved_mesh.sfBC = mesh.sfBC
+    curved_mesh.sfBC_orig = mesh.sfBC_orig
+    curved_mesh._distribution_parameters = mesh._distribution_parameters
+    curved_mesh._did_reordering = mesh._did_reordering
     return curved_mesh
 
 
@@ -186,13 +211,17 @@ splitTypes = {"Alfeld": lambda x: x.SplitAlfeld(),
 
 
 class FiredrakeMesh:
-    '''
-    This class creates a Firedrake mesh from Netgen/NGSolve meshes.
+    """This class creates a Firedrake mesh from Netgen/NGSolve meshes.
 
-    :arg mesh: the mesh object, it can be either a Netgen/NGSolve mesh or a PETSc DMPlex
-    :param netgen_flags: The dictionary of flags to be passed to ngsPETSc.
-    :arg comm: the MPI communicator.
-    '''
+    Parameters
+    ----------
+    mesh : ``netgen.meshing.Mesh`` | ``ngsolve.comp.Mesh`` | petsc4py.PETSc.DMPlex
+        The mesh object. It can be either a Netgen/NGSolve mesh or a PETSc DMPlex.
+    netgen_flags : dict | None
+        The dictionary of flags to be passed to ngsPETSc.
+    user_comm : mpi4py.MPI.Comm
+        The MPI communicator.
+    """
     def __init__(self, mesh, netgen_flags, user_comm=COMM_WORLD):
         self.comm = user_comm
         # Parsing netgen flags

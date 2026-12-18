@@ -6,7 +6,7 @@ import numbers
 import types
 from collections.abc import Mapping, Sequence
 from types import EllipsisType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from immutabledict import immutabledict as idict
@@ -34,6 +34,9 @@ from pyop3.utils import (
     expand_collection_of_iterables,
 )
 
+if TYPE_CHECKING:
+    from pyop3.types import *
+
 
 class IncompletelyIndexedException(Pyop3Exception):
     """Exception raised when an axis tree is incompletely indexed by an index tree/forest."""
@@ -56,7 +59,7 @@ def as_index_forests(forest: Any, /, axes: AbstractNonUnitAxisTree | None = None
 
     Returns
     -------
-    index_forest
+    immutabledict.immutabledict
         A mapping from loop contexts to a tuple of equivalent index trees. Loop
         contexts are represented by the mapping ``{loop index id: iterset path}``.
 
@@ -224,7 +227,7 @@ def _index_forest_from_iterable(indices, axes, loop_context, *, path):
             if len(cf_index.leaf_target_paths) > 1:
                 path_ = None  # disable Python slice parsing
             else:
-                path_ = path | cf_index.leaf_target_paths[0][component_index]
+                path_ = path | list(cf_index.leaf_target_paths[0])[component_index]
 
             # Each index can produce multiple index trees because of equivalent
             # targets, so we have to collect all of them.
@@ -273,7 +276,7 @@ def _(unparsed: utils.Atom, /, *, axes, path) -> Index:
 
 
 @_desugar_index.register(numbers.Integral)
-def _(num: numbers.Integral, /, *, axes, path) -> Index:
+def _(num: IntegerT, /, *, axes, path) -> Index:
     if path is None:
         raise RuntimeError("Cannot parse integers here due to ambiguity")
 
@@ -344,6 +347,7 @@ def _(list_: list, /, *, axes, path) -> Slice:
     else:
         return Slice(axis.label, list_)
 
+
 @_desugar_index.register(Dat)
 def _(dat: Dat, /, *, axes, path) -> Slice:
     if path is None:
@@ -360,6 +364,7 @@ def _(dat: Dat, /, *, axes, path) -> Slice:
         raise ValueError(
             "Cannot slice multi-component things using generic slices, ambiguous"
         )
+
 
 @_desugar_index.register
 def _(label: str, /, *, axes, path) -> Index:
@@ -477,7 +482,7 @@ def _complete_index_tree_with_slices(*, axes, target_paths, axis_path: ConcreteP
             return IndexTree()
 
 
-def  _index_tree_completely_indexes_axes(index_tree: IndexTree, axes, *, index_path=idict(), possible_target_paths_acc=None) -> bool:
+def _index_tree_completely_indexes_axes(index_tree: IndexTree, axes, *, index_path=idict(), possible_target_paths_acc=None) -> bool:
     """Return whether the index tree completely indexes the axis tree.
 
     This is done by traversing the index tree and collecting the possible target

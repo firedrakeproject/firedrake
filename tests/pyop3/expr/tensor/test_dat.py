@@ -2,6 +2,8 @@ import numbers
 
 import numpy as np
 import pytest
+from mpi4py import MPI
+from pytest_mpi import parallel_assert
 
 import pyop3 as op3
 
@@ -10,6 +12,17 @@ import pyop3 as op3
 def dat():
     axes = op3.AxisTree.from_iterable([5, 3])
     return op3.Dat.zeros(axes)
+
+
+@pytest.mark.parametrize("mode", ["buffer", "array"])
+def test_passing_data_does_not_copy(dat, mode):
+    if mode == "buffer":
+        new_dat = op3.Dat(dat.axes, buffer=dat.buffer)
+    else:
+        new_dat = op3.Dat(dat.axes, data=dat.data_rw)
+
+    dat.data_wo.ravel()[1] = 666
+    assert new_dat.data_ro.ravel()[1] == 666
 
 
 def test_copy(dat):
@@ -53,6 +66,21 @@ def test_lazy_assign(dat):
 
     expr()
     assert np.allclose(dat.data_ro, 1)
+
+
+@pytest.mark.parametrize("mode", ["max", "min"])
+@pytest.mark.parametrize("eager_strategy", ["array", "compile"])
+@pytest.mark.parallel(nprocs=[1, 2])
+def test_eager_assign_modes(mode, eager_strategy):
+    axis = op3.Axis(10)
+    initial = 4.5
+    dat = op3.Dat(axis, data=np.full(10, initial, dtype=np.float64))
+    other = op3.Dat(axis, data=np.arange(10, dtype=np.float64))
+
+    dat.assign(other, mode, eager=True, eager_strategy=eager_strategy)
+
+    reduction = {"max": np.maximum, "min": np.minimum}[mode]
+    assert np.allclose(dat.data_ro, reduction(other.data_ro, initial))
 
 
 def test_assign_subset(dat):
@@ -112,10 +140,10 @@ def test_dat_state_tracking(dat):
     assert d2.dat_version == 1
 
     # Context managers (modify d1 and d2)
-    with d1.vec_wo as x:
+    with d1.vec_wo:
         pass
 
-    with d2.vec_rw as x:
+    with d2.vec_rw:
         pass
 
     assert d1.dat_version == 4
@@ -139,6 +167,19 @@ def test_accessing_data_with_halos_increments_dat_version(dat):
     assert dat.dat_version == 0
     dat.data_rw_with_halos
     assert dat.dat_version == 1
+
+
+def test_nested_vec_context_raises(dat):
+    with dat.vec_ro:
+        with pytest.raises(op3.exceptions.NestedVecContextException):
+            with dat.vec_ro:
+                pass
+
+
+def test_data_write_inside_vec_context_raises(dat):
+    with dat.vec_rw:
+        with pytest.raises(op3.exceptions.FrozenBufferException):
+            dat.data_wo[...] = 1
 
 
 class TestDatLinalg:
@@ -304,3 +345,123 @@ class TestDatLinalg:
 
         i2 = d2.inner(d1)
         assert abs(i2 - 32) < 1e-12
+
+
+@pytest.mark.parametrize("reshaped", ["lhs", "rhs"])
+def test_linear_reshaped_assign(reshaped):
+    axes1 = op3.AxisTree.from_iterable([10, 3])
+    axes2 = op3.AxisTree(op3.Axis(15))
+
+    dat1 = op3.Dat(axes1, data=np.arange(30))
+    dat2 = op3.Dat.zeros(axes2, dtype=dat1.dtype)
+
+    dat1_indexed = dat1[::2]
+
+    if reshaped == "lhs":
+        lhs = dat2.reshape(op3.AxisTree(dat1_indexed.axes.node_map))
+        rhs = dat1_indexed
+    else:
+        assert reshaped == "rhs"
+        lhs = dat2
+        rhs = dat1_indexed.reshape(dat2.axes)
+
+    lhs.assign(rhs, eager=True, eager_strategy="compile")
+
+    assert np.equal(dat2.data_ro.ravel(), dat1.data_ro[::2].ravel()).all()
+
+
+@pytest.mark.parametrize("reshaped", ["lhs", "rhs"])
+def test_reshaped_indexed_assign_array_raises(reshaped):
+    axes1 = op3.AxisTree.from_iterable([10, 3])
+    axes2 = op3.AxisTree(op3.Axis(15))
+
+    dat1 = op3.Dat(axes1, data=np.arange(30))
+    dat2 = op3.Dat.zeros(axes2, dtype=dat1.dtype)
+
+    dat1_reshaped = dat1[::2].reshape(dat2.axes)
+
+    if reshaped == "lhs":
+        lhs, rhs = dat1_reshaped, dat2
+    else:
+        assert reshaped == "rhs"
+        lhs, rhs = dat2, dat1_reshaped
+
+    with pytest.raises(op3.exceptions.InvalidArrayAccessException):
+        lhs.assign(rhs, eager=True, eager_strategy="array")
+
+
+@pytest.fixture
+def sf():
+    comm = MPI.COMM_WORLD
+
+    if comm.size == 2:
+        if comm.rank == 0:
+            size = 15
+            ilocal = np.asarray([11, 12, 13, 14], dtype=op3.IntType)
+            iremote = np.asarray([[1, 2], [1, 3], [1, 4], [1, 8]], dtype=op3.IntType)
+        else:
+            size = 15
+            ilocal = np.empty(0, dtype=op3.IntType)
+            iremote = np.empty((0, 2), dtype=op3.IntType)
+        return op3.StarForest.from_graph(size, ilocal, iremote, comm)
+    else:
+        assert comm.size == 1
+        return op3.LocalStarForest(5, comm=comm)
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("method", ["array", "compile", "lazy"])
+def test_inc_assign_does_not_double_count_ghosts(sf, method):
+    axes = op3.Axis(op3.AxisComponent.from_sf(sf))
+    f = op3.Dat.empty(axes)
+    f.assign(1, eager=True)
+    g = f.copy()
+
+    if method == "lazy":
+        insn = f.assign(g, "inc")
+        insn()
+    else:
+        f.assign(g, "inc", eager=True, eager_strategy=method)
+    parallel_assert((f.data_ro == 2).all())
+
+
+@pytest.mark.parametrize("index", [
+    pytest.param((3, 1), id="unit_indexed_axis_tree"),
+    pytest.param((slice(None, None, 2), 1), id="indexed_axis_tree"),
+    pytest.param(Ellipsis, id="axis_tree")
+])
+def test_indexed_dat_data_matches_numpy_indexing(index):
+    axes = op3.AxisTree.from_iterable([5, 3])
+    data = np.arange(axes.size, dtype=np.float64)
+    dat = op3.Dat(axes, data=data)
+
+    expected = data.reshape((5, 3))[index]
+    assert np.allclose(dat[index].data_ro.ravel(), expected.ravel())
+
+
+@pytest.mark.parametrize("data_accessor", ["data_wo", "data_wo_with_halos", "data_rw", "data_rw_with_halos"])
+@pytest.mark.parametrize("value", [
+    pytest.param(3.0, id="scalar"),
+    pytest.param(np.arange(15, dtype=np.float64).reshape(5, 3), id="array")
+])
+def test_dat_data_setters(data_accessor, value):
+    """Test that ``dat.data_wo = x`` works (as opposed to ``dat.data_wo[...] = x``)."""
+    axes = op3.AxisTree.from_iterable([5, 3])
+    dat = op3.Dat.zeros(axes)
+    setattr(dat, data_accessor, value)
+    assert np.array_equal(dat.data_ro, np.broadcast_to(value, (5, 3)))
+
+
+@pytest.mark.parametrize("index", [
+    pytest.param((slice(None, None, 2), 1)),
+    pytest.param((slice(1, 3), slice(0, 2))),
+    pytest.param(slice(None, None, 2))
+])
+def test_indexed_dat_write_writes_indexed_entries(index):
+    axes = op3.AxisTree.from_iterable([5, 3])
+    dat = op3.Dat.zeros(axes)
+    expected = np.zeros((5, 3))
+    value = np.arange(1, expected[index].size + 1, dtype=np.float64).reshape(expected[index].shape)
+    dat[index].data_wo = value
+    expected[index] = value
+    assert np.array_equal(dat.data_ro, expected)

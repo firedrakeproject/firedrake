@@ -11,7 +11,7 @@ import typing
 import weakref
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from functools import cached_property
-from types import GeneratorType, NoneType
+from types import NoneType
 from typing import (
     Any,
     Self,
@@ -23,17 +23,17 @@ from mpi4py import MPI
 from petsc4py import PETSc
 
 import pyop3.cache
+import pyop3.config
 import pyop3.constants
 import pyop3.exceptions
 import pyop3.labeled_tree
 import pyop3.record
 from pyop3 import utils
-from pyop3.cache import cached_method, memory_cache
+from pyop3.cache import cached_method
 from pyop3.collections import OrderedFrozenSet, OrderedSet, StrictlyUniqueDict
 from pyop3.constants import DECIDE
 from pyop3.device import on_host
 from pyop3.dtypes import IntType
-from pyop3.exceptions import Pyop3Exception
 from pyop3.labeled_tree import (
     LabeledNodeComponent,
     LabeledTree,
@@ -49,6 +49,7 @@ from pyop3.mpi import collective, temp_internal_comm
 from pyop3.sf import (
     AbstractStarForest,
     StarForest,
+    LocalStarForest,
     single_star_sf,
 )
 from pyop3.utils import (
@@ -56,18 +57,12 @@ from pyop3.utils import (
     has_unique_entries,
     just_one,
     merge_dicts,
-    single_valued,
 )
 
+from ._tree_cy import create_section_with_arrays  # noqa: F401
+
 if typing.TYPE_CHECKING:
-    import pyop3.visitors
     from pyop3.types import *
-
-
-# debugging
-mycount = 0
-myreprs = set()
-seen = set()
 
 
 OWNED_REGION_LABEL = "owned"
@@ -82,7 +77,7 @@ class LoopContextAwareAxisTreeLike(pyop3.obj.Object):
     def __getitem__(self, indices):
         pass
 
-    # Prevent defining __getitem__ making the class implicitly iterable
+    # Prevent defining __getitem__ from making the class implicitly iterable
     __iter__ = None
 
 
@@ -96,13 +91,13 @@ class LoopContextFreeAxisTreeLike(LoopContextAwareAxisTreeLike, pyop3.labeled_tr
 
     @property
     @abc.abstractmethod
-    def unindexed(self) -> LoopContextFreeAxisTreeLike | None:
+    def unindexed(self):
         pass
 
     @property
     @abc.abstractmethod
     def owned(self) -> Self:
-        pass
+        """Return the owned portion of the axis tree."""
 
     @property
     @abc.abstractmethod
@@ -110,13 +105,55 @@ class LoopContextFreeAxisTreeLike(LoopContextAwareAxisTreeLike, pyop3.labeled_tr
         pass
 
     @abc.abstractmethod
-    def with_region_labels(self, *args, **kwargs) -> Self:
-        pass
+    def with_region_labels(
+        self,
+        region_labels: Sequence[AxisComponentRegionLabelT],
+        *,
+        allow_missing: bool = False,
+    ) -> LoopContextFreeAxisTreeLike:
+        """Return the axis tree filtered by regions.
+
+        Parameters
+        ----------
+        region_labels : Sequence[pyop3.types.AxisComponentRegionLabelT]
+            The region labels to restrict the axis tree to.
+        allow_missing : bool
+            Is it OK for the entries in ``region_labels`` to not be present in
+            the axis tree? This can happen for example when asking for
+            ``axis_tree.owned`` on a serial axis tree. In such a case ``self``
+            is returned.
+
+        Returns
+        -------
+        LoopContextFreeAxisTreeLike
+            The axis tree restricted to the provided region set. If the region
+            set is empty, or if ``allow_missing`` is true and no match is found,
+            then ``self`` is returned.
+
+        """
+
+    def with_region_label(self, region_label: str, *, allow_missing: bool = False) -> IndexedAxisTree:
+        """Return the axis tree filtered by a single region label.
+
+        Parameters
+        ----------
+        region_label : str
+            The region label to filter by.
+        allow_missing : bool
+            See :meth:`LoopContextFreeAxisTreeLike.with_region_labels`.
+
+        Returns
+        -------
+        LoopContextFreeAxisTreeLike
+            The filtered axis tree. May be ``self``.
+
+        """
+        return self.with_region_labels({region_label}, allow_missing=allow_missing)
 
     @property
     @abc.abstractmethod
     def region_sets(self) -> tuple[frozenset[str], ...]:
-         pass
+        pass
 
     @cached_property
     def free(self) -> Self:
@@ -172,7 +209,7 @@ class AxisComponentRegion(pyop3.obj.Object):
     def collect_buffers(self, visitor):
         return visitor(self.size)
 
-    def __init__(self, size, label=None) -> None:
+    def __init__(self, size: IntegerT | pyop3.Scalar | pyop3.Dat, label=None) -> None:
         from pyop3 import Tensor
 
         if isinstance(label, str):
@@ -180,7 +217,7 @@ class AxisComponentRegion(pyop3.obj.Object):
 
         # this is a little clumsy
         if isinstance(size, Tensor):
-            size = size.concretize()
+            size = size.concretize(linear=True)
 
         object.__setattr__(self, "size", size)
         object.__setattr__(self, "label", label)
@@ -208,12 +245,12 @@ class AxisComponentRegion(pyop3.obj.Object):
 
         try:
             return evaluate(self.size)
-        except MissingVariableException:
+        except pyop3.exceptions.MissingVariableException:
             return self.size
 
 
 @functools.singledispatch
-def _parse_regions(obj: Any) -> AxisComponentSize:
+def _parse_regions(obj: Any) -> tuple[AxisComponentRegion, ...]:
     from pyop3 import Dat, Scalar
     from pyop3.expr.buffer import LinearDatBufferExpression, ScalarBufferExpression
 
@@ -224,7 +261,7 @@ def _parse_regions(obj: Any) -> AxisComponentSize:
 
 
 @_parse_regions.register(Sequence)
-def _(regions: Sequence[AxisComponentRegion]) -> AxisComponentSize:
+def _(regions: Sequence[AxisComponentRegion]) -> tuple[AxisComponentRegion, ...]:
     regions = tuple(regions)
 
     if len(regions) > 1:
@@ -237,7 +274,7 @@ def _(regions: Sequence[AxisComponentRegion]) -> AxisComponentSize:
 
 
 @_parse_regions.register(numbers.Integral)
-def _(num: numbers.Integral) -> FixedAxisComponentSize:
+def _(num: IntegerT, /) -> tuple[AxisComponentRegion, ...]:
     return (AxisComponentRegion(num),)
 
 
@@ -291,6 +328,12 @@ class AxisComponent(LabeledNodeComponent):
     """
     Parameters
     ----------
+    regions
+        regions
+    label
+        label
+    sf
+        sf
     size
         This is useful if we know a-priori that the region sizes sum to something.
         For example the number of unconstrained+constrained dofs will always add to 3.
@@ -300,8 +343,8 @@ class AxisComponent(LabeledNodeComponent):
 
     regions: Any
     _size: Any
-    label: ComponentLabelT
-    sf: Any
+    label: NodeComponentLabelT
+    sf: AbstractStarForest | None
 
     def get_disk_cache_key(self, visitor) -> Hashable:
         return (
@@ -319,9 +362,9 @@ class AxisComponent(LabeledNodeComponent):
     def __init__(
         self,
         regions,
-        label=DECIDE,
+        label: NodeComponentLabelT | pyop3.constants.DecideType = DECIDE,
         *,
-        sf=None,
+        sf: AbstractStarForest | None = None,
         size: Any = None,
     ) -> None:
         from pyop3 import evaluate
@@ -358,6 +401,10 @@ class AxisComponent(LabeledNodeComponent):
 
     # }}}
 
+    @classmethod
+    def from_sf(cls, sf: StarForest, **kwargs) -> Self:
+        return cls(sf.size, sf=sf, **kwargs)
+
     def __str__(self) -> str:
         if self.has_non_trivial_regions:
             region_str = f"[{', '.join(map(str, self.regions))}]"
@@ -390,29 +437,20 @@ class AxisComponent(LabeledNodeComponent):
     def local_size(self) -> Any:
         from pyop3 import evaluate
 
-        try:
-            return evaluate(self.size)
-        except MissingVariableException:
-            return self.size
+        return evaluate(self.size, allow_missing=True)
 
     @cached_property
     def local_max_size(self):
         from pyop3.expr.visitors import get_local_max
 
-        return get_local_max(self.local_size)
-
-    @cached_property
-    def _all_regions(self) -> tuple[AxisComponentRegion]:
-        assert False, "old code"
-        """Return axis component regions having expanded star forests into owned and ghost."""
-        return _partition_regions(self.regions, self.sf) if self.sf else self.regions
+        return get_local_max(self.size)
 
     @property
-    def has_non_trivial_regions(self) ->  bool:
+    def has_non_trivial_regions(self) -> bool:
         return len(self.regions) > 1 or utils.just_one(self.regions).label is not None
 
     @property
-    def region_labels(self) -> tuple[ComponentRegionLabelT]:
+    def region_labels(self) -> tuple[AxisComponentRegionLabelT]:
         return tuple(r.label for r in self.regions)
 
     @property
@@ -427,33 +465,27 @@ class AxisComponent(LabeledNodeComponent):
                 flat |= l
         return flat
 
-    # TODO: not used any more?
     @cached_method()
     def localize(self) -> AxisComponent:
-        # Region labels are ("owned", "ghost)
-        # Want to combine them into a single unlabelled region
-        # TODO: implementation is simplified if region labels are always frozensets
-        if self.region_labels == (OWNED_REGION_LABEL, GHOST_REGION_LABEL):
-            new_region = AxisComponentRegion(sum(r.size for r in self.regions), label=None)
-            return self.record_new(regions=(new_region,), sf=None)
-
-        # Region labels are ({"owned", "X"}, {"owned", "Y"}, {"ghost", "X"}, {"ghost", "Y"})
-        # Want to combine them into two regions ("X", "Y")
-        elif utils.strictly_all(
+        # Merge the owned and ghost regions and drop the SF.
+        # Region labels ({"owned"}, {"ghost"}) are merged into a single region with label None
+        # while ({"owned", "X"}, {"owned", "Y"}, {"ghost", "X"}, {"ghost", "Y"} are merged into ("X", "Y")
+        # with labels {"X"} and {"Y"}
+        if utils.strictly_all(
             isinstance(label, frozenset)
             and (OWNED_REGION_LABEL in label or GHOST_REGION_LABEL in label)
             for label in self.region_labels
         ):
-            split_regions = collections.defaultdict(list)
+            merged_regions = collections.defaultdict(list)
             for region in self.regions:
-                new_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
-                split_regions[new_label].append(region)
+                merged_label = region.label - {OWNED_REGION_LABEL, GHOST_REGION_LABEL}
+                merged_regions[merged_label].append(region)
 
-            new_regions = [] 
-            for new_label, regions in split_regions.items():
-                new_region = AxisComponentRegion(sum(r.size for r in regions), label=new_label)
-                new_regions.append(new_region)
-            new_regions = tuple(new_regions)
+            # Use None for an empty label set to avoid tabulation
+            new_regions = tuple(
+                AxisComponentRegion(sum(r.size for r in regions), label=merged_label or None)
+                for merged_label, regions in merged_regions.items()
+            )
             return self.record_new(regions=new_regions, sf=None)
 
         else:
@@ -524,7 +556,7 @@ class Axis(LoopContextFreeAxisTreeLike, MultiComponentLabeledNode):
         # instead of an IndexedAxisTree.
         return self.as_tree()[indices]
 
-    def iter(self, **kwargs):
+    def iter(self, **kwargs) -> pyop3.Index:
         return self.as_tree().iter(**kwargs)
 
     @property
@@ -617,7 +649,7 @@ class Axis(LoopContextFreeAxisTreeLike, MultiComponentLabeledNode):
         clabel = as_component_label(component)
         return self.component_labels.index(clabel)
 
-    def matching_component(self, component_label: ComponentLabelT) -> AxisComponent:
+    def matching_component(self, component_label: NodeComponentLabelT) -> AxisComponent:
         return self.components[self.component_index(component_label)]
 
     @property
@@ -668,7 +700,7 @@ class AxisTarget(pyop3.obj.Object):
     # {{{ instance attrs
 
     axis: AxisLabelT
-    component: AxisComponentLabelT
+    component: NodeComponentLabelT
     expr: ExpressionT
 
     def collect_buffers(self, visitor) -> OrderedFrozenSet:
@@ -702,74 +734,6 @@ class EquivalentAxisTargetSet(tuple):
 
 class AbstractAxisTree(LoopContextFreeAxisTreeLike):
     """Base class for non-forest axis tree types."""
-
-    @property
-    def trees(self) -> tuple[AbstractAxisTree, ...]:
-        return (self,)
-
-    @cached_property
-    def nest_labels(self):
-        return tuple(label for label, _ in self._nest_info)
-
-    @property
-    @abc.abstractmethod
-    def _nest_info(self):
-        pass
-
-
-class AbstractUnitAxisTree(AbstractAxisTree):
-    """Base class for 'unit' (1-sized) axis trees."""
-
-    # {{{ interface impls
-
-    def __getitem__(self, indices) -> Self:
-        if indices is not Ellipsis:
-            raise ValueError
-        return self
-
-    @property
-    def owned(self):
-         raise NotImplementedError("unsure what to do here, legal?")
-
-    @property
-    def unconstrained(self):
-         raise NotImplementedError("unsure what to do here, legal?")
-
-    def with_region_labels(self, *args, **kwargs):
-         raise NotImplementedError("unsure what to do here, legal?")
-
-    region_sets = ()
-
-    buffer_size = 1
-    block_shape = ()
-
-    is_nested = False
-
-    # }}}
-
-    def __str__(self, /) -> str:
-        return "<UNIT>"
-
-    def __contains__(self, obj: Any, /) -> bool:
-        return False
-
-    size = 1
-    is_linear = True
-    is_empty = False
-
-    node_map = idict({idict(): None})
-
-
-class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
-    """Base class for non-unit axis trees."""
-
-    # {{{ abstract methods
-
-    @abc.abstractmethod
-    def blocked(self, block_shape: Sequence[int, ...]) -> AbstractNonUnitAxisTree:
-        pass
-
-    # }}}
 
     # {{{ caching
 
@@ -813,6 +777,155 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
 
     # }}}
 
+    @property
+    def trees(self) -> tuple[AbstractAxisTree, ...]:
+        return (self,)
+
+    @cached_property
+    def nest_labels(self):
+        return tuple(label for label, _ in self._nest_info)
+
+    @property
+    @abc.abstractmethod
+    def _nest_info(self):
+        pass
+
+    @cached_property
+    def owned(self) -> Self:
+        return self.with_region_label(OWNED_REGION_LABEL, allow_missing=True)
+
+    @cached_property
+    def unconstrained(self):
+        """Return the unconstrained portion of the axis tree."""
+        return self.with_region_label("unconstrained", allow_missing=True)
+
+    def with_region_labels(
+        self,
+        region_labels: Sequence[AxisComponentRegionLabelT],
+        *,
+        allow_missing: bool = False,
+    ) -> AbstractAxisTree:
+        region_labels = frozenset(region_labels)
+
+        if (
+            not region_labels
+            or allow_missing and not region_labels.intersection(self._all_region_labels)
+        ):
+            return self
+        elif not allow_missing and region_labels.difference(self._all_region_labels):
+            raise pyop3.exceptions.MismatchingRegionsException(
+                f"Attempting to filter axis tree using regions {region_labels}, "
+                f"but only {self._all_region_labels} exist"
+            )
+
+        return self[self._region_slice(region_labels)]
+
+    def _region_slice(self, region_labels: set, *, path: PathT = idict()) -> pyop3.IndexTree:
+        from pyop3.index_tree import (
+            AffineSliceComponent,
+            IndexTree,
+            RegionSliceComponent,
+            Slice,
+        )
+
+        region_labels = set(region_labels)
+
+        path = as_path(path)
+        axis = self.node_map[path]
+
+        matching_labels = None
+        slice_components = []
+        for component in axis.components:
+            if matching_labels_ := region_labels & set(component.flat_region_labels):
+                matching_labels = matching_labels_
+                slice_component = RegionSliceComponent(component.label, matching_labels, label=component.label)
+            else:
+                slice_component = AffineSliceComponent(component.label)
+            slice_components.append(slice_component)
+
+        new_label = f"{axis.label}_{'_'.join(map(str, sorted(region_labels)))}"
+        slice_ = Slice(axis.label, slice_components, label=new_label)
+        index_tree = IndexTree(slice_)
+        for component, slice_component in zip(axis.components, slice_.components, strict=True):
+            path_ = path | {axis.label: component.label}
+            if self.node_map[path_]:
+                subtree = self._region_slice(region_labels, path=path_)
+                index_tree = index_tree.add_subtree({slice_.label: slice_component.label}, subtree)
+        return index_tree
+
+    # TODO: rename to just _region_labels or similar
+    @cached_property
+    def _all_region_labels(self) -> tuple[AxisComponentRegionLabelT]:
+        region_labels = OrderedSet()
+        for axis in self.axes:
+            for component in axis.components:
+                for region in component.regions:
+                    if region.label is not None:
+                        if isinstance(region.label, collections.abc.Set):
+                            region_labels.update(region.label)
+                        else:
+                            region_labels.add(region.label)
+        return tuple(region_labels)
+
+    def iter(self, *, eager=False) -> pyop3.LoopIndex:
+        import pyop3
+
+        if eager:
+            raise NotImplementedError
+        elif self.is_linear:
+            return pyop3.LoopContextFreeLoopIndex(self)
+        else:
+            return pyop3.LoopIndex(self)
+
+
+class AbstractUnitAxisTree(AbstractAxisTree):
+    """Base class for 'unit' (1-sized) axis trees."""
+
+    # {{{ interface impls
+
+    def __getitem__(self, indices) -> Self:
+        if indices is not Ellipsis:
+            raise ValueError
+        return self
+
+    @property
+    def unconstrained(self):
+        raise NotImplementedError("unsure what to do here, legal?")
+
+    axes = ()
+    region_sets = ()
+
+    buffer_size = 1
+    block_shape = ()
+
+    is_nested = False
+
+    # }}}
+
+    def __str__(self, /) -> str:
+        return "<UNIT>"
+
+    def __contains__(self, obj: Any, /) -> bool:
+        return False
+
+    size = 1
+    is_linear = True
+    is_empty = False
+
+    node_map = idict({idict(): None})
+
+
+class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
+    """Base class for non-unit axis trees."""
+
+    # {{{ abstract methods
+
+    @abc.abstractmethod
+    def blocked(self, block_shape: Sequence[int, ...]) -> AbstractNonUnitAxisTree:
+        pass
+
+    # }}}
+
     # {{{ interface impls
 
     @cached_property
@@ -829,7 +942,7 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
                 # region labels frozensets
                 mut_excl_region_label_set = [
                     frozenset({rl}) if isinstance(rl, str) else rl
-                    for rl in  component.region_labels
+                    for rl in component.region_labels
                 ]
                 mut_excl_region_label_sets.add(mut_excl_region_label_set)
 
@@ -867,7 +980,7 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         indices,
         *,
         strict=False,
-    ) -> AbstractNonUnitAxisTree | AxisForest | ContextSensitiveAxisTree:
+    ) -> LoopContextAwareAxisTreeLike:
         import pyop3.index_tree.tree
 
         if utils.is_ellipsis_type(indices):
@@ -885,19 +998,17 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         else:
             return self._getitem_cached(indices, strict=strict)
 
-    @cached_method()
+    # LRU since indices may hold arrays (e.g. DirichletBC node sets)
+    @cached_method(make_cache=lambda: pyop3.cache.LRUCache(100))
     def _getitem_cached(self, indices, *, strict):
         return self._getitem_uncached(indices, strict=strict)
 
     def _getitem_uncached(
-        self,
-        indices,
-        *,
-        strict,
-    ) -> AbstractNonUnitAxisTree | AxisForest | ContextSensitiveAxisTree:
+        self, indices, *, strict: bool
+    ) -> LoopContextAwareAxisTreeLike:
+        from pyop3.axis_tree.context_sensitive import LoopContextSensitiveAxisTreeLike
         from pyop3.index_tree import index_axes
         from pyop3.index_tree.parse import as_index_forests
-        from pyop3.axis_tree.context_sensitive import LoopContextSensitiveAxisTreeLike
 
         index_forests = as_index_forests(indices, axes=self, strict=strict)
 
@@ -980,24 +1091,13 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         return idict({leaf_path: self.layouts2[leaf_path] for leaf_path in self.leaf_paths})
 
     @deprecated("iter")
-    def index(self) -> LoopIndex:
+    def index(self) -> pyop3.LoopIndex:
         return self.iter()
-
-    def iter(self, *, eager=False) -> LoopIndex | GeneratorType[IteratorIndexT]:
-        import pyop3
-
-        if eager:
-            raise NotImplementedError
-            return _iter_axis_tree(self)
-        elif self.is_linear:
-            return pyop3.LoopContextFreeLoopIndex(self)
-        else:
-            return pyop3.LoopIndex(self)
 
     def as_tree(self) -> Self:
         return self
 
-    def component_size(self, path: PathT, component_label: ComponentLabelT) -> ExpressionT:
+    def component_size(self, path: PathT, component_label: NodeComponentLabelT) -> ExpressionT:
         from pyop3 import Scalar
         from pyop3.expr import ScalarBufferExpression
 
@@ -1020,7 +1120,7 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
 
     @property
     @abc.abstractmethod
-    def global_numbering(self) -> op3.Dat:
+    def global_numbering(self) -> pyop3.Dat:
         pass
 
     @property
@@ -1052,10 +1152,10 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
             return self.size
 
     @cached_property
-    def local_max_size(self) -> numbers.Number:
+    def local_max_size(self) -> NumberT:
         from pyop3.expr.visitors import get_local_max
 
-        return get_local_max(self.local_size)
+        return get_local_max(self.size)
 
     @cached_property
     @collective
@@ -1063,137 +1163,15 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         return self.comm.allreduce(self.owned.local_size)
 
     @abc.abstractmethod
-    def section(self, path: PathT, component: ComponentT = pyop3.constants._nothing, indices=idict()) -> PETSc.Section:
+    def section(self, path: PathT, component: AxisComponentLike = pyop3.constants.NOTHING, indices=idict()) -> PETSc.Section:
         pass
-
-    @cached_property
-    def owned(self):
-        """Return the owned portion of the axis tree."""
-        # TODO: can i remove this check and apply universally?
-        if self.comm.size == 1:
-            return self
-        else:
-            return self.with_region_label(OWNED_REGION_LABEL, allow_missing=True)
-
-    @cached_property
-    def unconstrained(self):
-        """Return the unconstrained portion of the axis tree."""
-        return self.with_region_label("unconstrained", allow_missing=True)
-
-    def with_region_label(self, region_label: str, *, allow_missing: bool = False) -> IndexedAxisTree:
-        """TODO"""
-        return self.with_region_labels({region_label}, allow_missing=allow_missing)
-
-    def with_region_labels(self, region_labels: Sequence[ComponentRegionLabelT], *, allow_missing: bool = False) -> IndexedAxisTree:
-        """TODO"""
-        if not region_labels or not self._all_region_labels and allow_missing:
-            return self
-
-        # not sure about this
-        if not allow_missing and set(region_labels) - set(self._all_region_labels):
-            raise ValueError
-
-        return self[self._region_slice(region_labels)]
-
-    def _region_slice(self, region_labels: set, *, path: PathT = idict()) -> IndexTree:
-        from pyop3.index_tree import (
-            AffineSliceComponent,
-            IndexTree,
-            RegionSliceComponent,
-            Slice,
-        )
-
-        region_labels = set(region_labels)
-
-        path = as_path(path)
-        axis = self.node_map[path]
-
-        region_label_matches_all_components = True
-        region_label_matches_no_components = True
-        matching_labels = None
-        slice_components = []
-        for component in axis.components:
-            if matching_labels_ := region_labels & set(component.flat_region_labels):
-                matching_labels = matching_labels_
-                new_label = f"{component.label}_{'_'.join(map(str, matching_labels))}"
-                region_label_matches_no_components = False
-                slice_component = RegionSliceComponent(component.label, matching_labels, label=new_label)
-            else:
-                region_label_matches_all_components = False
-                slice_component = AffineSliceComponent(component.label)
-            slice_components.append(slice_component)
-
-        # do not change axis label if nothing changes
-        # if region_label_matches_all_components:
-        #     assert matching_labels is not None
-        #     axis_label = f"{axis.label}_{'_'.join(map(str, matching_labels))}"
-        # elif region_label_matches_no_components:
-        #     axis_label = axis.label
-        # else:
-        #     # match some, generate something
-        #     axis_label = None
-
-        slice_ = Slice(axis.label, slice_components)
-        index_tree = IndexTree(slice_)
-        for component, slice_component in zip(axis.components, slice_.components, strict=True):
-            path_ = path | {axis.label: component.label}
-            if self.node_map[path_]:
-                subtree = self._region_slice(region_labels, path=path_)
-                index_tree = index_tree.add_subtree({slice_.label: slice_component.label}, subtree)
-        return index_tree
-
-    # TODO: refactor/move
-    def _match_path_and_exprs(self, tree):
-        """
-        Find the set of paths and expressions that match the given tree. This is
-        needed because we have multiple such expressions for intermediate indexing.
-
-        If we retained an order then this might be easier to index with 0 and -1.
-        """
-        map_path = None
-        map_exprs = None
-        for paths_and_exprs in self.paths_and_exprs:
-            matching = True
-            for key, (mypath, myexprs) in paths_and_exprs.items():
-                # check if mypath is consistent with the labels of tree
-                # NOTE: should probably also check component labels
-                if not (mypath.keys() <= tree.node_labels):
-                    matching = False
-                    break
-
-            if not matching:
-                continue
-
-            assert map_path is None and map_exprs is None
-            # do an accumulation
-            map_path = {}
-            map_exprs = {}
-            for key, (mypath, myexprs) in paths_and_exprs.items():
-                map_path[key] = mypath
-                map_exprs[key] = myexprs
-        assert map_path is not None and map_exprs is not None
-        return map_path, map_exprs
 
     @property
     @abc.abstractmethod
     def targets(self) -> tuple[idict[ConcretePathT, tuple[AxisTarget, ...]], ...]:
         pass
 
-    # TODO: rename to just _region_labels or similar
-    @cached_property
-    def _all_region_labels(self) -> tuple[ComponentRegionLabelT]:
-        region_labels = OrderedSet()
-        for axis in self.axes:
-            for component in axis.components:
-                for region in component.regions:
-                    if region.label is not None:
-                        if isinstance(region.label, collections.abc.Set):
-                            region_labels.update(region.label)
-                        else:
-                            region_labels.add(region.label)
-        return tuple(region_labels)
-
-    def _block_indices(self, block_shape: Sequence[int, ...]) -> tuple[ScalarIndex, ...]:
+    def _block_indices(self, block_shape: Sequence[int, ...]) -> tuple[pyop3.ScalarIndex, ...]:
         from pyop3 import ScalarIndex
 
         indices = []
@@ -1201,7 +1179,8 @@ class AbstractNonUnitAxisTree(LabeledTree, AbstractAxisTree):
         # match for all leaves.
         blocked_tree = self.materialize()
         for block_size in reversed(block_shape):
-            block_axis = utils.single_valued(blocked_tree.leaves)
+            parent_paths = [parent_path(lp) for lp in blocked_tree.leaf_paths]
+            block_axis = utils.single_valued(blocked_tree.node_map[pp] for pp in parent_paths)
             assert block_axis.component.size == block_size
 
             index = ScalarIndex(block_axis.label, block_axis.component.label, 0)
@@ -1245,7 +1224,7 @@ class AbstractIndexedAxisTree(LoopContextFreeAxisTreeLike):
 
     __abstract_record_attrs = ("_unindexed", "_targets")
 
-    def restrict_nest(self, nest_label: ComponentLabelT) -> AbstractNonUnitAxisTree:
+    def restrict_nest(self, nest_label: NodeComponentLabelT) -> AbstractNonUnitAxisTree:
         """Restrict an axis tree to a nested piece of it.
 
         The idea here is to trim ``orig_axes`` with index such that we can pretend
@@ -1259,15 +1238,84 @@ class AbstractIndexedAxisTree(LoopContextFreeAxisTreeLike):
         return self.record_new(_unindexed=subtree_unindexed, _targets=subtree_targets)
 
     @cached_property
-    def sf(self) -> StarForest:
-        petsc_sf = pyop3.sf.filter_petsc_sf(
-            self.unindexed.sf.sf, self._buffer_indices(include_ghosts=True), 0, self.buffer_size(include_ghosts=True)
+    def sf(self) -> StarForest | LocalStarForest:
+        return self.unindexed.sf.filter(self._buffer_indices(include_ghosts=True))
+
+    @staticmethod
+    def _buffer_indices_hashkey(self, *, include_ghosts: bool) -> Hashable:
+        return (self._canonical_cache_key, include_ghosts)
+
+    # TODO: on_host decorator only required while `compile` strategy does not work for device offloading
+    @cached_method()
+    @on_host
+    @pyop3.cache.memory_cache(
+        heavy=True,
+        hashkey=_buffer_indices_hashkey,
+        make_cache=lambda: pyop3.cache.LRUCache(10),
+        get_comm=lambda s, **kw: s.comm,
+    )
+    def _buffer_indices(self, *, include_ghosts: bool) -> np.ndarray:
+        mask_dat = pyop3.Dat(self, data=np.zeros(self.unindexed.local_size, dtype=np.uint8))
+        for leaf_path in self.leaf_paths:
+            iterset = self.linearize(leaf_path)
+            if iterset.size == 0:
+                continue
+            elif iterset.size == 1:
+                mask_dat.assign(1, eager=True, eager_strategy="compile")
+            else:
+                pyop3.loop(p := iterset.iter(), mask_dat[p].assign(1, _weakref=False), eager=True)
+        indices = np.flatnonzero(mask_dat.buffer.data_ro).astype(IntType, copy=False)
+
+        if not include_ghosts:
+            owned_mask = indices < self.unindexed.buffer_size(include_ghosts=False)
+            indices = indices[owned_mask]
+
+        return indices
+
+    @cached_method()
+    def buffer_slice(self, *, include_ghosts: bool) -> slice | np.ndarray:
+        # Attempt to convert the indices into a slice if possible
+        indices = self._buffer_indices(include_ghosts=include_ghosts)
+        maybe_slice = utils.try_cast_slice(indices)
+
+        # The above operation is rank-local - some ranks may have no indices
+        # and hence think that they can use a slice. Allreduce here for
+        # consistency.
+        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
+            only_slices = icomm.allreduce(type(maybe_slice) is slice, MPI.LAND)
+
+        return maybe_slice if only_slices else indices
+
+    def linearize(self, path: PathT, *, partial: bool = False) -> IndexedAxisTree:
+        """Return the axis tree dropping all components not specified in the path."""
+        path = as_path(path)
+
+        linearized_axis_tree = self.materialize().linearize(path, partial=partial)
+
+        if linearized_axis_tree == self.materialize():
+            return self
+
+        linearized_targets = {}
+        for partial_path in accumulate_path(path):
+            linearized_targets[partial_path] = self.targets[partial_path]
+        for path_, target in self.targets.items():
+            if path.items() < path_.items():
+                linearized_targets[path_] = target
+
+        return IndexedAxisTree(
+            linearized_axis_tree, self.unindexed, targets=linearized_targets,
         )
-        return StarForest(petsc_sf, self.comm)
 
 
 @pyop3.record.frozenrecord()
 class _UnitAxisTree(AbstractUnindexedAxisTree, AbstractUnitAxisTree):
+    """An axis tree representing a single value.
+
+    The singleton `UNIT_AXIS_TREE` should be used.
+
+    :meta public:
+
+    """
 
     # {{{ instance attrs
 
@@ -1297,7 +1345,7 @@ class _UnitAxisTree(AbstractUnindexedAxisTree, AbstractUnitAxisTree):
     local_max_size = 1
     local_size = 1
     depth = 1
-    sf = single_star_sf(MPI.COMM_SELF) # no idea if this is right, probably not since the comm is anything...
+    sf = single_star_sf(MPI.COMM_SELF)  # no idea if this is right, probably not since the comm is anything...
     leaf_paths = (idict(),)
     leaf_path = idict()
     nodes = ()
@@ -1306,8 +1354,6 @@ class _UnitAxisTree(AbstractUnindexedAxisTree, AbstractUnitAxisTree):
     node_map = idict({idict(): None})
 
     targets = idict({idict(): ((),)})
-
-    regionless = property(lambda self: self)
 
     nest_indices = ()
 
@@ -1339,7 +1385,7 @@ class _UnitAxisTree(AbstractUnindexedAxisTree, AbstractUnitAxisTree):
     def materialize(self):
         return self
 
-    def linearize(self, path):
+    def linearize(self, path: PathT, *, partial: bool = False) -> Self:
         assert not path
         return self
 
@@ -1355,7 +1401,7 @@ class _UnitAxisTree(AbstractUnindexedAxisTree, AbstractUnitAxisTree):
         assert node is None
         return idict()
 
-    def index(self) -> LoopIndex:
+    def index(self) -> pyop3.LoopIndex:
         from pyop3 import LoopIndex
 
         return LoopIndex(self)
@@ -1371,10 +1417,21 @@ labels.
 """
 
 
-
-
 @pyop3.record.frozenrecord(repr=False)
 class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUnitAxisTree):
+    """Data layout descriptor.
+
+    Parameters
+    ----------
+    node_map : collections.abc.Mapping[pyop3.types.PathT, Axis] | types.NoneType
+        Mapping representing the tree of axes. Each key is a path of :class:`Axis`,
+        :class:`AxisComponent` label pairs (also a mapping), and each value is the
+        :class:`Axis` at this point in the tree. If ``node_map`` is :data:`None` then the
+        tree is considered empty (zero-sized).
+    comm : mpi4py.MPI.Comm | types.NoneType
+        MPI communicator for the object.
+
+    """
 
     # {{{ instance attrs
 
@@ -1395,7 +1452,7 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
 
     def __init__(
         self,
-        node_map: Mapping[PathT, Node] | None = None,
+        node_map: Mapping[PathT, Axis] | None = None,
         *,
         comm: MPI.Comm | None = None,
         _validate: bool = True,
@@ -1470,14 +1527,6 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
     def _materialized(self):
         return self
 
-    @cached_property
-    def regionless(self) -> AxisTree:
-        node_map = {
-            path: axis.regionless if axis else None
-            for path, axis in self.node_map.items()
-        }
-        return type(self)(node_map)
-
     def blocked(self, block_shape: Sequence[int, ...] | int) -> AxisTree:
         if len(block_shape) == 0:
             return self
@@ -1485,14 +1534,14 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
             return self[self._block_indices(block_shape)].materialize()
 
     # TODO: rename to local_section
-    def section(self, path: PathT, component: ComponentT = pyop3.constants._nothing, indices=idict()) -> PETSc.Section:
+    def section(self, path: PathT, component: AxisComponentLike = pyop3.constants.NOTHING, indices=idict()) -> PETSc.Section:
         # NOTE: This is the same as indexedaxistree but offsets are known to increase linearly
         from pyop3 import Dat
         from pyop3.expr.visitors import replace_terminals
 
         path = as_path(path)
         axis = self.node_map[path]
-        if component is pyop3.constants._nothing:
+        if component is pyop3.constants.NOTHING:
             component_label = utils.just_one(axis.component_labels)
         else:
             component_label = as_component_label(component)
@@ -1539,13 +1588,7 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
         size_dat.assign(size_expr, eager=True, eager_strategy="compile")
         sizes = size_dat.buffer.data_ro
 
-        section = PETSc.Section().create(comm=self.comm)
-        section.setChart(0, component.local_size)
-        for point in range(component.local_size):
-            section.setDof(point, sizes[point])
-
-        section.setUp()
-        return section
+        return create_section_with_arrays(self.comm, sizes)
 
     @cached_property
     def layouts(self) -> idict:
@@ -1621,13 +1664,6 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
     def add_axis(self, path: PathT, axis: Axis) -> AxisTree:
         return super().add_node(path, axis)
 
-    def append_axis(self, axis: Axis) -> AxisTree:
-        if len(self.leaf_paths) > 1:
-            raise ExpectedLinearAxisTreeException(
-                "Can only append axes to trees with one leaf."
-            )
-        return self.add_axis(self.leaf_path, axis)
-
     @property
     def layout_axes(self):
         return self
@@ -1646,7 +1682,7 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
 
     # This is a PETSc-specific attribute
     @cached_property
-    def global_numbering(self) -> Dat[IntType]:
+    def global_numbering(self) -> pyop3.Dat:
         from pyop3 import Dat
 
         num_free_pts = self.buffer_size(include_ghosts=False)
@@ -1664,6 +1700,13 @@ class AxisTree(MutableLabeledTreeMixin, AbstractUnindexedAxisTree, AbstractNonUn
 
 @pyop3.record.frozenrecord(repr=False)
 class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
+    """An axis tree that has been indexed.
+
+    Indexed axis trees preserve the original axis tree and the expressions
+    that are needed to address the original tree using indices in the
+    current tree.
+
+    """
 
     # {{{ instance attrs
 
@@ -1755,14 +1798,6 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
         else:
             return AxisTree(self.node_map, _validate=False)
 
-    @cached_property
-    def regionless(self) -> IndexedAxisTree:
-        return type(self)(
-            self.materialize().regionless,
-            targets=self.targets,
-            unindexed=self.unindexed.regionless,
-        )
-
     @cached_method()
     def localize(self):
         return type(self)(
@@ -1828,7 +1863,7 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
             _validate=False,
         )
 
-    def section(self, path: PathT, component: ComponentT = pyop3.constants._nothing, indices=idict()) -> PETSc.Section:
+    def section(self, path: PathT, component: AxisComponentLike = pyop3.constants.NOTHING, indices=idict()) -> PETSc.Section:
         # NOTE: This is the same as axistree but offsets are known not to increase linearly
         # clean this up once we know if works
         from pyop3 import Dat
@@ -1837,7 +1872,7 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
         path = as_path(path)
         axis = self.node_map[path]
 
-        if component is pyop3.constants._nothing:
+        if component is pyop3.constants.NOTHING:
             component_label = utils.just_one(axis.component_labels)
         else:
             component_label = as_component_label(component)
@@ -1906,96 +1941,9 @@ class IndexedAxisTree(AbstractNonUnitAxisTree, AbstractIndexedAxisTree):
         assert False, "don't do this, plan is to replace this API"
         return self.unindexed.layouts
 
-    def linearize(self, path: PathT, *, partial: bool = False) -> IndexedAxisTree:
-        """Return the axis tree dropping all components not specified in the path."""
-        path = as_path(path)
-
-        linearized_axis_tree = self.materialize().linearize(path, partial=partial)
-
-        if linearized_axis_tree == self.materialize():
-            return self
-
-        linearized_targets = {}
-        for partial_path in accumulate_path(path):
-            linearized_targets[partial_path] = self.targets[partial_path]
-        for path_, target in self.targets.items():
-            if path.items() < path_.items():
-                linearized_targets[path_] = target
-
-        return IndexedAxisTree(
-            linearized_axis_tree, self.unindexed, targets=linearized_targets,
-        )
-
     def materialize(self):
         """Return a new "unindexed" axis tree with the same shape."""
         return AxisTree(self.node_map, _validate=False)
-
-    @staticmethod
-    def _buffer_indices_hashkey(self, *, include_ghosts: bool) -> Hashable:
-        return (self._canonical_cache_key, include_ghosts)
-
-    # TODO: on_host decorator only required while `compile` strategy does not work for device offloading
-    @cached_method()
-    @on_host
-    @pyop3.cache.memory_cache(
-        heavy=True,
-        hashkey=_buffer_indices_hashkey,
-        make_cache=lambda: pyop3.cache.LRUCache(10),
-        get_comm=lambda s, **kw: s.comm,
-    )
-    def _buffer_indices(self, *, include_ghosts: bool) -> np.ndarray[IntType]:
-        from pyop3 import Dat, loop
-
-        indices_dat = Dat.full(
-            self.materialize().regionless(),
-            -1,
-            dtype=IntType,
-            prefix="indices",
-        )
-        for leaf_path in self.leaf_paths:
-            iterset = self.linearize(leaf_path)
-            if iterset.size != 0:
-                loop(
-                    p := iterset.iter(),
-                    indices_dat[p].assign(just_one(self[p].leaf_subst_layouts.values())),
-                    eager=True,
-                )
-        indices = np.unique(np.sort(indices_dat.buffer.data_ro))
-
-        if not include_ghosts:
-            mask = indices < self.unindexed.buffer_size(include_ghosts=False)
-            indices = indices[mask]
-
-        return indices
-
-    @cached_method()
-    def buffer_slice(self, *, include_ghosts: bool) -> slice | np.ndarray[int]:
-        # Attempt to convert the indices into a slice if possible
-        indices = self._buffer_indices(include_ghosts=include_ghosts)
-
-        # TODO: Move this into Cython
-        maybe_slice = indices
-        if len(indices) == 0:
-            maybe_slice = slice(0, 0, 1)
-        elif len(indices) == 1:
-            start = indices[0]
-            maybe_slice = slice(start, start+1, 1)
-        else:
-            step = indices[1] - indices[0]
-            for i in range(1, len(indices)-1):
-                if indices[i+1] - indices[i] != step:
-                    # non-const step, abort and use indices
-                    break
-            else:
-                maybe_slice = slice(indices[0], indices[-1]+1, step)
-
-        # The above operation is rank-local - some ranks may have no indices
-        # and hence think that they can use a slice. Allreduce here for
-        # consistency.
-        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
-            only_slices = icomm.allreduce(type(maybe_slice) is slice, MPI.LAND)
-
-        return maybe_slice if only_slices else indices
 
     def buffer_size(self, *, include_ghosts: bool) -> int:
         return self._buffer_indices(include_ghosts=include_ghosts).size
@@ -2063,9 +2011,6 @@ class UnitIndexedAxisTree(AbstractUnitAxisTree, AbstractIndexedAxisTree):
 
     unindexed = pyop3.record.attr("_unindexed")
 
-    def buffer_slice(self, **kwargs):
-        raise NotImplementedError
-
     # }}}
 
     def getitem(self, indices, *, strict=False) -> UnitIndexedAxisTree:
@@ -2096,7 +2041,6 @@ class UnitIndexedAxisTree(AbstractUnitAxisTree, AbstractIndexedAxisTree):
             targets=self.targets,
             unindexed=self.unindexed.regionless(),
         )
-
 
     def as_axis(self) -> Axis:
         return Axis(0)
@@ -2156,11 +2100,6 @@ class UnitIndexedAxisTree(AbstractUnitAxisTree, AbstractIndexedAxisTree):
             path = path | {axis.label: component_label}
             nest_indices_.append(((axis.label, component_label), component_index))
         return tuple(nest_indices_)
-
-    # TODO: shared with other index tree
-    @cached_property
-    def _matching_target(self):
-        return match_target(self, self.unindexed, self.targets)
 
 
 def match_target(source_axes, target_axes, target_set):
@@ -2223,7 +2162,7 @@ class AxisForest(LoopContextFreeAxisTreeLike):
 
     _trees: tuple
 
-    def get_instruction_executor_cache_key (self, visitor) -> Hashable:
+    def get_instruction_executor_cache_key(self, visitor) -> Hashable:
         return (type(self), tuple(map(visitor, self._trees)))
 
     def __new__(cls, *args, **kwargs) -> LoopContextFreeAxisTreeLike:
@@ -2281,22 +2220,19 @@ class AxisForest(LoopContextFreeAxisTreeLike):
 
     @cached_property
     def region_sets(self) -> tuple[frozenset[str], ...]:
-        return utils.single_valued(t.region_set for t in self)
+        return self._matching_attr("region_set")
 
-    def buffer_slice(self, *, include_ghosts: bool):
-        return utils.single_valued(
-            t.buffer_slice(include_ghosts=include_ghosts) for t in self
-        )
+    @cached_method()
+    def buffer_slice(self, **kwargs):
+        return self._matching_method("buffer_slice", **kwargs)
 
-    def buffer_size(self, *, include_ghosts: bool) -> int:
-        return utils.single_valued(
-            t.buffer_size(include_ghosts=include_ghosts) for t in self
-        )
+    @cached_method()
+    def buffer_size(self, **kwargs) -> int:
+        return self._matching_method("buffer_size", **kwargs)
 
-    def _buffer_indices(self, *, include_ghosts: bool) -> np.ndarray:
-        return utils.single_valued(
-            t._buffer_indices(include_ghosts=include_ghosts) for t in self
-        )
+    @cached_method()
+    def _buffer_indices(self, **kwargs) -> np.ndarray:
+        return self._matching_method("_buffer_indices", **kwargs)
 
     @property
     def block_shape(self) -> tuple[int, ...]:
@@ -2312,11 +2248,11 @@ class AxisForest(LoopContextFreeAxisTreeLike):
 
     @property
     def is_nested(self) -> bool:
-        return utils.single_valued(t.is_nested for t in self)
+        return self._matching_attr("is_nested")
 
     @property
     def is_linear(self) -> bool:
-        return utils.single_valued(t.is_linear for t in self)
+        return self._matching_attr("is_linear")
 
     # }}}
 
@@ -2331,10 +2267,24 @@ class AxisForest(LoopContextFreeAxisTreeLike):
         return self.getitem(indices, strict=False)
 
     def getitem(self, indices, *, strict=False):
-        from pyop3.axis_tree.context_sensitive import LoopContextSensitiveAxisTreeLike
+        import pyop3.index_tree.tree
 
         if utils.is_ellipsis_type(indices):
             return self
+
+        # Same caching strategy as AbstractNonUnitAxisTree.getitem
+        if pyop3.index_tree.tree.has_loop_indices(indices):
+            return self._getitem_uncached(indices, strict=strict)
+        else:
+            return self._getitem_cached(indices, strict=strict)
+
+    # LRU since indices may hold arrays (e.g. DirichletBC node sets)
+    @cached_method(make_cache=lambda: pyop3.cache.LRUCache(100))
+    def _getitem_cached(self, indices, *, strict):
+        return self._getitem_uncached(indices, strict=strict)
+
+    def _getitem_uncached(self, indices, *, strict):
+        from pyop3.axis_tree.context_sensitive import LoopContextSensitiveAxisTreeLike
 
         indexed_trees = []
         for tree in self.trees:
@@ -2342,9 +2292,9 @@ class AxisForest(LoopContextFreeAxisTreeLike):
                 indexed_tree = tree.getitem(indices, strict=strict)
                 indexed_trees.append(indexed_tree)
             except (pyop3.exceptions.InvalidIndexTargetException, pyop3.exceptions.IncompatibleAxisTargetException):
-                # FIXME: This is a performance bottleneck in some cases because we cannot
-                # cache exceptions (leads to reference leaks). The solution is to stash the
-                # boolean 'can_index' or similar.
+                # FIXME: This is a performance bottleneck for loop indices, which are not
+                # cached, because we cannot cache exceptions (leads to reference leaks).
+                # The solution is to stash the boolean 'can_index' or similar.
                 pass
 
         if not indexed_trees:
@@ -2393,7 +2343,7 @@ class AxisForest(LoopContextFreeAxisTreeLike):
 
     @property
     def root(self) -> bool:
-        return utils.single_valued(t.root for t in self.trees)
+        return self._matching_attr("root")
 
     def template_vec(self, block_shape):
         return self.trees[0].template_vec(block_shape)
@@ -2415,33 +2365,34 @@ class AxisForest(LoopContextFreeAxisTreeLike):
 
     @property
     def nest_labels(self):
-        return utils.single_valued(tree.nest_labels for tree in self.trees)
+        return self._matching_attr("nest_labels")
 
     @property
     def size(self):
+        # often doesn't match
         return self.trees[0].size
 
     @property
     def sf(self) -> AbstractStarForest:
-        return utils.single_valued(tree.sf for tree in self.trees)
+        return self._matching_attr("sf")
 
     @property
     def local_size(self) -> int:
-        return utils.single_valued(tree.local_size for tree in self.trees)
+        return self._matching_attr("local_size")
 
     @property
     def local_max_size(self) -> int:
-        return utils.single_valued(tree.local_max_size for tree in self.trees)
+        return self._matching_attr("local_max_size")
 
     @property
     def global_size(self) -> int:
-        return utils.single_valued(tree.global_size for tree in self.trees)
+        return self._matching_attr("global_size")
 
     def with_context(self, context):
         return type(self)(tree.with_context(context) for tree in self.trees)
 
     @cached_property
-    def global_numbering(self) -> Dat:
+    def global_numbering(self) -> pyop3.Dat:
         from pyop3 import Dat
 
         buffers = [t.global_numbering.buffer for t in self.trees]
@@ -2449,6 +2400,34 @@ class AxisForest(LoopContextFreeAxisTreeLike):
             b.data_ro_with_halos for b in buffers
         ))
         return Dat(self, buffer=buffers[0])
+
+    def _matching_attr(self, attr: str):
+        """Return an attribute from the trees in the forest.
+
+        If debug checks are enabled then each tree is checked to make sure that
+        they return the same thing.
+
+        """
+        # as this is a generator it is lazily evaluated
+        values = (getattr(t, attr) for t in self)
+        if pyop3.config.debug_checks:
+            return utils.single_values(values)
+        else:
+            return next(values)
+
+    def _matching_method(self, attr: str, *args, **kwargs):
+        """Return a value from a method of the trees in the forest.
+
+        If debug checks are enabled then each tree is checked to make sure that
+        they return the same thing.
+
+        """
+        # as this is a generator it is lazily evaluated
+        values = (getattr(t, attr)(*args, **kwargs) for t in self)
+        if pyop3.config.debug_checks:
+            return utils.single_values(values)
+        else:
+            return next(values)
 
 
 def merge_axis_trees(trees: Iterable[AxisTree], *, only_unit: bool = False) -> AxisTree:
@@ -2467,6 +2446,20 @@ def merge_axis_trees(trees: Iterable[AxisTree], *, only_unit: bool = False) -> A
 def merge_trees2(tree1: AxisTree, tree2: AxisTree, *, only_unit: bool = False) -> AxisTree:
     """Merge two axis trees together.
 
+    If the second tree has no common axes (share a lable) with the first then it is
+    appended to every leaf of the first tree. Any common axes are skipped.
+
+    Case 1:
+
+        TODO: show example where
+        axis_a = Axis({"x": 2, "y": 2}, "a")
+        axis_b = Axis({"x": 2}, "b")
+        axis_c = Axis({"x": 2}, "c")
+        AxisTree.from_nest({axis_a: [axis_b, axis_c]})
+
+        is added to axis_a: things should split up.
+
+
     Parameters
     ----------
 
@@ -2474,19 +2467,6 @@ def merge_trees2(tree1: AxisTree, tree2: AxisTree, *, only_unit: bool = False) -
         Whether or not the second tree is allowed to introduce new axes that
         are not 'unit' axes. This option is useful for when one is happy to
         have extra axes that do not materially affect the output shape.
-
-    If the second tree has no common axes (share a lable) with the first then it is
-    appended to every leaf of the first tree. Any common axes are skipped.
-
-    Case 1:
-
-        TODO: show example where 
-        axis_a = Axis({"x": 2, "y": 2}, "a")
-        axis_b = Axis({"x": 2}, "b")
-        axis_c = Axis({"x": 2}, "c")
-        AxisTree.from_nest({axis_a: [axis_b, axis_c]})
-
-        is added to axis_a: things should split up.
 
     """
     if tree1 and not isinstance(tree1, _UnitAxisTree):
@@ -2635,7 +2615,6 @@ def inner_loop_indices(axes, targets, path):
     return loop_index_vars
 
 
-
 def prune_zero_sized_branches(axis_tree: AbstractNonUnitAxisTree, *, path=idict()) -> AxisTree:
     # needed now we have unit trees?
     # if axis_tree.is_empty:
@@ -2674,7 +2653,7 @@ def prune_zero_sized_branches(axis_tree: AbstractNonUnitAxisTree, *, path=idict(
     return new_axis_tree
 
 
-def relabel_path(path, suffix:str):
+def relabel_path(path, suffix: str):
     return {f"{axis_label}_{suffix}": component_label for axis_label, component_label in path.items()}
 
 
@@ -2735,29 +2714,6 @@ def full_shape(axes):
         return axes, replace_map
 
 
-def _iter_axis_tree(axis_tree: AbstractNonUnitAxisTree) -> GeneratorType[IteratorIndexT]:
-    if isinstance(axis_tree, IndexedAxisTree):
-        raise NotImplementedError("Need to consider targets")
-
-    return _iter_axis_tree_rec(axis_tree, idict(), idict())
-
-
-def _iter_axis_tree_rec(axis_tree: AbstractNonUnitAxisTree, path: ConcretePathT, indices: idict[AxisLabelT, int]) -> GeneratorType[IteratorIndexT]:
-    from pyop3 import evaluate
-
-    axis = axis_tree.node_map[path]
-    for component in axis.components:
-        path_ = path | {axis.label: component.label}
-
-        component_size = evaluate(component.size, indices)
-        for i in range(component_size):
-            indices_ = indices | {axis.label: i}
-            if axis_tree.node_map[path_]:
-                yield from _iter_axis_tree_rec(axis_tree, path_, indices_)
-            else:
-                yield (path_, indices_)
-
-
 @functools.singledispatch
 def replace_exprs(treelike, replace_map):
     raise NotImplementedError
@@ -2807,7 +2763,10 @@ def trim_axis_targets(targets, to_trim):
     })
 
 
-def matching_axis_tree(candidate: ContextFreeAxisTreeT, target: AxisTree | _UnitAxisTree) -> ContextFreeAxisTreeT:
+def matching_axis_tree(
+    candidate: LoopContextFreeAxisTreeLike,
+    target: AxisTree | _UnitAxisTree,
+) -> LoopContextFreeAxisTreeLike:
     if isinstance(candidate, AxisForest):
         for candidate_ in candidate.trees:
             if axis_tree_is_valid_subset(candidate_, target):
@@ -2818,10 +2777,7 @@ def matching_axis_tree(candidate: ContextFreeAxisTreeT, target: AxisTree | _Unit
         return candidate
 
 
-def axis_tree_is_valid_subset(
-    candidate: ContextFreeSingleAxisTreeT,
-    target: ContextFreeSingleAxisTreeT,
-) -> bool:
+def axis_tree_is_valid_subset(candidate, target) -> bool:
     """Return if one axis tree may be 'overlaid' on top of another.
 
     We consider an axis tree to be a valid subset if all of its leaf paths

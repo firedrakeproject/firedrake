@@ -10,10 +10,11 @@ import numbers
 import operator
 import warnings
 from collections.abc import Hashable, Iterable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import loopy.tools
 import numpy as np
+import numpy.typing as npt
 import pytools
 from immutabledict import immutabledict as idict
 
@@ -21,15 +22,19 @@ import pyop3.collections
 import pyop3.config
 import pyop3.constants
 import pyop3.exceptions
-from pyop3.dtypes import DTypeT, IntType
+from pyop3.collections import unique  # noqa: F401
+from pyop3.dtypes import IntType
 from pyop3.exceptions import (
     UnhashableObjectException,
 )
 
-from pyop3.collections import unique  # noqa: F401
+from ._utils_cy import try_cast_slice  # noqa: F401
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 ndarray_types = (np.ndarray,)
-try: 
+try:
     import cupy as cp
 except ImportError:
     pass
@@ -112,7 +117,7 @@ def single_valued(iterable):
 
     for item in items:
         if not safe_equals(first, item):
-            raise RuntimeError
+            raise pyop3.exceptions.MultipleUniqueEntriesException("Iterable contains more than one unique value")
 
     return first
 
@@ -120,7 +125,7 @@ def single_valued(iterable):
 def is_single_valued(iterable):
     try:
         single_valued(iterable)
-    except RuntimeError:
+    except (pyop3.exceptions.EmptyIterableException, pyop3.exceptions.MultipleUniqueEntriesException):
         return False
     else:
         return True
@@ -223,7 +228,7 @@ def just_one(iterable: collections.abc.Iterable) -> Any:
         raise pyop3.exceptions.EmptyIterableException("Iterable is empty")
 
     try:
-        second = next(iterator)
+        next(iterator)
     except StopIteration:
         return first
     else:
@@ -279,8 +284,8 @@ def row_major_strides(shape) -> list[int]:
     return strides[::-1]
 
 
-def pairwise(iterable, *, final=pyop3.constants._nothing):
-    if final is not pyop3.constants._nothing:
+def pairwise(iterable, *, final=pyop3.constants.NOTHING):
+    if final is not pyop3.constants.NOTHING:
         return itertools.zip_longest(iterable, iterable[1:], fillvalue=final)
     else:
         return zip(iterable, iterable[1:])
@@ -309,16 +314,16 @@ def strict_cast(obj: Any, dtype: type | np.dtype) -> Any:
         return obj.astype(dtype, casting="same_kind")
 
 
-def strict_int(num: numbers.Number) -> IntType:
+def strict_int(num: NumberT) -> npt.DTypeLike:
     return strict_cast(num, IntType)
 
 
-def strict_floordiv(num: numbers.Number, fac):
+def strict_floordiv(num: NumberT, fac):
     assert num % fac == 0
     return num // fac
 
 
-def as_dtype(dtype: DTypeT | None, default: np.dtype) -> np.dtype:
+def as_dtype(dtype, default: np.dtype) -> np.dtype:
     return np.dtype(dtype) if dtype else default
 
 
@@ -342,12 +347,14 @@ def map_when(func, when_func, iterable):
         else:
             yield item
 
-def readonly(array: np.ndarray | cp.ndarray) -> np.ndarray | cp.ndarray:
+
+def readonly(array):
     """Return a readonly view of a numpy/cupy array."""
     view = array.view()
     if isinstance(array, np.ndarray):
         view.setflags(write=False)
     return view
+
 
 def debug_assert(predicate, msg=None):
     if pyop3.config.debug_checks:
@@ -359,7 +366,7 @@ def debug_assert(predicate, msg=None):
 
 # TODO: case for using typing generics
 # TODO: signature is slightly wrong, can pass anything that can be cast to a dict
-def expand_collection_of_iterables(compressed: Mapping[Hashable, Sequence[Any]]) -> tuple[idict[Hashable, Any], ...]:
+def expand_collection_of_iterables(compressed: Mapping[Hashable, collections.abc.Sequence[Any]]) -> tuple[idict[Hashable, Any], ...]:
     """
     Expand target paths written in 'compressed' form like:
 
@@ -421,12 +428,10 @@ def split_by(condition, items):
     return tuple(result[0]), tuple(result[1])
 
 
-
-
 def popfirst(dict_: dict) -> Any:
     """Remove the first item from a dictionary and return it with its key."""
     if not dict_:
-        raise EmptyCollectionException("Expected a non-empty dict")
+        raise ValueError("Expected a non-empty dict")
 
     key = next(iter(dict_))
     return (key, dict_.pop(key))
@@ -479,7 +484,7 @@ def iterflat(iterable):
     return iter(iterable)
 
 
-def as_numpy_scalar(value: numbers.Number) -> np.number:
+def as_numpy_scalar(value: NumberT) -> np.number:
     return just_one(np.asarray([value]))
 
 
@@ -549,8 +554,8 @@ def safe_equals(a, b, /) -> bool:
         return (a == b).all()
 
     elif any(isinstance(x, Mapping) for x in [a, b]):
-        if a.keys() != b.keys(): 
-            return False 
+        if a.keys() != b.keys():
+            return False
         return all(safe_equals(a[k], b[k]) for k in a)
 
     else:

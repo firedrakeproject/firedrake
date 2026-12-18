@@ -1,6 +1,7 @@
 """Coordinate the execution of instructions."""
 from __future__ import annotations
 
+import collections
 import ctypes
 import dataclasses
 import functools
@@ -9,12 +10,12 @@ import re
 import weakref
 from collections.abc import Callable, Hashable, Mapping
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cachetools
 import numpy as np
-import petsctools
 from immutabledict import immutabledict as idict
+from mpi4py import MPI
 from petsc4py import PETSc
 
 import pyop3.buffer
@@ -30,9 +31,23 @@ from pyop3.cache import cached_method, memory_cache
 from pyop3.device import Device, get_current_device
 from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW, WRITE
 
+if TYPE_CHECKING:
+    from pyop3.types import *
+
+# Intent groups for CompiledCodeExecutor._buffer_exchanges_by_type, which runs
+# on every kernel call
+_INTENTS_NEEDING_VALID_DATA = frozenset({READ, RW, MAX_RW, MIN_RW})
+_REDUCTION_INTENTS = frozenset({INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE})
+_RW_REDUCTION_INTENTS = frozenset({MAX_RW, MIN_RW})
+
+# Return value of CompiledCodeExecutor._buffer_exchanges for a buffer that
+# needs no exchange
+_NO_EXCHANGES = ((), (), (), ())
+
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class CompilerParameters:
+    """Parameters processed by the pyop3 compiler."""
 
     # {{{ optimisation options
 
@@ -76,7 +91,6 @@ class CompilerParameters:
     # }}}
 
 
-
 DEFAULT_COMPILER_PARAMETERS = CompilerParameters()
 
 
@@ -90,9 +104,6 @@ META_COMPILER_PARAMETERS = idict({
 
 class ParsedCompilerParameters(CompilerParameters):
     pass
-
-
-CompilerParametersT = CompilerParameters | Mapping[str, Hashable]
 
 
 def parse_compiler_parameters(compiler_parameters: CompilerParametersT) -> ParsedCompilerParameters:
@@ -122,7 +133,7 @@ def parse_compiler_parameters(compiler_parameters: CompilerParametersT) -> Parse
     for macro_param, specific_params in META_COMPILER_PARAMETERS.items():
         # Do not rely on the truthiness of variables here. We want to make
         # sure that the user has provided a boolean value.
-        if compiler_parameters.pop(macro_param, False) == True:
+        if compiler_parameters.pop(macro_param, False) is True:
             for key, value in specific_params.items():
                 parsed_parameters[key] = value
 
@@ -137,7 +148,7 @@ def parse_compiler_parameters(compiler_parameters: CompilerParametersT) -> Parse
 class InstructionExecutionContext:
     """Class that coordinates the compilation and execution of an instruction."""
 
-    def __init__(self, root_insn: Instruction, compiler_parameters) -> None:
+    def __init__(self, root_insn: pyop3.insn.base.Instruction, compiler_parameters) -> None:
         compiler_parameters = parse_compiler_parameters(compiler_parameters)
 
         self._root_insn = root_insn
@@ -158,14 +169,20 @@ class InstructionExecutionContext:
     def __call__(self, **kwargs) -> None:
         executable = self.compile()
 
+        # Each access of a singledispatchmethod builds a new function, so bind it once
+        extract_buffers = self._extract_buffers
+
         # unpack instruction arguments into buffers, as these are what are
         # actually passed to the compiled code
         new_buffers = {}
         for arg_name, new_arg in kwargs.items():
             orig_arg_buffers = self._argument_name_to_buffer_map[arg_name]
-            new_arg_buffers = self._extract_buffers(new_arg)
+            new_arg_buffers = extract_buffers(new_arg)
             for orig_buffer, new_buffer in zip(orig_arg_buffers, new_arg_buffers, strict=True):
-                new_buffers[orig_buffer] = new_buffer
+                # Only add replaced buffers, so that a call with the loop's own
+                # buffers uses the cached pointers of the executor
+                if new_buffer is not orig_buffer:
+                    new_buffers[orig_buffer] = new_buffer
 
         # We shouldn't be calling preprocess() if we are hitting cache, this is
         # an important performance check. Perform the check at the last second
@@ -234,7 +251,6 @@ class InstructionExecutionContext:
         make_cache=lambda: cachetools.LRUCache(100),
     )
     def _compile(self) -> CompiledCodeExecutor:
-        from pyop3.insn.visitors import collect_cc_options
         from pyop3.compile.core import _compile_static
 
         # Preprocess the instruction. This is an expensive operation so we
@@ -263,10 +279,8 @@ class InstructionExecutionContext:
 
         compiler_parameters = parse_compiler_parameters(self.compiler_parameters)
 
-        extra_cc_options = collect_cc_options(self._preprocessed)
-
         executable, kernel_name_to_buffer_info, buffer_intents = \
-            _compile_static(self, compiler_parameters, extra_cc_options)
+            _compile_static(self, compiler_parameters)
 
         # attach comm to the executable
         executable = executable.with_comm(self.comm)
@@ -291,30 +305,28 @@ class InstructionExecutionContext:
 
         return executor, arg_index_to_buffer_map
 
-    def preprocess(self) -> Instruction:
+    def preprocess(self) -> pyop3.insn.base.Instruction:
         import pyop3.visitors
-
-        from .visitors import (
-            expand_loop_contexts,
-            expand_transforms,
-            insert_literals,
-        )
+        import pyop3.insn.visitors
 
         if self._preprocessed is None:
             insn = self.root_insn
-            insn = expand_loop_contexts(insn)
+
+            # TODO: explain
+            insn = pyop3.insn.visitors.expand_loop_contexts(insn)
 
             # bad name, this expands all transformations and pack/unpacks for called functions
             # 'flatten?'
             # Since the expansion can add new nodes requiring parsing we do a fixed point iteration
+            # TODO: I think this can be avoided, recurse inside the pass
             old_insn = insn
-            insn = expand_transforms(insn)
+            insn = pyop3.insn.visitors.expand_transforms(insn)
             while insn != old_insn:
                 old_insn = insn
-                insn = expand_transforms(insn)
+                insn = pyop3.insn.visitors.expand_transforms(insn)
 
             insn = pyop3.visitors.concretize(insn)
-            insn = insert_literals(insn)
+            insn = pyop3.insn.visitors.insert_literals(insn)
             insn = pyop3.visitors.materialize_indirections(insn, compress=self.compiler_parameters.compress_indirection_maps)
 
             self._preprocessed = insn
@@ -331,11 +343,15 @@ class InstructionExecutionContext:
                 elif intents[buf] == intent:
                     pass
                 else:
-                    raise NotImplementedError
+                    raise NotImplementedError(
+                        "Passing the same buffer with multiple intents "
+                        f"({intents[buf]} and {intent}) is not supported"
+                    )
+
         return intents
 
     @cached_property
-    def preprocessed_buffers(self) -> OrderedFrozenSet:
+    def preprocessed_buffers(self) -> pyop3.collections.OrderedFrozenSet:
         """Data structures that are arguments to the compiled code."""
         from pyop3.visitors import collect_buffers
 
@@ -356,7 +372,7 @@ class InstructionExecutionContext:
         return get_disk_cache_key(self._preprocessed)
 
     @cached_property
-    def _argument_name_to_buffer_map(self) -> dict[str, tuple[AbstractBuffer, ...]]:
+    def _argument_name_to_buffer_map(self) -> dict[str, tuple[pyop3.buffer.AbstractBuffer, ...]]:
         # This attribute is only used for argument replacement.
         # We don't want to get conflicts if we pass in two tensors with the same name
         name_to_buffer_map = {}
@@ -383,7 +399,7 @@ class InstructionExecutionContext:
     def _executor_cache_key(self) -> Hashable:
         from pyop3.visitors import get_instruction_executor_cache_key
 
-        return get_instruction_executor_cache_key(self.root_insn)
+        return (get_instruction_executor_cache_key(self.root_insn), self.compiler_parameters)
 
     @functools.singledispatchmethod
     def _extract_buffers(self, arg: Any, /) -> tuple[pyop3.buffer.AbstractBuffer, ...]:
@@ -465,35 +481,35 @@ class CompiledCodeExecutor:
     def _default_buffers(self):
         return tuple(self.buffer_intents.keys())
 
-    def __call__(self, new_buffers: Mapping[ConcreteBuffer, ConcreteBuffer]) -> None:
+    def __call__(self, new_buffers: Mapping[pyop3.buffer.ConcreteBuffer, pyop3.buffer.ConcreteBuffer]) -> None:
         """
         Notes
         -----
         This code is performance critical.
 
         """
-        # if "prolong" in str(self):
-        #     breakpoint()
-        #     import pyop3.debug
-        # pyop3.debug.maybe_breakpoint()
-
         if not new_buffers:  # shortcut for the most common case
             buffer_intents = self.buffer_intents
             exec_arguments = self._default_exec_arguments
         else:
+            new_buffers_for_intents = dict(new_buffers)
             buffer_intents = {
-                new_buffers.get(orig_buffer, orig_buffer): intent
+                new_buffers_for_intents.pop(orig_buffer, orig_buffer): intent
                 for orig_buffer, intent in self.buffer_intents.items()
             }
-            exec_arguments = [
-                self.executable.as_callable_arg(
-                    buf_view.record_new(
-                        buffer=new_buffers.get(buf_view.buffer, buf_view.buffer)
-                    ),
-                    index=i
-                )
-                for i, buf_view in enumerate(self.kernel_name_to_buffer_info.values())
-            ]
+            assert not new_buffers_for_intents
+
+            # Only replaced buffers need a new view
+            new_buffers_for_exec_args = dict(new_buffers)
+            buffer_views = self.kernel_name_to_buffer_info.values()
+            as_callable_arg = self.executable.as_callable_arg
+            exec_arguments = []
+            for i, (buf_view, pointer) in enumerate(zip(buffer_views, self._default_exec_arguments, strict=True)):
+                new_buffer = new_buffers_for_exec_args.pop(buf_view.buffer, None)
+                if new_buffer is not None:
+                    pointer = as_callable_arg(buf_view.record_new(buffer=new_buffer), index=i)
+                exec_arguments.append(pointer)
+            assert not new_buffers_for_exec_args
 
         utils.debug_assert(
             lambda: all(arg is not None for arg in exec_arguments),
@@ -587,22 +603,29 @@ class CompiledCodeExecutor:
             fin()
 
     def __str__(self) -> str:
+        return self._stringify(self.buffer_intents)
+
+    def _stringify(self, buffer_intents):
         sep = "*" * 80
         str_ = []
         str_.append(sep)
         str_.append(self.executable._device_code)
         str_.append(sep)
 
-        for arg in self.executable.code.default_entrypoint.args:
-            size, buffer = self._buffer_str(self.kernel_name_to_buffer_info[arg.name].buffer)
-            str_.append(f"{arg.name} {size} : {buffer}")
+        for name_in_kernel, (buffer, intent) in zip(
+            self.kernel_name_to_buffer_info.keys(),
+            buffer_intents.items(),
+            strict=True,
+        ):
+            size, buffer = self._buffer_str(buffer)
+            str_.append(f"{name_in_kernel} {size} {intent} : {buffer}")
 
         str_.append(sep)
         return "\n".join(str_)
 
     @functools.singledispatchmethod
-    def _buffer_str(self, buffer):
-        utils.raise_missing_dispatch_handler(arg)
+    def _buffer_str(self, obj):
+        utils.raise_missing_dispatch_handler(obj)
 
     @_buffer_str.register
     def _(self, buffer: pyop3.buffer.ArrayBuffer):
@@ -614,6 +637,12 @@ class CompiledCodeExecutor:
 
     @cached_property
     def _default_exec_arguments(self) -> tuple[int]:
+        """Pointers to the data of the buffers, in kernel argument order.
+
+        A buffer keeps the same array or Mat for its whole life, so these
+        pointers are computed once and reused on every call.
+
+        """
         return tuple(
             self.executable.as_callable_arg(buffer_view, index=i)
             for i, buffer_view in enumerate(self.kernel_name_to_buffer_info.values())
@@ -621,11 +650,24 @@ class CompiledCodeExecutor:
 
     # NOTE: This is probably very slow to have to do every time - a lot of this can be cached
     # the rest (initial state) can be checked each time
-    @functools.singledispatchmethod
     def _buffer_exchanges(self, buffer: pyop3.buffer.ConcreteBuffer, intent):
+        # A read-only array buffer with valid roots and leaves needs no
+        # exchange. Most buffers of a loop are like this, so check it before
+        # the dispatch on the buffer type, which is slow.
+        if (
+            intent == READ
+            and isinstance(buffer, pyop3.buffer.ArrayBuffer)
+            and buffer._roots_valid
+            and buffer._leaves_valid
+        ):
+            return _NO_EXCHANGES
+        return self._buffer_exchanges_by_type(buffer, intent)
+
+    @functools.singledispatchmethod
+    def _buffer_exchanges_by_type(self, buffer: pyop3.buffer.ConcreteBuffer, intent):
         utils.raise_missing_dispatch_handler(buffer)
 
-    @_buffer_exchanges.register
+    @_buffer_exchanges_by_type.register
     def _(self, buffer: pyop3.buffer.ArrayBuffer, intent):
         initializers, reductions, bcasts, finalizers = [], [], [], []
 
@@ -633,7 +675,7 @@ class CompiledCodeExecutor:
         # leaf points then we don't need to do a reduction. Along similar lines we could
         # also create custom SFs for different parloops depending on the access pattern.
 
-        if intent in {READ, RW, MAX_RW, MIN_RW}:
+        if intent in _INTENTS_NEEDING_VALID_DATA:
             # Make sure everything is up-to-date before we compute
             if not buffer._roots_valid:
                 initializers.append(buffer.sync_roots_begin)
@@ -654,12 +696,12 @@ class CompiledCodeExecutor:
             initializers.append(lambda: setattr(buffer, "_pending_reduction", None))
 
         # reductions
-        if intent in {INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE}:
+        if intent in _REDUCTION_INTENTS:
             # We don't need to update roots if performing the same reduction
             # again. For example we can increment into a buffer as many times
             # as we want. The reduction only needs to be done when the
             # data is read. This only applies to non-RW reductions.
-            if intent not in {MAX_RW, MIN_RW} and buffer._pending_reduction == intent:
+            if intent not in _RW_REDUCTION_INTENTS and buffer._pending_reduction == intent:
                 pass
             else:
                 # We assume that all points are visited, and therefore that
@@ -694,7 +736,7 @@ class CompiledCodeExecutor:
 
         return initializers, reductions, bcasts, finalizers
 
-    @_buffer_exchanges.register
+    @_buffer_exchanges_by_type.register
     def _(self, buffer: pyop3.buffer.PetscMatBuffer, intent):
         begin_insns = []
         end_insns = []

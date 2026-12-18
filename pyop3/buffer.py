@@ -5,15 +5,16 @@ import contextlib
 import dataclasses
 import functools
 import numbers
-from collections.abc import Hashable, Iterable, Mapping
-from functools import cached_property
-from typing import Any, ClassVar, Literal
+from collections.abc import Callable, Hashable, Iterable, Mapping
+from types import GeneratorType
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
 import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
 
 import pyop3.config
+import pyop3.constants
 import pyop3.device
 import pyop3.obj
 import pyop3.record
@@ -22,13 +23,17 @@ from pyop3 import utils
 from pyop3.cache import cached_method
 from pyop3.collections import OrderedFrozenSet
 from pyop3.device import Device, get_current_device, on_host
-from pyop3.dtypes import DTypeT, IntType, ScalarType
-from pyop3.sf import NullStarForest, StarForest
+from pyop3.dtypes import IntType, ScalarType
+from pyop3.sf import LocalStarForest, StarForest
 from pyop3.utils import (
     readonly,
 )
 
 from ._buffer_cy import set_petsc_mat_diagonal
+
+if TYPE_CHECKING:
+    from pyop3.types import *
+
 
 MatTypeT = str | np.ndarray["MatTypeT"]
 
@@ -68,7 +73,6 @@ def _check_finalizer(func):
         return func(self, *args, **kwargs)
 
     return wrapper
-
 
 
 class AbstractBuffer(pyop3.obj.Object):
@@ -155,8 +159,8 @@ class NullBuffer(AbstractArrayBuffer):
 
     def __init__(
         self,
-        shape: tuple[numbers.Integral, ...] | numbers.Integral,
-        dtype: DTypeT | None = None,
+        shape: tuple[IntegerT, ...] | IntegerT,
+        dtype=None,
         *,
         name: str | None = None,
         prefix: str | None = None,
@@ -247,7 +251,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
     # {{{ instance attrs
 
-    _device_arrays_private: dict[Device, np.ndarray | cp.ndarray] = dataclasses.field(repr=False)
+    _device_arrays_private: dict[Device, np.ndarray] = dataclasses.field(repr=False)
     """
 
     Note that this attribute is mega private to reduce the risk of correctness
@@ -306,7 +310,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
     def __init__(
         self,
-        data: Mapping[pyop3.device.Device, Any] | np.ndarray | cp.ndarray,
+        data: Mapping[pyop3.device.Device, Any] | np.ndarray,
         sf: StarForest | None = None,
         *,
         name: str | None = None,
@@ -335,7 +339,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         device_arrays = {get_current_device(): data}
 
         if sf is None:
-            sf = NullStarForest(data.size)
+            sf = LocalStarForest(data.size, comm=MPI.COMM_SELF)
         name = utils.maybe_generate_name(name, prefix, self.DEFAULT_PREFIX)
 
         if rank_equal and not constant:
@@ -378,7 +382,6 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     @property
     def comm(self) -> MPI.Comm:
         return self.sf.comm
-
 
     # }}}
 
@@ -435,7 +438,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     # {{{ constructors
 
     @classmethod
-    def empty(cls, shape, dtype: DTypeT | None = None, **kwargs):
+    def empty(cls, shape, dtype=None, **kwargs):
         current_device = get_current_device()
         if dtype is None:
             dtype = cls.DEFAULT_DTYPE
@@ -456,7 +459,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         return cls(data, **kwargs)
 
     @classmethod
-    def full(cls, size: numbers.Integral, fill_value: numbers.Number, dtype=None, **kwargs):
+    def full(cls, size: IntegerT, fill_value: NumberT, dtype=None, **kwargs):
         current_device = get_current_device()
         if not isinstance(fill_value, int) or dtype != IntType:
             raise NotImplementedError("Casting")
@@ -465,7 +468,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         return cls(data, **kwargs)
 
     @classmethod
-    def from_scalar(cls, value: numbers.Number, *, dtype=None, **kwargs):
+    def from_scalar(cls, value: NumberT, *, dtype=None, **kwargs):
         current_device = get_current_device()
         data = current_device.array([value], dtype=dtype)
         return cls(data, **kwargs)
@@ -494,11 +497,11 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         self._leaves_valid_private = value
 
     @property
-    def _pending_reduction(self) -> pyop3.constant.Intent | None:
+    def _pending_reduction(self) -> pyop3.constants.Intent | None:
         return self._pending_reduction_private
 
     @_pending_reduction.setter
-    def _pending_reduction(self, value: pyop3.constant.Intent | None) -> None:
+    def _pending_reduction(self, value: pyop3.constants.Intent | None) -> None:
         assert self._semaphores_unlocked
         self._pending_reduction_private = value
 
@@ -541,7 +544,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     # TODO: It would be good to be able to get data_ro but without updating the
     # halos. This would necessitate adding a .data_ro_with_ghosts API or similar
     @_not_in_flight
-    def get_array(self, intent: Literal[ro, rw, wo] = "ro"):
+    def get_array(self, intent: Literal["ro", "rw", "wo"] = "ro"):
         match intent:
             case "ro":
                 if not self._roots_valid:
@@ -566,8 +569,8 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
         array = self._current_device_array
 
-        if intent in {"wo", "rw"}: 
-            self.inc_state() 
+        if intent in {"wo", "rw"}:
+            self.inc_state()
 
         return readonly(array) if intent == "ro" else array
 
@@ -623,8 +626,12 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     # }}}
 
     # {{{ parallel communication
+    @_not_in_flight
     def sync_roots(self) -> None:
         """Update roots."""
+        # With no pending reduction there is nothing to do
+        if self._roots_valid:
+            return
         self.sync_roots_begin()
         self.sync_roots_end()
 
@@ -632,6 +639,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     def sync_roots_begin(self) -> None:
         """Start updating roots."""
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_begin(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
             self._leaves_valid = False
         self._finalizer = self.sync_roots_end
@@ -642,6 +650,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
         """Finish updating roots."""
         self._unlock_semaphores()
         if not self._roots_valid:
+            assert self._pending_reduction is not None
             self._reduce_leaves_to_roots_end(pyop3.mpi.REDUCTION_OPS[self._pending_reduction])
         self._pending_reduction = None
         self._finalizer = None
@@ -799,7 +808,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
     @property
     def state(self) -> int:
-         return max(self._state.values())
+        return max(self._state.values())
 
     @state.setter
     def state(self, new_state) -> None:
@@ -832,12 +841,12 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
         # First time seeing the current device - allocate and insert, don't copy
         else:
-           new_values = current_device.asarray(
-               self._device_arrays_private[last_updated_device], 
-               constant=self.constant
-           )
-           self._device_arrays_private[current_device] = new_values
-           self._state[current_device] = self.state
+            new_values = current_device.asarray(
+                self._device_arrays_private[last_updated_device],
+                constant=self.constant
+            )
+            self._device_arrays_private[current_device] = new_values
+            self._state[current_device] = self.state
 
         return self._device_arrays_private[current_device]
 
@@ -873,7 +882,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
 
     @cached_method()
     @on_host  # for now
-    def _work_vec(self, block_shape: tuple[numbers.Integral, ...]) -> PETSc.Vec:
+    def _work_vec(self, block_shape: tuple[IntegerT, ...]) -> PETSc.Vec:
         size = self.sf.num_owned
         block_size = np.prod(block_shape, dtype=int)
         return PETSc.Vec().createWithArray(
@@ -893,7 +902,7 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     @contextlib.contextmanager
     def as_vec(
         self,
-        mode: Literal[ro, rw, wo],
+        mode: Literal["ro", "rw", "wo"],
         block_shape: Iterable[int] | int = (),
     ) -> GeneratorType[PETSc.Vec]:
         if self.dtype != PETSc.ScalarType:
@@ -983,8 +992,8 @@ class PetscMatBufferSpec(pyop3.obj.Object):
 @pyop3.record.frozenrecord()
 class MonolithicPetscMatBufferSpec(PetscMatBufferSpec):
     mat_type: str
-    row_spec: PetscMatAxisSpec | AbstractAxisTree  # TODO: drop axis tree as valid type here
-    column_spec: PetscMatAxisSpec | AbstractAxisTree  # TODO: drop axis tree as valid type here
+    row_spec: PetscMatAxisSpec | pyop3.axis_tree.AbstractAxisTree  # TODO: drop axis tree as valid type here
+    column_spec: PetscMatAxisSpec | pyop3.axis_tree.AbstractAxisTree  # TODO: drop axis tree as valid type here
 
     def get_instruction_executor_cache_key(self, visitor) -> Hashable:
         return (type(self), self.mat_type, visitor(self.row_spec), visitor(self.column_spec))
@@ -1084,9 +1093,9 @@ class PetscMatBuffer(ConcreteBuffer):
 
         self._mat = (mat, PETSc.InsertMode.NOT_SET_VALUES)
         self.mat_spec = mat_spec
-        self._name=name
-        self._constant=constant
-        self._comm=comm
+        self._name = name
+        self._constant = constant
+        self._comm = comm
 
     # }}}
 
@@ -1162,23 +1171,17 @@ class PetscMatBuffer(ConcreteBuffer):
         row_spec = mat_spec.row_spec
         column_spec = mat_spec.column_spec
 
-        # TODO: just want the size here, don't need more than that. Can clean up matspec stuff
+        # TODO: just want the sf here, don't need more than that. Can clean up matspec stuff
         # Maybe can then even set lgmaps in the same way...
-        if mat_type in {"rvec", "cvec"}:
-            row_axes = row_spec
-            column_axes = column_spec
-
-            if mat_type == "rvec":
-                mode = "row"
+        if mat_type in {"denseblock", "denserow", "densecol"}:
+            if mat_type == "denserow":
                 # a row vec (horizontal) has #columns entries
-                sf = column_axes.sf
-            else:
-                mode = "column"
+                mat_context = DenseRowPythonMatContext.empty(column_spec.sf)
+            elif mat_type == "densecol":
                 # a column vec (vertical) has #rows entries
-                sf = row_axes.sf
-
-            assert sf.comm == comm
-            mat_context = DensePythonMatContext.empty(mode, sf)
+                mat_context = DenseColumnPythonMatContext.empty(row_spec.sf)
+            else:
+                mat_context = DenseBlockPythonMatContext.empty(comm)
             mat = PETSc.Mat().createPython(mat_context.sizes, mat_context, comm=comm)
         else:
             if preallocator:
@@ -1200,7 +1203,6 @@ class PetscMatBuffer(ConcreteBuffer):
 
         mat.setUp()
         return mat
-
 
     # }}}
 
@@ -1296,7 +1298,7 @@ class PetscMatBuffer(ConcreteBuffer):
                     ctx.buffer.reduce_leaves_to_roots_end(reduction)
 
                     if zero_ghosts:
-                        ctx.buffer[ctx.buffer.sf.ileaf] = 0
+                        ctx.buffer.data_wo[ctx.buffer.sf.ileaf] = 0
                     else:
                         ctx.buffer.broadcast_roots_to_leaves_begin()
                 else:  # "end"
@@ -1328,7 +1330,7 @@ class PetscMatBuffer(ConcreteBuffer):
     def mat_type(self) -> str:
         return self.mat.type
 
-    def set_diagonal(self, value: np.ndarray | numbers.Number) -> None:
+    def set_diagonal(self, value: np.ndarray | NumberT) -> None:
         if isinstance(value, numbers.Number):
             value = utils.strict_cast(value, PETSc.ScalarType)
         else:
@@ -1399,79 +1401,29 @@ class DensePythonMatContext:
 
     """
 
-    def __init__(self, /, mode: Literal[row, column], buffer: ArrayBuffer) -> None:
-        self.mode = mode
+    # IMPORTANT: There is a nasty parallel bug hidden in this code. We currently
+    # make the assumption that the data is always owned by rank 0 (e.g. look for
+    # anywhere we write 'if comm.rank == 0'). This assumption breaks down for
+    # the case where rank 0 is empty and the data then lives on another rank.
+
+    def __init__(self, buffer: ArrayBuffer) -> None:
         self.buffer = buffer
 
-    @classmethod
-    def empty(cls, mode: Literal[row, column], sf: pyop3.sf.StarForest) -> Self:
-        if mode == "row":
-            shape = (1, sf.size)
-        else:
-            assert mode == "column"
-            shape = (sf.size, 1)
-        buffer = ArrayBuffer.empty(shape, sf=sf, dtype=ScalarType)
-        return cls(mode, buffer)
+    def duplicate(self, *, copy: bool = False) -> Self:
+        return type(self)(self.buffer.duplicate(copy=copy))
 
     @property
     def comm(self) -> MPI.Comm:
         return self.buffer.comm
-
-    @property
-    def sizes(self) -> tuple[PetscSizeT, PetscSizeT]:
-        # TODO: if block size > 1 then the other size will need changing
-        if self.mode == "row":
-            return ((None, 1), (self.buffer.sf.num_owned, None))
-        else:
-            return ((self.buffer.sf.num_owned, None), (None, 1))
 
     # {{{ Mat context routines
 
     def __getitem__(self, key):
         raise NotImplementedError
 
+    @abc.abstractmethod
     def mult(self, mat: PETSc.Mat, x: PETSc.Vec, y: PETSc.Vec) -> None:
         """Set y = self @ x."""
-        if self.mode == "row":
-            # Example:
-            # * 'A' (self) has global size (m, n)
-            # * 'x' has global size (n,)
-            # * 'y' has global size (m,)
-            #
-            # Where, because this is a row matrix, we know that 'm' must be 1:
-            #
-            #     A     ⊗  x  ➜  y
-            # ■ ■ ■ ■ ■    ■     ■
-            #              ■
-            #              ■
-            #              ■
-            #              ■
-            y_array = y.array_w
-            with self.buffer.vec_ro() as A:
-                result = A.dot(x)
-                if self.comm.rank == 0:
-                    y_array[...] = result
-        else:
-            # Example:
-            # * 'A' (self) has global size (m, n)
-            # * 'x' has global size (n,)
-            # * 'y' has global size (m,)
-            #
-            # Where, because this is a column matrix, we know that 'n' must be 1:
-            #
-            #   A  ⊗  x  ➜  y
-            #   ■     ■     ■
-            #   ■           ■
-            #   ■           ■
-            #   ■           ■
-            #   ■           ■
-
-            # Send the single 'x' value to all ranks
-            with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
-                xval = icomm.bcast(x.array_r)
-
-            with self.buffer.vec_ro() as A:
-                y.array_w[...] = A.array_r * xval
 
     def multTranspose(self, mat, x, y):
         raise NotImplementedError
@@ -1539,6 +1491,7 @@ class DensePythonMatContext:
         #                 z.array[...]
 
     def getDiagonal(self, mat: PETSc.Mat, result: PETSc.Vec | None = None) -> PETSc.Vec:
+        # Think this might be wrong
         if result is None:
             with self.buffer.vec_ro() as vec:
                 result = vec.duplicate()
@@ -1549,19 +1502,116 @@ class DensePythonMatContext:
     def zeroEntries(self, mat: PETSc.Mat) -> None:
         self.buffer.zero()
 
-    def duplicate(self, *, copy: bool = False) -> Self:
-        return type(self)(self.mode, self.buffer.duplicate(copy=copy))
-
     # }}}
 
     @property
     def data_ro(self) -> np.ndarray:
         return self.buffer.data_ro
 
-    def set_diagonal(self, value: numbers.Number) -> None:
+    def set_diagonal(self, value: NumberT) -> None:
         data = self.buffer.data_wo  # do collectively so state is tracked collectively
         if self.comm.rank == 0:
             data[0] = value
+
+
+class DenseRowPythonMatContext(DensePythonMatContext):
+
+    @classmethod
+    @abc.abstractmethod
+    def empty(cls, sf: pyop3.sf.StarForest) -> Self:
+        buffer = ArrayBuffer.empty((1, sf.size), sf=sf, dtype=ScalarType)
+        return cls(buffer)
+
+    @property
+    def sizes(self) -> tuple[pyop3.types.PetscSizeT, pyop3.types.PetscSizeT]:
+        return ((None, 1), (self.buffer.sf.num_owned, None))
+
+    def mult(self, mat: PETSc.Mat, x: PETSc.Vec, y: PETSc.Vec) -> None:
+        # Example:
+        # * 'A' (self) has global size (m, n)
+        # * 'x' has global size (n,)
+        # * 'y' has global size (m,)
+        #
+        # Where, because this is a row matrix, we know that 'm' must be 1:
+        #
+        #     A     ⊗  x  ➜  yt
+        # ■ ■ ■ ■ ■    ■     ■
+        #              ■
+        #              ■
+        #              ■
+        #              ■
+        y_array = y.array_w
+        with self.buffer.vec_ro() as A:
+            result = A.dot(x)
+            if self.comm.rank == 0:
+                y_array[...] = result
+
+
+class DenseColumnPythonMatContext(DensePythonMatContext):
+
+    @classmethod
+    @abc.abstractmethod
+    def empty(cls, sf: pyop3.sf.StarForest) -> Self:
+        buffer = ArrayBuffer.empty((sf.size, 1), sf=sf, dtype=ScalarType)
+        return cls(buffer)
+
+    @property
+    def sizes(self) -> tuple[pyop3.types.PetscSizeT, pyop3.types.PetscSizeT]:
+        return ((self.buffer.sf.num_owned, None), (None, 1))
+
+    def mult(self, mat: PETSc.Mat, x: PETSc.Vec, y: PETSc.Vec) -> None:
+        # Example:
+        # * 'A' (self) has global size (m, n)
+        # * 'x' has global size (n,)
+        # * 'y' has global size (m,)
+        #
+        # Where, because this is a column matrix, we know that 'n' must be 1:
+        #
+        #   A  ⊗  x  ➜  y
+        #   ■     ■     ■
+        #   ■           ■
+        #   ■           ■
+        #   ■           ■
+        #   ■           ■
+
+        # Send the single 'x' value to all ranks
+        with pyop3.mpi.temp_internal_comm(self.comm) as icomm:
+            xval = icomm.bcast(x.array_r)
+
+        with self.buffer.vec_ro() as A:
+            y.array_w[...] = A.array_r * xval
+
+
+class DenseBlockPythonMatContext(DensePythonMatContext):
+
+    @classmethod
+    @abc.abstractmethod
+    def empty(cls, comm: MPI.Comm) -> Self:
+        sf = pyop3.sf.single_star_sf(comm, 1)
+        buffer = ArrayBuffer.empty((1, 1), sf=sf, dtype=ScalarType)
+        return cls(buffer)
+
+    @property
+    def sizes(self) -> tuple[pyop3.types.PetscSizeT, pyop3.types.PetscSizeT]:
+        return ((None, 1), (None, 1))
+
+    def mult(self, mat: PETSc.Mat, x: PETSc.Vec, y: PETSc.Vec) -> None:
+        # Example:
+        # * 'A' (self) has global size (1, 1)
+        # * 'x' has global size (n,)
+        # * 'y' has global size (1,)
+        #
+        #     A     ⊗  x  ➜  y
+        #     ■        ■     ■
+        #              ■
+        #              ■
+        #              ■
+        #              ■
+        y_array = y.array_w
+        with self.buffer.vec_ro() as A:
+            result = A.dot(x)
+            if self.comm.rank == 0:
+                y_array[...] = result
 
 
 @functools.singledispatch

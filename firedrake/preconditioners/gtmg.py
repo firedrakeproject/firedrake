@@ -10,9 +10,6 @@ from firedrake.matrix_free.operators import ImplicitMatrixContext
 import firedrake.dmhooks as dmhooks
 
 
-__all__ = ['GTMGPC']
-
-
 class GTMGPC(PCBase):
     """Non-nested multigrid preconditioner
 
@@ -61,9 +58,12 @@ class GTMGPC(PCBase):
     _prefix = "gt_"
 
     def initialize(self, pc):
-        """Initialize new instance
+        """Initialize new instance.
 
-        :arg pc: PETSc preconditioner instance
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
         """
         from firedrake.assemble import assemble, get_assembler
 
@@ -79,7 +79,7 @@ class GTMGPC(PCBase):
         if ctx is None:
             raise ValueError("No context found.")
         if not isinstance(ctx, _SNESContext):
-            raise ValueError("Don't know how to get form from %r" % ctx)
+            raise ValueError(f"Don't know how to get form from {ctx!r}")
 
         prefix = pc.getOptionsPrefix() or ""
         options_prefix = prefix + self._prefix
@@ -91,7 +91,7 @@ class GTMGPC(PCBase):
             if ictx is None:
                 raise ValueError("No context found on matrix")
             if not isinstance(ictx, ImplicitMatrixContext):
-                raise ValueError("Don't know how to get form from %r" % ictx)
+                raise ValueError(f"Don't know how to get form from {ictx!r}")
 
             fine_operator = ictx.a
             fine_bcs = ictx.row_bcs
@@ -200,11 +200,14 @@ class GTMGPC(PCBase):
             coarse_solver.setFromOptions()
 
     def update(self, pc):
-        """Update preconditioner
+        """Update preconditioner.
 
-        Re-assemble operators on both levels of the hierarchy
+        Re-assemble operators on both levels of the hierarchy.
 
-        :arg pc: PETSc preconditioner instance
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
         """
         if hasattr(self, "fine_op"):
             self._assemble_fine_op(tensor=self.fine_op)
@@ -213,32 +216,46 @@ class GTMGPC(PCBase):
         self.pc.setUp()
 
     def apply(self, pc, X, Y):
-        """Apply preconditioner
+        """Apply preconditioner.
 
-        :arg pc: PETSc preconditioner instance
-        :arg X: right hand side PETSc vector
-        :arg Y: PETSc vector with resulting solution
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
+        X : petsc4py.PETSc.Vec
+            Right hand side PETSc vector.
+        Y : petsc4py.PETSc.Vec
+            PETSc vector with resulting solution.
         """
         dm = self._dm
         with dmhooks.add_hooks(dm, self, appctx=self._ctx_ref):
             self.pc.apply(X, Y)
 
     def applyTranspose(self, pc, X, Y):
-        """Apply transpose preconditioner
+        """Apply transpose preconditioner.
 
-        :arg pc: PETSc preconditioner instance
-        :arg X: right hand side PETSc vector
-        :arg Y: PETSc vector with resulting solution
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            PETSc preconditioner instance.
+        X : petsc4py.PETSc.Vec
+            Right hand side PETSc vector.
+        Y : petsc4py.PETSc.Vec
+            PETSc vector with resulting solution.
         """
         dm = self._dm
         with dmhooks.add_hooks(dm, self, appctx=self._ctx_ref):
             self.pc.applyTranspose(X, Y)
 
     def view(self, pc, viewer=None):
-        """View preconditioner options
+        """View preconditioner options.
 
-        :arg pc: preconditioner instance
-        :arg viewer: PETSc viewer instance
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            Preconditioner instance.
+        viewer : petsc4py.PETSc.Viewer | None
+            PETSc viewer instance.
         """
         super(GTMGPC, self).view(pc, viewer)
         if hasattr(self, "pc"):

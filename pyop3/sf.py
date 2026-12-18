@@ -1,29 +1,27 @@
 from __future__ import annotations
 
 import abc
-import numbers
-import typing
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
 
+import pyop3.dtypes
 import pyop3.obj
 import pyop3.record
 from pyop3 import utils
 from pyop3.dtypes import IntType, get_mpi_dtype
-
-if typing.TYPE_CHECKING:
-    from pyop3.axis_tree import AxisComponentRegionSizeT
-
 
 from ._sf_cy import (  # noqa: F401
     create_petsc_section_sf,
     filter_petsc_sf,
     renumber_petsc_sf,
 )
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 class BufferSizeMismatchException(Exception):
@@ -59,12 +57,22 @@ class AbstractStarForest(pyop3.obj.Object):
 
     @property
     @abc.abstractmethod
-    def num_owned(self) -> AxisComponentRegionSizeT:
+    def num_owned(self):
         pass
 
     @property
     @abc.abstractmethod
-    def num_ghost(self) -> AxisComponentRegionSizeT:
+    def num_ghost(self):
+        pass
+
+    @abc.abstractmethod
+    def renumber(self, new_to_old: np.ndarray) -> Self:
+        """Return a star forest with renumbered points."""
+        pass
+
+    @abc.abstractmethod
+    def filter(self, indices: np.ndarray) -> Self:
+        """Return a star forest that only contains points in ``indices``."""
         pass
 
     @abc.abstractmethod
@@ -102,7 +110,7 @@ class StarForest(AbstractStarForest):
     """Debugging attribute, turn exchanges into errors."""
     # only for root values, bcasting is fine I think
 
-    def __init__(self, sf, comm) -> None:
+    def __init__(self, sf: PETSc.SF, comm: MPI.Comm) -> None:
         object.__setattr__(self, "sf", sf)
         object.__setattr__(self, "_comm", comm)
 
@@ -119,7 +127,7 @@ class StarForest(AbstractStarForest):
     # {{{ factory methods
 
     @classmethod
-    def from_graph(cls, size: IntType, ilocal, iremote, comm):
+    def from_graph(cls, size: IntegerT, ilocal, iremote, comm):
         size = utils.strict_int(size)
         ilocal = ilocal.astype(IntType, casting="safe")
         iremote = iremote.astype(IntType, casting="safe")
@@ -177,25 +185,23 @@ class StarForest(AbstractStarForest):
     def ileaf(self):
         return self.ilocal
 
-    # @cached_property
-    # def icore(self):
-    #     """Return the indices of points that are not roots or leaves."""
-    #     mask = np.full(self.size, True, dtype=bool)
-    #     mask[self.iroot] = False
-    #     mask[self.ileaf] = False
-    #     return utils.just_one(np.nonzero(mask))
+    @cached_property
+    def icore(self):
+        """Return the indices of points that are not roots or leaves."""
+        mask = np.full(self.size, True, dtype=bool)
+        mask[self.iroot] = False
+        mask[self.ileaf] = False
+        return np.flatnonzero(mask)
 
     @property
     def num_owned(self):
-        num_owned =  self.size - self.nleaves
+        num_owned = self.size - self.nleaves
         assert num_owned >= 0
         return num_owned
 
     @property
     def nleaves(self):
         return len(self.ileaf)
-
-
 
     # }}}
 
@@ -222,6 +228,10 @@ class StarForest(AbstractStarForest):
     @property
     def graph(self):
         return self.sf.getGraph()
+
+    def renumber(self, new_to_old: np.ndarray) -> Self:
+        petsc_sf = renumber_petsc_sf(self.sf, new_to_old)
+        return type(self)(petsc_sf, self.comm)
 
     # @_check_poison
     def broadcast(self, *args):
@@ -265,6 +275,14 @@ class StarForest(AbstractStarForest):
         if any(buf.size != self.size for buf in [from_buffer, to_buffer]):
             raise BufferSizeMismatchException
 
+        if np.iscomplexobj(from_buffer):
+            # MPI.MAX and MPI.MIN do not work with complex types, roll
+            # our own op instead
+            if op == MPI.MAX:
+                op = pyop3.dtypes._contig_max_op
+            elif op == MPI.MIN:
+                op = pyop3.dtypes._contig_min_op
+
         # what about cdim?
         dtype, _ = get_mpi_dtype(from_buffer.dtype)
         return (dtype, from_buffer, to_buffer, op)
@@ -275,17 +293,27 @@ class StarForest(AbstractStarForest):
         return type(self)(petsc_sf, self.comm)
 
     def filter(self, indices) -> Self:
+        indices = indices.astype(IntType, casting="same_kind")
         petsc_sf = filter_petsc_sf(self.sf, indices, 0, self.size)
         return type(self)(petsc_sf, self.comm)
 
 
-# FIXME: Do we really need to have a size attr?
-class NullStarForest(AbstractStarForest):
+@pyop3.record.record()
+class LocalStarForest(AbstractStarForest):
 
     # {{{ instance attrs
 
-    def __init__(self, size):
-        self.size = size
+    size: int
+    _comm: MPI.Comm
+
+    def __init__(self, size, comm) -> None:
+        # A local SF means that the SF has no leaves on any rank by construction.
+        # By having a comm attr, this type of SF fits both cases where it needs
+        # to be attached to rank-local objects (e.g., ArrayBuffers) and to
+        # global objects (e.g., mesh-level data).
+        # Callers that require rank-local data pass MPI.COMM_SELF.
+        object.__setattr__(self, "size", size)
+        object.__setattr__(self, "_comm", comm)
 
     # }}}
 
@@ -293,9 +321,12 @@ class NullStarForest(AbstractStarForest):
 
     @classmethod
     def merge(cls, sfs) -> Self:
+        """Return a star forest that holds the points of every
+        star forest in ``sfs``."""
         assert all(isinstance(sf, cls) for sf in sfs)
         size = sum(sf.size for sf in sfs)
-        return cls(size)
+        comm = utils.single_valued(sf.comm for sf in sfs)
+        return cls(size, comm)
 
     # {{{ interface impls
 
@@ -303,19 +334,43 @@ class NullStarForest(AbstractStarForest):
         return hash((type(self), self.size))
 
     def __eq__(self, /, other: Any) -> bool:
-        return type(other) is type(self) and other.size == self.size
+        return (
+            type(other) is type(self)
+            and other.size == self.size
+            and other.comm == self.comm
+        )
+
+    @property
+    def comm(self) -> MPI.Comm:
+        return self._comm
+
+    @cached_property
+    @pyop3.mpi.collective
+    def sf(self) -> PETSc.SF:
+        sf = PETSc.SF().create(self.comm)
+        sf.setGraph(self.size, [], [])
+        return sf
 
     @property
     def ileaf(self):
         return np.empty(0, dtype=IntType)
 
     @property
-    def num_owned(self) -> AxisComponentRegionSizeT:
+    def num_owned(self):
         return self.size
 
     @property
     def num_ghost(self) -> int:
         return 0
+
+    def renumber(self, new_to_old: np.ndarray) -> Self:
+        # Renumbering a star forest involves permuting its leaves
+        # and remote positions on the owning rank. Since a local SF
+        # has neither, renumbering is an identity operation.
+        return self
+
+    def filter(self, indices) -> Self:
+        return type(self)(indices.size, self.comm)
 
     def broadcast_begin(self, *args):
         pass
@@ -326,18 +381,7 @@ class NullStarForest(AbstractStarForest):
     # }}}
 
     def __repr__(self, /) -> str:
-        return f"NullStarForest({self.size})"
-
-    # TODO: This leads to some very unclear semantics. Basically there are
-    # subtle differences between having a null star forest and an SF that is
-    # 'None' and sometimes we want to treat them as equivalent and other
-    # times not.
-    def __bool__(self) -> bool:
-        return False
-
-    @property
-    def comm(self) -> MPI.Comm:
-        return MPI.COMM_SELF
+        return f"LocalStarForest({self.size}, {self.comm.name})"
 
     def reduce_begin(self, *args):
         pass
@@ -346,7 +390,7 @@ class NullStarForest(AbstractStarForest):
         pass
 
 
-def single_star_sf(comm: MPI.Comm, size: IntType = IntType.type(1), root: int = 0):
+def single_star_sf(comm: MPI.Comm, size=IntType.type(1), root: int = 0):
     """Construct a star forest containing a single star.
 
     The single star has leaves on all ranks apart from the "root" rank that
@@ -361,11 +405,4 @@ def single_star_sf(comm: MPI.Comm, size: IntType = IntType.type(1), root: int = 
     else:
         ilocal = np.arange(size, dtype=np.int32)
         iremote = np.stack([np.full(size, root, dtype=np.int32), ilocal], axis=1)
-    return StarForest.from_graph(size, ilocal, iremote, comm)
-
-
-def local_sf(size: numbers.Integral, comm: MPI.Comm) -> StarForest:
-    size = IntType.type(size)
-    ilocal = np.empty(0, dtype=IntType)
-    iremote = np.empty(0, dtype=IntType)
     return StarForest.from_graph(size, ilocal, iremote, comm)

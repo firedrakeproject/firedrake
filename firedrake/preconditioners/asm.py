@@ -10,11 +10,7 @@ from firedrake.exceptions import NonUniqueMeshSequenceError
 from tinyasm import _tinyasm as tinyasm
 from mpi4py import MPI
 import numpy
-import firedrake.exceptions
 from firedrake import utils
-
-
-__all__ = ("ASMPatchPC", "ASMStarPC", "ASMVankaPC", "ASMLinesmoothPC", "ASMExtrudedStarPC")
 
 
 class ASMPatchPC(PCBase):
@@ -27,7 +23,7 @@ class ASMPatchPC(PCBase):
     @property
     @abc.abstractmethod
     def _prefix(self):
-        "Options prefix for the solver (should end in an underscore)"
+        """Return the options prefix for the solver (should end in an underscore)."""
 
     def initialize(self, pc):
         # Get context from pc
@@ -111,13 +107,19 @@ class ASMPatchPC(PCBase):
 
     @abc.abstractmethod
     def get_patches(self, V, *, columns: bool):
-        ''' Get the patches used for PETSc PCASM
+        """Get the patches used for PETSc PCASM.
 
-        :param  V: the :class:`~.FunctionSpace`.
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            The :class:`.FunctionSpace`.
 
-        :returns: a list of index sets defining the ASM patches in local
+        Returns
+        -------
+        list[petsc4py.PETSc.IS]
+            A list of index sets defining the ASM patches in local
             numbering (before lgmap.apply has been called).
-        '''
+        """
         pass
 
     def view(self, pc, viewer=None):
@@ -177,15 +179,15 @@ class ASMStarPC(ASMPatchPC):
 
     ASMStarPC is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     _prefix = "pc_star_"
@@ -223,7 +225,7 @@ class ASMStarPC(ASMPatchPC):
 
 
 class ASMVankaPC(ASMPatchPC):
-    '''Patch-based PC using closure of star of mesh entities implmented as an
+    '''Patch-based PC using closure of star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
     ASMVankaPC is an additive Schwarz preconditioner where each patch
@@ -321,13 +323,11 @@ class ASMLinesmoothPC(ASMPatchPC):
         assert mesh.extruded
 
         base_dm = mesh._base_mesh.topology_dm
-        section = V._base_mesh_section
         # Obtain the codimensions to loop over from options, if present
         opts = PETSc.Options(self.prefix)
         codim_list = list(map(int, opts.getString("codims", "0, 1").split(",")))
 
-        if len(V) > 1:
-            raise NotImplementedError("Not implemeneted for mixed spaces")
+        sections = [Vi._base_mesh_section for Vi in V]
         V_local_ises_indices = get_local_ises_indices(V)
 
         # Build index sets for the patches
@@ -338,13 +338,15 @@ class ASMLinesmoothPC(ASMPatchPC):
                 if base_dm.getLabelValue("firedrake_is_ghost", base_p) != -1:
                     continue
 
-                dof = section.getDof(base_p)
-                if dof <= 0:
-                    continue
-                off = section.getOffset(base_p)
-
-                indices = V_local_ises_indices[0][off:off+dof]
+                subspace_indices = []
+                for section, local_indices in zip(sections, V_local_ises_indices):
+                    dof = section.getDof(base_p)
+                    off = section.getOffset(base_p)
+                    subspace_indices.append(local_indices[off:off+dof])
+                indices = numpy.concatenate(subspace_indices)
                 indices = indices[indices >= 0]
+                if len(indices) == 0:
+                    continue
                 iset = PETSc.IS().createGeneral(indices, comm=PETSc.COMM_SELF)
                 ises.append(iset)
 
@@ -355,12 +357,21 @@ def order_points(mesh_dm, points, ordering_type, prefix):
     '''Order the points (topological entities) of a patch based
     on the adjacency graph of the mesh.
 
-    :arg mesh_dm: the `mesh.topology_dm`
-    :arg points: array with point indices forming the patch
-    :arg ordering_type: a `PETSc.Mat.OrderingType`
-    :arg prefix: the prefix associated with additional ordering options
+    Parameters
+    ----------
+    mesh_dm : petsc4py.PETSc.DMPlex
+        The `mesh.topology_dm`.
+    points : numpy.ndarray
+        Array with point indices forming the patch.
+    ordering_type : str | petsc4py.PETSc.Mat.OrderingType
+        A `petsc4py.PETSc.Mat.OrderingType`.
+    prefix : str
+        The prefix associated with additional ordering options.
 
-    :returns: the permuted array of points
+    Returns
+    -------
+    numpy.ndarray
+        The permuted array of points.
     '''
     # Order points by decreasing topological dimension (interiors, faces, edges, vertices)
     points = points[::-1]
@@ -421,23 +432,25 @@ def get_basemesh_nodes(W):
 
 
 class ASMExtrudedStarPC(ASMStarPC):
-    '''Patch-based PC using Star of mesh entities implmented as an
+    '''Patch-based PC using Star of mesh entities implemented as an
     :class:`ASMPatchPC`.
 
-    This class is deprecated. You should use ASMStarPC passing the option
-    column=0 instead.
+    .. important ::
 
-    ASMExtrudedStarPC is an additive Schwarz preconditioner where each patch
+       This class is deprecated. You should use :class:`ASMStarPC` passing the
+       option ``column=0`` instead.
+
+    ``ASMExtrudedStarPC`` is an additive Schwarz preconditioner where each patch
     consists of all DoFs on the topological star of the mesh entity
-    specified by `pc_star_construct_dim`.
+    specified by ``pc_star_construct_dim``.
 
     Non-overlapping patches may be optionally grouped together via a
     coloring of the mesh entities. This is specified via the option
-    `pc_star_use_coloring`.
+    ``pc_star_use_coloring``.
 
     The mesh entities in the patches may be reordered by applying a
     matrix reordering to the connectivity graph with the option
-    `pc_star_mat_ordering_type`.
+    ``pc_star_mat_ordering_type``.
     '''
 
     def __init__(self, *args, **kwargs):
@@ -459,6 +472,7 @@ class ASMExtrudedStarPC(ASMStarPC):
 
 def get_local_ises_indices(V):
     """Return the local indices of each subspace of V.
+
     The restricted DOFs will be masked for a RestrictedFunctionSpace.
     """
     V_local_ises_indices = tuple(iset.indices for iset in V.local_ises)
@@ -492,22 +506,22 @@ def validate_overlap(mesh, patch_dim, patch_type):
 
 
 def get_colors(mesh_dm, use_coloring, depth, distance):
-    """Returns a coloring of the mesh entities.
+    """Return a coloring of the mesh entities.
 
     Parameters
     ----------
-    mesh_dm
-        the DMPlex
-    use_coloring
-        if True computes the coloring, otherwise each entity gets its own color
-    depth
-        the entity dimension
-    distance
-        The coloring distance
+    mesh_dm : petsc4py.PETSc.DMPlex
+        The DMPlex.
+    use_coloring : bool
+        If True, computes the coloring. Otherwise, each entity gets its own color.
+    depth : int
+        The entity dimension.
+    distance : int
+        The coloring distance.
 
     Returns
     -------
-    colors
+    collections.abc.Iterable[petsc4py.PETSc.IS | int]
         An iterable of PETSc.IS or int defining each color.
     """
     if use_coloring:
@@ -528,11 +542,19 @@ def get_colors(mesh_dm, use_coloring, depth, distance):
 def get_entity_dofs(sections, V_local_ises_indices, points):
     """Return degrees of freedom associated with mesh entities (points of the DMPlex).
 
-    :arg V: the FunctionSpace to extract DOFs from
-    :arg V_local_ises_indices: V.local_ises.indices
-    :points: an iterable of mesh entities
+    Parameters
+    ----------
+    sections : collections.abc.Sequence[petsc4py.PETSc.Section]
+        The sections of the FunctionSpace to extract DOFs from.
+    V_local_ises_indices : tuple[numpy.ndarray, ...]
+        V.local_ises.indices.
+    points : collections.abc.Iterable[int]
+        An iterable of mesh entities.
 
-    :returns: a list with the DOFs of V associated with the mesh entities
+    Returns
+    -------
+    list[int]
+        A list with the DOFs of V associated with the mesh entities.
     """
     indices = []
     for i, section in enumerate(sections):
@@ -549,12 +571,21 @@ def get_entity_dofs(sections, V_local_ises_indices, points):
 def get_star_points(mesh_dm, ordering, prefix, seed_points):
     """Get DMPlex points in the star of each point in seed_points.
 
-    :arg mesh_dm: the DMPlex
-    :arg ordering: a Mat.OrderingType indicating the ordering type
-    :arg prefix: the PETSc.Options prefix to further specify the ordering
-    :seed_points: an iterable point indices to compute the star for
+    Parameters
+    ----------
+    mesh_dm : petsc4py.PETSc.DMPlex
+        The DMPlex.
+    ordering : str | petsc4py.PETSc.Mat.OrderingType
+        A Mat.OrderingType indicating the ordering type.
+    prefix : str
+        The PETSc.Options prefix to further specify the ordering.
+    seed_points : int | petsc4py.PETSc.IS | collections.abc.Iterable[int]
+        An iterable of point indices to compute the star for.
 
-    :returns: A list of the points in the star
+    Returns
+    -------
+    list[int]
+        A list of the points in the star.
     """
     if isinstance(seed_points, PETSc.IS):
         seed_points = seed_points.indices
@@ -575,14 +606,25 @@ def get_star_points(mesh_dm, ordering, prefix, seed_points):
 def build_star_indices(sections, V_local_ises_indices, mesh_dm, ordering, prefix, seed_points):
     """Return DOFs in the star of each point in seed_points.
 
-    :arg V: the FunctionSpace to extract DOFs from
-    :arg V_local_ises_indices: V.local_ises.indices
-    :arg mesh_dm: the DMPlex
-    :arg ordering: a Mat.OrderingType indicating the ordering type
-    :arg prefix: the PETSc.Options prefix to further specify the ordering
-    :seed_points: an iterable of point indices to construct the star patches
+    Parameters
+    ----------
+    sections : collections.abc.Sequence[petsc4py.PETSc.Section]
+        The sections of the FunctionSpace to extract DOFs from.
+    V_local_ises_indices : tuple[numpy.ndarray, ...]
+        V.local_ises.indices.
+    mesh_dm : petsc4py.PETSc.DMPlex
+        The DMPlex.
+    ordering : str | petsc4py.PETSc.Mat.OrderingType
+        A Mat.OrderingType indicating the ordering type.
+    prefix : str
+        The PETSc.Options prefix to further specify the ordering.
+    seed_points : int | petsc4py.PETSc.IS | collections.abc.Iterable[int]
+        An iterable of point indices to construct the star patches.
 
-    :returns: A PETSc.IS with the degrees of freedom in the star patches
+    Returns
+    -------
+    petsc4py.PETSc.IS
+        A PETSc.IS with the degrees of freedom in the star patches.
     """
     points = get_star_points(mesh_dm, ordering, prefix, seed_points)
     indices = get_entity_dofs(sections, V_local_ises_indices, points)
@@ -595,15 +637,27 @@ def build_star_indices(sections, V_local_ises_indices, mesh_dm, ordering, prefix
 def build_vanka_indices(Z_sections, Z_local_ises_indices, mesh_dm, ordering, prefix, include_star, seed_points):
     """Return DOFs in the Vanka patches constructed at each point in seed_points.
 
-    :arg Z: a tuple of the included/excluded FunctionSpaces to extract DOFs from
-    :arg Z_local_ises_indices: (Z[0].local_ises.indices, Z[1].local_ises.indices)
-    :arg mesh_dm: the DMPlex
-    :arg ordering: a Mat.OrderingType indicating the ordering type
-    :arg prefix: the PETSc.Options prefix to further specify the ordering
-    :arg include_star: whether to include DOFs of Z[1] in the star or just the entity
-    :seed_points: an iterable of point indices to construct the Vanka patches
+    Parameters
+    ----------
+    Z_sections : tuple[tuple[petsc4py.PETSc.Section, ...], tuple[petsc4py.PETSc.Section, ...]]
+        The sections of the included/excluded FunctionSpaces to extract DOFs from.
+    Z_local_ises_indices : tuple[tuple[numpy.ndarray, ...], tuple[numpy.ndarray, ...]]
+        (Z[0].local_ises.indices, Z[1].local_ises.indices).
+    mesh_dm : petsc4py.PETSc.DMPlex
+        The DMPlex.
+    ordering : str | petsc4py.PETSc.Mat.OrderingType
+        A Mat.OrderingType indicating the ordering type.
+    prefix : str
+        The PETSc.Options prefix to further specify the ordering.
+    include_star : bool
+        Whether to include DOFs of Z[1] in the star or just the entity.
+    seed_points : int | petsc4py.PETSc.IS | collections.abc.Iterable[int]
+        An iterable of point indices to construct the Vanka patches.
 
-    :returns: A PETSc.IS with the degrees of freedom in the Vanka patches
+    Returns
+    -------
+    petsc4py.PETSc.IS
+        A PETSc.IS with the degrees of freedom in the Vanka patches.
     """
     if isinstance(seed_points, PETSc.IS):
         seed_points = seed_points.indices

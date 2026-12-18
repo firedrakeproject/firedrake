@@ -149,7 +149,7 @@ class GPU(Device):
     def __init__(self, device_id: int | None = None) -> None:
         try:
             assert self.cp.is_available()
-        except:
+        except:  # noqa: E722
             # TODO: Raise No GPU exception
             raise NotImplementedError
         if self.cp.cuda.runtime.is_hip != self.is_hip:
@@ -192,7 +192,7 @@ class GPU(Device):
 
     def asarray(self, arr, *, constant=False):
         return self.cp.asarray(arr)
-    
+
     def zeros_like(self, arr):
         return self.cp.zeros_like(arr)
 
@@ -265,32 +265,35 @@ DEVICE_TO_ARRAY_TYPE = {
 }
 
 
-
-""" 
+"""
     Global context variable for determining device context
     - This should not be imported to other modules - value accessed through getter
     - All modification should be controlled via the offloading function.
 """
 _current_device = contextvars.ContextVar("current_device", default=HOST_DEVICE)
 
+
 @contextlib.contextmanager
 def offloading(dev: Device):
-    """ 
+    """
     Context Manager for offloading components to select device
     This function should be the only way to modfiy the current device variable
 
     Updates current context to the given `dev` variable.
     Former device is stored in stack, to be restored when finished
-        - This also allows for stacking of context windows
+    - This also allows for stacking of context windows
 
     Context variables are also async safe.
 
     --- Example:
-    gpu = op3.CUDAGPU()
-    with op3.offloading(gpu):
-        g.dat.assign(23, eager=True, eager_strategy="array")
-    """
 
+    .. code-block:: python
+
+       gpu = op3.CUDAGPU()
+       with op3.offloading(gpu):
+           g.dat.assign(23, eager=True, eager_strategy="array")
+
+    """
     # TODO: Not Device exception
     if not isinstance(dev, Device):
         raise NotImplementedError
@@ -301,6 +304,7 @@ def offloading(dev: Device):
     finally:
         _current_device.reset(token)
 
+
 def on_host(func):
     """
     Decorator for components that we want to stay on host device
@@ -310,7 +314,8 @@ def on_host(func):
         with offloading(HOST_DEVICE):
             return func(*args, **kwargs)
 
-    return wrapper 
+    return wrapper
+
 
 def get_current_device():
     return _current_device.get()

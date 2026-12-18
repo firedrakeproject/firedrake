@@ -1,14 +1,12 @@
 import collections
 
-from functools import partial
-
 from firedrake.slate.slac.utils import RemoveRestrictions
 from firedrake.tsfc_interface import compile_form as tsfc_compile
 
 from tsfc.ufl_utils import extract_firedrake_constants
 
-from ufl.algorithms.map_integrands import map_integrand_dags
-from ufl import Form
+from ufl.algorithms.map_integrands import map_integrands
+from ufl import Form, ZeroBaseForm
 
 
 ContextKernel = collections.namedtuple("ContextKernel",
@@ -21,41 +19,53 @@ ContextKernel.__doc__ = """\
 A bundled object containing TSFC subkernels corresponding to a
 particular integral type.
 
-:param tensor: The terminal Slate tensor corresponding to the
-               list of TSFC assembly kernels.
-:param coefficients: The local coefficients of the tensor contained
-                     in the integrands (arguments for TSFC subkernels).
-:param constants: The local constants of the tensor contained in the integrands.
-:param original_integral_type: The unmodified measure type
-                               of the form integrals.
-:param tsfc_kernels: A list of local tensor assembly kernels
-                     provided by TSFC."""
+Parameters
+----------
+tensor : firedrake.slate.slate.Tensor
+    The terminal Slate tensor corresponding to the list of TSFC assembly kernels.
+coefficients : tuple
+    The local coefficients of the tensor contained in the integrands (arguments for TSFC
+    subkernels).
+constants : tuple
+    The local constants of the tensor contained in the integrands.
+original_integral_type : str
+    The unmodified measure type of the form integrals.
+tsfc_kernels : list
+    A list of local tensor assembly kernels provided by TSFC.
+"""
 
 
 def compile_terminal_form(tensor, prefix, *, tsfc_parameters=None):
-    """Compiles the TSFC form associated with a Slate :class:`~.Tensor`
+    """Compile the TSFC form associated with a Slate :class:`firedrake.slate.slate.Tensor`
     object. This function will return a :class:`ContextKernel`
     which stores information about the original tensor, integral types
     and the corresponding TSFC kernels.
 
-    :arg tensor: A Slate `~.Tensor`.
-    :arg prefix: An optional `string` indicating the prefix for the
-                 subkernel.
-    :arg tsfc_parameters: An optional `dict` of parameters to provide
-                          TSFC.
+    Parameters
+    ----------
+    tensor : firedrake.slate.slate.Tensor
+        A Slate `firedrake.slate.slate.Tensor`.
+    prefix : str | None
+        An optional `string` indicating the prefix for the
+        subkernel.
+    tsfc_parameters : dict | None
+        An optional `dict` of parameters to provide
+        TSFC.
 
-    Returns: A `ContextKernel` containing all relevant information.
+    Returns
+    -------
+    ContextKernel
+        A `ContextKernel` containing all relevant information.
     """
 
     assert tensor.terminal, (
         "Only terminal tensors have forms associated with them!"
     )
-    # Sets a default name for the subkernel prefix.
-    mapper = RemoveRestrictions()
-    integrals = map(partial(map_integrand_dags, mapper),
-                    tensor.form.integrals())
+    if isinstance(tensor.form, ZeroBaseForm):
+        return ()
 
-    transformed_integrals = transform_integrals(integrals)
+    form = map_integrands(RemoveRestrictions(), tensor.form)
+    transformed_integrals = transform_integrals(form.integrals())
     cxt_kernels = []
     assert prefix is not None
     for orig_it_type, integrals in transformed_integrals.items():
@@ -79,7 +89,7 @@ def compile_terminal_form(tensor, prefix, *, tsfc_parameters=None):
 
 
 def transform_integrals(integrals):
-    """Generates a mapping of the form:
+    """Generate a mapping of the form:
 
     ``{original_integral_type: transformed_integrals}``
 
@@ -116,6 +126,6 @@ def transform_integrals(integrals):
             transformed_integrals.setdefault(it_btm, list()).append(bottom_it)
 
         else:
-            raise ValueError("Integral type: %s not recognized!" % it_type)
+            raise ValueError(f"Integral type: {it_type} not recognized!")
 
     return transformed_integrals

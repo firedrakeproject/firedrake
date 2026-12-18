@@ -1,6 +1,6 @@
 import pytest
 
-from gem import impero_utils
+from tsfc import impero_utils
 from gem.gem import Index, Indexed, IndexSum, Product, Variable
 
 

@@ -1,10 +1,9 @@
-r"""
-=======
-pgfplot
-=======
+r"""pgfplot
 
-pgfplots numbering by patch type:
----------------------------------
+Notes
+-----
+.. rubric:: pgfplots numbering by patch type:
+
 .. code-block:: text
 
    2              2              3-------2        3---6---2
@@ -15,8 +14,8 @@ pgfplots numbering by patch type:
 
    triangle    triangle quadr    rectangle       biquadratic
 
-FIAT/FInAT DoF orderings:
--------------------------
+.. rubric:: FIAT/FInAT DoF orderings:
+
 UFCTriangle:
 
 .. code-block:: text
@@ -178,8 +177,8 @@ def pgfplot(f, filename, degree=1, complex_component='real', print_latex_example
 
     Parameters
     ----------
-    f : Function
-       `Function` to plot.
+    f : firedrake.function.Function
+        Function to plot.
     filename : str
         Name of the output file.
     degree : int

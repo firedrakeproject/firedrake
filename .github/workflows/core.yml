@@ -19,6 +19,10 @@ on:
         description: Whether to deploy the website
         type: boolean
         default: false
+      only_docs:
+        description: Are the changes only to the documentation?
+        type: boolean
+        default: false
       test_complex:
         description: Whether to test a complex build
         type: boolean
@@ -84,7 +88,7 @@ env:
   OMP_NUM_THREADS: 1
   OPENBLAS_NUM_THREADS: 1
   PYTEST_MPI_MAX_NPROCS: 8
-  PYOP2_SPMD_STRICT: 1
+  PYOP3_SPMD_STRICT: 1
   FIREDRAKE_CI: 1
   # NOTE: One should occasionally update test_durations.json by running
   # 'make test_durations' inside a 'firedrake:latest' Docker image.
@@ -96,12 +100,10 @@ jobs:
 
   test_default:
     name: Test default
+    if: inputs.only_docs == false
     runs-on: [self-hosted, Linux]
     container:
       image: ubuntu:latest
-    env:
-      # Disable some compiler optimisations as they cause runner-specific bugs
-      PYOP2_CFLAGS: -O1 -fno-fast-math
     steps:
       - name: Fix HOME
         # GitHub actions overwrite HOME to /github/home which causes permissions
@@ -117,6 +119,18 @@ jobs:
         with:
           path: firedrake-repo
           ref: ${{ inputs.source_ref }}
+
+      # Check that the Dockerfile is using the latest Ubuntu version.
+      # The version is hardcoded into the Dockerfile so that the OS
+      # for each release is fixed.
+      - name: Check Dockerfile Ubuntu version
+        run: |
+          latest_version=$(grep "VERSION_ID=" /etc/os-release | cut -d '"' -f 2)
+          docker_version=$(grep FROM firedrake-repo/docker/Dockerfile.vanilla | cut -d ':' -f 2)
+          if [ "$docker_version" != "$latest_version" ]; then
+            echo "Ubuntu version ${docker_version} in Dockerfile is out of date with latest version ${latest_version}"
+            exit 1
+          fi
 
       - name: Install Firedrake
         id: install
@@ -152,14 +166,14 @@ jobs:
         run: |
           . venv/bin/activate
           firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
-        timeout-minutes: 60
+        timeout-minutes: 90
 
       - name: Run tests (nprocs = 2)
         if: success() || steps.install.conclusion == 'success'
         run: |
           . venv/bin/activate
           firedrake-run-split-tests 2 4 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
-        timeout-minutes: 30
+        timeout-minutes: 60
 
       - name: Run tests (nprocs = 3)
         if: success() || steps.install.conclusion == 'success'
@@ -211,9 +225,7 @@ jobs:
           if [ ${{ inputs.base_ref }} = 'release' ]; then
             GUSTO_BRANCH='main'
           else
-            : # UNDO ME
-            # GUSTO_BRANCH='future'
-            GUSTO_BRANCH='connorjward/pyop3'
+            GUSTO_BRANCH='future'
           fi
           git clone --depth 1 https://github.com/firedrakeproject/gusto.git gusto-repo --branch $GUSTO_BRANCH
           pip install --verbose ./gusto-repo
@@ -227,8 +239,7 @@ jobs:
         if: success() || steps.install.conclusion == 'success'
         run: |
           . venv/bin/activate
-          : # UNDO ME
-          git clone --depth 1 https://github.com/thetisproject/thetis.git thetis-repo --branch connorjward/pyop3
+          git clone --depth 1 https://github.com/thetisproject/thetis.git thetis-repo --branch ${{ inputs.base_ref }}
           pip install --verbose ./thetis-repo
           python -m pytest -n 8 --verbose thetis-repo/test_adjoint/test_swe_adjoint.py
         timeout-minutes: 10
@@ -237,8 +248,7 @@ jobs:
         if: success() || steps.install.conclusion == 'success'
         run: |
           . venv/bin/activate
-          : # UNDO ME
-          git clone --depth 1 https://github.com/connorjward/spyro.git spyro-repo --branch connorjward/pyop3
+          git clone --depth 1 https://github.com/NDF-Poli-USP/spyro.git spyro-repo
           pip install --verbose ./spyro-repo
           mpiexec -n 6 python -m pytest spyro-repo/test_integration/ -m parallel[6]
         timeout-minutes: 5
@@ -247,8 +257,7 @@ jobs:
         if: success() || steps.install.conclusion == 'success'
         run: |
           . venv/bin/activate
-          : # UNDO ME
-          git clone --depth 1 https://github.com/connorjward/g-adopt.git g-adopt-repo --branch connorjward/pyop3
+          git clone --depth 1 https://github.com/g-adopt/g-adopt.git g-adopt-repo --branch ${{ inputs.base_ref }}
           pip install --verbose ./g-adopt-repo
           make -C g-adopt-repo/demos/mantle_convection/base_case check
         timeout-minutes: 5
@@ -268,6 +277,7 @@ jobs:
   # we have to build the matrix as a separate step
   gen_linux_extra_matrix:
     name: Prepare matrix for Linux extra tests
+    if: inputs.only_docs == false
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.generate.outputs.matrix }}
@@ -302,18 +312,16 @@ jobs:
   test_linux_extra:
     name: Test Linux extra
     needs: gen_linux_extra_matrix
+    if: needs.gen_linux_extra_matrix.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.gen_linux_extra_matrix.outputs.matrix) }}
     runs-on: [self-hosted, Linux, gpu]
     container:
-      # TODO: set to 'ubuntu:latest' for GPU case
-      image: ${{ case(matrix.gpu == 'cuda', 'ubuntu:noble', 'ubuntu:latest') }}
+      image: ubuntu:latest
       options: --gpus all
     env:
-      # Disable some compiler optimisations as they cause runner-specific bugs
-      PYOP2_CFLAGS: -O1 -fno-fast-math
       # Prevent PETSc from exiting with an error due to using non-GPU aware system MPI
       PETSC_OPTIONS: -use_gpu_aware_mpi 0
     steps:
@@ -398,14 +406,14 @@ jobs:
           firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/tsfc
         timeout-minutes: 10
 
-      - name: Run PyOP2 tests
+      - name: Run pyop3 tests
         if: inputs.trigger == 'pr' && (success() || steps.install.conclusion == 'success')
         run: |
           . venv/bin/activate
-          firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop2
-          firedrake-run-split-tests 2 4 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop2
-          firedrake-run-split-tests 3 2 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop2
-          firedrake-run-split-tests 4 2 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop2
+          firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop3
+          firedrake-run-split-tests 2 4 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop3
+          firedrake-run-split-tests 3 2 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop3
+          firedrake-run-split-tests 4 2 "$EXTRA_PYTEST_ARGS" --timeout 30 firedrake-repo/tests/pyop3
         timeout-minutes: 10
 
       - name: Run Firedrake tests (nprocs = 1)
@@ -434,35 +442,35 @@ jobs:
         run: |
           . venv/bin/activate
           firedrake-run-split-tests 4 2 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
-        timeout-minutes: 20
+        timeout-minutes: 60
 
       - name: Run Firedrake tests (nprocs = 5)
         if: inputs.trigger == 'pr' && (success() || steps.install.conclusion == 'success')
         run: |
           . venv/bin/activate
           firedrake-run-split-tests 5 1 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
-        timeout-minutes: 20
+        timeout-minutes: 60
 
       - name: Run Firedrake tests (nprocs = 6)
         if: inputs.trigger == 'pr' && (success() || steps.install.conclusion == 'success')
         run: |
           . venv/bin/activate
           firedrake-run-split-tests 6 1 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
-        timeout-minutes: 20
+        timeout-minutes: 60
 
       - name: Run Firedrake tests (nprocs = 7)
         if: inputs.trigger == 'pr' && (success() || steps.install.conclusion == 'success')
         run: |
           . venv/bin/activate
           firedrake-run-split-tests 7 1 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
-        timeout-minutes: 20
+        timeout-minutes: 60
 
       - name: Run Firedrake tests (nprocs = 8)
         if: inputs.trigger == 'pr' && (success() || steps.install.conclusion == 'success')
         run: |
           . venv/bin/activate
           firedrake-run-split-tests 8 1 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
-        timeout-minutes: 20
+        timeout-minutes: 60
 
       - name: Post-run cleanup
         if: always()
@@ -472,7 +480,7 @@ jobs:
   test_macos:
     name: Test macOS
     runs-on: [self-hosted, macOS]
-    if: inputs.test_macos
+    if: inputs.only_docs == false && inputs.test_macos
     steps:
       - name: Pre-run cleanup
         # Make sure the current directory is empty
@@ -519,7 +527,7 @@ jobs:
           ref: ${{ inputs.source_ref }}
 
       - name: Validate single source of truth
-        run: ./firedrake-repo/scripts/check-config
+        run: ./firedrake-repo/scripts/check-config ${{ inputs.base_ref }}
 
       # Check that the Dockerfile is using the latest Ubuntu version.
       # The version is hardcoded into the Dockerfile so that the OS
@@ -548,9 +556,38 @@ jobs:
       - name: Setup flake8 annotations
         uses: rbialon/flake8-annotations@v1
       - name: Install linting packages
-        run: pip install flake8 pylint cython-lint
+        run: pip install flake8 pylint cython-lint numpydoc
       - name: Lint codebase
         run: make lint GITHUB_ACTIONS_FORMATTING=1
+      - name: Lint docstrings
+        run: make doclint
+
+  typecheck:
+    name: Run type checks
+    runs-on: [self-hosted, Linux]
+    container:
+      image: firedrakeproject/firedrake-vanilla-default:dev-${{ inputs.base_ref }}
+    steps:
+      - name: Fix HOME
+        # GitHub actions overwrite HOME to /github/home which causes permissions
+        # issues for certain operations (observed at 'pip cache purge')
+        # (https://github.com/actions/runner/issues/863)
+        run: echo "HOME=/root" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+
+      - name: Install Firedrake
+        run: |
+          pip install --verbose -r requirements-build.txt
+          pip install --verbose --no-build-isolation --editable .
+          pip install pyrefly
+          firedrake-clean
+          pip list
+
+      - name: Run type checks
+        run: make typecheck
 
   # Docs
 

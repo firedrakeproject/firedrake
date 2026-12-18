@@ -18,7 +18,7 @@ def mesh(request):
     elif cell == quadrilateral:
         return UnitSquareMesh(1, 1, quadrilateral=True)
     else:
-        raise ValueError("%s cell not recognized" % cell)
+        raise ValueError(f"{cell} cell not recognized")
 
 
 @pytest.fixture(scope='module', params=['dg0', 'dg1'])
@@ -29,11 +29,9 @@ def V(request, mesh):
             'dg1': dg1}[request.param]
 
 
-# @pytest.fixture(scope='module', params=["cell",
-#                                         "exterior_facet",
-#                                         "interior_facet"])
-# TODO pyop3
-@pytest.fixture(scope='module', params=["cell"])
+@pytest.fixture(scope='module', params=["cell",
+                                        "exterior_facet",
+                                        "interior_facet"])
 def int_type(request):
     return request.param
 
@@ -47,7 +45,7 @@ def tensor(V, int_type, request):
         u = TrialFunction(V)
         v = TestFunction(V)
     else:
-        raise ValueError("Not recognized parameter: %s" % request.param)
+        raise ValueError(f"Not recognized parameter: {request.param}")
 
     measure = {"cell": dx,
                "interior_facet": dS,

@@ -1,4 +1,7 @@
-import numbers
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+import functools
 from collections.abc import Sequence
 import numpy as np
 import ufl
@@ -19,31 +22,44 @@ from functools import cached_property
 from ufl.utils.counted import Counted
 
 
-import firedrake.utils as utils
 from firedrake.adjoint_utils.constant import ConstantMixin
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 __all__ = ['Constant']
 
 
-def _create_const(value, comm):
-    data = np.array(value, dtype=ScalarType)
-    shape = data.shape
-    rank = len(shape)
+@functools.cache
+def _constant_axes(shape: tuple[int, ...]) -> op3.AxisTree:
+    """Return the axis tree for the data of a `Constant` of the given shape.
 
-    if rank == 0:
+    The tree is shared by all constants of the same shape, so that its
+    layouts are only computed once.
+    """
+    comm = MPI.COMM_SELF
+    if len(shape) == 0:
         # could maybe be a Scalar
         sf = op3.sf.single_star_sf(comm)
-        axes = op3.AxisTree(op3.Axis(op3.AxisComponent(1, sf=sf)))
+        return op3.AxisTree(op3.Axis(op3.AxisComponent(1, sf=sf)))
     else:
         sf = op3.sf.single_star_sf(comm, shape[0])
         root_component = op3.AxisComponent(shape[0], sf=sf)
         components = [root_component]
         for size in shape[1:]:
             components.append(op3.AxisComponent(size))
-        axes = op3.AxisTree.from_iterable((
+        return op3.AxisTree.from_iterable((
             op3.Axis(component, label=f"dim{i}") for i, component in enumerate(components)
         ))
+
+
+def _create_const(value):
+    data = np.array(value, dtype=ScalarType)
+    shape = data.shape
+    rank = len(shape)
+
+    axes = _constant_axes(shape)
     dat = op3.Dat(axes, data=data.flatten())
     return dat, rank, shape
 
@@ -56,18 +72,17 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
     which avoids the need to recompile the kernel if the form is assembled for
     a different value of the constant.
 
-    Arguments
-    ---------
-    value :
+    Parameters
+    ----------
+    value : :data:`numpy.typing.ArrayLike`
         The value of the constant.  May either be a scalar, an
         iterable of values (for a vector-valued constant), or an iterable
         of iterables (or numpy array with 2-dimensional shape) for a
         tensor-valued constant.
-    name :
+    name : str | None
         Optional name for the constant.
-    count :
+    count : int | None
         Internal identifier.
-
     """
     _ufl_typecode_ = UFLType._ufl_num_typecodes_
     _ufl_handler_name_ = "firedrake_constant"
@@ -76,11 +91,11 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
     @ConstantMixin._ad_annotate_init
     def __init__(
         self,
-        value: numbers.Number | Sequence,
+        value: NumberT | Sequence,
         name: str | None = None,
         count: int | None = None,
     ) -> None:
-        self.dat, rank, self._ufl_shape = _create_const(value, MPI.COMM_SELF)
+        self.dat, rank, self._ufl_shape = _create_const(value)
 
         super().__init__()
         Counted.__init__(self, count, Counted)
@@ -109,11 +124,17 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
     def evaluate(self, x, mapping, component, index_values):
         """Return the evaluation of this :class:`Constant`.
 
-        :arg x: The coordinate to evaluate at (ignored).
-        :arg mapping: A mapping (ignored).
-        :arg component: The requested component of the constant (may
-             be ``None`` or ``()`` to obtain all components).
-        :arg index_values: ignored.
+        Parameters
+        ----------
+        x : :data:`numpy.typing.ArrayLike` | None
+            The coordinate to evaluate at (ignored).
+        mapping : collections.abc.Mapping | None
+            A mapping (ignored).
+        component : tuple[int, ...] | None
+            The requested component of the constant (may be ``None`` or ``()``
+            to obtain all components).
+        index_values : collections.abc.Mapping | None
+            Ignored.
         """
         if component in ((), None):
             if self.ufl_shape == ():
@@ -139,13 +160,13 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
 
         Parameters
         ----------
-        value :
+        value : :data:`numpy.typing.ArrayLike`
             The value to set. It must have the appropriate shape.
 
         Returns
         -------
-        self
-
+        typing.Self
+            ``self``.
         """
         if self.ufl_shape and np.array(value).shape != self.ufl_shape:
             raise ValueError("Cannot assign to constant, value has incorrect shape")

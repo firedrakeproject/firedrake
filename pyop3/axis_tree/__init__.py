@@ -1,3 +1,7 @@
+from .context_sensitive import (  # noqa: F401
+    LoopContextSensitiveAxisTreeLike,
+    iter_axis_trees,
+)
 from .parse import (  # noqa: F401
     as_axis_forest,
     as_axis_tree,
@@ -5,11 +9,14 @@ from .parse import (  # noqa: F401
     collect_unindexed_axis_trees,
 )
 from .tree import (  # noqa: F401
+    GHOST_REGION_LABEL,
+    OWNED_REGION_LABEL,
     UNIT_AXIS_TREE,
-    LoopContextFreeAxisTreeLike,
+    AbstractAxisTree,
+    AbstractIndexedAxisTree,
     AbstractNonUnitAxisTree,
-    AbstractUnitAxisTree,
     AbstractUnindexedAxisTree,
+    AbstractUnitAxisTree,
     Axis,
     AxisComponent,
     AxisComponentRegion,
@@ -17,10 +24,10 @@ from .tree import (  # noqa: F401
     AxisTarget,
     AxisTree,
     IndexedAxisTree,
+    LoopContextAwareAxisTreeLike,
+    LoopContextFreeAxisTreeLike,
     UnitIndexedAxisTree,
     _UnitAxisTree,
     merge_axis_trees,
     trim_axis_targets,
-    OWNED_REGION_LABEL, GHOST_REGION_LABEL,
 )
-from .context_sensitive import LoopContextSensitiveAxisTreeLike, iter_axis_trees  # noqa: F401

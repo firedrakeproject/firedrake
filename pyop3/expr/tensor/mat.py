@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import itertools
-import numbers
-import typing
+import operator
 import weakref
+from collections.abc import Hashable
 from functools import cached_property
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import numpy as np
 from immutabledict import immutabledict as idict
@@ -13,6 +13,7 @@ from mpi4py import MPI
 from petsc4py import PETSc
 
 import pyop3.buffer
+import pyop3.collections
 import pyop3.dtypes
 import pyop3.index_tree
 import pyop3.record
@@ -24,22 +25,22 @@ from pyop3.axis_tree import (
     as_axis_tree,
     as_axis_tree_type,
 )
-from pyop3.cache import cached_method
 from pyop3.dtypes import ScalarType
 
 from .base import ReshapeTensorTransform, Tensor, TensorTransform
 
-if typing.TYPE_CHECKING:
+if TYPE_CHECKING:
     from pyop3.types import *
 
 
 @pyop3.record.record()
 class Mat(Tensor):
+    """A matrix."""
 
     # {{{ instance attributes
 
-    row_axes: AxisTreeT
-    column_axes: AxisTreeT
+    row_axes: pyop3.axis_tree.LoopContextAwareAxisTreeLike
+    column_axes: pyop3.axis_tree.LoopContextAwareAxisTreeLike
     buffer: pyop3.buffer.AbstractBuffer
     name: str
     _transform: TensorTransform | None
@@ -59,12 +60,12 @@ class Mat(Tensor):
 
     def __init__(
         self,
-        row_axes,
-        column_axes,
+        row_axes: pyop3.axis_tree.LoopContextAwareAxisTreeLike,
+        column_axes: pyop3.axis_tree.LoopContextAwareAxisTreeLike,
         buffer: pyop3.buffer.AbstractBuffer,
         *,
-        name=None,
-        prefix=None,
+        name: str | None = None,
+        prefix: str | None = None,
         transform=None,
     ) -> None:
         if not isinstance(buffer, pyop3.buffer.AbstractBuffer):
@@ -102,11 +103,11 @@ class Mat(Tensor):
     transform: ClassVar[property] = pyop3.record.attr("_transform")
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property
@@ -311,37 +312,67 @@ class Mat(Tensor):
 
             if mat.type == PETSc.Mat.Type.PYTHON:
                 context = mat.getPythonContext()
-                if isinstance(context, pyop3.buffer.DensePythonMatContext):
-                    match context.mode:
-                        case "row":
-                            row_indices = slice(None)
-                            column_indices = column_axes.buffer_slice(include_ghosts=True)
-                        case "column":
-                            row_indices = row_axes.buffer_slice(include_ghosts=True)
-                            column_indices = slice(None)
-                        case _:
-                            raise AssertionError
-
-                    match mode:
-                        case "ro":
-                            array = mat.getPythonContext().buffer.data_ro
-                        case "rw":
-                            array = mat.getPythonContext().buffer.data_rw
-                        case "wo":
-                            array = mat.getPythonContext().buffer.data_wo
-                        case _:
-                            raise AssertionError
-
-                    return self._array_view(array, row_indices, column_indices, mode)
+                if isinstance(context, pyop3.buffer.DenseRowPythonMatContext):
+                    row_indices = slice(None)
+                    column_indices = column_axes.buffer_slice(include_ghosts=True)
+                elif isinstance(context, pyop3.buffer.DenseColumnPythonMatContext):
+                    row_indices = row_axes.buffer_slice(include_ghosts=True)
+                    column_indices = slice(None)
+                elif isinstance(context, pyop3.buffer.DenseBlockPythonMatContext):
+                    row_indices = slice(None)
+                    column_indices = slice(None)
                 else:
                     raise NotImplementedError
+
+                match mode:
+                    case "ro":
+                        array = mat.getPythonContext().buffer.data_ro
+                    case "rw":
+                        array = mat.getPythonContext().buffer.data_rw
+                    case "wo":
+                        array = mat.getPythonContext().buffer.data_wo
+                    case _:
+                        raise AssertionError
+
+                return self._array_view(array, row_indices, column_indices, mode)
             else:
-                assert mode == "ro"
+                if mode != "ro":
+                    raise pyop3.exceptions.InvalidArrayAccessException
                 row_indices = row_axes.buffer_slice(include_ghosts=True)
                 column_indices = column_axes.buffer_slice(include_ghosts=True)
-                return mat[row_indices, column_indices]
+                return mat[row_indices, column_indices]  # type: ignore [index]
+
+        elif isinstance(self.buffer, pyop3.buffer.ArrayBuffer):
+            match mode:
+                case "ro":
+                    getter = operator.attrgetter("data_ro")
+                case "rw":
+                    getter = operator.attrgetter("data_rw")
+                case "wo":
+                    getter = operator.attrgetter("data_wo")
+                case _:
+                    raise AssertionError
+            row_indices = self.row_axes.buffer_slice(include_ghosts=True)
+            column_indices = self.column_axes.buffer_slice(include_ghosts=True)
+            return getter(self.buffer)[row_indices, column_indices]
+
         else:
             raise NotImplementedError
+
+    @property
+    def data_ro_with_halos(self):
+        """Return a read-only view of the matrix values, including ghost entries."""
+        return self.as_array("ro")
+
+    @property
+    def data_wo_with_halos(self):
+        """Return a write-only view of the matrix values, including ghost entries."""
+        return self.as_array("wo")
+
+    @property
+    def data_rw_with_halos(self):
+        """Return a modifiable view of the matrix values, including ghost entries."""
+        return self.as_array("rw")
 
     @staticmethod
     def _array_view(array, row_indices, column_indices, mode):
@@ -355,7 +386,14 @@ class Mat(Tensor):
             shape = (-1, *block_shape) if array.size > 0 else (0, *block_shape)
             return array.reshape(shape, copy=False)
         else:
-            return pyop3.arrayref.ArrayReference(array, (row_indices, column_indices), block_shape)
+            nrows, ncols = array.shape
+            if isinstance(row_indices, slice):
+                row_indices = pyop3.collections.slice_as_array(row_indices, nrows)
+            if isinstance(column_indices, slice):
+                column_indices = pyop3.collections.slice_as_array(column_indices, ncols)
+            indices = np.add.outer(row_indices*column_indices.size, column_indices)
+
+            return pyop3.arrayref.ArrayReference(array.ravel(), indices)
 
     # For PyOP2 compatibility
     @property
@@ -397,13 +435,17 @@ class Mat(Tensor):
             return indices
 
 
-def make_full_mat_buffer_spec(partial_spec: pyop3.buffer.PetscMatInitBufferSpec, row_axes: AbstractNonUnitAxisTree, column_axes: AbstractNonUnitAxisTree) -> FullMatBufferSpec:
+def make_full_mat_buffer_spec(
+    partial_spec: pyop3.buffer.PetscMatInitBufferSpec,
+    row_axes: AbstractNonUnitAxisTree,
+    column_axes: AbstractNonUnitAxisTree,
+) -> pyop3.buffer.PetscMatBufferSpec:
     import pyop3.visitors
 
     if isinstance(partial_spec, pyop3.buffer.MonolithicPetscMatInitBufferSpec):
         comm = pyop3.visitors.common_comm([row_axes, column_axes])
 
-        if partial_spec.mat_type in {"rvec", "cvec"}:
+        if partial_spec.mat_type in {"denserow", "densecol"}:
             row_spec = row_axes
             column_spec = column_axes
         else:

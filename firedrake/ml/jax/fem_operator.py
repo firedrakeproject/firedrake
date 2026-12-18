@@ -40,7 +40,7 @@ class FiredrakeJaxOperator:
 
     Parameters
     ----------
-    F
+    F : pyadjoint.reduced_functional.ReducedFunctional
         The reduced functional to wrap.
     """
 
@@ -54,11 +54,11 @@ class FiredrakeJaxOperator:
 
     @partial(jax.custom_vjp, nondiff_argnums=(0,))
     def forward(self, *x_P: "jax.Array") -> "jax.Array":
-        """Forward pass of the JAX custom operator.
+        """Perform the forward pass of the JAX custom operator.
 
         Parameters
         ----------
-        *x_P
+        *x_P : jax.Array
             JAX tensors representing the inputs to the Firedrake operator `F`.
 
         Returns
@@ -75,13 +75,11 @@ class FiredrakeJaxOperator:
         return y_P
 
     def fwd(self, *x_P: "jax.Array") -> "jax.Array":
-        """Forward pass of the JAX custom operator.
-        """
+        """Perform the forward pass of the JAX custom operator."""
         return type(self).forward(self, *x_P), ()
 
     def bwd(self, _, grad_output: "jax.Array") -> "jax.Array":
-        """Backward pass of the JAX custom operator.
-        """
+        """Perform the backward pass of the JAX custom operator."""
         V = self.V_output
         # Convert JAX gradient to Firedrake
         V_adj = V.dual() if V else V
@@ -106,12 +104,12 @@ def fem_operator(F: ReducedFunctional) -> FiredrakeJaxOperator:
 
     Parameters
     ----------
-    F
+    F : pyadjoint.reduced_functional.ReducedFunctional
         The reduced functional to wrap.
 
     Returns
     -------
-    firedrake.ml.jax.fem_operator.FiredrakeJaxOperator
+    collections.abc.Callable
         A JAX custom operator that wraps the reduced functional `F`.
     """
     petsctools.cite("Bouziani2024")
@@ -130,12 +128,12 @@ def _extract_function_space(x: Union[float, Function]) -> Union[WithGeometry, No
 
     Parameters
     ----------
-    x
+    x : float | firedrake.function.Function | firedrake.cofunction.Cofunction
         Firedrake object from which to extract the function space.
 
     Returns
     -------
-    firedrake.functionspaceimpl.WithGeometry or None
+    firedrake.functionspaceimpl.WithGeometryBase | None
         Extracted function space.
     """
     if isinstance(x, (Function, Cofunction)):
@@ -143,7 +141,7 @@ def _extract_function_space(x: Union[float, Function]) -> Union[WithGeometry, No
     elif isinstance(x, float):
         return None
     else:
-        raise ValueError("Cannot infer the function space of %s" % x)
+        raise ValueError(f"Cannot infer the function space of {x}")
 
 
 def to_jax(x: Union[Function, Constant], gather: Optional[bool] = False, batched: Optional[bool] = False, **kwargs) -> "jax.Array":
@@ -151,16 +149,17 @@ def to_jax(x: Union[Function, Constant], gather: Optional[bool] = False, batched
 
     Parameters
     ----------
-    x
+    x : int | float | firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.constant.Constant
         Firedrake object to convert.
-    gather
-             If True, gather data from all processes
-    batched
-              If True, add a batch dimension to the tensor
-    kwargs
-             Additional arguments to be passed to the :class:`jax.Array` constructor such as:
-                - device: device on which the tensor is allocated
-                - dtype: the desired data type of returned tensor (default: type of `x.dat.data`)
+    gather : bool
+        If True, gather data from all processes.
+    batched : bool
+        If True, add a batch dimension to the tensor.
+    **kwargs
+        Additional arguments to be passed to the :class:`jax.Array` constructor such as:
+
+        - device: device on which the tensor is allocated
+        - dtype: the desired data type of returned tensor (default: type of `x.dat.data`).
 
     Returns
     -------
@@ -187,7 +186,7 @@ def to_jax(x: Union[Function, Constant], gather: Optional[bool] = False, batched
             kwargs['dtype'] = jnp.double
         return jnp.array(x, **kwargs)
     else:
-        raise ValueError("Cannot convert %s to a JAX tensor" % str(type(x)))
+        raise ValueError(f"Cannot convert {str(type(x))} to a JAX tensor")
 
 
 def from_jax(x: "jax.Array", V: Optional[WithGeometry] = None) -> Union[Function, Constant]:
@@ -195,14 +194,14 @@ def from_jax(x: "jax.Array", V: Optional[WithGeometry] = None) -> Union[Function
 
     Parameters
     ----------
-    x
+    x : jax.Array
         JAX tensor to convert.
-    V
-        Function space of the corresponding :class:`.Function` or None when `x` is to be mapped to a :class:`.Constant`.
+    V : firedrake.functionspaceimpl.WithGeometryBase | None
+        Function space of the corresponding :class:`firedrake.function.Function` or None when `x` is to be mapped to a :class:`.Constant`.
 
     Returns
     -------
-    firedrake.function.Function or firedrake.constant.Constant
+    firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.constant.Constant
         Firedrake object representing the JAX tensor `x`.
     """
 

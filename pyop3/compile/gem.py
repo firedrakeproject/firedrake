@@ -91,9 +91,10 @@ class GemExecutable(Executable):
         cppargs = (
         )
         ldargs = (
+            *(f"-L{libdir}" for libdir in self.compiler_options.lib_dirs),
+            *(f"-Wl,-rpath,{libdir}" for libdir in self.compiler_options.lib_dirs),
+            *(f"-l{lib}" for lib in self.compiler_options.libs),
             "-lm",
-            *(f"-L{libdir}" for libdir in self.lib_dirs),
-            *(f"-l{lib}" for lib in self.libs),
         )
 
         # NOTE: no - instead of this inspect the compiler parameters!!!
@@ -520,14 +521,14 @@ class GemCompiler(Pyop3Compiler):
     def lower_expr(self, expr, iname_maps, *, intent=READ, paths=None, is_index=False) -> pym.Expression:
         return _lower_expr(expr, iname_maps, self.loop_indices, intent=intent, paths=paths, context=self, is_index=is_index)
 
-    def finalize_kernel(self, function_name, compiler_parameters, cc_options):
+    def finalize_kernel(self, function_name, compiler_parameters, compiler_options):
         buffer_arguments = utils.invert_mapping(self.kernel_names)
         executable = GemExecutable(
             self.instructions,
             buffer_arguments,
             compiler_parameters,
             frozenset(self._parallel_indices),
-            **cc_options
+            compiler_options=compiler_options,
         )
 
         return (

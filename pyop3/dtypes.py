@@ -1,22 +1,15 @@
 import collections
 import ctypes
+import functools
 
 import loopy as lp
 import numpy
-import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
 
 IntType = numpy.dtype(PETSc.IntType)
 RealType = numpy.dtype(PETSc.RealType)
 ScalarType = numpy.dtype(PETSc.ScalarType)
-
-
-
-
-# dtypes can either be a numpy dtype object or just a class deriving from np.number
-# return isinstance(obj, np.dtype) or issubclass(obj, np.number)
-DTypeT = np.dtype | type
 
 
 DTypeLimit = collections.namedtuple("DTypeLimit", ["min", "max"])
@@ -52,36 +45,49 @@ def get_mpi_dtype(numpy_dtype, cdim=1):
         return _MPI_types.setdefault(key, (typ, builtin))
 
 
+# This is some magic lifted from PyOP2. It lets us do reductions using complex dtypes.
 _numpy_types = {}
 
 
-def as_numpy_dtype(mpi_dtype):
-    """Return the numpy datatype corresponding to the MPI datatype.
+def _get_dtype(datatype):
+    """Get a numpy datatype corresponding to an MPI datatype.
 
-    This only works for contiguous datatypes.
-
-    """
+    Only works for contiguous datatypes."""
     try:
         # possibly unsafe if handles are recycled, but OK, because we
         # hold on to the contig types
-        return _numpy_types[mpi_dtype.py2f()]
+        return _numpy_types[datatype.py2f()]
     except KeyError:
-        base, combiner, _ = mpi_dtype.decode()
+        base, combiner, _ = datatype.decode()
         while combiner == "DUP":
             base, combiner, _ = base.decode()
-        if combiner != "CONTIGUOUS":
-            raise RuntimeError("Can only handle contiguous types")
+        # Allow for "NAMED", too, for complex scalar {MAX, MIN}.
+        # if not (combiner == "CONTIGUOUS" or (complex_mode and combiner == "NAMED")):
+        #     raise RuntimeError(
+        #         f"Can only handle contiguous types or named types for complex scalar: "
+        #         f"found combiner={combiner}"
+        #     )
         try:
             tdict = MPI.__TypeDict__
         except AttributeError:
             tdict = MPI._typedict
-
         tdict = dict((v.py2f(), k) for k, v in tdict.items())
         try:
             base = tdict[base.py2f()]
         except KeyError:
             raise RuntimeError("Unhandled base datatype %r", base)
-        return _numpy_types.setdefault(mpi_dtype.py2f(), base)
+        return _numpy_types.setdefault(datatype.py2f(), base)
+
+
+def reduction_op(op, invec, inoutvec, datatype):
+    dtype = _get_dtype(datatype)
+    invec = numpy.frombuffer(invec, dtype=dtype)
+    inoutvec = numpy.frombuffer(inoutvec, dtype=dtype)
+    inoutvec[:] = op(invec, inoutvec)
+
+
+_contig_min_op = MPI.Op.Create(functools.partial(reduction_op, numpy.minimum), commute=True)
+_contig_max_op = MPI.Op.Create(functools.partial(reduction_op, numpy.maximum), commute=True)
 
 
 def as_cstr(dtype):
@@ -141,7 +147,7 @@ def dtype_limits(dtype):
         try:
             info = numpy.iinfo(dtype)
         except ValueError as e:
-            raise ValueError("Unable to determine numeric limits from %s" % dtype) from e
+            raise ValueError(f"Unable to determine numeric limits from {dtype}") from e
     return DTypeLimit(info.min, info.max)
 
 

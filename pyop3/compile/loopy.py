@@ -7,6 +7,7 @@ import dataclasses
 import functools
 import numbers
 import os
+from collections.abc import Hashable
 from functools import cached_property
 from typing import Any
 
@@ -20,17 +21,13 @@ from petsc4py import PETSc
 import pyop3.axis_tree
 import pyop3.buffer
 import pyop3.cache
+import pyop3.cc
 import pyop3.config
 import pyop3.constants
 import pyop3.dtypes
 import pyop3.expr
 from pyop3 import mpi, utils
-from pyop3.axis_tree.tree import (
-    UNIT_AXIS_TREE,
-    IndexedAxisTree,
-)
 from pyop3.buffer import (
-    AbstractBuffer,
     NullBuffer,
     PetscMatBuffer,
 )
@@ -56,6 +53,7 @@ from pyop3.compile.transform import (
     with_likwid_markers,
     with_petsc_event,
 )
+
 # FIXME this needs to be synchronised with TSFC, tricky
 # shared base package? or both set by Firedrake - better solution
 LOOPY_TARGET = lp.CWithGNULibcTarget()
@@ -77,17 +75,12 @@ class LoopyExecutable(Executable):
     def _callable(self) -> collections.abc.Callable[[int, ...], None]:
         """Compile the code and return a function pointer."""
         # ideally move this logic somewhere else
-        cppargs = (
-            *petsctools.get_petsc_dirs(prefix="-I", subdir="include"),
-            *(f"-I{incdir}" for incdir in self.include_dirs),
-        )
+        cppargs = tuple(f"-I{incdir}" for incdir in self.compiler_options.include_dirs)
         ldargs = (
-            *petsctools.get_petsc_dirs(prefix="-L", subdir="lib"),
-            *petsctools.get_petsc_dirs(prefix="-Wl,-rpath,", subdir="lib"),
-            "-lpetsc",
+            *(f"-L{libdir}" for libdir in self.compiler_options.lib_dirs),
+            *(f"-Wl,-rpath,{libdir}" for libdir in self.compiler_options.lib_dirs),
+            *(f"-l{lib}" for lib in self.compiler_options.libs),
             "-lm",
-            *(f"-L{libdir}" for libdir in self.lib_dirs),
-            *(f"-l{lib}" for lib in self.libs),
         )
 
         # NOTE: no - instead of this inspect the compiler parameters!!!
@@ -110,7 +103,9 @@ class LoopyExecutable(Executable):
 
     @cached_property
     def _device_code(self):
-        return _loopy_to_c_string(self)
+        # Not cached: loopy translation units have unsafe hashes, for example the
+        # assumptions can be either "[p_0, p_1] -> {  :  }" or "[p_1, p_0] -> {  :  }"
+        return lp.generate_code_v2(self.translation_unit).device_code()
 
     @cached_property
     def arguments(self):  # arg_names
@@ -144,22 +139,6 @@ def _(mat: PETSc.Mat, /) -> int:
     assert mat.type != PETSc.Mat.Type.PYTHON, \
         "Python-type mats should be unpacked by now"
     return mat.handle
-
-
-# TODO: This should probably get folded into '_compile_static', otherwise we
-# have to get the translation unit from cache, hash it, then get the thing
-# we actually want from the cache.
-@pyop3.cache.memory_cache(
-    hashkey=lambda ex: utils._loopy_key_builder(ex.translation_unit),
-    get_comm=lambda ex: ex.comm,
-)
-@pyop3.cache.disk_only_cache(
-    hashkey=lambda ex: utils._loopy_key_builder(ex.translation_unit),
-    get_comm=lambda ex: ex.comm,
-    bcast=True,
-)
-def _loopy_to_c_string(executable: LoopyExecutable) -> str:
-    return lp.generate_code_v2(executable.translation_unit).device_code()
 
 
 @functools.singledispatch
@@ -204,8 +183,8 @@ def _(mul: pyop3.expr.Mul, /, *args, **kwargs) -> pym.Expression:
     return _lower_expr(mul.a, *args, **kwargs) * _lower_expr(mul.b, *args, **kwargs)
 
 
-@_lower_expr.register(pyop3.expr.Modulo)
-def _(mod: pyop3.expr.Mod, /, *args, **kwargs) -> pym.Expression:
+@_lower_expr.register
+def _(mod: pyop3.expr.Modulo, /, *args, **kwargs):
     return _lower_expr(mod.a, *args, **kwargs) % _lower_expr(mod.b, *args, **kwargs)
 
 
@@ -385,6 +364,8 @@ class LACallable(lp.ScalarCallable, metaclass=abc.ABCMeta):
     def emit_call_insn(self, insn, target, expression_to_code_mapper):
         assert self.is_ready_for_codegen()
         assert isinstance(insn, lp.CallInstruction)
+        assert self.arg_id_to_dtype is not None
+        assert self.arg_id_to_descr is not None
 
         parameters = insn.expression.parameters
 
@@ -456,7 +437,13 @@ class LoopyCompiler(Pyop3Compiler):
         self._last_insn_id = None # determine dependence
 
         # initializer hash -> temporary name
-        self._reusable_temporaries: dict[int, str] = {}
+        self._reusable_temporaries: dict[Hashable, str] = {}
+
+        # Local kernels can call C standard library functions (e.g. 'creal') without including their headers.
+        self._preambles: dict[str, str] = {
+            "20_complex": "#include <complex.h>",
+            "20_math": "#include <math.h>",
+        }
 
     @property
     def domains(self) -> tuple:
@@ -474,7 +461,7 @@ class LoopyCompiler(Pyop3Compiler):
     def subkernels(self) -> tuple:
         return tuple(self._subkernels)
 
-    def add_subkernel(self, subkernel): 
+    def add_subkernel(self, subkernel):
         self._subkernels.append(subkernel)
 
     def var(self, iname: str, *args) -> pym.primitives.Variable:
@@ -544,7 +531,7 @@ class LoopyCompiler(Pyop3Compiler):
 
         return name_in_kernel
 
-    def add_opaque(self, opaque: OpaqueTerminal, intent) -> str:
+    def add_opaque(self, opaque: pyop3.expr.OpaqueTerminal, intent) -> str:
         if opaque in self.kernel_names:
             return self.kernel_names[opaque]
 
@@ -578,7 +565,7 @@ class LoopyCompiler(Pyop3Compiler):
         iname_maps,
         *,
         intent,
-    ) -> pym.Expression: 
+    ):
         name_in_kernel = self.add_buffer(buffer_view, intent)
 
         buffer = buffer_view.buffer
@@ -615,7 +602,7 @@ class LoopyCompiler(Pyop3Compiler):
             return pym.primitives.If(is_negative, -1, subscript)
         else:
             return subscript
-    
+
     def maybe_multiindex(self, buffer, offset_expr):
         # hack to handle the facbuffer.t that temporaries can have shape but we want to
         # linearly index it here
@@ -682,11 +669,12 @@ class LoopyCompiler(Pyop3Compiler):
         # TODO: move into this class
         return _lower_expr(expr, iname_maps, self.loop_indices, intent=intent, paths=paths, context=self)
 
-    def finalize_kernel(self, function_name, compiler_parameters, cc_options):
-        preambles = [
-            ("20_debug", "#include <stdio.h>"),  # dont always inject
-            ("30_petsc", "#include <petsc.h>"),  # perhaps only if petsc callable used?
-        ]
+    def finalize_kernel(self, function_name, compiler_parameters, compiler_options):
+        # Include the headers of every library that the code is linked against.
+        preambles = {
+            **self._preambles,
+            **{f"30_{header}": f"#include <{header}>" for header in compiler_options.headers},
+        }
 
         # add a no-op instruction touching all of the kernel arguments so they are
         # not silently dropped
@@ -707,7 +695,7 @@ class LoopyCompiler(Pyop3Compiler):
             name=function_name,
             target=LOOPY_TARGET,
             lang_version=LOOPY_LANG_VERSION,
-            preambles=preambles,
+            preambles=tuple(preambles.items()),
         )
         translation_unit = lp.merge((translation_unit, *self.subkernels))
 
@@ -721,7 +709,7 @@ class LoopyCompiler(Pyop3Compiler):
         translation_unit = translation_unit.with_kernel(entrypoint)
 
         if compiler_parameters.add_petsc_event:
-            petsc_events = (loopy_code.default_entrypoint.name,)
+            petsc_events = (function_name,)
         else:
             petsc_events = ()
 
@@ -734,7 +722,7 @@ class LoopyCompiler(Pyop3Compiler):
             LoopyExecutable(
                 translation_unit.with_kernel(entrypoint),
                 petsc_events=petsc_events,
-                **cc_options,
+                compiler_options=compiler_options,
             ),
             sorted_kernel_names,
             self.buffer_intents,

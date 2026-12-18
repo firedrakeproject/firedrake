@@ -7,16 +7,13 @@ import math
 from scipy.special import factorial
 import petsctools
 from loopy import generate_code_v2
-import loopy as lp
 import pyop3 as op3
-import tsfc
 import firedrake
 from firedrake.mesh import extract_mesh_topologies
 from firedrake.pack import pack
 from firedrake.tsfc_interface import compile_form
 from firedrake.adjoint.transformed_functional import L2Cholesky
 from firedrake.functionspaceimpl import WithGeometry
-from firedrake.slate.slac.compiler import BLASLAPACK_LIB, BLASLAPACK_INCLUDE
 from firedrake.bcs import BCBase
 from firedrake import (
     grad, inner, avg, action, outer,
@@ -47,7 +44,7 @@ class NoiseBackendBase:
     Generating the samples on the function space :math:`V` requires the following steps:
 
     1. On each element generate a white noise sample :math:`z_{e}\sim\mathcal{N}(0, I)`
-       over all DoFs in the element. Equivalantly, generate the sample on the
+       over all DoFs in the element. Equivalently, generate the sample on the
        discontinuous superspace :math:`V_{d}^{*}` containing :math:`V^{*}`.
        (i.e. ``Vd.ufl_element() = BrokenElement(V.ufl_element``).
 
@@ -62,12 +59,12 @@ class NoiseBackendBase:
 
     Parameters
     ----------
-    V :
+    V : firedrake.functionspaceimpl.WithGeometryBase
         The :func:`~.firedrake.functionspace.FunctionSpace` to generate the samples in.
-    rng :
+    rng : ``firedrake.randomfunctiongen.Generator`` | None
         The :mod:`RandomGenerator <firedrake.randomfunctiongen>` to generate the samples
         on the discontinuous superspace.
-    seed :
+    seed : int | None
         Seed for the :mod:`RandomGenerator <firedrake.randomfunctiongen>`.
         Ignored if ``rng`` is given.
 
@@ -89,58 +86,61 @@ class NoiseBackendBase:
     def sample(self, *, rng=None,
                tensor: Function | Cofunction | None = None,
                apply_riesz: bool = False):
-        """
+        r"""
         Generate a white noise sample.
 
         Parameters
         ----------
-        rng :
+        rng : firedrake.adjoint.covariance_operator.WhiteNoiseGenerator | None
             A :mod:`RandomGenerator <firedrake.randomfunctiongen>` to use for
             sampling IID vectors.  If ``None`` then ``self.rng`` is used.
 
-        tensor :
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Optional location to place the result into.
 
-        apply_riesz :
+        apply_riesz : bool
             Whether to apply the L2 Riesz map to return a sample in :math:`V`.
 
         Returns
         -------
-        Function | Cofunction :
-            The white noise sample in :math:`V`
+        firedrake.function.Function | firedrake.cofunction.Cofunction
+            The white noise sample in :math:`V`.
         """
         raise NotImplementedError
 
     @property
     def broken_space(self):
-        """
-        The discontinuous superspace containing :math:`V`, ``self.function_space``.
+        r"""
+        Return the discontinuous superspace containing :math:`V`, ``self.function_space``.
         """
         return self._Vb
 
     @property
     def function_space(self):
-        """The function space that the noise will be generated on.
+        r"""
+        Return the function space that the noise will be generated on.
         """
         return self._V
 
     @property
     def rng(self):
-        """The :mod:`RandomGenerator <firedrake.randomfunctiongen>` to generate the
+        r"""
+        Return the :mod:`RandomGenerator <firedrake.randomfunctiongen>` to generate the
         IID sample on the broken function space.
         """
         return self._rng
 
     @cached_property
     def riesz_map(self):
-        """A :class:`~firedrake.cofunction.RieszMap` to cache the solver
-        for :meth:`~firedrake.cofunction.Cofunction.riesz_representation`.
+        r"""
+        Return a :class:`firedrake.cofunction.RieszMap` to cache the solver
+        for :meth:`firedrake.cofunction.Cofunction.riesz_representation`.
         """
         return RieszMap(self.function_space, "L2", constant_jacobian=True)
 
 
 class Pyop3NoiseBackend(NoiseBackendBase):
-    """
+    r"""
     A pyop3 based implementation of a mass matrix square root
     for generating white noise.
 
@@ -173,53 +173,30 @@ class Pyop3NoiseBackend(NoiseBackendBase):
         name = mass_ker.kinfo.kernel.name
         blocksize = mass_ker.kinfo.kernel.code[name].args[0].shape[0]
 
-        preamble = dedent(
-            f"""\
-            extern void dpotrf_(char *UPLO,
-                                int *N,
-                                double *A,
-                                int *LDA,
-                                int *INFO);
-
-            extern void dgemv_(char *TRANS,
-                               int *M,
-                               int *N,
-                               double *ALPHA,
-                               double *A,
-                               int *LDA,
-                               double *X,
-                               int *INCX,
-                               double *BETA,
-                               double *Y,
-                               int *INCY);
-
-            {mass_code}
-            """
-        )
         cholesky_code = dedent(
             f"""\
             char uplo[1];
-            int32_t N = {blocksize}, LDA = {blocksize}, INFO = 0;
+            PetscBLASInt N = {blocksize}, LDA = {blocksize}, INFO = 0;
             int32_t i=0, j=0;
             uplo[0] = 'u';
             double H[{blocksize}*{blocksize}] = {{{{ 0.0 }}}};
 
             char trans[1];
-            int32_t stride = 1;
+            PetscBLASInt stride = 1;
             double scale = 1.0;
             double zero = 0.0;
 
             {mass_ker.kinfo.kernel.name}(H, coords);
 
             uplo[0] = 'u';
-            dpotrf_(uplo, &N, H, &LDA, &INFO);
+            LAPACKpotrf_(uplo, &N, H, &LDA, &INFO);
             for (int i = 0; i < N; i++)
                 for (int j = 0; j < N; j++)
                     if (j>i)
                         H[i*N + j] = 0.0;
 
             trans[0] = 'T';
-            dgemv_(trans, &N, &N, &scale, H, &LDA, z, &stride, &zero, b, &stride);
+            BLASgemv_(trans, &N, &N, &scale, H, &LDA, z, &stride, &zero, b, &stride);
             """
         )
 
@@ -231,9 +208,8 @@ class Pyop3NoiseBackend(NoiseBackendBase):
                 ("b", "double", op3.INC),
                 ("coords", "double", op3.READ),
             ],
-            preambles=[("20_preamble", preamble)],
-            include_dirs=BLASLAPACK_INCLUDE,
-            libs=BLASLAPACK_LIB,
+            preambles=[("20_mass", mass_code)],
+            libraries=(*mass_ker.kinfo.kernel.compiler_options.libraries, op3.cc.LIBBLASLAPACK),
         )
 
     def sample(self, *, rng=None,
@@ -270,7 +246,7 @@ class Pyop3NoiseBackend(NoiseBackendBase):
 
 
 class PetscNoiseBackend(NoiseBackendBase):
-    """
+    r"""
     A PETSc based implementation of a mass matrix square root action
     for generating white noise.
 
@@ -292,15 +268,10 @@ class PetscNoiseBackend(NoiseBackendBase):
     def interpolator(self):
         return firedrake.get_interpolator(firedrake.interpolate(TestFunction(self.function_space), self.Cz))
 
-        v, = self.arguments()
-        interp = interpolate(v, expression, **kwargs)
-        return assemble(interp, tensor=self, ad_block_tag=ad_block_tag)
-
     @_with_mesh_heavy_cache
     def sample(self, *, rng=None,
                tensor: Function | Cofunction | None = None,
                apply_riesz: bool = False):
-        V = self.function_space
         rng = rng or self.rng
 
         # z
@@ -326,20 +297,20 @@ class PetscNoiseBackend(NoiseBackendBase):
 
 
 class VOMNoiseBackend(NoiseBackendBase):
-    """
+    r"""
     A mass matrix square root for generating white noise
     on a vertex only mesh.
+
+    See Also
+    --------
+    NoiseBackendBase
+    WhiteNoiseGenerator
 
     Notes
     -----
     Computationally this is a no-op because the mass matrix
     on a vertex only mesh is the identity, but we need a
     consistent interface with other white noise backends.
-
-    See Also
-    --------
-    NoiseBackendBase
-    WhiteNoiseGenerator
     """
     def sample(self, *, rng=None,
                tensor: Function | Cofunction | None = None,
@@ -360,7 +331,8 @@ class VOMNoiseBackend(NoiseBackendBase):
 
 
 class WhiteNoiseGenerator:
-    r"""Generate white noise samples.
+    r"""
+    A generator of white noise samples.
 
     Generates samples :math:`w\in V^{*}` with
     :math:`w\sim\mathcal{N}(0, M)`, where :math:`M` is
@@ -368,24 +340,16 @@ class WhiteNoiseGenerator:
 
     Parameters
     ----------
-    V :
-        The :class:`~firedrake.functionspace.FunctionSpace` to construct a
+    V : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`~firedrake.functionspaceimpl.WithGeometryBase` to construct a
         white noise sample on.
-    backend :
+    backend : type[firedrake.adjoint.covariance_operator.NoiseBackendBase]
         The backend to calculate and apply the mass matrix square root.
-    rng :
+    rng : ``firedrake.randomfunctiongen.Generator`` | None
         Initialised random number generator to use for sampling IID vectors.
-    seed :
+    seed : int | None
         Seed for the :mod:`RandomGenerator <firedrake.randomfunctiongen>`.
         Ignored if ``rng`` is given.
-
-    References
-    ----------
-    Croci, M. and Giles, M. B and Rognes, M. E. and Farrell, P. E., 2018:
-    "Efficient White Noise Sampling and Coupling for Multilevel Monte Carlo
-    with Nonnested Meshes". SIAM/ASA J. Uncertainty Quantification, Vol. 6,
-    No. 4, pp. 1630--1655.
-    https://doi.org/10.1137/18M1175239
 
     See Also
     --------
@@ -394,6 +358,14 @@ class WhiteNoiseGenerator:
     PetscNoiseBackend
     VOMNoiseBackend
     CovarianceOperatorBase
+
+    References
+    ----------
+    Croci, M. and Giles, M. B and Rognes, M. E. and Farrell, P. E., 2018:
+    "Efficient White Noise Sampling and Coupling for Multilevel Monte Carlo
+    with Nonnested Meshes". SIAM/ASA J. Uncertainty Quantification, Vol. 6,
+    No. 4, pp. 1630--1655.
+    https://doi.org/10.1137/18M1175239
     """
 
     def __init__(self, V: WithGeometry,
@@ -419,25 +391,25 @@ class WhiteNoiseGenerator:
     def sample(self, *, rng=None,
                tensor: Function | Cofunction | None = None,
                apply_riesz: bool = False):
-        """
+        r"""
         Generate a white noise sample.
 
         Parameters
         ----------
-        rng :
+        rng : firedrake.adjoint.covariance_operator.WhiteNoiseGenerator | None
             A :mod:`RandomGenerator <firedrake.randomfunctiongen>` to use for
             sampling IID vectors.  If ``None`` then ``self.rng`` is used.
 
-        tensor :
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Optional location to place the result into.
 
-        apply_riesz :
+        apply_riesz : bool
             Whether to apply the L2 Riesz map to return a sample in :math:`V`.
 
         Returns
         -------
-        Function | Cofunction :
-            The white noise sample
+        firedrake.function.Function | firedrake.cofunction.Cofunction
+            The white noise sample.
         """
         return self.backend.sample(
             rng=rng, tensor=tensor, apply_riesz=apply_riesz)
@@ -446,14 +418,15 @@ class WhiteNoiseGenerator:
 # Auto-regressive function parameters
 
 def _validate_ar_order(m: int, dim: int):
-    """Validate that the requested order of autoregressive covariance
+    r"""
+    Validate that the requested order of autoregressive covariance
     approximation is well defined for the spatial dimension.
 
     Parameters
     ----------
-    m :
+    m : int
         Order of autoregressive function.
-    dim :
+    dim : int
         Topological dimension of the mesh.
 
     Raises
@@ -472,20 +445,21 @@ def _validate_ar_order(m: int, dim: int):
 
 
 def lengthscale_m(Lar: float, m: int, dim: int):
-    """Daley-equivalent lengthscale of m-th order autoregressive function.
+    r"""
+    Return the Daley-equivalent lengthscale of an m-th order autoregressive function.
 
     Parameters
     ----------
-    Lar :
+    Lar : float
         Target Daley correlation lengthscale.
-    m :
+    m : int
         Order of autoregressive function.
-    dim :
+    dim : int
         Topological dimension of the mesh.
 
     Returns
     -------
-    L : float
+    float
         Lengthscale parameter for autoregressive function.
 
     Raises
@@ -499,20 +473,21 @@ def lengthscale_m(Lar: float, m: int, dim: int):
 
 
 def lambda_m(Lar: float, m: int, dim: int):
-    """Normalisation factor for autoregressive function.
+    r"""
+    Return the normalisation factor for an autoregressive function.
 
     Parameters
     ----------
-    Lar :
+    Lar : float
         Target Daley correlation lengthscale.
-    m :
+    m : int
         Order of autoregressive function.
-    dim :
+    dim : int
         Topological dimension of the mesh.
 
     Returns
     -------
-    lambda : float
+    float
         Normalisation coefficient for autoregressive correlation operator.
 
     Raises
@@ -538,20 +513,21 @@ def lambda_m(Lar: float, m: int, dim: int):
 
 
 def kappa_m(Lar: float, m: int, dim: int):
-    """Diffusion coefficient for autoregressive function.
+    r"""
+    Return the diffusion coefficient for an autoregressive function.
 
     Parameters
     ----------
-    Lar :
+    Lar : float
         Target Daley correlation lengthscale.
-    m :
+    m : int
         Order of autoregressive function.
-    dim :
+    dim : int
         Topological dimension of the mesh.
 
     Returns
     -------
-    kappa : float
+    float
         Diffusion coefficient for autoregressive covariance operator.
 
     Raises
@@ -565,7 +541,7 @@ def kappa_m(Lar: float, m: int, dim: int):
 
 class CovarianceOperatorBase:
     r"""
-    Abstract base class for a covariance operator B where
+    Abstract base class for a covariance operator B.
 
     .. math::
 
@@ -603,18 +579,20 @@ class CovarianceOperatorBase:
     AutoregressiveCovariance
     CovarianceMatCtx
     CovarianceMat
-    ~firedrake.preconditioners.covariance.CovariancePC
+    firedrake.preconditioners.covariance.CovariancePC
     """
 
     @abc.abstractmethod
     def rng(self):
-        """:class:`~.WhiteNoiseGenerator` for generating samples.
+        r"""
+        Return :class:`~.WhiteNoiseGenerator` for generating samples.
         """
         raise NotImplementedError
 
     @abc.abstractmethod
     def function_space(self):
-        """The function space V that the covariance operator maps to.
+        r"""
+        Return the function space V that the covariance operator maps to.
         """
         raise NotImplementedError
 
@@ -626,10 +604,10 @@ class CovarianceOperatorBase:
 
         Parameters
         ----------
-        rng :
+        rng : firedrake.adjoint.covariance_operator.WhiteNoiseGenerator | None
             Generator for the white noise sample.
             If not provided then ``self.rng`` will be used.
-        tensor :
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Optional location to place the result into.
 
         Returns
@@ -642,42 +620,44 @@ class CovarianceOperatorBase:
             " example by calculating w=B^{1/2}z with z~N(0, I)")
 
     def norm(self, x: Function):
-        r"""Return the weighted norm :math:`\|x\|_{B^{-1}} = x^{T}B^{-1}x`.
+        r"""
+        Return the weighted norm :math:`\|x\|_{B^{-1}} = x^{T}B^{-1}x`.
 
         Default implementation uses ``apply_inverse`` to first calculate
-        the :class:`~firedrake.cofunction.Cofunction` :math:`y = B^{-1}x`,
+        the :class:`firedrake.cofunction.Cofunction` :math:`y = B^{-1}x`,
         then returns :math:`y(x)`.
 
         Inheriting classes may provide more efficient specialisations.
 
         Parameters
         ----------
-        x :
-            The :class:`~firedrake.function.Function` to take the norm of.
+        x : firedrake.function.Function
+            The :class:`firedrake.function.Function` to take the norm of.
 
         Returns
         -------
-        pyadjoint.AdjFloat :
+        pyadjoint.adjfloat.AdjFloat
             The norm of ``x``.
         """
         return self.apply_inverse(x)(x)
 
     def apply_inverse(self, x: Function, *,
                       tensor: Cofunction | None = None):
-        r"""Return :math:`y = B^{-1}x` where B is the covariance operator.
+        r"""
+        Return :math:`y = B^{-1}x` where B is the covariance operator.
         :math:`B^{-1}: V \to V^{*}`.
 
         Parameters
         ----------
-        x :
-            The :class:`~firedrake.function.Function` to apply the inverse to.
-        tensor :
+        x : firedrake.function.Function
+            The :class:`firedrake.function.Function` to apply the inverse to.
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Optional location to place the result into.
 
         Returns
         -------
         firedrake.cofunction.Cofunction :
-            The result of :math:`B^{-1}x`
+            The result of :math:`B^{-1}x`.
         """
         raise NotImplementedError(
             "Inverse of B not implemented. You probably"
@@ -685,21 +665,22 @@ class CovarianceOperatorBase:
 
     def apply_action(self, x: Cofunction, *,
                      tensor: Function | None = None):
-        r"""Return :math:`y = Bx` where B is the covariance operator.
+        r"""
+        Return :math:`y = Bx` where B is the covariance operator.
         :math:`B: V^{*} \to V`.
 
         Parameters
         ----------
-        x :
-            The :class:`~firedrake.cofunction.Cofunction` to apply
+        x : firedrake.cofunction.Cofunction
+            The :class:`firedrake.cofunction.Cofunction` to apply
             the action to.
-        tensor :
+        tensor : firedrake.function.Function | firedrake.cofunction.Cofunction | None
             Optional location to place the result into.
 
         Returns
         -------
         firedrake.function.Function :
-            The result of :math:`B^{-1}x`
+            The result of :math:`B^{-1}x`.
         """
         raise NotImplementedError(
             "Action of B not implemented. You probably"
@@ -707,7 +688,7 @@ class CovarianceOperatorBase:
 
 
 class MixedCovarianceOperator(CovarianceOperatorBase):
-    """
+    r"""
     A block-diagonal covariance operator that acts component-wise on a mixed function space.
 
     The norm, sample, action, and inverse methods of this covariance operator will
@@ -715,16 +696,16 @@ class MixedCovarianceOperator(CovarianceOperatorBase):
 
     Parameters
     ----------
-    W :
+    W : firedrake.functionspaceimpl.WithGeometryBase
         The MixedFunctionSpace that this covariance operator acts on.
-    subcovariances :
+    subcovariances : collections.abc.Iterable[firedrake.adjoint.covariance_operator.CovarianceOperatorBase]
         The covariance operators for each component of W.
 
     See Also
     --------
     CovarianceOperatorBase
     CovarianceMat
-    ~firedrake.preconditioners.covariance.CovariancePC
+    firedrake.preconditioners.covariance.CovariancePC
     """
     def __init__(self, W: WithGeometry, subcovariances: Iterable[CovarianceOperatorBase]):
         if len(subcovariances) != len(W.subspaces):
@@ -748,7 +729,9 @@ class MixedCovarianceOperator(CovarianceOperatorBase):
 
     @property
     def subcovariances(self):
-        """The covariance operators for each component of the mixed space."""
+        r"""
+        Return the covariance operators for each component of the mixed space.
+        """
         return self._subcovariances
 
     def rng(self):
@@ -803,7 +786,7 @@ class AutoregressiveCovariance(CovarianceOperatorBase):
 
         B^{-1}: V \to V^{*} = (1/\lambda)M(M^{-1}K)^{m}(1/\lambda)
 
-    This formulation leads to an efficient implementations for :math:`B^{1/2}`
+    This formulation leads to an efficient implementation for :math:`B^{1/2}`
     by taking only m/2 steps of the diffusion operator. This can be used
     to calculate weighted norms and sample from :math:`\mathcal{N}(0,B)`.
 
@@ -818,18 +801,18 @@ class AutoregressiveCovariance(CovarianceOperatorBase):
 
     Parameters
     ----------
-    V :
+    V : firedrake.functionspaceimpl.WithGeometryBase
         The function space that the covariance operator maps into.
-    L :
+    L : float | firedrake.constant.Constant
         The correlation lengthscale.
-    sigma :
+    sigma : float | firedrake.constant.Constant
         The standard deviation.
-    m :
+    m : int
         The number of diffusion operator steps.
         Equal to the order of the autoregressive function kernel.
-    rng :
+    rng : firedrake.adjoint.covariance_operator.WhiteNoiseGenerator | None
         White noise generator to seed generating correlated samples.
-    seed :
+    seed : int | None
         Seed for the :mod:`RandomGenerator <firedrake.randomfunctiongen>`.
         Ignored if ``rng`` is given.
     form : AutoregressiveCovariance.DiffusionForm | ufl.Form | None
@@ -837,19 +820,27 @@ class AutoregressiveCovariance(CovarianceOperatorBase):
         :func:`.diffusion_form` will be used to generate the diffusion
         form. Otherwise assumed to be a ufl.Form on ``V``.
         Defaults to ``AutoregressiveCovariance.DiffusionForm.CG``.
-    weight :
+    weight : float | firedrake.constant.Constant
         Weighting to normalise the diffusion operator into a correlation operator.
         Defaults to 1. Only used if ``form`` is a ``ufl.Form``.
-    bcs :
+    bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
         Boundary conditions for the diffusion operator.
-    solver_parameters :
+    solver_parameters : dict | None
         The PETSc options for the diffusion operator solver.
-    options_prefix :
+    options_prefix : str | None
         The options prefix for the diffusion operator solver.
-    mass_parameters :
+    mass_parameters : dict | None
         The PETSc options for the mass matrix solver.
-    mass_prefix :
-        The options prefix for the matrix matrix solver.
+    mass_prefix : str | None
+        The options prefix for the mass matrix solver.
+
+    See Also
+    --------
+    WhiteNoiseGenerator
+    CovarianceOperatorBase
+    CovarianceMat
+    firedrake.preconditioners.covariance.CovariancePC
+    diffusion_form
 
     References
     ----------
@@ -857,19 +848,11 @@ class AutoregressiveCovariance(CovarianceOperatorBase):
     application to isotropic and anisotropic correlation modelling in variational
     assimilation". Q. J. R. Meteorol. Soc. 139: 242–260, January 2013 Part A.
     https://doi.org/10.1002/qj.1955
-
-    See Also
-    --------
-    WhiteNoiseGenerator
-    CovarianceOperatorBase
-    CovarianceMat
-    ~firedrake.preconditioners.covariance.CovariancePC
-    diffusion_form
     """
     petsctools.cite("Weaver2013")
 
     class DiffusionForm(Enum):
-        """
+        r"""
         The diffusion operator formulation.
 
         See Also
@@ -1025,8 +1008,8 @@ class AutoregressiveCovariance(CovarianceOperatorBase):
 def diffusion_form(u, v, kappa: Constant | Function,
                    formulation: AutoregressiveCovariance.DiffusionForm,
                    cell_size=None):
-    """
-    Convenience function for common diffusion forms.
+    r"""
+    Construct common diffusion forms.
 
     Currently provides:
 
@@ -1034,24 +1017,23 @@ def diffusion_form(u, v, kappa: Constant | Function,
 
     - Interior penalty method for discontinuous spaces.
 
-
     Parameters
     ----------
-    u :
+    u : ufl.argument.Argument
         :func:`~firedrake.ufl_expr.TrialFunction` to construct diffusion form with.
-    v :
+    v : ufl.argument.Argument
         :func:`~firedrake.ufl_expr.TestFunction` to construct diffusion form with.
-    kappa :
+    kappa : firedrake.constant.Constant | firedrake.function.Function
         The diffusion coefficient.
-    formulation :
+    formulation : firedrake.adjoint.covariance_operator.AutoregressiveCovariance.DiffusionForm
         The type of diffusion form.
-    cell_size :
+    cell_size : ufl.core.expr.Expr | None
         The cell size used to calculate the interior penalty stabilisation.
         Defaults to ``CellSize(mesh)``. Ignored if formulation is ``CG``.
 
     Returns
     -------
-    ufl.Form :
+    ufl.Form
         The diffusion form over u and v.
 
     Raises
@@ -1089,7 +1071,7 @@ def diffusion_form(u, v, kappa: Constant | Function,
 
 class CovarianceMatCtx:
     r"""
-    A python Mat context for a covariance operator.
+    A Python Mat context for a covariance operator.
     Can apply either the action or inverse of the covariance.
 
     .. math::
@@ -1100,7 +1082,7 @@ class CovarianceMatCtx:
 
     Parameters
     ----------
-    covariance :
+    covariance : firedrake.adjoint.covariance_operator.CovarianceOperatorBase
         The covariance operator.
     operation : CovarianceMatCtx.Operation
         Whether the matrix applies the action or inverse of the covariance operator.
@@ -1111,10 +1093,10 @@ class CovarianceMatCtx:
     CovarianceOperatorBase
     AutoregressiveCovariance
     CovarianceMat
-    ~firedrake.preconditioners.covariance.CovariancePC
+    firedrake.preconditioners.covariance.CovariancePC
     """
     class Operation(Enum):
-        """
+        r"""
         The covariance operation to apply with this Mat.
 
         See Also
@@ -1122,7 +1104,7 @@ class CovarianceMatCtx:
         CovarianceOperatorBase
         AutoregressiveCovariance
         CovarianceMat
-        ~firedrake.preconditioners.covariance.CovariancePC
+        firedrake.preconditioners.covariance.CovariancePC
         """
         ACTION = 'action'
         INVERSE = 'inverse'
@@ -1135,6 +1117,7 @@ class CovarianceMatCtx:
         self.comm = V.mesh().comm
         self.covariance = covariance
         self.operation = operation
+        self._shift = 0
 
         primal = Function(V)
         dual = Function(V.dual())
@@ -1152,18 +1135,19 @@ class CovarianceMatCtx:
                 f"Unrecognised CovarianceMat operation {operation}")
 
     def mult(self, mat, x, y):
-        """Apply the action or inverse of the covariance operator
+        r"""
+        Apply the action or inverse of the covariance operator
         to x, putting the result in y.
 
         y is not guaranteed to be zero on entry.
 
         Parameters
         ----------
-        A : PETSc.Mat
+        mat : petsc4py.PETSc.Mat
             The PETSc matrix that self is the python context of.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             The vector acted on by the matrix.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             The result of the matrix action.
         """
         with self.x.dat.vec_wo as v:
@@ -1174,8 +1158,18 @@ class CovarianceMatCtx:
         with self.y.dat.vec_ro as v:
             v.copy(result=y)
 
+        if self._shift != 0:
+            y.axpy(self._shift, x)
+
+    def shift(self, A, alpha):
+        self._shift += alpha
+
+    def update(self, *args, **kwargs):
+        self._shift = 0
+
     def view(self, mat, viewer=None):
-        """View object. Method usually called by PETSc with e.g. -ksp_view.
+        r"""
+        View object. Method usually called by PETSc with e.g. ``-ksp_view``.
         """
         if viewer is None:
             return
@@ -1209,7 +1203,7 @@ class CovarianceMatCtx:
 def CovarianceMat(covariance: CovarianceOperatorBase,
                   operation: CovarianceMatCtx.Operation | None = None):
     r"""
-    A Mat for a covariance operator.
+    Create a Mat for a covariance operator.
     Can apply either the action or inverse of the covariance.
     This is a convenience function to create a PETSc.Mat with a :class:`.CovarianceMatCtx` Python context.
 
@@ -1221,15 +1215,15 @@ def CovarianceMat(covariance: CovarianceOperatorBase,
 
     Parameters
     ----------
-    covariance :
+    covariance : firedrake.adjoint.covariance_operator.CovarianceOperatorBase
         The covariance operator.
     operation : CovarianceMatCtx.Operation
         Whether the matrix applies the action or inverse of the covariance operator.
 
     Returns
     -------
-    PETSc.Mat :
-        The python type Mat with a :class:`CovarianceMatCtx` context.
+    petsc4py.PETSc.Mat
+        The Python type Mat with a :class:`CovarianceMatCtx` context.
 
     See Also
     --------
@@ -1237,7 +1231,7 @@ def CovarianceMat(covariance: CovarianceOperatorBase,
     AutoregressiveCovariance
     CovarianceMatCtx
     CovarianceMatCtx.Operation
-    ~firedrake.preconditioners.covariance.CovariancePC
+    firedrake.preconditioners.covariance.CovariancePC
     """
     ctx = CovarianceMatCtx(covariance, operation=operation)
 

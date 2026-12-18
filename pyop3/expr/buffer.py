@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import abc
 import functools
-import numbers
 import weakref
-from typing import ClassVar
+from collections.abc import Hashable
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from immutabledict import immutabledict as idict
@@ -18,7 +18,10 @@ from pyop3.collections import OrderedFrozenSet
 from pyop3.labeled_tree import is_subpath
 
 from .base import Expression, as_str
-from .tensor import CompositeDat, Dat, Scalar
+from .tensor import Dat, Scalar
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 # TODO: Should inherit from Terminal (but Terminal has odd attrs)
@@ -34,19 +37,17 @@ class BufferExpression(Expression, metaclass=abc.ABCMeta):
     def dtype(self) -> np.dtype:
         return self.buffer_view.buffer.dtype
 
-    # used?
-    def assign(self, other, *, _weakref: bool = True) -> ArrayAssignment:
+    def assign(self, other, *, _weakref: bool = True) -> pyop3.insn.Assignment:
         from pyop3.insn import Assignment
 
         assignee = weakref.ref(self) if _weakref else self
         return Assignment(assignee, other, "write")
 
-    # used?
-    def iassign(self, other, *, _weakref: bool = True) -> ArrayAssignment:
+    def iassign(self, other, *, _weakref: bool = True) -> pyop3.insn.Assignment:
         from pyop3.insn import Assignment
 
         assignee = weakref.ref(self) if _weakref else self
-        return Assignment(self, other, "inc")
+        return Assignment(assignee, other, "inc")
 
     @property
     def buffer(self) -> pyop3.buffer.AbstractBuffer:
@@ -83,11 +84,11 @@ class ScalarBufferExpression(BufferExpression):
     child_attrs = ()
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         return self.value
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         return self.value
 
     @property
@@ -127,7 +128,7 @@ class ScalarBufferExpression(BufferExpression):
     # }}}
 
     @property
-    def value(self) -> numbers.Number:
+    def value(self) -> NumberT:
         return self.buffer_view.buffer.data_ro.item()
 
 
@@ -166,7 +167,7 @@ class LinearDatBufferExpression(DatBufferExpression, LinearBufferExpression):
     def get_disk_cache_key(self, visitor) -> Hashable:
         return (type(self), visitor(self.buffer_view), visitor(self.layout))
 
-    def get_instruction_executor_cache_key (self, visitor) -> Hashable:
+    def get_instruction_executor_cache_key(self, visitor) -> Hashable:
         buffer_key = visitor(self.buffer_view)
         with visitor.identity_hash_buffers():
             layout_key = visitor(self.layout)
@@ -190,13 +191,13 @@ class LinearDatBufferExpression(DatBufferExpression, LinearBufferExpression):
     child_attrs = ("layout",)
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "max")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "min")
@@ -231,7 +232,7 @@ class NonlinearDatBufferExpression(DatBufferExpression, NonlinearBufferExpressio
         return (type(self), visitor(self.buffer_view), layouts_key)
 
     def collect_buffers(self, visitor):
-        return visitor(self.buffer_view).union(*(map(visitor, self.layouts.values()))) 
+        return visitor(self.buffer_view).union(*(map(visitor, self.layouts.values())))
 
     def __init__(self, buffer_view, layouts) -> None:
         if isinstance(buffer_view, pyop3.buffer.AbstractBuffer):
@@ -246,17 +247,16 @@ class NonlinearDatBufferExpression(DatBufferExpression, NonlinearBufferExpressio
     def comm(self):
         return self.buffer_view.comm
 
-
     # {{{ interface impls
 
     child_attrs = ("layouts",)
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property
@@ -300,8 +300,8 @@ class MatPetscMatBufferExpression(MatBufferExpression, LinearBufferExpression):
     # {{{ instance attrs
 
     buffer_view: pyop3.buffer.IndexedBuffer
-    row_layout: ExprT
-    column_layout: ExprT
+    row_layout: ExpressionT
+    column_layout: ExpressionT
 
     def collect_buffers(self, visitor):
         return visitor(self.buffer_view).union(visitor(self.row_layout), visitor(self.column_layout))
@@ -321,11 +321,11 @@ class MatPetscMatBufferExpression(MatBufferExpression, LinearBufferExpression):
     child_attrs = ("row_layout", "column_layout")
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property
@@ -376,11 +376,11 @@ class MatArrayBufferExpression(MatBufferExpression, NonlinearBufferExpression):
     child_attrs = ("row_layouts", "column_layouts")
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property

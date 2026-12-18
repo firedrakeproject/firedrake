@@ -1,37 +1,23 @@
 r"""This module implements parallel loops reading and writing
-:class:`.Function`\s. This provides a mechanism for implementing
+:class:`firedrake.function.Function`\s. This provides a mechanism for implementing
 non-finite element operations such as slope limiters."""
 from __future__ import annotations
 
 import collections
-import functools
-import warnings
 from cachetools import LRUCache
-from immutabledict import immutabledict as idict
-from typing import Any
 
-import FIAT
-import finat
 import loopy
-import numpy as np
 import pyop3 as op3
-import ufl
-from pyop3.cache import heavy_caches, serial_cache
+from pyop3.cache import heavy_caches
 from pyop3 import READ, WRITE, RW, INC, MIN_RW, MIN_WRITE, MAX_RW, MAX_WRITE
-from pyop3.expr.visitors import evaluate as eval_expr
-from pyop3.utils import readonly
 from ufl.indexed import Indexed
 from ufl.domain import join_domains
 
-from firedrake import utils
 from firedrake.constant import Constant
-from firedrake.functionspaceimpl import WithGeometry, MixedFunctionSpace
-from firedrake.matrix import Matrix
 from firedrake.pack import pack
 from firedrake.petsc import PETSc
 from firedrake.parameters import target
 from firedrake.ufl_expr import extract_domains
-from firedrake.utils import IntType, assert_empty, tuplify
 
 
 # Set a default loopy language version (should be in __init__.py)
@@ -117,7 +103,6 @@ def _form_loopy_kernel(kernel_domains, instructions, measure, args, **kwargs) ->
     try:
         return kernel_cache[key]
     except KeyError:
-        kargs.append(...)
         knl = loopy.make_kernel(
             kernel_domains,
             instructions,
@@ -133,47 +118,38 @@ def _form_loopy_kernel(kernel_domains, instructions, measure, args, **kwargs) ->
 
 @PETSc.Log.EventDecorator()
 def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
-    r"""A :func:`par_loop` is a user-defined operation which reads and
-    writes :class:`.Function`\s by looping over the mesh cells or facets
+    r"""Run a user-defined operation which reads and
+    writes :class:`firedrake.function.Function`\s by looping over the mesh cells or facets
     and accessing the degrees of freedom on adjacent entities.
 
-    :arg kernel: A 2-tuple of (domains, instructions) to create
-        a loopy kernel . The domains and instructions should be specified
+    Parameters
+    ----------
+    kernel : tuple[str, str | collections.abc.Sequence]
+        A 2-tuple of (domains, instructions) to create
+        a loopy kernel. The domains and instructions should be specified
         in loopy kernel syntax. See the `loopy tutorial
         <https://documen.tician.de/loopy/tutorial.html>`_ for details.
-
-    :arg measure: is a UFL :class:`~ufl.measure.Measure` which determines the
+    measure : ufl.measure.Measure | :data:`~firedrake.parloops.direct`
+        A UFL :class:`~ufl.measure.Measure` which determines the
         manner in which the iteration over the mesh is to occur.
         Alternatively, you can pass :data:`direct` to designate a direct loop.
-    :arg args: is a dictionary mapping variable names in the kernel to
-        :class:`.Function`\s or components of mixed :class:`.Function`\s and
-        indicates how these :class:`.Function`\s are to be accessed.
-    :arg kernel_kwargs: keyword arguments to be passed to the
-        ``pyop3.Function`` constructor
-    :arg kwargs: additional keyword arguments are passed to the underlying
-        ``pyop3.loop``
+    args : dict[str, tuple[firedrake.function.Function | ufl.indexed.Indexed | firedrake.constant.Constant, pyop3.constants.Intent]]
+        A dictionary mapping variable names in the kernel to
+        :class:`firedrake.function.Function`\s or components of mixed :class:`firedrake.function.Function`\s and
+        indicates how these :class:`firedrake.function.Function`\s are to be accessed.
+    kernel_kwargs : dict | None
+        Keyword arguments to be passed to the
+        ``pyop3.insn.base.Function`` constructor.
+    **kwargs
+        Additional keyword arguments are passed to the underlying
+        ``pyop3.loop``.
 
-    **Example**
-
-    Assume that `A` is a :class:`.Function` in CG1 and `B` is a
-    :class:`.Function` in DG0. Then the following code sets each DoF in
-    `A` to the maximum value that `B` attains in the cells adjacent to
-    that DoF::
-
-      A.assign(numpy.finfo(0.).min)
-      domain = '{[i]: 0 <= i < A.dofs}'
-      instructions = '''
-      for i
-          A[i] = fmax(A[i], B[0])
-      end
-      '''
-      par_loop((domain, instructions), dx, {'A' : (A, RW), 'B': (B, READ)})
-
-
-    **Argument definitions**
+    Notes
+    -----
+    .. rubric:: Argument definitions
 
     Each item in the `args` dictionary maps a string to a tuple
-    containing a :class:`.Function` or :class:`.Constant` and an
+    containing a :class:`firedrake.function.Function` or :class:`.Constant` and an
     argument intent. The string is the c language variable name by
     which this function will be accessed in the kernel. The argument
     intent indicates how the kernel will access this variable:
@@ -198,7 +174,7 @@ def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
        Only `READ` intents are valid for :class:`.Constant`
        coefficients, and an error will be raised in other cases.
 
-    **The measure**
+    .. rubric:: The measure
 
     The measure determines the mesh entities over which the iteration
     will occur, and the size of the kernel stencil. The iteration will
@@ -217,19 +193,19 @@ def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
     local DoFs order. For facet measures, the DoFs will be in sorted
     first by the cell to which they are adjacent. Within each cell,
     they will be in FInAT order. Note that if a continuous
-    :class:`.Function` is accessed via an internal facet measure, the
+    :class:`firedrake.function.Function` is accessed via an internal facet measure, the
     DoFs on the interface between the two facets will be accessible
     twice: once via each cell. The orientation of the cell(s) relative
     to the current facet is currently arbitrary.
 
     A direct loop over nodes without any indirections can be specified
     by passing :data:`direct` as the measure. In this case, all of the
-    arguments must be :class:`.Function`\s in the same
+    arguments must be :class:`firedrake.function.Function`\s in the same
     :class:`.FunctionSpace`.
 
-    **The kernel code**
+    .. rubric:: The kernel code
 
-    Indirect free variables referencing :class:`.Function`\s are all
+    Indirect free variables referencing :class:`firedrake.function.Function`\s are all
     of type `double*`. For spaces with rank greater than zero (Vector
     or TensorElement), the data are laid out XYZ... XYZ... XYZ....
     With the vector/tensor component moving fastest.
@@ -246,6 +222,21 @@ def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
     :class:`.Constant`\s are always of type `double*`, both for
     indirect and direct :func:`par_loop` calls.
 
+    Examples
+    --------
+    Assume that `A` is a :class:`firedrake.function.Function` in CG1 and `B` is a
+    :class:`firedrake.function.Function` in DG0. Then the following code sets each DoF in
+    `A` to the maximum value that `B` attains in the cells adjacent to
+    that DoF::
+
+      A.assign(numpy.finfo(0.).min)
+      domain = '{[i]: 0 <= i < A.dofs}'
+      instructions = '''
+      for i
+          A[i] = fmax(A[i], B[0])
+      end
+      '''
+      par_loop((domain, instructions), dx, {'A' : (A, RW), 'B': (B, READ)})
     """
     if kernel_kwargs is None:
         kernel_kwargs = {}

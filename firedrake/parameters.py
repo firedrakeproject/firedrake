@@ -1,6 +1,4 @@
 """The parameters dictionary contains global parameter settings."""
-import dataclasses
-
 from pyop3.compile import LOOPY_TARGET
 from tsfc import default_parameters
 import sys
@@ -48,15 +46,19 @@ class Parameters(dict):
     def set_update_function(self, callable):
         """Set a function to be called whenever a dictionary entry is changed.
 
-        :arg callable: the function.
-
         The function receives two arguments, the key-value pair of
-        updated entries."""
+        updated entries.
+
+        Parameters
+        ----------
+        callable : collections.abc.Callable
+            The function.
+        """
         self._update_function = callable
 
 
 parameters = Parameters()
-"""A nested dictionary of parameters used by Firedrake"""
+"""A nested dictionary of parameters used by Firedrake."""
 
 target = LOOPY_TARGET
 

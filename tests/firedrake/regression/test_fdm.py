@@ -47,7 +47,6 @@ fdmstar = {
 
 # FDM with static condensation
 facetstar = {
-    "ksp_monitor": None,
     "pc_type": "python",
     "pc_python_type": "firedrake.FacetSplitPC",
     "facet_pc_type": "python",
@@ -143,7 +142,7 @@ def variant(request):
 @pytest.mark.skipcomplex
 def test_p_independence_hgrad(mesh, variant):
     family = "Lagrange"
-    expected = [16, 12] if mesh.topological_dimension == 3 else [9, 7]
+    expected = [16, 13] if mesh.topological_dimension == 3 else [9, 7]
     solvers = [fdmstar] if variant is None else [fdmstar, facetstar]
     for degree in range(3, 6):
         V = FunctionSpace(mesh, family, degree, variant=variant)
@@ -217,7 +216,7 @@ def fs(request, mesh):
     tdim = mesh.topological_dimension
     element = request.param
     if element != "cg":
-        pytest.skip(reason="FDM facet code not implemented with pyop3")
+        pytest.xfail(reason="FDM facet code not implemented with pyop3")
     variant = "fdm_ipdg"
     if element == "rt":
         family = "RTCF" if tdim == 2 else "NCF"

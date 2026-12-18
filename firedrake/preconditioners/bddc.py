@@ -10,17 +10,14 @@ from firedrake.function import Function
 from firedrake.functionspace import FunctionSpace, TensorFunctionSpace
 from firedrake.preconditioners.fdm import broken_function, tabulate_exterior_derivative
 from firedrake.preconditioners.hiptmair import curl_to_grad
-from ufl import H1, H2, inner, dx, JacobianDeterminant
+from ufl import H1, H2, inner, dx, JacobianDeterminant, replace, Form, div
+from finat.ufl import BrokenElement, TensorElement, VectorElement
 from pyop3.pyop2_utils import as_tuple
-import gem
 
 from firedrake.parloops import par_loop, INC, READ
 from firedrake.bcs import DirichletBC
 from firedrake.mesh import Submesh
-from ufl import Form, H1, H2, JacobianDeterminant, dx, inner, replace
-from finat.ufl import BrokenElement, TensorElement, VectorElement
 from pyop3.mpi import COMM_SELF
-from pyop3.pyop2_utils import as_tuple
 import numpy
 
 __all__ = ("BDDCPC",)
@@ -356,7 +353,7 @@ def get_primal_indices(V, primal_markers):
             markers = primal_markers
         elif marker_space.finat_element.space_dimension() == 1:
             shapes = (V.finat_element.space_dimension(), V.block_size)
-            domain = "{[i,j]: 0 <= i < %d and 0 <= j < %d}" % shapes
+            domain = f"{{[i,j]: 0 <= i < {shapes[0]} and 0 <= j < {shapes[1]}}}"
             instructions = """
             for i, j
                 w[i,j] = w[i,j] + t[0]

@@ -1,4 +1,5 @@
 from firedrake import *
+from firedrake.exceptions import CommMismatchError
 from pyop3.mpi import MPI
 import pytest
 from pytest_mpi.parallel_assert import parallel_assert
@@ -6,7 +7,7 @@ from pytest_mpi.parallel_assert import parallel_assert
 
 max_ncpts = 2
 
-ncpts = [pytest.param(i, id="%d_components" % (i))
+ncpts = [pytest.param(i, id=f"{i}_components")
          for i in range(1, max_ncpts + 1)]
 
 min_root = 1
@@ -15,7 +16,7 @@ roots = [None] + [i for i in range(min_root, max_root + 1)]
 
 roots = []
 roots.extend([pytest.param(None, id="root_none")])
-roots.extend([pytest.param(i, id="root_%d" % (i))
+roots.extend([pytest.param(i, id=f"root_{i}")
               for i in range(min_root, max_root + 1)])
 
 blocking = [pytest.param(True, id="blocking"),
@@ -119,13 +120,13 @@ def test_comm_manager_allreduce(blocking):
     f2 = Function(V2)
 
     # different function communicators
-    with pytest.raises(ValueError):
+    with pytest.raises(CommMismatchError):
         allreduce(f, f2)
 
     f3 = Function(V2)
 
     # same function communicators, but doesn't match ensembles spatial communicator
-    with pytest.raises(ValueError):
+    with pytest.raises(CommMismatchError):
         allreduce(f3, f2)
 
     # same function communicator but different function spaces
@@ -220,13 +221,13 @@ def test_comm_manager_reduce(blocking):
     f2 = Function(V2)
 
     # different function communicators
-    with pytest.raises(ValueError):
+    with pytest.raises(CommMismatchError):
         reduction(f, f2)
 
     f3 = Function(V2)
 
     # same function communicators, but doesn't match ensembles spatial communicator
-    with pytest.raises(ValueError):
+    with pytest.raises(CommMismatchError):
         reduction(f3, f2)
 
     # same function communicator but different function spaces

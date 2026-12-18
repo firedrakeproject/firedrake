@@ -35,6 +35,7 @@ from pyop3.axis_tree import (
     AxisTarget,
     AxisTree,
     IndexedAxisTree,
+    UnitIndexedAxisTree,
 )
 __all__ += [
     "Axis",
@@ -44,10 +45,14 @@ __all__ += [
     "AxisTarget",
     "AxisTree",
     "IndexedAxisTree",
+    "UnitIndexedAxisTree",
 ]
 from pyop3.buffer import (
     ArrayBuffer,
     DensePythonMatContext,
+    DenseRowPythonMatContext,
+    DenseColumnPythonMatContext,
+    DenseBlockPythonMatContext,
     MonolithicPetscMatBufferSpec,
     MonolithicPetscMatInitBufferSpec,
     NestedPetscMatBufferSpec,
@@ -58,6 +63,9 @@ from pyop3.buffer import (
 __all__ += [
     "ArrayBuffer",
     "DensePythonMatContext",
+    "DenseRowPythonMatContext",
+    "DenseColumnPythonMatContext",
+    "DenseBlockPythonMatContext",
     "MonolithicPetscMatBufferSpec",
     "MonolithicPetscMatInitBufferSpec",
     "NestedPetscMatBufferSpec",
@@ -77,6 +85,7 @@ from pyop3.constants import (
     READ,
     RW,
     WRITE,
+    Intent,
 )
 __all__ += [
     "DECIDE",
@@ -90,6 +99,7 @@ __all__ += [
     "READ",
     "RW",
     "WRITE",
+    "Intent",
 ]
 from pyop3.device import AMDGPU, CUDAGPU, HOST_DEVICE, offloading
 __all__ += ["AMDGPU", "CUDAGPU", "HOST_DEVICE", "offloading"]
@@ -138,8 +148,11 @@ __all__ += [
     "replace_terminals",
 ]
 from pyop3.index_tree import (
+    AbstractMap,
+    AbstractCalledMap,
     AbstractLoopIndex,
     AffineSliceComponent,
+    CalledMap,
     Index,
     IndexTree,
     LoopIndex,
@@ -153,12 +166,15 @@ from pyop3.index_tree import (
     TabulatedMapComponent,
 )
 __all__ += [
+    "AbstractMap",
+    "AbstractCalledMap",
     "AbstractLoopIndex",
     "AffineSliceComponent",
+    "CalledMap",
     "Index",
     "IndexTree",
-    "LoopIndex",
     "LoopContextFreeLoopIndex",
+    "LoopIndex",
     "Map",
     "ScalarIndex",
     "ScalarMap",
@@ -183,8 +199,8 @@ __all__ += [
     "exscan",
     "loop",
 ]
-from pyop3.sf import StarForest, local_sf, single_star_sf
-__all__ += ["StarForest", "local_sf", "single_star_sf"]
+from pyop3.sf import StarForest, LocalStarForest, single_star_sf
+__all__ += ["StarForest", "LocalStarForest", "single_star_sf"]
 from pyop3.utils import atom
 __all__ += ["atom"]
 from pyop3.visitors import replace

@@ -1,5 +1,4 @@
 from functools import wraps
-from pyop3.mpi import temp_internal_comm
 import ufl
 from ufl.domain import extract_unique_domain
 from pyadjoint.overloaded_type import create_overloaded_object, FloatingType
@@ -100,8 +99,9 @@ class FunctionMixin(FloatingType):
     def _ad_annotate_assign(assign):
         @wraps(assign)
         def wrapper(self, other, *args, **kwargs):
-            """To disable the annotation, just pass :py:data:`annotate=False` to this routine, and it acts exactly like the
-            Firedrake assign call."""
+            r"""Annotate the assign operation.
+            Pass ``annotate=False`` to this routine to disable the annotation, and it acts exactly like the Firedrake assign call.
+            """
             ad_block_tag = kwargs.pop("ad_block_tag", None)
             # do not annotate in case of self assignment
             annotate = annotate_tape(kwargs) and self != other
@@ -236,7 +236,7 @@ class FunctionMixin(FloatingType):
             return checkpoint
 
     def _ad_will_add_as_dependency(self):
-        """Method called when the object is added as a Block dependency."""
+        r"""Handle the object being added as a Block dependency."""
         with checkpoint_init_data():
             super()._ad_will_add_as_dependency()
 
@@ -273,7 +273,7 @@ class FunctionMixin(FloatingType):
                             + firedrake.inner(firedrake.grad(self), firedrake.grad(other)))*firedrake.dx)
         else:
             raise NotImplementedError(
-                "Unknown Riesz representation %s" % riesz_representation)
+                f"Unknown Riesz representation {riesz_representation}")
 
     @staticmethod
     def _ad_assign_numpy(dst, src, offset):
@@ -314,12 +314,19 @@ class FunctionMixin(FloatingType):
         return r0
 
     def _applyUnary(self, f):
-        for i in range(len(self.dat.data_ro)):
-            self.dat.data_wo[i] = f(self.dat.data_ro[i])
+        dat = self.dat.data_ro
+        new = dat.copy()
+        for i in range(len(dat)):
+            new[i] = f(dat[i])
+        self.dat.data_wo[...] = new
 
     def _applyBinary(self, f, y):
-        for i in range(len(self.dat.data_ro)):
-            self.dat.data_wo[i] = f(self.dat.data_ro[i], y.dat.data_ro[i])
+        dat_s = self.dat.data_ro
+        dat_y = y.dat.data_ro
+        new = dat_s.copy()
+        for i in range(len(dat_s)):
+            new[i] = f(dat_s[i], dat_y[i])
+        self.dat.data_wo[...] = new
 
     def _ad_from_petsc(self, vec):
         with self.dat.vec_wo as self_v:

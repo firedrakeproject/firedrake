@@ -1,55 +1,39 @@
 from __future__ import annotations
 
 import abc
-import collections
 import dataclasses
-import enum
 import functools
-import itertools
 import numbers
-import types
-import typing
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Set
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
-import pymbolic as pym
 from immutabledict import immutabledict as idict
 from mpi4py import MPI
 
 import pyop3.record
 from pyop3 import utils
 from pyop3.axis_tree.tree import (
-    Axis,
-    AxisComponent,
-    AxisComponentRegion,
-    AxisForest,
-    AxisTree,
-    GHOST_REGION_LABEL,
-    OWNED_REGION_LABEL,
-    UNIT_AXIS_TREE,
     AbstractNonUnitAxisTree,
-    AxisTarget,
     IndexedAxisTree,
     UnitIndexedAxisTree,
 )
 from pyop3.cache import cached_method
-from pyop3.collections import StrictlyUniqueDefaultDict, StrictlyUniqueDict, UniqueList
 from pyop3.constants import DECIDE
 from pyop3.dtypes import IntType
-from pyop3.exceptions import InvalidIndexTargetException, Pyop3Exception
+from pyop3.exceptions import Pyop3Exception
 from pyop3.labeled_tree import (
     LabeledNodeComponent,
     LabeledTree,
     MultiComponentLabeledNode,
     MutableLabeledTreeMixin,
-    accumulate_path,
 )
-from pyop3.sf import NullStarForest, StarForest
+from pyop3.collections import OrderedFrozenSet
 
 
-bsearch = pym.var("mybsearch")
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 
 class Index(MultiComponentLabeledNode):
@@ -61,6 +45,13 @@ class Index(MultiComponentLabeledNode):
 # to matching index (instead of label).
 @pyop3.record.frozenrecord()
 class IndexTree(MutableLabeledTreeMixin, LabeledTree):
+    """A tree of indices.
+
+    Index trees describe the mapping between axis trees. They are necessary for
+    complex indexing operations like packing multi-field dats (for which simple
+    maps and slices are insufficient).
+
+    """
 
     # {{{ instance attrs
 
@@ -69,7 +60,7 @@ class IndexTree(MutableLabeledTreeMixin, LabeledTree):
 
     def __init__(
         self,
-        node_map: Mapping[PathT, Node] | None = None,
+        node_map: Mapping[PathT, Index] | None = None,
         *,
         comm: MPI.Comm | None = None,
     ) -> None:
@@ -82,7 +73,6 @@ class IndexTree(MutableLabeledTreeMixin, LabeledTree):
     @property
     def comm(self) -> MPI.Comm:
         return self._comm if self._comm is not None else super().comm
-
 
     # {{{ factory methods
 
@@ -126,22 +116,23 @@ class SliceComponent(LabeledNodeComponent, abc.ABC):
 
 @pyop3.record.frozenrecord()
 class AffineSliceComponent(SliceComponent):
+    """Slice component selecting indices of the form ``a*i + b``."""
 
     # {{{ instance attrs
 
-    _component: ComponentLabelT
-    start: numbers.Integral
-    stop: numbers.Integral | None
-    step: numbers.Integral
-    label: ComponentLabelT
+    _component: AxisComponentLabelT
+    start: IntegerT
+    stop: IntegerT | None
+    step: IntegerT
+    label: NodeComponentLabelT
 
     def __init__(
         self,
-        component: ComponentLabelT,
-        start: numbers.Integral = 0,
-        stop: numbers.Integral | None = None,
-        step: numbers.Integral = 1,
-        label: ComponentLabelT = DECIDE,
+        component: AxisComponentLabelT,
+        start: IntegerT = 0,
+        stop: IntegerT | None = None,
+        step: IntegerT = 1,
+        label: NodeComponentLabelT = DECIDE,
     ) -> None:
         object.__setattr__(self, "_component", component)
         object.__setattr__(self, "start", start)
@@ -154,7 +145,7 @@ class AffineSliceComponent(SliceComponent):
     # {{{ factory methods
 
     @classmethod
-    def from_slice(cls, component: ComponentLabelT, slice_: slice) -> Self:
+    def from_slice(cls, component: AxisComponentLabelT, slice_: slice) -> Self:
         start = slice_.start if slice_.start is not None else 0
         stop = slice_.stop
         step = slice_.step if slice_.step is not None else 1
@@ -177,7 +168,7 @@ class AffineSliceComponent(SliceComponent):
     # as_range?
     # to_range?
     # should imply the returned type is different!
-    def with_size(self, size: numbers.Integral | Dat | None = None) -> tuple:
+    def with_size(self, size: IntegerT | pyop3.Dat | None = None) -> tuple:
         if size is None and self.stop is None:
             raise ValueError()
 
@@ -189,6 +180,7 @@ class AffineSliceComponent(SliceComponent):
 
 @pyop3.record.frozenrecord()
 class SubsetSliceComponent(SliceComponent):
+    """A slice component that maps indices using an array."""
 
     _component: Any
     label: Any
@@ -266,6 +258,7 @@ class MapComponent(pyop3.obj.Object):
 # TODO: Implement AffineMapComponent
 @pyop3.record.frozenrecord()
 class TabulatedMapComponent(MapComponent):
+    """A map component that maps indices using an array."""
 
     target_axis: Any
     target_component: Any
@@ -305,12 +298,15 @@ class TabulatedMapComponent(MapComponent):
         assert False, "old API"
         return self.array
 
+    def collect_buffers(self, visitor):
+        return visitor(self.array)
+
 
 # NOTE: I don't really remember why this type needs to exist
 class AxisIndependentIndex(Index):
     @property
     @abc.abstractmethod
-    def axes(self) -> AbstractIndexedAxisTree:
+    def axes(self) -> pyop3.axis_tree.AbstractIndexedAxisTree:
         pass
 
     @property
@@ -327,9 +323,7 @@ class UnitIndex(AxisIndependentIndex):
     def axes(self) -> IndexedAxisTree:
         from pyop3.index_tree.apply import _index_axes_per_index
 
-        if not self.is_context_free:
-            raise ContextSensitiveException("Expected a context-free index")
-
+        assert self.is_context_free
         _, targets = _index_axes_per_index(self)
         return UnitIndexedAxisTree(unindexed=None, targets=targets)
 
@@ -380,13 +374,6 @@ class LoopIndex(AbstractLoopIndex):
 
 @pyop3.record.frozenrecord()
 class LoopContextFreeLoopIndex(AbstractLoopIndex, UnitIndex):
-    """
-    Parameters
-    ----------
-    iterset: AxisTree or ContextSensitiveAxisTree (!!!)
-        Only add context later on
-
-    """
 
     # {{{ instance attrs
 
@@ -445,7 +432,6 @@ class LoopContextFreeLoopIndex(AbstractLoopIndex, UnitIndex):
         from pyop3.index_tree.apply import collect_leaf_target_paths
         return collect_leaf_target_paths(self.iterset)
 
-
     # NOTE: This is confusing terminology. A loop index can be context-sensitive
     # in two senses:
     # 1. axes.index() is context-sensitive if axes is multi-component
@@ -465,7 +451,7 @@ class InvalidIterationSetException(Pyop3Exception):
 class ScalarIndex(UnitIndex):
 
     axis: AxisLabelT
-    component: ComponentLabelT
+    component: AxisComponentLabelT
     value: Any
     label: LabelT
 
@@ -487,15 +473,6 @@ class ScalarIndex(UnitIndex):
         return ("0",)
 
 
-if typing.TYPE_CHECKING:
-    SliceComponentsT = (
-        Sequence[SliceComponent]
-        | SliceComponent
-        | Mapping[ComponentLabelT, Any]
-        | ComponentLabelT
-    )
-
-
 @pyop3.record.frozenrecord()
 class Slice(Index):
     """
@@ -510,8 +487,8 @@ class Slice(Index):
     # {{{ instance attrs
 
     axis: AxisLabelT
-    components: SliceComponentsT
-    label: AxisLabelT
+    components: tuple
+    label: NodeLabelT
 
     def __init__(
         self,
@@ -608,40 +585,39 @@ class AbstractMap(pyop3.obj.Object):
 
     @abc.abstractmethod
     def __call__(self, index, /, **kwargs):
-         pass
+        pass
 
 
 @pyop3.record.frozenrecord()
 class Map(AbstractMap):
-    """
+    """A map between indices.
 
-    Parameters
-    ----------
-    connectivity :
-        The mappings from input to output for the map. This must be provided as
-        an iterable of mappings because the map can both map from *entirely different*
-        indices (e.g. multi-component loops that expand to different
-        context-free indices) and *semantically equivalent* indices (e.g. a loop
-        over ``axes[subset].index()`` has two possible sets of paths and index
-        expressions and the map may map from one or both of these but the
-        result should be the same). Accordingly, the ``connectivity`` argument
-        should provide the different indices as different entries in the iterable,
-        and the equivalent indices as different entries in each mapping.
+    Maps are principly defined by their ``connectivity`` attribute, which
+    describes the individual mappings between input and output index types.
+    This must be provided as an iterable of mappings because the map can both
+    map from *entirely different* indices (e.g. multi-component loops that
+    expand to different context-free indices, think looping over mesh.points)
+    and *semantically equivalent* indices (e.g. a loop over ``axes[subset].index()``
+    has two possible sets of paths and index expressions and the map may map from
+    one or both of these but the result should be the same, think looping over
+    mesh.cells and mesh.points[cell_subset]). Accordingly, the ``connectivity``
+    argument should provide the different indices as different entries in the
+    iterable, and the equivalent indices as different entries in each mapping.
 
-        NOTE: I think this is dead now
+    In fact I think to understand the situation we need to consider the following:
 
-        In fact I think to understand the situation we need to consider the following:
+    closure(mesh.cells.index()) is hard because mesh.cells is an indexed view of mesh.points,
+    and so the loop index carries information on both about. We can feasibly have
+    closure(point) AND closure(cell) being separately valid mappings and we don't know
+    which we want until we have a target set of axes to make a choice. We therefore want
+    to propagate both for as long as possible.
+    We could similarly imagine a scenario where closure(cell) yields POINTS, not cells,
+    edges and vertices. That is similar in that we get different
+    axis trees that we want to propagate to the end!
 
-        closure(mesh.cells.index()) is hard because mesh.cells is an indexed view of mesh.points,
-        and so the loop index carries information on both about. We can feasibly have
-        closure(point) AND closure(cell) being separately valid mappings and we don't know
-        which we want until we have a target set of axes to make a choice. We therefore want
-        to propagate both for as long as possible.
-        We could similarly imagine a scenario where closure(cell) yields POINTS, not cells,
-        edges and vertices. What do we do then??? That is similar in that we get different
-        axis trees that we want to propagate to the end!
+    With this in mind, connectivity is therefore the map:
 
-        With this in mind, connectivity is therefore the map:
+    .. code-block:: text
 
         {
             input_index_label: [
@@ -666,8 +642,8 @@ class Map(AbstractMap):
             ...
         }
 
-        but this is really hard because indexing things now gives different AXIS TREES,
-        not just different expressions! Indexing therefore must produce an axis forest...
+    As a result, indexing things now gives different axis tree, not just
+    different expressions! Indexing therefore must produce an axis forest.
 
     """
 
@@ -694,6 +670,14 @@ class Map(AbstractMap):
     @cached_method(make_cache=lambda: pyop3.cache.LRUCache(10))
     def __call__(self, index, /, **kwargs) -> CalledMap:
         return CalledMap(self, index, **kwargs)
+
+    def collect_buffers(self, visitor):
+        return OrderedFrozenSet().union(*(
+            visitor(component)
+            for options in self.connectivity.values()
+            for components in options
+            for component in components
+        ))
 
 
 @pyop3.record.frozenrecord()
@@ -727,15 +711,45 @@ class ScalarMap(AbstractMap):
     def __call__(self, index, /, **kwargs) -> UnitCalledMap:
         return UnitCalledMap(self, index, **kwargs)
 
+    def collect_buffers(self, visitor):
+        return OrderedFrozenSet.union(*(
+            visitor(component)
+            for components in self.connectivity.values()
+            for component in components
+        ))
 
-# TODO: I think these parent types are no longer used/useful
+
 class AbstractCalledMap(AxisIndependentIndex):
+    """Abstract class for a called map.
 
-    __abstract_record_attrs = ("map", "index", "label")
+    This class represents objects of the form ``f(i)``. ``f`` is the (uncalled)
+    map, and ``i`` is the callee index, which can be loop index or another
+    called map.
 
-    @property
-    def connectivity(self):
-        return self.map.connectivity
+    Attributes
+    ----------
+    map : pyop3.index_tree.tree.AbstractMap
+        The map that was called.
+    index : pyop3.index_tree.tree.Index
+        The callee index. This is the source expression for the map.
+    label : AxisLabelT
+        The label of the axis generated by the map after indexing. This is
+        useful for subsequent introspection of the indexed axis tree.
+    src_path : ConcretePathT | None
+        Optional filter to apply to the map connectivity. For instance this
+        can be useful to eliminate ambiguity between *all* points and
+        *all owned* points as map inputs.
+
+    """
+
+    __abstract_record_attrs = ("map", "index", "label", "src_path")
+
+    @cached_property
+    def connectivity(self) -> idict:
+        conn = self.map.connectivity
+        if self.src_path is not None:
+            conn = idict({self.src_path: conn[self.src_path]})
+        return conn
 
     # NOTE: nothing about this is specific to an index/map
     @property
@@ -750,20 +764,29 @@ class AbstractCalledMap(AxisIndependentIndex):
 
 @pyop3.record.frozenrecord()
 class CalledMap(AbstractCalledMap):
+    """A map that has been called against some index.
+
+    It represents the object f(i), where f is a `Map` and i some other `Index`.
+
+    """
 
     # {{{ instance attrs
 
     map: Map
     index: Any
     label: Any
+    src_path: ConcretePathT | None
 
-    def __init__(self, map, index, *, label=DECIDE) -> None:
+    def __init__(self, map, index, *, label=DECIDE, src_path=None) -> None:
         if label is DECIDE:
             label = utils.unique_name("map")
+        if src_path is not None:
+            src_path = idict(src_path)
 
         object.__setattr__(self, "map", map)
         object.__setattr__(self, "index", index)
         object.__setattr__(self, "label", label)
+        object.__setattr__(self, "src_path", src_path)
 
     def __record_post_init(self) -> None:
         if pyop3.config.debug_checks:
@@ -782,42 +805,14 @@ class CalledMap(AbstractCalledMap):
 
     # }}}
 
-    def iter(self, *, eager=False) -> LoopIndex:
-        from pyop3.index_tree.apply import collect_leaf_targets
-        from pyop3.index_tree.parse import as_index_forests
-
-        if eager:
-            raise NotImplementedError
-
-        index_forests = as_index_forests(self)
-
-        if self.is_context_free:
-            index_forest = utils.just_one(index_forests.values())
-
-            if len(index_forest) > 1:
-                raise NotImplementedError("Need to think about this case")
-            else:
-                index_tree = utils.just_one(index_forest)
-
-            iterset = index_axes(index_tree)
-        else:
-            context_map = {}
-            for ctx, index_forest in as_index_forests(self).items():
-                if len(index_forest) > 1:
-                    raise NotImplementedError("Need to think about this case")
-                else:
-                    index_tree = utils.just_one(index_forest)
-
-                context_map[ctx] = index_axes(index_tree, ctx)
-            iterset = ContextSensitiveAxisTree(context_map)
-        return LoopIndex(iterset)
-
     @cached_property
     def axes(self) -> IndexedAxisTree:
-        from pyop3.index_tree.apply import collect_leaf_targets, _make_leaf_axis_from_called_map_new
+        from pyop3.index_tree.apply import (
+            _make_leaf_axis_from_called_map_new,
+            collect_leaf_targets,
+        )
 
-        if not self.is_context_free:
-            raise ContextSensitiveException("Expected a context-free index")
+        assert self.is_context_free
 
         input_axes = self.index.axes
         axes_ = input_axes.materialize()
@@ -833,7 +828,7 @@ class CalledMap(AbstractCalledMap):
 
                 if input_target_path in self.connectivity:
                     if len(self.connectivity[input_target_path]) > 1:
-                        raise UnspecialisedCalledMapException(
+                        raise pyop3.exceptions.UnspecialisedCalledMapException(
                             "Multiple (equivalent) output paths are generated by the map. "
                             "This ambiguity makes it impossible to form an IndexTree."
                         )
@@ -860,17 +855,27 @@ class CalledMap(AbstractCalledMap):
 
 @pyop3.record.frozenrecord()
 class UnitCalledMap(UnitIndex, AbstractCalledMap):
+    """A called map with a single output.
 
-    map: UnitMap
-    index: UnitMap | LoopIndex
+    Compared to a typical `CalledMap`, unit maps do not produce an axis in
+    the resulting tree.
+
+    """
+
+    map: ScalarMap
+    index: ScalarMap | LoopIndex
     label: Any
+    src_path: ConcretePathT | None
 
-    def __init__(self, map, index, *, label=DECIDE):
+    def __init__(self, map, index, *, label=DECIDE, src_path=None):
         if label is DECIDE:
             label = utils.unique_name("map")
+        if src_path is not None:
+            src_path = idict(src_path)
         object.__setattr__(self, "map", map)
         object.__setattr__(self, "index", index)
         object.__setattr__(self, "label", label)
+        object.__setattr__(self, "src_path", src_path)
 
 
 class LoopContextSensitive:
@@ -908,7 +913,7 @@ class LoopContextSensitive:
         try:
             return self.context_map[context]
         except KeyError:
-            raise ContextMismatchException
+            raise pyop3.exceptions.ContextMismatchException
 
     def filter_context(self, context):
         return idict({
@@ -916,9 +921,6 @@ class LoopContextSensitive:
             for loop_index, path in context.items()
             if loop_index in self.loop_indices
         })
-
-    def _shared_attr(self, attr: str):
-        return single_valued(getattr(a, attr) for a in self.context_map.values())
 
 
 @functools.singledispatch
@@ -938,8 +940,7 @@ def _(itree: IndexTree, /) -> bool:
     for index in itree.nodes:
         if has_loop_indices(index):
             return True
-    else:
-        return False
+    return False
 
 
 @has_loop_indices.register
@@ -953,8 +954,7 @@ def _(tuple_: tuple, /) -> bool:
     for item in tuple_:
         if has_loop_indices(item):
             return True
-    else:
-        return False
+    return False
 
 
 @has_loop_indices.register

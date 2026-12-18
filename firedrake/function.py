@@ -10,29 +10,27 @@ from ufl.formatting.ufl2unicode import ufl2unicode
 from ufl.domain import extract_unique_domain
 from pyadjoint import annotate_tape
 import ctypes
-from ctypes import POINTER, c_int, c_double, c_void_p, c_bool
+from ctypes import POINTER, c_int, c_double, c_void_p
 from collections.abc import Collection
 from numbers import Number
-from pathlib import Path
-from immutabledict import immutabledict as idict
-from functools import partial, cached_property
+from functools import partial
 from typing import Tuple
 from mpi4py import MPI
 
 import pyop3 as op3
-from pyop3.cache import with_heavy_caches
-from pyop3.mpi import internal_comm
+from pyop3.dtypes import get_mpi_dtype
+from pyop3.cache import with_heavy_caches, cached_property_until
 import petsctools
 
 from finat.ufl import MixedElement
-from firedrake.utils import ScalarType, IntType, as_ctypes, cached_property_until, _new_uid, complex_mode, ScalarType_c, IntType_c, readonly
+from firedrake.utils import ScalarType, IntType, as_ctypes, _new_uid, complex_mode, ScalarType_c, IntType_c, readonly
 
-from firedrake import functionspaceimpl
+from firedrake import functionspaceimpl, utils
 from firedrake.cofunction import Cofunction, RieszMap
 from firedrake.adjoint_utils import FunctionMixin
 from firedrake.petsc import PETSc
-from firedrake.functionspaceimpl import MixedFunctionSpace, parse_component_indices, is_mixed
-from firedrake.mesh import MeshGeometry, VertexOnlyMesh, extract_mesh_topologies
+from firedrake.functionspaceimpl import parse_component_indices, is_mixed
+from firedrake.mesh import MeshGeometry, VertexOnlyMesh, VertexOnlyMeshTopology, extract_mesh_topologies
 from firedrake.functionspace import FunctionSpace, VectorFunctionSpace, TensorFunctionSpace
 from firedrake.exceptions import PointNotInDomainError
 
@@ -41,7 +39,7 @@ __all__ = ['Function', 'CoordinatelessFunction', 'PointEvaluator']
 
 
 class _CFunction(ctypes.Structure):
-    r"""C struct collecting data from a :class:`Function`"""
+    r"""C struct collecting data from a :class:`Function`."""
     _fields_ = [("coords", c_void_p),
                 ("coords_map", POINTER(as_ctypes(IntType))),
                 ("f", c_void_p),
@@ -53,27 +51,32 @@ _with_mesh_heavy_cache = with_heavy_caches(lambda self, *a, **kw: extract_mesh_t
 
 
 class CoordinatelessFunction(ufl.Coefficient):
-    r"""A function on a mesh topology."""
+    r"""A function on a mesh topology.
 
-    def __init__(self, function_space, val=None, name=None, dtype=ScalarType):
-        r"""
-        :param function_space: the :class:`.FunctionSpace`, or
-            :class:`.MixedFunctionSpace` on which to build this
-            :class:`Function`.
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.FunctionSpace | firedrake.functionspaceimpl.MixedFunctionSpace
+        The primal space on which to build this :class:`CoordinatelessFunction`.
+    val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | None
+        The initial values of this coordinateless function.
+        If ``val`` is a :class:`pyop3.expr.tensor.dat.Dat` or a :class:`CoordinatelessFunction`, then the data will be shared.
+    name : str | None
+        A user-defined name for this :class:`CoordinatelessFunction`.
+    dtype : :data:`numpy.typing.DTypeLike`
+        The data type of the values. The default is ``ScalarType``.
+    parent : firedrake.function.CoordinatelessFunction | None
+        The :class:`CoordinatelessFunction` whose data this coordinateless function views. If ``parent`` is
+        given, this function views the parent data. This argument is used to make subfunctions
+        and components of a :class:`CoordinatelessFunction`.
+    """
 
-            Alternatively, another :class:`Function` may be passed here and its function space
-            will be used to build this :class:`Function`.
-        :param val: NumPy array-like (or :class:`pyop2.types.dat.Dat`)
-            providing initial values (optional).
-            This :class:`Function` will share data with the provided
-            value.
-        :param name: user-defined name for this :class:`Function` (optional).
-        :param dtype: optional data type for this :class:`Function`
-               (defaults to ``ScalarType``).
-        """
+    def __init__(self, function_space, val=None, name=None, dtype=ScalarType,
+                 parent: "CoordinatelessFunction | None" = None):
         assert isinstance(function_space, (functionspaceimpl.FunctionSpace,
                                            functionspaceimpl.MixedFunctionSpace)), \
             "Can't make a CoordinatelessFunction defined on a " + str(type(function_space))
+        if isinstance(val, np.ndarray):
+            assert val.flags.writeable, "CoordinatelessFunction val expects a modifiable array"
 
         ufl.Coefficient.__init__(self, function_space.ufl_function_space())
 
@@ -81,28 +84,92 @@ class CoordinatelessFunction(ufl.Coefficient):
         self.comm = function_space.comm
         self._function_space = function_space
         self.uid = _new_uid(self.comm)
-        self._name = name or 'function_%d' % self.uid
+        self._name = name or f"function_{self.uid}"
         self._label = "a function"
+
+        self._parent = parent
+        r"""The function whose data this function views or ``None`` if this function owns its data."""
+        self._parent_index = None
+        r"""The index into the Dat of ``_parent`` that selects the data of this cofunction."""
+
+        # If parent is not None, set the index into the parent function's data that this function views.
+        if parent is not None:
+            if val is not None:
+                raise ValueError(
+                    "Cannot give both a 'val' and a 'parent': "
+                    "a function with a parent views the data of its parent, so it cannot be given initial values."
+                )
+            if self._function_space.index is not None:
+                # This is a subfunction where the field label is fetched from the parent's mixed space
+                self._parent_index = parent.function_space().field_axis.component_labels[self._function_space.index]
+            elif self._function_space.component is not None:
+                # This is a component of a vector- or tensor-valued function
+                # This has one ScalarIndex per dimension
+                self._parent_index = op3.IndexTree.from_iterable(
+                    op3.ScalarIndex(f"dim{i}", None, j) for i, j in enumerate(self._function_space.component)
+                )
+            val = parent.dat[self._parent_index]
 
         if isinstance(val, op3.Dat):
             assert val.comm == self.comm
-            self.dat = val
+            self._dat = val
         else:
-            self.dat = function_space.make_dat(val, dtype, self.name())
+            self._dat = function_space.make_dat(val, dtype, self.name())
+
+        self._val_used = val is not None
+
+        self._mesh_topology_version = self._mesh_topology._topology_version
+        r"""The topology version on which the values of this function are stored."""
+
+        # Register the function at the mesh level
+        self._mesh_topology._register_function(self)
 
         if isinstance(function_space, functionspaceimpl.MixedFunctionSpace):
-            assert function_space._labels == self.dat.axes.trees[0].root.component_labels
+            assert function_space._labels == self._dat.axes.trees[0].root.component_labels
 
     @property
     def topological(self):
-        r"""The underlying coordinateless function."""
+        r"""Return the underlying coordinateless function."""
         return self
+
+    @property
+    def _mesh_topology(self):
+        """Return the mesh topology on which this function is defined."""
+        return self._function_space.mesh()
+
+    # Turn the dat into a property which handles the lazy migration of a function's data
+    # in response to a change in the underlying mesh topology
+    @property
+    def dat(self) -> op3.Dat:
+        """Return the data of this function, defined on the current topology of its mesh."""
+        self._migrate_to_current_topology()
+        return self._dat
+
+    def _migrate_to_current_topology(self) -> None:
+        """Move the data of this function to the current topology of its mesh."""
+        # Check if the version of the mesh topology stored on this function is outdated
+        if self._mesh_topology_version == self._mesh_topology._topology_version:
+            return
+        # If outdated, migrate the function values
+        # First, check if the function has shared data
+        if self._val_used:
+            raise NotImplementedError("Migrating a function with shared data is not yet supported.")
+        if self._parent is None:
+            # Migrate the data owned by the function
+            _migrate_dg0_coef(self)
+        else:
+            # Read the Dat of the parent so it migrates to the new topology first
+            self._dat = self._parent.dat[self._parent_index]
+            self._mesh_topology_version = self._parent._mesh_topology_version
 
     @PETSc.Log.EventDecorator()
     def copy(self, *, deepcopy=False):
         r"""Return a copy of this CoordinatelessFunction.
 
-        :kwarg deepcopy: If ``True``, the new
+        Parameters
+        ----------
+        deepcopy : bool
+            If ``True``, the new
             :class:`CoordinatelessFunction` will allocate new space
             and copy values.  If ``False``, the default, then the new
             :class:`CoordinatelessFunction` will share the dof values.
@@ -118,17 +185,16 @@ class CoordinatelessFunction(ufl.Coefficient):
     @cached_property
     def subfunctions(self):
         r"""Extract any sub :class:`Function`\s defined on the component spaces
-        of this this :class:`Function`'s :class:`.FunctionSpace`."""
+        of this :class:`Function`'s :class:`.FunctionSpace`.
+        """
         if is_mixed(self.function_space()):
             # NOTE: This is quite tricky for fieldsplit. Previously the fields would
             # be renumbered when split, but now we retain the labels in the dat but
             # not the function space.
             subfuncs = []
-            for i, component in enumerate(self.function_space().field_axis.components):
-                subspace = self.function_space().sub(i)
-                subdat = self.dat[component.label]
+            for subspace in self.function_space():
                 subfunc = CoordinatelessFunction(
-                    subspace, subdat, name=f"{self.name()}[{subspace.index}]"
+                    subspace, parent=self, name=f"{self.name()}[{subspace.index}]"
                 )
                 subfuncs.append(subfunc)
             return tuple(subfuncs)
@@ -141,13 +207,9 @@ class CoordinatelessFunction(ufl.Coefficient):
         assert len(shape) > 0
         components = np.empty(shape, dtype=object)
         for ix in np.ndindex(shape):
-            indices = op3.IndexTree.from_iterable((
-                op3.ScalarIndex(f"dim{i_}", None, j_)
-                for i_, j_ in enumerate(ix)
-            ))
             component = type(self)(
                 self.function_space().sub(ix),
-                val=self.dat[indices],
+                parent=self,
                 name=f"view[{','.join(map(str, ix))}]({self.name()})"
             )
             components[ix] = component
@@ -157,14 +219,20 @@ class CoordinatelessFunction(ufl.Coefficient):
     def sub(self, i):
         r"""Extract the ith sub :class:`Function` of this :class:`Function`.
 
-        :arg i: the index to extract
+        Parameters
+        ----------
+        i : int | tuple[int, ...]
+            The index to extract.
 
+        Notes
+        -----
         See also :attr:`subfunctions`.
 
         If the :class:`Function` is defined on a
         rank-n :class:`~.FunctionSpace`, this returns a proxy object
         indexing the ith component of the space, suitable for use in
-        boundary condition application."""
+        boundary condition application.
+        """
         mixed = type(self.function_space().ufl_element()) is MixedElement
         data = self.subfunctions if mixed else self._components
         return data[i]
@@ -176,18 +244,22 @@ class CoordinatelessFunction(ufl.Coefficient):
         return self._function_space
 
     def name(self):
-        r"""Return the name of this :class:`Function`"""
+        r"""Return the name of this :class:`Function`."""
         return self._name
 
     def label(self):
-        r"""Return the label (a description) of this :class:`Function`"""
+        r"""Return the label (a description) of this :class:`Function`."""
         return self._label
 
     def rename(self, name=None, label=None):
-        r"""Set the name and or label of this :class:`Function`
+        r"""Set the name and/or label of this :class:`Function`.
 
-        :arg name: The new name of the `Function` (if not `None`)
-        :arg label: The new label for the `Function` (if not `None`)
+        Parameters
+        ----------
+        name : str | None
+            The new name of the `Function` (if not `None`).
+        label : str | None
+            The new label for the `Function` (if not `None`).
         """
         if name is not None:
             self._name = name
@@ -205,15 +277,7 @@ class CoordinatelessFunction(ufl.Coefficient):
             self.ufl_element().family() == "Real"
             and self.function_space().shape == ()
         ):
-            self.dat.assemble()
-            with op3.mpi.temp_internal_comm(self.comm) as icomm:
-                if icomm.rank == 0:
-                    value = icomm.bcast(self.dat.data_ro.item())
-                else:
-                    # touch to make sure state tracking is consistent
-                    self.dat.data_ro
-                    value = icomm.bcast(None)
-            return float(value)
+            return float(utils.just_one(self.dat.global_data))
         else:
             raise ValueError("Can only cast scalar 'Real' Functions to float.")
 
@@ -234,6 +298,26 @@ class Function(ufl.Coefficient, FunctionMixin):
     Note that the coefficients are always scalars: if the
     :class:`Function` is vector-valued then this is specified in
     the :class:`.FunctionSpace`.
+
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometry | firedrake.function.Function
+        The :class:`.FunctionSpace`,
+        or :class:`.MixedFunctionSpace` on which to build this :class:`Function`.
+        Alternatively, another :class:`Function` may be passed here and its function space
+        will be used to build this :class:`Function`.  In this
+        case, the function values are copied.
+    val : :data:`numpy.typing.ArrayLike` | pyop3.expr.tensor.dat.Dat | firedrake.function.CoordinatelessFunction | firedrake.function.Function | None
+        NumPy array-like (or :class:`pyop3.expr.tensor.dat.Dat`) providing initial values (optional).
+        If val is an existing :class:`Function`, then the data will be shared.
+    name : str | None
+        User-defined name for this :class:`Function` (optional).
+    dtype : :data:`numpy.typing.DTypeLike`
+        Optional data type for this :class:`Function`
+        (defaults to ``ScalarType``).
+    count : int | None
+        The :class:`ufl.Coefficient` count which creates the
+        symbolic identity of this :class:`Function`.
     """
 
     def __new__(cls, *args, **kwargs):
@@ -245,20 +329,6 @@ class Function(ufl.Coefficient, FunctionMixin):
     @FunctionMixin._ad_annotate_init
     def __init__(self, function_space, val=None, name=None, dtype=ScalarType,
                  count=None):
-        r"""
-        :param function_space: the :class:`.FunctionSpace`,
-            or :class:`.MixedFunctionSpace` on which to build this :class:`Function`.
-            Alternatively, another :class:`Function` may be passed here and its function space
-            will be used to build this :class:`Function`.  In this
-            case, the function values are copied.
-        :param val: NumPy array-like (or :class:`pyop2.types.dat.Dat`) providing initial values (optional).
-            If val is an existing :class:`Function`, then the data will be shared.
-        :param name: user-defined name for this :class:`Function` (optional).
-        :param dtype: optional data type for this :class:`Function`
-               (defaults to ``ScalarType``).
-        :param count: The :class:`ufl.Coefficient` count which creates the
-            symbolic identity of this :class:`Function`.
-        """
         V = function_space
         if isinstance(V, Function):
             V = V.function_space()
@@ -288,7 +358,7 @@ class Function(ufl.Coefficient, FunctionMixin):
 
     @property
     def topological(self):
-        r"""The underlying coordinateless function."""
+        r"""Return the underlying coordinateless function."""
         return self._data
 
     @PETSc.Log.EventDecorator()
@@ -296,7 +366,10 @@ class Function(ufl.Coefficient, FunctionMixin):
     def copy(self, deepcopy=False):
         r"""Return a copy of this Function.
 
-        :kwarg deepcopy: If ``True``, the new :class:`Function` will
+        Parameters
+        ----------
+        deepcopy : bool
+            If ``True``, the new :class:`Function` will
             allocate new space and copy values.  If ``False``, the
             default, then the new :class:`Function` will share the dof
             values.
@@ -316,7 +389,8 @@ class Function(ufl.Coefficient, FunctionMixin):
     @FunctionMixin._ad_annotate_subfunctions
     def subfunctions(self):
         r"""Extract any sub :class:`Function`\s defined on the component spaces
-        of this this :class:`Function`'s :class:`.FunctionSpace`."""
+        of this :class:`Function`'s :class:`.FunctionSpace`.
+        """
         if is_mixed(self.function_space()):
             return tuple(
                 type(self)(self.function_space().sub(i), val)
@@ -334,7 +408,7 @@ class Function(ufl.Coefficient, FunctionMixin):
 
     @PETSc.Log.EventDecorator()
     def sub(self, indices: tuple[int] | int) -> "Function":
-        """Extract the `i`th sub function of this function.
+        """Extract the i-th sub function of this function.
 
         If the `Function` is defined on a `~.VectorFunctionSpace` or
         `~.TensorFunctionSpace` this returns a proxy object indexing the 'i'th
@@ -342,18 +416,18 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Parameters
         ----------
-        indices :
+        indices : tuple[int, ...] | int
             Indices indicating the sub function to extract. If an `int` is
             used then this is converted into a `tuple`.
 
         Returns
         -------
-        The sub function.
+        firedrake.function.Function
+            The sub function.
 
         See Also
         --------
         subfunctions
-
         """
         if is_mixed(self.function_space()):
             return self.subfunctions[indices]
@@ -394,9 +468,9 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Parameters
         ----------
-        expression
+        expression : ufl.core.expr.Expr
             A UFL expression to interpolate.
-        ad_block_tag
+        ad_block_tag : str | None
             An optional string for tagging the resulting assemble
             block on the Pyadjoint tape.
         **kwargs
@@ -406,7 +480,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         Returns
         -------
         firedrake.function.Function
-            Returns `self`
+            Returns ``self``.
         """
         from firedrake import interpolate, assemble
         V = self.function_space()
@@ -418,14 +492,14 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Parameters
         ----------
-        subset : pyop2.types.set.Subset
-                 A subset of the domain indicating the nodes to zero.
-                 If `None` then the whole function is zeroed.
+        subset : pyop3.index_tree.tree.Index | None
+            A subset of the domain indicating the nodes to zero.
+            If ``None`` then the whole function is zeroed.
 
         Returns
         -------
         firedrake.function.Function
-            Returns `self`
+            Returns ``self``.
         """
         # Use assign here so we can reuse _ad_annotate_assign instead of needing
         # to write an _ad_annotate_zero function
@@ -441,9 +515,8 @@ class Function(ufl.Coefficient, FunctionMixin):
         ----------
         expr : ufl.core.expr.Expr
             Expression to be assigned.
-        subset : pyop2.types.set.Set or pyop2.types.set.Subset or pyop2.types.set.MixedSet
-            ``self.node_set`` or `pyop2.types.set.Subset` of ``self.node_set`` or
-            `pyop2.types.set.MixedSet` composed of them if `self` is a mixed function.
+        subset : pyop3.index_tree.tree.Index | None
+            Subset of nodes to assign to.
         allow_missing_dofs : bool
             Permit assignment between objects with mismatching nodes. If `True` then
             assignee nodes with no matching assigner nodes are ignored.
@@ -452,7 +525,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         Returns
         -------
         firedrake.function.Function
-            Returns `self`.
+            Returns ``self``.
 
         Notes
         -----
@@ -470,7 +543,6 @@ class Function(ufl.Coefficient, FunctionMixin):
         values. Things like ``u.assign(2*v + Constant(3.0))``. For more complicated
         expressions (e.g. involving the product of functions) :meth:`.Function.interpolate`
         should be used.
-
         """
         from firedrake.assign import Assigner, parse_subset
 
@@ -483,7 +555,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         if subset is not Ellipsis or self.function_space().parent:
             self.dat.buffer.sync_roots()
 
-        if self.ufl_element().family() == "Real" and isinstance(expr, (Number, Collection)):
+        if self.ufl_element().family() == "Real" and isinstance(expr, Number | Collection):
             self.dat.data_wo_with_halos[...] = expr
         elif expr == 0:
             self.dat[subset].zero(eager=True)
@@ -500,8 +572,7 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Parameters
         ----------
-        riesz_map : str or ufl.sobolevspace.SobolevSpace or
-        collections.abc.Callable
+        riesz_map : str | ufl.sobolevspace.SobolevSpace | collections.abc.Callable
             The Riesz map to use (`l2`, `L2`, or `H1`). This can also be a
             callable which applies the Riesz map.
 
@@ -554,7 +625,6 @@ class Function(ufl.Coefficient, FunctionMixin):
         function_space = self.function_space()
         mesh = function_space.mesh()
         coordinates = mesh.coordinates
-        coordinates_space = coordinates.function_space()
 
         # Store data into ``C struct''
         c_function = _CFunction()
@@ -570,7 +640,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         if self.function_space().index:
             # component of a mixed space
             label = self.function_space().parent._labels[self.function_space().index]
-            map_dat =  self.function_space().parent.cell_dof_map_dat[:, label]
+            map_dat = self.function_space().parent.cell_dof_map_dat[:, label]
         else:
             map_dat = self.function_space().cell_dof_map_dat
         return map_dat.data_ro
@@ -617,10 +687,16 @@ class Function(ufl.Coefficient, FunctionMixin):
     def _at(self, arg, *args, **kwargs):
         r"""Evaluate function at points.
 
-        :arg arg: The point to locate.
-        :arg args: Additional points.
-        :kwarg dont_raise: Do not raise an error if a point is not found.
-        :kwarg tolerance: Tolerence to use when checking if a point is
+        Parameters
+        ----------
+        arg : :data:`numpy.typing.ArrayLike`
+            The point to locate.
+        *args : :data:`numpy.typing.ArrayLike`
+            Additional points.
+        dont_raise : bool
+            Do not raise an error if a point is not found.
+        tolerance : float | None
+            Tolerance to use when checking if a point is
             in a cell. Default is the ``tolerance`` provided when
             creating the :func:`~.Mesh` the function is defined on.
             Changing this from default will cause the rtree to
@@ -665,7 +741,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         elif len(arg.shape) == 1 and gdim == 1:
             arg = arg.reshape(-1, 1)
         else:
-            raise ValueError("Point dimension (%d) does not match geometric dimension (%d)." % (arg.shape[-1], gdim))
+            raise ValueError(f"Point dimension ({arg.shape[-1]}) does not match geometric dimension ({gdim}).")
 
         # Check if we have got the same points on each process
         with op3.mpi.temp_internal_comm(self.comm) as icomm:
@@ -676,7 +752,7 @@ class Function(ufl.Coefficient, FunctionMixin):
             raise ValueError("Points to evaluate are inconsistent among processes.")
 
         def single_eval(x, buf):
-            r"""Helper function to evaluate at a single point."""
+            r"""Evaluate at a single point."""
             err = self._c_evaluate(tolerance=tolerance)(self._ctypes,
                                                         x.ctypes.data_as(POINTER(c_double)),
                                                         buf.ctypes.data_as(c_void_p))
@@ -741,30 +817,30 @@ class Function(ufl.Coefficient, FunctionMixin):
 
 
 class PointEvaluator:
-    r"""Convenience class for evaluating a :class:`Function` at a set of points."""
+    r"""Convenience class for evaluating a :class:`Function` at a set of points.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        The mesh on which to embed the points.
+    points : numpy.ndarray | list
+        Array or list of points to evaluate at.
+    tolerance : float | None
+        Tolerance to use when checking if a point is in a cell.
+        If ``None`` (the default), the ``tolerance`` of the ``mesh`` is used.
+    missing_points_behaviour : str
+        Behaviour when a point is not found in the mesh. Options are:
+        "error": raise a :class:`~.VertexOnlyMeshMissingPointsError` if a point is not found in the mesh.
+        "warn": warn if a point is not found in the mesh, but continue.
+        "ignore": ignore points not found in the mesh.
+    redundant : bool
+        If True, only the points given to the constructor on rank 0 are evaluated, and the result is broadcast to all ranks.
+        If False, each rank evaluates the points it has been given. False is useful if you are inputting
+        external data that is already distributed across ranks. Default is True.
+    """
 
     def __init__(self, mesh: MeshGeometry, points: np.ndarray | list, tolerance: float | None = None,
                  missing_points_behaviour: str = "error", redundant: bool = True) -> None:
-        r"""
-        Parameters
-        ----------
-        mesh : MeshGeometry
-            The mesh on which to embed the points.
-        points : numpy.ndarray | list
-            Array or list of points to evaluate at.
-        tolerance : float | None
-            Tolerance to use when checking if a point is in a cell.
-            If ``None`` (the default), the ``tolerance`` of the ``mesh`` is used.
-        missing_points_behaviour : str
-            Behaviour when a point is not found in the mesh. Options are:
-            "error": raise a :class:`~.VertexOnlyMeshMissingPointsError` if a point is not found in the mesh.
-            "warn": warn if a point is not found in the mesh, but continue.
-            "ignore": ignore points not found in the mesh.
-        redundant : bool
-            If True, only the points given to the constructor on rank 0 are evaluated, and the result is broadcast to all ranks.
-            If False, each rank evaluates the points it has been given. False is useful if you are inputting
-            external data that is already distributed across ranks. Default is True.
-        """
         self.points = np.asarray(points, dtype=ScalarType)
         if not self.points.shape:
             self.points = self.points.reshape(-1)
@@ -783,7 +859,7 @@ class PointEvaluator:
         lambda self: (self.mesh.coordinates.dat.buffer.state, self.mesh.tolerance)
     )
     def vom(self) -> MeshGeometry:
-        """The VOM used for point evaluation. This is cached until the mesh coordinates or tolerance change."""
+        """Return the VOM used for point evaluation. This is cached until the mesh coordinates or tolerance change."""
         # We invalidate when the parent mesh moves until https://github.com/firedrakeproject/firedrake/issues/4540 is fixed.
         return VertexOnlyMesh(
             self.mesh, self.points, missing_points_behaviour=self.missing_points_behaviour,
@@ -792,23 +868,25 @@ class PointEvaluator:
 
     def evaluate(self, function: Function) -> np.ndarray | Tuple[np.ndarray, ...]:
         r"""Evaluate the given :class:`Function`.
+
         Points that were not found in the mesh will be evaluated to np.nan.
 
         Parameters
         ----------
-        function :
+        function : firedrake.function.Function
             The :class:`Function` to evaluate.
 
         Returns
         -------
-        numpy.ndarray | Tuple[numpy.ndarray, ...]
+        numpy.ndarray | tuple[numpy.ndarray, ...]
             A Numpy array of values at the points. If the function is scalar-valued, the Numpy array
             has shape ``(len(points),)``. If the function is vector-valued with shape ``(n,)``, the Numpy array has shape
             ``(len(points), n)``. If the function is tensor-valued with shape ``(n, m)``, the Numpy array has shape
             ``(len(points), n, m)``. If the function is a mixed function, a tuple of Numpy arrays is returned,
             one for each subfunction.
 
-
+        Notes
+        -----
         .. warning::
 
             This method returns a numpy array and hence isn't taped for use with firedrake-adjoint.
@@ -861,8 +939,9 @@ class PointEvaluator:
 
 @PETSc.Log.EventDecorator()
 def make_c_evaluate(function, c_name="evaluate", ldargs=None, tolerance=None):
-    r"""Generates, compiles and loads a C function to evaluate the
-    given Firedrake :class:`Function`."""
+    r"""Generate, compile and load a C function to evaluate the
+    given Firedrake :class:`Function`.
+    """
     from os import path
     from firedrake.pointeval_utils import compile_element
     import firedrake.pointquery_utils as pq_utils
@@ -878,7 +957,7 @@ def make_c_evaluate(function, c_name="evaluate", ldargs=None, tolerance=None):
 
     p_ScalarType_c = f"{ScalarType_c}*"
     wrapper_src = textwrap.dedent(f"""
-        void wrap_evaluate({p_ScalarType_c} const farg0, {p_ScalarType_c} const farg1, int32_t const start, int32_t const end, {ScalarType_c} const *__restrict__ dat0, {ScalarType_c} const *__restrict__ dat1, {IntType_c} const *__restrict__ map0, {IntType_c} const *__restrict__ map1)
+        void wrap_evaluate({p_ScalarType_c} const farg0, {p_ScalarType_c} const farg1, {IntType_c} const start, {IntType_c} const end, {ScalarType_c} const *__restrict__ dat0, {ScalarType_c} const *__restrict__ dat1, {IntType_c} const *__restrict__ map0, {IntType_c} const *__restrict__ map1)
         {{
           {ScalarType_c} t0[{coords_shape}*{gdim}];
           {ScalarType_c} t1[{func_shape}*{func_bsize}];
@@ -898,11 +977,16 @@ def make_c_evaluate(function, c_name="evaluate", ldargs=None, tolerance=None):
 
     if ldargs is None:
         ldargs = []
-    ldargs += [firedrake_rtree.get_lib_filename(), f"-Wl,-rpath,{firedrake_rtree.get_lib()}"]
+    rtree_library_dir = firedrake_rtree.get_library().parent
+    ldargs += [
+        f"-L{rtree_library_dir}",
+        "-lfiredrake_rtree",
+        f"-Wl,-rpath,{rtree_library_dir}",
+    ]
     dll = op3.cc.load(
         src, "c",
         cppargs=(
-            f"-I{path.dirname(__file__)}",
+            f"-I{path.join(path.dirname(__file__), 'mesh')}",
             f"-I{sys.prefix}/include",
             f"-I{firedrake_rtree.get_include()}",
             *petsctools.get_petsc_dirs(prefix="-I", subdir="include"),
@@ -911,3 +995,66 @@ def make_c_evaluate(function, c_name="evaluate", ldargs=None, tolerance=None):
         comm=function.comm
     )
     return getattr(dll, c_name)
+
+
+def _migrate_dg0_dat(cfunc: "CoordinatelessFunction | Cofunction", migration_sf: PETSc.SF) -> op3.Dat:
+    """Move the values of a DG0 coefficient on a vertex-only mesh to the current topology.
+
+    Parameters
+    ----------
+    cfunc : firedrake.function.CoordinatelessFunction | firedrake.cofunction.Cofunction
+        The coefficient whose values are stored on an older topology version.
+    migration_sf : petsc4py.PETSc.SF
+        SF with the cells of the older version as roots and the cells of the
+        current version as leaves.
+
+    Returns
+    -------
+    pyop3.expr.tensor.dat.Dat
+        A new Dat on the current topology that holds the moved values.
+    """
+    space = cfunc.function_space().topological
+
+    # Check that the function is DG0 (one node per cell). This space naturally fits with the SF-based migration mechanism.
+    # For VOMs, only DG0 can ever be defined but we keep this check here for when we extend the functionality to other meshes.
+    if not space.finat_element.space_dimension() == 1:
+        raise NotImplementedError("SF-based function migration is only supported for DG0 functions.")
+
+    # Accessing dat would trigger the migration again, so we access _dat instead
+    old_vals = cfunc._dat.data_ro
+    space = cfunc.function_space().topological
+    block_size = space.block_size
+    old_vals = np.ascontiguousarray(old_vals.reshape((old_vals.shape[0], block_size)))
+    new_vals = np.empty((space.mesh().num_cells(), block_size), dtype=old_vals.dtype)
+    unit, _ = get_mpi_dtype(old_vals.dtype, block_size)
+    migration_sf.bcastBegin(unit, old_vals, new_vals, MPI.REPLACE)
+    migration_sf.bcastEnd(unit, old_vals, new_vals, MPI.REPLACE)
+    return space.make_dat(new_vals, name=cfunc._dat.name)
+
+
+def _migrate_dg0_coef(coef: "CoordinatelessFunction | Cofunction") -> None:
+    """Move the data of a coefficient to the current topology of its mesh.
+
+    This function mutates the coefficient in-place.
+
+    Parameters
+    ----------
+    coef : firedrake.function.CoordinatelessFunction | firedrake.cofunction.Cofunction
+        The coefficient whose data can be stored on an older topology version.
+
+    Raises
+    ------
+    NotImplementedError
+        If the topology has changed and it is not a vertex-only mesh topology.
+    """
+    topology = coef._mesh_topology
+
+    # To be removed, if we ever extend SF-based migration to other meshes.
+    if not isinstance(topology, VertexOnlyMeshTopology):
+        raise NotImplementedError("Function migration is currently only supported for functions defined on vertex-only meshes.")
+
+    # For a Real space, there's one global value which doesn't depend on the mesh topology so no migration is needed.
+    if not isinstance(coef.function_space().topological, functionspaceimpl.RealFunctionSpace):
+        migration_sf = topology._migration_sf_from(coef._mesh_topology_version)
+        coef._dat = _migrate_dg0_dat(coef, migration_sf)
+    coef._mesh_topology_version = topology._topology_version

@@ -1,17 +1,24 @@
 from gem.node import MemoizerArg
 from functools import singledispatch
 from itertools import repeat
+from firedrake.formmanipulation import ExtractSubBlock
 from firedrake.slate.slate import *
 from collections import namedtuple
 from firedrake.ufl_expr import adjoint
 
-""" ActionBag class
-:arg coeff:     what we contract with.
-:arg pick_op:   decides which argument in Tensor is exchanged against the coefficient
-                and also in which operand the action has to be pushed,
-                basically determins if we pre or postmultiply
-"""
 ActionBag = namedtuple("ActionBag", ["coeff", "pick_op"])
+ActionBag.__doc__ = """\
+Arguments of an action.
+
+Parameters
+----------
+coeff : firedrake.slate.slate.TensorBase | None
+    What we contract with.
+pick_op : int
+    Decides which argument in Tensor is exchanged against the coefficient
+    and also in which operand the action has to be pushed,
+    basically determines if we pre- or postmultiply.
+"""
 
 
 def flip(pick_op):
@@ -20,13 +27,20 @@ def flip(pick_op):
 
 
 def optimise(expression, parameters):
-    """Optimises a Slate expression, by pushing blocks and multiplications
+    """Optimise a Slate expression, by pushing blocks and multiplications
     inside the expression and by removing double transposes.
 
-    :arg expression: A (potentially unoptimised) Slate expression.
-    :arg parameters: A dict of compiler parameters.
+    Parameters
+    ----------
+    expression : firedrake.slate.slate.TensorBase
+        A (potentially unoptimised) Slate expression.
+    parameters : dict
+        A dict of compiler parameters.
 
-    Returns: An optimised Slate expression
+    Returns
+    -------
+    firedrake.slate.slate.TensorBase
+        An optimised Slate expression.
     """
     # 0) Block optimisation
     expression = push_block(expression)
@@ -44,88 +58,25 @@ def optimise(expression, parameters):
     return expression
 
 
-def push_block(expression):
-    """Executes a Slate compiler optimisation pass.
-    The optimisation is achieved by pushing blocks from the outside to the inside of an expression.
-    Without the optimisation the local TSFC kernels are assembled first
-    and then the result of the assembly kernel gets indexed in the Slate kernel
-    (and further linear algebra operations maybe done on it).
-    The optimisation pass essentially changes the order of assembly and indexing.
-
-    :arg expression: A (potentially unoptimised) Slate expression.
-
-    Returns: An optimised Slate expression, where Blocks are terminal whereever possible.
-    """
-    mapper = MemoizerArg(_push_block)
-    ret = mapper(expression, ())
-    return ret
-
-
-@singledispatch
-def _push_block(expr, self, indices):
-    raise AssertionError("Cannot handle terminal type: %s" % type(expr))
-
-
-@_push_block.register(Transpose)
-def _push_block_transpose(expr, self, indices):
-    """Indices of the Blocks are transposed if Block is pushed into a Transpose."""
-    return Transpose(*map(self, expr.children, repeat(indices[::-1]))) if indices else expr
-
-
-@_push_block.register(Add)
-@_push_block.register(Negative)
-@_push_block.register(DiagonalTensor)
-@_push_block.register(Reciprocal)
-def _push_block_distributive(expr, self, indices):
-    """Distributes Blocks for these nodes"""
-    return type(expr)(*map(self, expr.children, repeat(indices)))
-
-
-@_push_block.register(Factorization)
-@_push_block.register(Inverse)
-@_push_block.register(Solve)
-@_push_block.register(Mul)
-def _push_block_stop(expr, self, indices):
-    """Blocks cannot be pushed further into this set of nodes."""
-    expr = type(expr)(*map(self, expr.children, repeat(tuple())))
-    return Block(expr, indices) if indices else expr
-
-
-@_push_block.register(Tensor)
-def _push_block_tensor(expr, self, indices):
-    """Turns a Block on a Tensor into a Tensor of an indexed form."""
-    return Tensor(Block(expr, indices).form) if indices else expr
-
-
-@_push_block.register(AssembledVector)
-def _push_block_assembled_vector(expr, self, indices):
-    """Turns a Block on an AssembledVector into the  specialized node BlockAssembledVector."""
-    return BlockAssembledVector(expr._function, expr, indices) if indices else expr
-
-
-@_push_block.register(Block)
-def _push_block_block(expr, self, indices):
-    """Inlines Blocks into each other.
-    Note that the indices are inlined from the ouside.
-    Example: If we have got the Slate expression A.blocks[:3,:3].blocks[0,0], we encounter the (0,0)-blocks first.
-    The first time round the indices are empty and the (0,0) are in expr._indices.
-    The second time round, (0,0) is stored in indices and the slices are in expr._indices.
-    So in the following line we basically say indices = ((0,1,2)[0], (0,1,2)[0])
-    """
-    reindexed = tuple(big[slice(small[0], small[-1]+1)] for big, small in zip(expr._indices, indices))
-    indices = expr._indices if not indices else reindexed
-    block, = map(self, expr.children, repeat(indices))
-    return block
+def push_block(expression: TensorBase) -> TensorBase:
+    """Propagate Slate block extractions through an expression."""
+    return ExtractSubBlock()(expression, blocks=())
 
 
 def push_diag(expression):
-    """Executes a Slate compiler optimisation pass.
+    """Execute a Slate compiler optimisation pass.
     The optimisation is achieved by pushing DiagonalTensor from the outside to the inside of an expression.
 
-    :arg expression: A (potentially unoptimised) Slate expression.
+    Parameters
+    ----------
+    expression : firedrake.slate.slate.TensorBase
+        A (potentially unoptimised) Slate expression.
 
-    Returns: An optimised Slate expression, where DiagonalTensors are sitting
-    on terminal tensors whereever possible.
+    Returns
+    -------
+    firedrake.slate.slate.TensorBase
+        An optimised Slate expression, where DiagonalTensors are sitting on terminal
+        tensors wherever possible.
     """
     mapper = MemoizerArg(_push_diag)
     return mapper(expression, False)
@@ -133,15 +84,20 @@ def push_diag(expression):
 
 @singledispatch
 def _push_diag(expr, self, diag):
-    raise AssertionError("Cannot handle terminal type: %s" % type(expr))
+    raise AssertionError(f"Cannot handle terminal type: {type(expr)}")
 
 
 @_push_diag.register(Transpose)
 @_push_diag.register(Add)
-@_push_diag.register(Negative)
 def _push_diag_distributive(expr, self, diag):
-    """Distributes the DiagonalTensors into these nodes"""
+    """Distribute the DiagonalTensors into these nodes."""
     return type(expr)(*map(self, expr.children, repeat(diag)))
+
+
+@_push_diag.register(ScalarMul)
+def _push_diag_scalar_mul(expr, self, diag):
+    tensor, = expr.children
+    return ScalarMul(expr.scalar, self(tensor, diag))
 
 
 @_push_diag.register(Factorization)
@@ -150,14 +106,14 @@ def _push_diag_distributive(expr, self, diag):
 @_push_diag.register(Mul)
 @_push_diag.register(Tensor)
 def _push_diag_stop(expr, self, diag):
-    """Diagonal Tensors cannot be pushed further into this set of nodes."""
+    """Do not push Diagonal Tensors further into this set of nodes."""
     expr = type(expr)(*map(self, expr.children, repeat(False))) if not expr.terminal else expr
     return DiagonalTensor(expr) if diag else expr
 
 
 @_push_diag.register(Block)
 def _push_diag_block(expr, self, diag):
-    """Diagonal Tensors cannot be pushed further into this set of nodes."""
+    """Do not push Diagonal Tensors further into this set of nodes."""
     expr = type(expr)(*map(self, expr.children, repeat(False)), expr._indices) if not expr.terminal else expr
     return DiagonalTensor(expr) if diag else expr
 
@@ -165,7 +121,7 @@ def _push_diag_block(expr, self, diag):
 @_push_diag.register(AssembledVector)
 @_push_diag.register(Reciprocal)
 def _push_diag_vectors(expr, self, diag):
-    """DiagonalTensors should not be pushed onto rank-1 tensors."""
+    """Do not push DiagonalTensors onto rank-1 tensors."""
     if diag:
         raise AssertionError("It is not legal to define DiagonalTensors on rank-1 tensors.")
     else:
@@ -174,23 +130,30 @@ def _push_diag_vectors(expr, self, diag):
 
 @_push_diag.register(DiagonalTensor)
 def _push_diag_diag(expr, self, diag):
-    """DiagonalTensors are either pushed down or ignored when wrapped into another DiagonalTensor."""
-    return self(*expr.children, not diag)
+    """Push the DiagonalTensor into its operand. The diagonal of a diagonal matrix is the same matrix."""
+    return self(*expr.children, True)
 
 
 def push_mul(tensor, options):
-    """Executes a Slate compiler optimisation pass.
+    """Execute a Slate compiler optimisation pass.
     The optimisation is achieved by pushing coefficients from
     the outside to the inside of an expression.
     The optimisation pass essentially changes the order of operations
     in the expressions so that only matrix-vector products are executed.
 
-    :arg tensor: A (potentially unoptimised) Slate expression.
-    :arg options: Optimisation pass options,
-                  e.g. if the multiplication should be replaced by an action.
+    Parameters
+    ----------
+    tensor : firedrake.slate.slate.TensorBase
+        A (potentially unoptimised) Slate expression.
+    options : dict
+        Optimisation pass options, e.g. if the multiplication should be replaced by an
+        action.
 
-    Returns: An optimised Slate expression,
-             where only matrix-vector products are executed whereever possible.
+    Returns
+    -------
+    firedrake.slate.slate.TensorBase
+        An optimised Slate expression, where only matrix-vector products are executed
+        wherever possible.
     """
 
     from gem.node import MemoizerArg
@@ -210,14 +173,14 @@ def drop_double_transpose(expr):
 
 @singledispatch
 def _drop_double_transpose(expr, self):
-    raise AssertionError("Cannot handle terminal type: %s" % type(expr))
+    raise AssertionError(f"Cannot handle terminal type: {type(expr)}")
 
 
 @_drop_double_transpose.register(Tensor)
 @_drop_double_transpose.register(AssembledVector)
 @_drop_double_transpose.register(Block)
 def _drop_double_transpose_terminals(expr, self):
-    """Terminal expression is encountered."""
+    """Handle a terminal expression."""
     return expr
 
 
@@ -231,8 +194,9 @@ def _drop_double_transpose_factorization(expr, self):
 
 @_drop_double_transpose.register(Transpose)
 def _drop_double_transpose_transpose(expr, self):
-    """When the expression and its child are transposes the grandchild is returned,
-    because A=A.T.T."""
+    """Return the grandchild when the expression and its child are transposes,
+    because A=A.T.T.
+    """
     child, = expr.children
     if isinstance(child, Transpose):
         grandchild, = child.children
@@ -243,7 +207,6 @@ def _drop_double_transpose_transpose(expr, self):
         return type(expr)(*map(self, expr.children))
 
 
-@_drop_double_transpose.register(Negative)
 @_drop_double_transpose.register(Add)
 @_drop_double_transpose.register(Mul)
 @_drop_double_transpose.register(Solve)
@@ -251,13 +214,19 @@ def _drop_double_transpose_transpose(expr, self):
 @_drop_double_transpose.register(DiagonalTensor)
 @_drop_double_transpose.register(Reciprocal)
 def _drop_double_transpose_distributive(expr, self):
-    """Distribute into the children of the expression. """
+    """Distribute into the children of the expression."""
     return type(expr)(*map(self, expr.children))
+
+
+@_drop_double_transpose.register(ScalarMul)
+def _drop_double_transpose_scalar_mul(expr, self):
+    tensor, = expr.children
+    return ScalarMul(expr.scalar, self(tensor))
 
 
 @singledispatch
 def _push_mul(expr, self, state):
-    raise AssertionError("Cannot handle terminal type: %s" % type(expr))
+    raise AssertionError(f"Cannot handle terminal type: {type(expr)}")
 
 
 @_push_mul.register(Tensor)
@@ -280,18 +249,24 @@ def _push_mul_vector(expr, self, state):
     return expr
 
 
-@_push_mul.register(Negative)
 @_push_mul.register(Add)
 def _push_mul_distributive(expr, self, state):
-    """Distribute the multiplication into the children of the expression. """
+    """Distribute the multiplication into the children of the expression."""
     return type(expr)(*map(self, expr.children, (state,)*len(expr.children)))
+
+
+@_push_mul.register(ScalarMul)
+def _push_mul_scalar_mul(expr, self, state):
+    tensor, = expr.children
+    return ScalarMul(expr.scalar, self(tensor, state))
 
 
 @_push_mul.register(Inverse)
 def _push_mul_inverse(expr, self, state):
-    """ Rewrites the multiplication of Inverse
+    """Rewrite the multiplication of Inverse
     with a coefficient into a Solve via A.inv*b = A.solve(b)
-    or b*A^{-1}= (A.T.inv*b.T).T = A.T.solve(b.T).T ."""
+    or b*A^{-1}= (A.T.inv*b.T).T = A.T.solve(b.T).T .
+    """
     child, = expr.children
     if expr.diagonal:
         # Don't optimise further so that the translation to gem at a later can just spill ]1/a_ii[
@@ -303,15 +278,25 @@ def _push_mul_inverse(expr, self, state):
 
 @_push_mul.register(Transpose)
 def _push_mul_transpose(expr, self, state):
-    """ Pushes a multiplication through a transpose.
-        This works with help of A.T*x = (x.T*A).T.
-        Another example for  expr:=C*A.solve(B.T) : (C*A.solve(B.T)).T * y = (y.T * (C*A.solve(B.T))).T
+    """Push a multiplication through a transpose.
 
-        :arg expr: a Transpose
-        :arg self: a MemoizerArg object.
-        :arg state: state carries a coefficient in .coeff,
-                    and information if multiply from front (0) or back (1) in .pick_op
-        :returns: an optimised transposed expression
+    This works with help of A.T*x = (x.T*A).T.
+    Another example for  expr:=C*A.solve(B.T) : (C*A.solve(B.T)).T * y = (y.T * (C*A.solve(B.T))).T
+
+    Parameters
+    ----------
+    expr : firedrake.slate.slate.Transpose
+        A Transpose.
+    self : gem.node.MemoizerArg
+        A MemoizerArg object.
+    state : firedrake.slate.slac.optimise.ActionBag
+        State carries a coefficient in .coeff, and information if multiply from front
+        (0) or back (1) in .pick_op.
+
+    Returns
+    -------
+    firedrake.slate.slate.TensorBase
+        An optimised transposed expression.
     """
     if expr.rank == 2:
         # switch the multiplication order with pick_op
@@ -326,7 +311,7 @@ def _push_mul_transpose(expr, self, state):
 
 @_push_mul.register(Solve)
 def _push_mul_solve(expr, self, state):
-    """ Pushes a multiplication through a solve.
+    """Push a multiplication through a solve.
         case 1) child 1 is matrix, child2 is vector
         case 2) child 1 is matrix, child2 is matrix
                 a) multiplication from front
@@ -369,53 +354,66 @@ def _push_mul_solve(expr, self, state):
 
 @_push_mul.register(Mul)
 def _push_mul_mul(expr, self, state):
-    """ Pushes an multiplication by a coefficent through a multiplication to the innermost node.
+    """Push a multiplication by a coefficient through a multiplication to the innermost node.
         e.g. (A1*A2)*b = A1*(A2*b)
 
---------case 1) child 1 is matrix, child2 is vector or other way around
-In this case the Mul expression is already partially optimised.
+    Notes
+    -----
+    --------case 1) child 1 is matrix, child2 is vector or other way around
+    In this case the Mul expression is already partially optimised.
 
-a) The child with rank 1 must contain the coefficient.
-Both childs may still leave space for optimisation.
-Optimise child of rank 1 first and use result as coefficient
-to push the Mul into the other child.
-No coefficient would be multiplied on the outside of the Mul.
-e.g. (A0*A1)*((A2+A3)*y) = (A0*A1)*(A2*y+A3*y) = A0*(A1*(A2*y+A3*y))
+    a) The child with rank 1 must contain the coefficient.
+    Both childs may still leave space for optimisation.
+    Optimise child of rank 1 first and use result as coefficient
+    to push the Mul into the other child.
+    No coefficient would be multiplied on the outside of the Mul.
+    e.g. (A0*A1)*((A2+A3)*y) = (A0*A1)*(A2*y+A3*y) = A0*(A1*(A2*y+A3*y))
 
-b) A coefficient is multiplied from the outside.
-Both childs may still leave space for optimisation.
-Optimise child of rank 1 first but do not use result as coefficient.
-Push coefficient from the outside into the Mul of the other child.
-e.g. ((y.T*(A0+A1))*B)*y = ((y.T*A0+y.T*A1)*B)*y = (y.T*A0+y.T*A1)*(B*y)
+    b) A coefficient is multiplied from the outside.
+    Both childs may still leave space for optimisation.
+    Optimise child of rank 1 first but do not use result as coefficient.
+    Push coefficient from the outside into the Mul of the other child.
+    e.g. ((y.T*(A0+A1))*B)*y = ((y.T*A0+y.T*A1)*B)*y = (y.T*A0+y.T*A1)*(B*y)
 
---------case 2) child 1 is matrix, child2 is matrix
-Examples:
+    --------case 2) child 1 is matrix, child2 is matrix
+    Parameters
+    ----------
+    expr : firedrake.slate.slate.Mul
+        A Multiplication.
+    self : gem.node.MemoizerArg
+        A MemoizerArg object.
+    state : firedrake.slate.slac.optimise.ActionBag
+        State carries a coefficient in .coeff, and information if multiply from front
+        (0) or back (1) in .pick_op.
 
-a) (A*B*C)*y
-–––––––––––––––––––––––––––––––––––––––––––––––––––––––
-        outmost_mul(A*B*C,y)   ---->    A*B*outmost_mul(C,y)   ---->    A*(B*outmost_mul(C,y))
+    Returns
+    -------
+    firedrake.slate.slate.TensorBase
+        An optimised Multiplication.
 
-            outmost_mul1                     Mul2                                Mul3
-            /      |                      /     |                               /   |
-        Mul2       y   ---->           Mul3     outmost_mul1     ---->        A     Mul2
-        /  |                          /   |       /    |                           /   |
-    Mul3   C                         A    B      C     y                          B    outmost_mul
-    /  |                                                                              /         |
-    A   B                                                                             C          y
+    Examples
+    --------
+    .. code-block:: text
 
-b) y.T*TensorOp(op1, op2)
-–––––––––––––––––––––––––––––––––––––––––––––––––––––––
-        outmost_mul                               TensorOp
-        /      |                                 /       |
-    y.T       TensorOp        ---->    outmost_mul      op2
-                /    |                    /    |
-            op1      op2                y.T   op1
+        a) (A*B*C)*y
+        –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+            outmost_mul(A*B*C,y)   ---->    A*B*outmost_mul(C,y)   ---->    A*(B*outmost_mul(C,y))
 
-        :arg expr: a Multiplication
-        :arg self: a MemoizerArg object.
-        :arg state: state carries a coefficient in .coeff,
-                    and information if multiply from front (0) or back (1) in .pick_op
-        :returns: an optimised Multiplication
+                outmost_mul1                     Mul2                                Mul3
+                /      |                      /     |                               /   |
+            Mul2       y   ---->           Mul3     outmost_mul1     ---->        A     Mul2
+            /  |                          /   |       /    |                           /   |
+        Mul3   C                         A    B      C     y                          B    outmost_mul
+        /  |                                                                              /         |
+        A   B                                                                             C          y
+
+        b) y.T*TensorOp(op1, op2)
+        –––––––––––––––––––––––––––––––––––––––––––––––––––––––
+            outmost_mul                               TensorOp
+            /      |                                 /       |
+        y.T       TensorOp        ---->    outmost_mul      op2
+                    /    |                    /    |
+                op1      op2                y.T   op1
     """
     if expr.rank == 1:
         # Optimise the child first that must contain a coefficient

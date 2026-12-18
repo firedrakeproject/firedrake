@@ -19,13 +19,13 @@ from pyop3.axis_tree import (
 from pyop3.axis_tree.tree import (  # TODO: move this to visitors?
     full_shape,
     replace_exprs,
+    create_section_with_arrays,
 )
 from pyop3.cache import memory_cache
 from pyop3.dtypes import IntType
 from pyop3.expr import (
     AxisVar,
     Dat,
-    ExpressionT,
     LinearDatBufferExpression,
     LoopIndexVar,
 )
@@ -70,8 +70,9 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
 
     Returns
     -------
-    layouts :
-        Mapping from path through the axis tree to the layout function.
+    tuple[immutabledict.immutabledict, pyop3.sf.StarForest]
+        Mapping from path through the axis tree to the layout function, plus
+        the star forest.
 
     Examples
     --------
@@ -82,10 +83,14 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     ~~~~~~~~~~~~~~~~~~~
     For the simple axis tree (equivalent to a 2D numpy array):
 
+    .. code-block:: text
+
         {"A": 5}
         └──➤ {"B": 3}
 
     the layout functions are:
+
+    .. code-block:: text
 
         {
             {}: 0,
@@ -97,11 +102,15 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     For the axis tree:
 
+    .. code-block:: text
+
         {A: [{0: 3}, {1: 4}]}}
         ├──➤ {B: 2}
         └──➤ {C: 1}
 
     the layout functions are:
+
+    .. code-block:: text
 
         {
             {}: 0,
@@ -120,6 +129,8 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     ~~~~~~~~~~~~~~~~~~~~~~~~~
     For the axis tree:
 
+    .. code-block:: text
+
         {A: [{a: 1}, {b: 1}]}
         ├──➤ {B: [{x: 2}, {y: 1}]}
         └──➤ {C: [{x: 2}, {y: 1}]}
@@ -127,11 +138,15 @@ def compute_layouts(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     where 'a' and 'b' are axis components with size 1 and 'x' and 'y' are
     component *regions*, we expect to have the following data layout:
 
+    .. code-block:: text
+
         [ a0, a1, b0, b1 || a2, b2 ]
                "x"           "y"
 
     In other words all entities in the 'x' region are partitioned to occur
     before those in 'y'. This means that the layout functions are as follows:
+
+    .. code-block:: text
 
         {
             {}: 0,
@@ -170,7 +185,24 @@ def _compute_layouts_cached_hashkey(axis_tree):
 # )
 def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, ExpressionT]:
     if axis_tree.is_empty:
-        return idict({idict(): None}), pyop3.sf.NullStarForest(0)
+        return idict({idict(): None}), pyop3.sf.LocalStarForest(0, axis_tree.comm)
+
+    # If the axis tree has SFs but no rank has leaves for any of these SFs, then every ghost region of every component is empty.
+    sfs = [c.sf for axis in axis_tree.axes for c in axis.components if c.sf is not None]
+    if sfs and all(isinstance(sf, pyop3.sf.LocalStarForest) for sf in sfs):
+        localized_tree = axis_tree.localize()
+        # Localizing the tree removes the "owned" and "ghost" region labels.
+        # We can only process the localized tree if no other region labels remain,
+        # otherwise this would change the ordering of the DoFs.
+        # Example: say we have a mixed function space VxQ where V is restricted
+        # and therefore has the constrained/unconstrained region labels.
+        # If we strip out the owned/ghost labels from both axis trees of both V and Q,
+        # then the DoFs of Q don't match any set of V and get numbered after all the DoFs
+        # of V, giving the wrong order.
+        if not localized_tree._all_region_labels:
+            # NOTE: localized tree has no SFs so recursion runs only once.
+            layouts, _ = _compute_layouts_cached(localized_tree)
+            return layouts, pyop3.LocalStarForest(axis_tree.local_size, axis_tree.comm)
 
     # First traverse the axis tree and compute everything we can.
     to_tabulate = []
@@ -267,25 +299,23 @@ def _compute_layouts_cached(axis_tree: AxisTree) -> idict[ConcretePathT, Express
                 if i != j:
                     starts[j] = starts[j] + step_size
 
-    # Construct the star forest for the axis tree
-    if to_tabulate:
+    # Construct the star forest for the axis tree.
+    if any(isinstance(offset_pt_sf, pyop3.sf.StarForest) for *_, offset_pt_sf in to_tabulate):
         # sf stuff
         offset_sfs = []
         for _, offset_dat, sizes, offset_pt_sf in to_tabulate:
             # offset_dat maps pts in the offset_dat to offsets (obviously)
             # and offset_sf maps local pts in the offset dat to remote ones
             # we can use this to build a new sf mapping between offsets
-            section = PETSc.Section().create(comm=offset_pt_sf.comm)
-            section.setChart(0, offset_dat.axes.local_size)
-            for pt, off in enumerate(offset_dat.data_ro):
-                section.setDof(pt, sizes[pt])
-                section.setOffset(pt, off)
+            section = create_section_with_arrays(
+                offset_pt_sf.comm, sizes, offset_dat.data_ro.ravel(),
+            )
 
             new_sf = pyop3.sf.create_petsc_section_sf(offset_pt_sf.sf, section)
             offset_sfs.append(pyop3.sf.StarForest(new_sf, axis_tree.comm))
         sf = pyop3.sf.StarForest.merge(offset_sfs)
     else:
-        sf = pyop3.sf.NullStarForest(axis_tree.local_size)
+        sf = pyop3.sf.LocalStarForest(axis_tree.local_size, axis_tree.comm)
 
     # Lastly 'freeze' the offset dats so they can no longer be modified
     for _, offset_dat, _, _ in to_tabulate:
@@ -359,17 +389,19 @@ def _prepare_layouts(axis_tree: AxisTree, path_acc, layout_expr_acc, to_tabulate
             component_sf = None
             component_sf_path = {}
             for offset_axis in offset_axes.axes:
-                if offset_axis.component.sf is not None:
+                if isinstance(offset_axis.component.sf, pyop3.sf.StarForest):
                     component_sf = offset_axis.component.sf
                     break
                 component_sf_path |= {offset_axis.label: offset_axis.component.label}
-            assert component_sf is not None
 
-            # Now get the section and build the new star forest. By default the
-            # section will drop values for all but the first region but here we
-            # don't want this to happen
-            component_sf_sec = offset_axes.regionless().section(component_sf_path)
-            offset_sf = component_sf.with_section(component_sf_sec)
+            if isinstance(component_sf, pyop3.sf.StarForest):
+                # Now get the section and build the new star forest. By default the
+                # section will drop values for all but the first region but here we
+                # don't want this to happen
+                component_sf_sec = offset_axes.regionless().section(component_sf_path)
+                offset_sf = component_sf.with_section(component_sf_sec)
+            else:
+                offset_sf = pyop3.sf.LocalStarForest(offset_axes.local_size, axis_tree.comm)
 
             to_tabulate.append((offset_axes, offset_dat, steps, offset_sf))
 
@@ -512,7 +544,7 @@ def _tabulate_regions(offset_axes, step, comm):
         region_offset_dat.assign(offset_expr, eager=True, eager_strategy="compile")
 
         region_size = regioned_offset_axes.local_size
-        locs[ptr:ptr+region_size] = region_offset_dat.data_ro
+        locs[ptr:ptr+region_size] = region_offset_dat.data_ro.ravel()
         ptr += region_size
 
     # We now have the necessary permutation but to compute offsets we actually
@@ -529,23 +561,10 @@ def _tabulate_regions(offset_axes, step, comm):
     # the region interleaving. We therefore need to:
     #
     # 1. Reorder the steps into 'region' order
-    reordered_steps = step_dat.data_ro[locs]
+    reordered_steps = step_dat.data_ro.ravel()[locs]
     # 2. Accumulate these steps to give us offsets
     reordered_offsets = utils.steps(reordered_steps)
     # 3. Undo the reordering
     offsets = reordered_offsets[utils.invert(locs)]
 
-    # if "constrained" in offset_axes._all_region_labels:
-    #     unconstrained_step_dat = Dat.zeros_like(step_dat)
-    #     loop_(
-    #         i := offset_axes.with_region_label("constrained", allow_missing=True).iter(),
-    #         unconstrained_step_dat[i].assign(1),
-    #         eager=True,
-    #     )
-    #     masked = utils.just_one(np.nonzero(unconstrained_step_dat.data_ro == 1))
-    #     # breakpoint()
-    # else:
-    #     unconstrained_step_dat = step_dat
-    #     masked = np.empty(0, dtype=IntType)
-
-    return Dat(step_dat.axes, data=offsets), step_dat.data_ro
+    return Dat(step_dat.axes, data=offsets), step_dat.data_ro.ravel()

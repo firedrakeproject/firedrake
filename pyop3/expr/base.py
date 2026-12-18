@@ -3,7 +3,8 @@ from __future__ import annotations
 import abc
 import functools
 import numbers
-from typing import NoReturn
+from collections.abc import Hashable, Mapping
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
 import numpy as np
 from mpi4py import MPI
@@ -15,19 +16,23 @@ import pyop3.index_tree
 import pyop3.record
 from pyop3 import utils
 from pyop3.axis_tree import UNIT_AXIS_TREE, AxisTree
+from pyop3.dtypes import IntType, RealType
 from pyop3.node import Node, Terminal
-from pyop3.dtypes import RealType, IntType
+
+if TYPE_CHECKING:
+    from pyop3.types import *
+
 
 class Expression(Node, abc.ABC):
 
     # {{{ abstract methods
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property
@@ -255,11 +260,11 @@ class Neg(UnaryOperator):
         return "-"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         return -self.a.local_min
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         return -self.a.local_max
 
 
@@ -269,11 +274,11 @@ class Abs(UnaryOperator):
         return "abs."
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
 
@@ -311,9 +316,9 @@ class BinaryOperator(Operator, metaclass=abc.ABCMeta):
     def dtype(self) -> np.dtype:
         a_dtype = _get_dtype(self.a)
         b_dtype = _get_dtype(self.b)
-        
+
         return np.result_type(a_dtype, b_dtype)
-    
+
     # }}}
 
     # {{{ abstract methods
@@ -322,7 +327,6 @@ class BinaryOperator(Operator, metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def _symbol(self) -> str:
         pass
-
 
     # }}}
 
@@ -341,17 +345,17 @@ class Add(BinaryOperator):
         return "+"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_local_max
 
         return get_local_max(self.a) + get_local_max(self.b)
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         from pyop3.expr.visitors import get_local_min
 
         return get_local_min(self.a) + get_local_min(self.b)
-    
+
     # }}}
 
 
@@ -364,13 +368,13 @@ class Sub(BinaryOperator):
         return "-"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_local_max, get_local_min
 
         return get_local_max(self.a) - get_local_min(self.b)
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         from pyop3.expr.visitors import get_local_max, get_local_min
 
         return get_local_min(self.a) - get_local_max(self.b)
@@ -400,13 +404,13 @@ class Mul(BinaryOperator):
         return "*"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_local_max
 
         return get_local_max(self.a) * get_local_max(self.b)
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         from pyop3.expr.visitors import get_local_min
 
         return get_local_min(self.a) * get_local_min(self.b)
@@ -438,11 +442,11 @@ class Pow(BinaryOperator):
         return "**"
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
 
@@ -451,11 +455,11 @@ class Comparison(BinaryOperator, metaclass=abc.ABCMeta):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     # }}}
@@ -528,7 +532,7 @@ class TernaryOperator(Operator, metaclass=abc.ABCMeta):
         a_dtype = _get_dtype(self.a)
         b_dtype = _get_dtype(self.b)
         c_dtype = _get_dtype(self.c)
-        
+
         return np.result_type(a_dtype, b_dtype, c_dtype)
 
     # }}}
@@ -558,16 +562,14 @@ class Conditional(TernaryOperator):
         return self.c
 
     @property
-    def local_max(self) -> numbers.Number:
-        raise TypeError("not sure that this makes sense")
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_local_max
 
         return max(*map(get_local_max, [self.if_true, self.if_false]))
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
-
 
 
 def conditional(predicate, if_true, if_false):
@@ -603,7 +605,7 @@ class NameVar(TerminalExpression):
     name: Hashable
 
     def dtype(self) -> np.dtype:
-        raise TypeError("dtype of NameVars cannot be determined") 
+        raise TypeError("dtype of NameVars cannot be determined")
 
     def _full_str(self) -> str:
         return f"{utils.pretty_type(self)}('{self.name}')"
@@ -614,6 +616,8 @@ class NamedTerminalExpression(TerminalExpression):
 
     This type is important because only named terminals can be replaced when
     an operation is reused. For example we can only do the following:
+
+    .. code-block:: python
 
         loop = op3.loop(p, kernel(dat1[p]))
         loop(**{"dat": dat2})  # pass dat2 instead of dat1
@@ -630,7 +634,7 @@ class AxisVar(TerminalExpression):
 
     # {{{ instance attrs
 
-    axis: Axis
+    axis: pyop3.axis_tree.Axis
 
     def collect_buffers(self, visitor):
         # Axis vars are just pointers to some outer loop. Any internal
@@ -672,11 +676,11 @@ class AxisVar(TerminalExpression):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property
@@ -708,7 +712,6 @@ class NaN(TerminalExpression):
 
     # {{{ interface impls
 
-
     @property
     def local_max(self) -> NoReturn:
         raise TypeError
@@ -731,8 +734,8 @@ class LoopIndexVar(TerminalExpression):
 
     # {{{ instance attrs
 
-    loop_index: LoopIndex
-    axis: Axis
+    loop_index: pyop3.index_tree.LoopIndex
+    axis: pyop3.axis_tree.Axis
 
     def get_disk_cache_key(self, visitor) -> Hashable:
         # Loop index vars are just pointers to some outer loop. We don't need
@@ -770,11 +773,11 @@ class LoopIndexVar(TerminalExpression):
     # {{{ interface impls
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise TypeError("not sure that this makes sense")
 
     @property
@@ -789,9 +792,6 @@ class LoopIndexVar(TerminalExpression):
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.loop_index!r}, {self.axis.label!r})"
-
-
-ExpressionT = Expression | numbers.Number
 
 
 @functools.singledispatch
@@ -810,27 +810,33 @@ def _(expr):
 def _(expr):
     return str(expr)
 
+
 @functools.singledispatch
 def _get_dtype(expr: Any) -> np.dtype:
     return None
 
+
 @_get_dtype.register(np.number)
-def _(expr) -> np.dtype: 
+def _(expr) -> np.dtype:
     raise NotImplementedError(f"Not implemented dtype for: {type(expr)}")
+
 
 @_get_dtype.register(Expression)
 def _(expr: Expression) -> np.dtype:
-    return expr.dtype 
+    return expr.dtype
+
 
 @_get_dtype.register(numbers.Real)
 @_get_dtype.register(np.floating)
 def _(expr) -> np.dtype:
     return RealType
 
+
 @_get_dtype.register(numbers.Integral)
 @_get_dtype.register(np.integer)
 def _(expr) -> np.dtype:
     return IntType
+
 
 def get_loop_tree(expr) -> tuple[AxisTree, Mapping[LoopIndexVar, AxisVar]]:
     from pyop3.expr.visitors import collect_loop_index_vars

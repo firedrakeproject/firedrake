@@ -8,13 +8,14 @@ from ufl.domain import extract_unique_domain
 def annotate_project(project):
     @wraps(project)
     def wrapper(*args, **kwargs):
-        """The project call performs an equation solve, and so it too must be annotated so that the
+        """Annotate the project call, which performs an equation solve, so that the
         adjoint and tangent linear models may be constructed automatically by pyadjoint.
 
-        To disable the annotation of this function, just pass :py:data:`annotate=False`. This is useful in
+        To disable the annotation of this function, just pass ``annotate=False``. This is useful in
         cases where the solve is known to be irrelevant or diagnostic for the purposes of the adjoint
         computation (such as projecting fields to other function spaces for the purposes of
-        visualisation)."""
+        visualisation).
+        """
 
         ad_block_tag = kwargs.pop("ad_block_tag", None)
         annotate = annotate_tape(kwargs)
@@ -46,3 +47,40 @@ def annotate_project(project):
         return output
 
     return wrapper
+
+
+class ProjectorMixin:
+    @staticmethod
+    def _ad_annotate_project(project):
+        @wraps(project)
+        def wrapper(self, *args, **kwargs):
+            """Annotate the projection performed by a (possibly reused)
+            Projector, so that repeatedly calling ``project`` tapes one
+            ProjectBlock per call against the current value of the source.
+
+            To disable the annotation, just pass ``annotate=False``.
+            """
+            ad_block_tag = kwargs.pop("ad_block_tag", None)
+            annotate = annotate_tape(kwargs)
+            if annotate:
+                bcs = self.bcs or []
+                output = self.target
+                V = output.function_space()
+                # The block is created before projecting because the output
+                # might also be an input that needs checkpointing.
+                if isinstance(self.source, function.Function) and extract_unique_domain(self.source) != V.mesh():
+                    block = SupermeshProjectBlock(self.source, V, output, bcs, ad_block_tag=ad_block_tag)
+                else:
+                    block = ProjectBlock(self.source, V, output, bcs, ad_block_tag=ad_block_tag)
+                tape = get_working_tape()
+                tape.add_block(block)
+
+            with stop_annotating():
+                output = project(self, *args, **kwargs)
+
+            if annotate:
+                block.add_output(output.create_block_variable())
+
+            return output
+
+        return wrapper

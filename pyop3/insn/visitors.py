@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import functools
-import itertools
 import numbers
-from collections.abc import Hashable
 from typing import Any
 
 import numpy as np
 from immutabledict import immutabledict as idict
-from petsc4py import PETSc
 
 import pyop3.axis_tree
 import pyop3.cc
@@ -22,7 +19,8 @@ from pyop3.buffer import (
     ConcreteBuffer,
     PetscMatBuffer,
 )
-from pyop3.constants import INC, READ, RW, WRITE, MAX_RW, MIN_RW
+from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW, WRITE
+from pyop3.dtypes import dtype_limits
 from pyop3.expr import (
     Dat,
     LinearDatBufferExpression,
@@ -38,10 +36,7 @@ from pyop3.index_tree.parse import _as_context_free_indices
 from pyop3.insn.base import (
     ArrayAccessType,
     AssignmentType,
-    enlist,
-    filter_null,
     maybe_enlist,
-    non_null,
 )
 from pyop3.node import NodeTransformer, NodeVisitor, postorder
 
@@ -91,7 +86,6 @@ class LoopContextExpander(InstructionTransformer):
             expanded_loops.append(expanded_loop)
         return maybe_enlist(expanded_loops)
 
-
     @process.register(pyop3.insn.CalledFunction)
     def _(self, func: pyop3.insn.CalledFunction, /, *, loop_context) -> pyop3.insn.CalledFunction:
         new_arguments = tuple(arg.with_context(loop_context) for arg in func.arguments)
@@ -122,6 +116,7 @@ def _requires_pack_unpack(arg: pyop3.insn.FunctionArgument) -> bool:
 def _(opaque: pyop3.expr.OpaqueTerminal) -> bool:
     return False
 
+
 @_requires_pack_unpack.register(Scalar)
 def _(scalar: Scalar) -> bool:
     if scalar.transform:
@@ -147,7 +142,7 @@ def _(amat) -> bool:
     return True
 
 
-def _layouts_match(axes: AxisTreeT) -> bool:
+def _layouts_match(axes) -> bool:
     if isinstance(axes, AxisForest):
         return utils.strictly_all(map(_layouts_match, axes.trees))
     else:
@@ -184,7 +179,6 @@ def _intent_as_access_type(intent):
     else:
         assert intent == INC
         return ArrayAccessType.INC
-
 
 
 @expand_transforms.register(pyop3.insn.CalledFunction)
@@ -225,6 +219,17 @@ def _(called_func: pyop3.insn.CalledFunction, /) -> pyop3.insn.InstructionList:
             elif intent == MIN_RW:
                 arg_pack_insns.append(local_tensor.assign(func_arg, _weakref=False))
                 arg_unpack_insns.insert(0, func_arg.assign(local_tensor, "min", _weakref=False))
+            elif intent in {MAX_WRITE, MIN_WRITE}:
+                # The temporary starts from the identity of the reduction, so
+                # that the entries which the kernel does not write leave the
+                # global data unchanged.
+                mode = "max" if intent == MAX_WRITE else "min"
+                if intent == MAX_WRITE:
+                    initial = dtype_limits(local_tensor.dtype).min
+                else:
+                    initial = dtype_limits(local_tensor.dtype).max
+                arg_pack_insns.append(local_tensor.assign(initial, _weakref=False))
+                arg_unpack_insns.insert(0, func_arg.assign(local_tensor, mode, _weakref=False))
             else:
                 raise NotImplementedError(f"Intent {intent} not handled")
 
@@ -345,17 +350,18 @@ def _(assignment: pyop3.insn.Assignment, /) -> pyop3.insn.InstructionList:
     bare_assignment = assignment.record_new(
         _assignee=bare_assignee,
         expression=bare_expression,
-        _assignment_type=assignment_type,
+        assignment_type=assignment_type,
     )
     return maybe_enlist((*expression_insns, bare_assignment, *assignee_insns))
 
 
 def has_materialized_temporaries(tensor: Tensor) -> bool:
     while tensor.transform:
-        if isinstance(tensor.transform, OutOfPlaceTensorTransform):
-            return True
-        else:
-            tensor = tensor.transform.prev
+        raise NotImplementedError
+        # if isinstance(tensor.transform, pyop3.expr.OutOfPlaceTensorTransform):
+        #     return True
+        # else:
+        #     tensor = tensor.transform.prev
     return False
 
 
@@ -407,7 +413,7 @@ def insert_literals(insn: pyop3.insn.Instruction) -> pyop3.insn.Instruction:
 class CompilerOptionsCollector(NodeVisitor):
 
     @functools.singledispatchmethod
-    def process(self, obj: Any, /, *args, **kwargs) -> NoReturn:
+    def process(self, obj: Any, /, *args, **kwargs):
         raise TypeError(f"No handler defined for {utils.pretty_type(obj)}")
 
     @process.register
@@ -425,5 +431,5 @@ class CompilerOptionsCollector(NodeVisitor):
         return sum(visited["statements"], pyop3.cc.CompilerOptions())
 
 
-def collect_cc_options(insn: pyop3.insn.Instruction) -> pyop3.cc.CompilerOptions:
+def collect_compiler_options(insn: pyop3.insn.Instruction) -> pyop3.cc.CompilerOptions:
     return CompilerOptionsCollector()(insn)

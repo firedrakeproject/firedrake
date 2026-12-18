@@ -1,5 +1,6 @@
 import abc
 import contextlib
+import copy
 import dataclasses
 import functools
 import numbers
@@ -17,6 +18,7 @@ from immutabledict import immutabledict as idict
 import pyop3.axis_tree
 import pyop3.buffer
 import pyop3.cache
+import pyop3.cc
 import pyop3.config
 import pyop3.constants
 import pyop3.dtypes
@@ -64,15 +66,11 @@ class Executable:
 
     """
     _comm: MPI.Comm
-    include_dirs: tuple
-    lib_dirs: tuple
-    libs: tuple
+    compiler_options: pyop3.cc.CompilerOptions
 
-    def __init__(self, *, _comm=None, include_dirs=(), lib_dirs=(), libs=()):
+    def __init__(self, *, _comm=None, compiler_options=pyop3.cc.CompilerOptions()):
         self._comm = _comm
-        self.include_dirs = include_dirs
-        self.lib_dirs = lib_dirs
-        self.libs = libs
+        self.compiler_options = compiler_options
 
     # This dance is needed because we want to disk cache this object but also want to attach
     # collective semantics to it once loaded
@@ -83,7 +81,9 @@ class Executable:
 
     def with_comm(self, comm) -> Self:
         assert self._comm is None
-        return dataclasses.replace(self, _comm=comm)
+        new = copy.copy(self)
+        new._comm = comm
+        return new
 
     def __call__(self, *args: Any) -> None:
         assert self.comm is not None
@@ -144,7 +144,7 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
 
     @process.register(NonEmptyArrayAssignment)
     def parse_assignment(self, assignment: NonEmptyArrayAssignment):
-        if any(isinstance(arg, pyop3.expr.MatPetscMatBufferExpression) for arg in assignment.arguments):
+        if assignment.is_mat_assignment:
             self._compile_petsc_mat(assignment)
         else:
             self._compile_array_assignment(
@@ -292,7 +292,7 @@ class Pyop3Compiler(LoopVisitor):
         self.propagate_negatives = propagate_negatives
         self.mask_array_accesses = mask_array_accesses
 
-        self._domains = [] 
+        self._domains = []
         self._instructions = []
         self._arguments = []
         self._subkernels = []
@@ -311,19 +311,19 @@ class Pyop3Compiler(LoopVisitor):
         super().__init__()
 
     @property
-    def domains(self) -> Tuple:
+    def domains(self) -> tuple:
         return tuple(self._domains)
 
     @property
-    def instructions(self) -> Tuple:
+    def instructions(self) -> tuple:
         return tuple(self._instructions)
 
     @property
-    def arguments(self) -> Tuple:
+    def arguments(self) -> tuple:
         return tuple(sorted(self._arguments, key=lambda arg: getattr(arg, 'name', '')))
 
     @property
-    def subkernels(self) -> Tuple:
+    def subkernels(self) -> tuple:
         return tuple(self._subkernels)
 
     @property
@@ -358,10 +358,6 @@ class Pyop3Compiler(LoopVisitor):
 
     @abstractmethod
     def add_buffer(self, buffer_view: IndexedBuffer, intent: Intent | None = None) -> str:
-        pass 
-
-    @abstractmethod
-    def add_subkernel(self, subkernel) -> None:
         pass
 
     # FIXME, bad API but it is context-dependent
@@ -373,12 +369,11 @@ class Pyop3Compiler(LoopVisitor):
                    intent: Intent | None = None, paths = None):
         """
         Lower a PyOP3 expression to the target's IR representation.
-        
+
         Returns:
             - pymbolic for Loopy
             - xDSL for MLIR
         """
-        pass
 
     @abstractmethod
     def lower_buffer_access(
@@ -387,12 +382,11 @@ class Pyop3Compiler(LoopVisitor):
         layouts, 
         iname_maps, 
         *,
-        intent
+        intent,
     ):
         """
         Determine indexing and lower buffer expression to respective IR
         """
-        pass
 
     @abstractmethod
     def add_leaf_assignment(

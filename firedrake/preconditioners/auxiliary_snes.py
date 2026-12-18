@@ -6,12 +6,10 @@ from firedrake.petsc import PETSc
 from ufl import replace
 from firedrake.dmhooks import get_function_space, get_appctx as get_dm_appctx
 
-__all__ = ("AuxiliaryOperatorSNES",)
-
 
 class AuxiliaryOperatorSNES(SNESBase):
     """
-    Solve a residual form :math:`F(u) = 0` using a nonlinear Richardson
+    A solver for a residual form :math:`F(u) = 0` using a nonlinear Richardson
     iteration preconditioned with an auxiliary form :math:`G`.
     This may be used to create nonlinear preconditioners for
     iterative methods such as Anderson acceleration or NGMRES.
@@ -51,7 +49,7 @@ class AuxiliaryOperatorSNES(SNESBase):
 
     More details, including how to use this class as a nonlinear
     preconditioner with methods like Anderson acceleration, can
-    be found in the manual page on :doc:`preconditioning`.
+    be found in the manual page on :doc:`/preconditioning`.
 
     Notes
     -----
@@ -170,18 +168,18 @@ class AuxiliaryOperatorSNES(SNESBase):
         ----------
         snes : petsc4py.PETSc.SNES
             The PETSc nonlinear solver object.
-        u_k :
+        u_k : firedrake.function.Function
             The current iterate :math:`u_{k}`.
-        u :
+        u : firedrake.function.Function
             The next iterate :math:`u_{k+1}` that will be solved for.
-        test :
+        test : firedrake.ufl_expr.Argument
             The test function.
 
         Returns
         -------
-        G : :class:`ufl.BaseForm`
+        G : ufl.BaseForm
             The preconditioning residual form.
-        bcs : Iterable[:class:`~.firedrake.bcs.DirichletBC`] | None
+        bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC] | None
             The boundary conditions.
 
         Notes

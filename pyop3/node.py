@@ -6,14 +6,13 @@ import functools
 import itertools
 import weakref
 from collections.abc import Hashable
-from typing import Any, Union
+from typing import Any
 
 from immutabledict import immutabledict as idict
 
+import pyop3.collections
 import pyop3.obj
-from pyop3 import collections as op3_collections
 from pyop3 import utils
-from pyop3.collections import OrderedFrozenSet
 
 
 def postorder(method):
@@ -77,7 +76,7 @@ class Terminal(Node, abc.ABC):
     child_attrs = ()
 
 
-"""Taken from UFL"""
+# Taken from UFL
 class Visitor(abc.ABC):
     """Base class for DAG traversers.
 
@@ -96,7 +95,7 @@ class Visitor(abc.ABC):
         if reuse_results:
             result_cache = {}
         else:
-            result_cache = None
+            result_cache = pyop3.collections.AlwaysEmptyDict()
 
         self.reuse_results = reuse_results
 
@@ -168,7 +167,7 @@ class Visitor(abc.ABC):
         return (node, args, tuple((k, v) for k, v in kwargs.items()))
 
     # TODO: Make this 'process_invalid' and make process an abstract method
-    def process(self, o: Expr, **kwargs) -> Expr:
+    def process(self, o, **kwargs):
         """Process node by type.
 
         Args:
@@ -177,12 +176,11 @@ class Visitor(abc.ABC):
             **kwargs:
                 Keyword arguments for the ``process`` singledispatchmethod.
 
-        Returns:
-            Processed :py:class:`Expr`.
         """
         raise TypeError(f"'{utils.pretty_type(self)}' does not define a rule for '{utils.pretty_type(o)}'")
 
     # }}}
+
 
 class NodeVisitor(Visitor):
 
@@ -223,10 +221,10 @@ class NodeTransformer(NodeVisitor, abc.ABC):
 class NodeCollector(NodeVisitor, abc.ABC):
 
     @functools.singledispatchmethod
-    def process(self, obj: Any, /) -> OrderedFrozenSet:
+    def process(self, obj: Any, /) -> pyop3.collections.OrderedFrozenSet:
         return super().process(obj)
 
     @process.register(tuple)
     @postorder
-    def _(self, tuple_, visited, /) -> OrderedFrozenSet:
-        return OrderedFrozenSet().union(*visited.values())
+    def _(self, tuple_, visited, /) -> pyop3.collections.OrderedFrozenSet:
+        return pyop3.collections.OrderedFrozenSet().union(*visited.values())

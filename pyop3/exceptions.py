@@ -17,8 +17,13 @@ class ValueMismatchException(Pyop3Exception):
     pass
 
 
+class MultipleUniqueEntriesException(Pyop3Exception):
+    pass
+
+
 class UnhashableObjectException(Pyop3Exception, TypeError):
     pass
+
 
 class UnsupportedArrayException(Pyop3Exception, TypeError):
     pass
@@ -31,6 +36,7 @@ class EmptyIterableException(Pyop3Exception):
 class NonUnitIterableException(Pyop3Exception):
     pass
 
+
 # {{{ expressions
 
 class ExpressionUnchangedException(Pyop3Exception):
@@ -42,6 +48,7 @@ class MissingVariableException(Pyop3Exception):
 
 # }}}
 
+
 # {{{ axis trees
 
 # NOTE: the same idea as InvalidIndexTargetException
@@ -52,7 +59,12 @@ class IncompatibleAxisTargetException(Pyop3Exception):
 class NonUnitAxisException(Pyop3Exception):
     pass
 
+
+class MismatchingRegionsException(Pyop3Exception):
+    """Exception raised when axis component regions disagree."""
+
 # }}}
+
 
 # {{{ indexing
 
@@ -78,8 +90,8 @@ class UnspecialisedCalledMapException(Pyop3Exception):
 class InvalidIndexTargetException(Pyop3Exception):
     """Exception raised when we try to match index information to a mismatching axis tree."""
 
-
 # }}}
+
 
 # {{{ caching
 
@@ -98,7 +110,12 @@ class CompilationException(Pyop3Exception):
 class InvalidIntentException(Pyop3Exception):
     """Error raised if an argument cannot be accessed using the declared intent."""
 
+
+class InvalidScalarTypeException(Pyop3Exception, TypeError):
+    """Exception raised when an operation does not support the scalar type of its data."""
+
 # }}}
+
 
 # {{{ parallel
 
@@ -109,6 +126,22 @@ class CommNotFoundException(Pyop3Exception):
 class CommMismatchException(Pyop3Exception):
     """Exception raised when MPI communicators do not match."""
 
+# }}}
+
+
+# {{{ data access
+
+class NestedVecContextException(Pyop3Exception):
+    """Exception raised when a PETSc Vec context is opened on a Dat that already has one open."""
+
+
+class FrozenBufferException(Pyop3Exception):
+    """Exception raised when a buffer is modified while it is frozen.
+
+    A buffer is frozen while a PETSc Vec context is open on it, for example inside
+    with dat.vec_rw.
+
+    """
 
 # }}}
 

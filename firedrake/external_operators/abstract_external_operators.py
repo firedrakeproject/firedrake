@@ -14,14 +14,14 @@ from firedrake import functionspaceimpl
 class AssemblyRegisterMetaClass(UFLType):
     """Metaclass registering assembly methods specified by external operator subclasses.
 
-    This metaclass is used to register assembly methods specified by subclasses of :class:`~.AbstractExternalOperator`.
+    This metaclass is used to register assembly methods specified by subclasses of :class:`.AbstractExternalOperator`.
     For any new external operator subclass, :class:`AssemblyRegisterMetaClass` will collect all assembly methods specified by the
     subclass and construct a registry to map from assembly identifiers, specified via the `assemble_method` decorator
     to the corresponding assembly methods, and attach that registry to the subclass.
 
     Notes
     -----
-    This metaclass subclasses `UFLType` to avoid metaclass conflict for :class:`~.AbstractExternalOperator`.
+    This metaclass subclasses `UFLType` to avoid metaclass conflict for :class:`.AbstractExternalOperator`.
     """
     def __init__(cls, name, bases, attrs):
         cls._assembly_registry = {}
@@ -37,34 +37,35 @@ class AssemblyRegisterMetaClass(UFLType):
 
 class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaClass):
 
+    r"""A base class providing the interface to build new external operators.
+
+    The :class:`.AbstractExternalOperator` encapsulates the external operator abstraction and is compatible
+    with UFL symbolic operations, the Firedrake assembly, and the AD capabilities provided by :mod:`firedrake.adjoint`.
+    The :class:`.AbstractExternalOperator` class orchestrates the external operator assembly by linking the
+    finite element assembly to the assembly implementations specified by the external operator subclasses.
+
+    Parameters
+    ----------
+    *operands : ufl.core.expr.Expr | ufl.form.BaseForm
+        Operands of the external operator.
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The function space the external operator is mapping to.
+    derivatives : tuple[int, ...] | None
+        Tuple specifying the derivative multi-index.
+    argument_slots : tuple[ufl.coefficient.BaseCoefficient | ufl.argument.BaseArgument, ...]
+        Tuple containing the arguments of the linear form associated with the external operator,
+        i.e. the arguments with respect to which the external operator is linear. Those arguments can
+        be ``ufl.argument.BaseArgument`` objects, as a result of differentiation, or both
+        ``ufl.coefficient.BaseCoefficient`` and ``ufl.argument.BaseArgument`` objects, as a result
+        of taking the action on a given function.
+    operator_data : dict | None
+        Dictionary containing the data of the external operator, i.e. the external data
+        specific to the external operator subclass considered. This dictionary will be passed on
+        over the UFL symbolic reconstructions making the operator data accessible to the external operators
+        arising from symbolic operations on the original operator, such as the Jacobian of the external operator.
+    """
+
     def __init__(self, *operands, function_space, derivatives=None, argument_slots=(), operator_data=None):
-        """External operator base class providing the interface to build new external operators.
-
-        The :class:`~.AbstractExternalOperator` encapsulates the external operator abstraction and is compatible
-        with UFL symbolic operations, the Firedrake assembly, and the AD capabilities provided by `~.firedrake.adjoint`.
-        The :class:`~.AbstractExternalOperator` class orchestrates the external operator assembly by linking the
-        finite element assembly to the assembly implementations specified by the external operator subclasses.
-
-        Parameters
-        ----------
-        *operands : ufl.core.expr.Expr or ufl.form.BaseForm
-            Operands of the external operator.
-        function_space : firedrake.functionspaceimpl.WithGeometryBase
-            The function space the external operator is mapping to.
-        derivatives : tuple
-            Tuple specifiying the derivative multiindex.
-        *argument_slots : ufl.coefficient.BaseCoefficient or ufl.argument.BaseArgument
-            Tuple containing the arguments of the linear form associated with the external operator,
-            i.e. the arguments with respect to which the external operator is linear. Those arguments can
-            be ``ufl.argument.BaseArgument`` objects, as a result of differentiation, or both
-            ``ufl.coefficient.BaseCoefficient`` and ``ufl.argument.BaseArgument`` object, as a result
-            of taking the action on a given function.
-        operator_data : dict
-            Dictionary containing the data of the external operator, i.e. the external data
-            specific to the external operator subclass considered. This dictionary will be passed on
-            over the UFL symbolic reconstructions making the operator data accessible to the external operators
-            arising from symbolic operations on the original operator, such as the Jacobian of the external operator.
-        """
         petsctools.cite("Bouziani2021")
         petsctools.cite("Bouziani2024")
 
@@ -92,7 +93,7 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
         return self._function_space
 
     def assemble_method(derivs, args):
-        """Decorator helper function to specify the type of external operator type associated with each assembly methods.
+        """Specify the type of external operator associated with each assembly method.
 
         The `assemble_method` decorator is used to specify the type of external operator associated with the assembly methods
         of the external operator subclass. Each assembly method must be decorated with `assemble_method`.
@@ -102,13 +103,13 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
 
         Parameters
         ----------
-        derivs: tuple
-                Derivative multi-index of the external operator associated with the assembly method decorated.
-        args: tuple
-              Tuple representing the argument slots of the external operator, i.e. `self.argument_slots()`,
-              in which integers stand for the numbers of the arguments of type :class:`~.firedrake.ufl_expr.Argument` or
-              :class:`~.firedrake.ufl_expr.Coargument`, and `None` stands for arguments of type
-              :class:`~.firedrake.function.Function` or :class:`~.firedrake.cofunction.Cofunction`.
+        derivs : int | tuple[int, ...]
+            Derivative multi-index of the external operator associated with the assembly method decorated.
+        args : tuple[int | None, ...]
+            Tuple representing the argument slots of the external operator, i.e. `self.argument_slots()`,
+            in which integers stand for the numbers of the arguments of type :class:`~.firedrake.ufl_expr.Argument` or
+            :class:`~.firedrake.ufl_expr.Coargument`, and `None` stands for arguments of type
+            :class:`~.firedrake.function.Function` or :class:`~.firedrake.cofunction.Cofunction`.
 
         Notes
         -----
@@ -119,12 +120,12 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
             raise ValueError("Expecting `assemble_method` to take `(derivs, args)`, where `derivs` can be a derivative multi-index or an integer and `args` is a tuple")
         if isinstance(derivs, int):
             if derivs < 0:
-                raise ValueError("Expecting a nonnegative integer and not %s" % str(derivs))
+                raise ValueError(f"Expecting a nonnegative integer and not {str(derivs)}")
         else:
             if not all(isinstance(d, int) for d in derivs) or any(d < 0 for d in derivs):
-                raise ValueError("Expecting a derivative multi-index with nonnegative indices and not %s" % str(derivs))
+                raise ValueError(f"Expecting a derivative multi-index with nonnegative indices and not {str(derivs)}")
         if any((not isinstance(a, int) and a is not None) for a in args) or any(isinstance(a, int) and a < 0 for a in args):
-            raise ValueError("Expecting an argument tuple with nonnegative integers or None objects and not %s" % str(args))
+            raise ValueError(f"Expecting an argument tuple with nonnegative integers or None objects and not {str(args)}")
 
         # Set the registry
         registry = (derivs, args)
@@ -137,19 +138,40 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
             return assemble
         return decorator
 
-    def assemble(self, assembly_opts=None):
-        """External operator assembly
+    def _assembly_key(self):
+        """Return the identifier of the assembly method of this external operator."""
+        arguments = tuple(arg.number() if isinstance(arg, BaseArgument) else None for arg in self.argument_slots())
+        return (self.derivatives, arguments)
 
-        Parameters
-        ----------
-        assembly_opts: dict
-                       Dictionary containing assembly options of the finite element assembly, which may
-                       be of interest for the assembly methods of the external operator subclass.
-                       These options are passed on to the assembly methods of the external operator subclass.
+    def assembly_method(self):
+        """Return the assembly method of this external operator, or None if there is none.
 
         Returns
         -------
-        firedrake.function.Function or firedrake.cofunction.Cofunction or firedrake.matrix.MatrixBase
+        collections.abc.Callable | None
+            The method registered with :func:`assemble_method` for the derivatives and the argument slots of this operator.
+        """
+        derivs, arguments = self._assembly_key()
+        assembly_registry = self._assembly_registry
+        if (derivs, arguments) in assembly_registry:
+            return assembly_registry[(derivs, arguments)]
+        # User can provide the sum of derivatives instead of the multi-index
+        #  => This is useful for arbitrary operators where the number of operands is unknown a priori.
+        return assembly_registry.get((sum(derivs), arguments))
+
+    def assemble(self, assembly_opts=None):
+        """Assemble the external operator.
+
+        Parameters
+        ----------
+        assembly_opts : dict | None
+            Dictionary containing assembly options of the finite element assembly, which may
+            be of interest for the assembly methods of the external operator subclass.
+            These options are passed on to the assembly methods of the external operator subclass.
+
+        Returns
+        -------
+        firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.matrix.MatrixBase
             The result of assembling the external operator.
 
         Notes
@@ -166,25 +188,12 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
                 err_msg = "Cannot assemble external operators with more than 2 arguments! You need to take the action!"
             raise ValueError(err_msg)
 
-        # -- Construct assembly identifier of the external operator `self` -- #
-
-        derivs = self.derivatives
-        arguments = tuple(arg.number() if isinstance(arg, BaseArgument) else None for arg in self.argument_slots())
-        key = (derivs, arguments)
-
         # -- Get assembly methods -- #
 
-        assembly_registry = self._assembly_registry
-        try:
-            assemble = assembly_registry[key]
-        except KeyError:
-            try:
-                # User can provide the sum of derivatives instead of the multi-index
-                #  => This is useful for arbitrary operators where the number of operators is unknwon a priori.
-                assemble = assembly_registry[(sum(key[0]), key[1])]
-            except KeyError:
-                raise NotImplementedError(('The problem considered requires that your external operator class `%s`'
-                                           + ' has an implementation for %s !') % (type(self).__name__, str(key)))
+        assemble = self.assembly_method()
+        if assemble is None:
+            raise NotImplementedError(f'The problem considered requires that your external operator class `{type(self).__name__}`'
+                                      f' has an implementation for {self._assembly_key()} !')
 
         # -- Assemble -- #
         result = assemble(self, assembly_opts=assembly_opts)
@@ -200,19 +209,19 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
         return result
 
     def _matrix_builder(self, bcs, opts, integral_types):
-        """Helper function for allocating a :class:`firedrake.matrix.MatrixBase` object.
+        """Allocate a :class:`firedrake.matrix.MatrixBase` object.
 
         This helper function provides a way to allocate matrices that can then be populated
         in the assembly method(s) of the external operator subclass.
 
         Parameters
         ----------
-        bcs: Tuple
-             Tuple of boundary conditions.
-        opts: dict
-              Dictionary containing options for the matrix allocation.
-        integral_types: set
-                        Set of integral types.
+        bcs : tuple
+            Tuple of boundary conditions.
+        opts : dict
+            Dictionary containing options for the matrix allocation.
+        integral_types : set[str]
+            Set of integral types.
 
         Returns
         -------
@@ -235,7 +244,7 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
                           **add_kwargs)
 
     def __hash__(self):
-        "Hash code for use in dicts."
+        """Return the hash code for use in dicts."""
         hashdata = (type(self),
                     tuple(hash(op) for op in self.ufl_operands),
                     tuple(hash(arg) for arg in self._argument_slots),
@@ -258,13 +267,11 @@ class AbstractExternalOperator(ExternalOperator, metaclass=AssemblyRegisterMetaC
                 and self.operator_data == other.operator_data)
 
     def __repr__(self):
-        "Default repr string construction for AbstractExternalOperator."
-        r = "%s(%s; %s; %s; derivatives=%s; operator_data=%s)" % (type(self).__name__,
-                                                                  ", ".join(repr(op) for op in self.ufl_operands),
-                                                                  repr(self.ufl_function_space()),
-                                                                  ", ".join(repr(arg) for arg in self.argument_slots()),
-                                                                  repr(self.derivatives),
-                                                                  repr(self.operator_data))
+        """Construct the default repr string for AbstractExternalOperator."""
+        r = (f"{type(self).__name__}({', '.join(repr(op) for op in self.ufl_operands)}; "
+             f"{self.ufl_function_space()!r}; "
+             f"{', '.join(repr(arg) for arg in self.argument_slots())}; "
+             f"derivatives={self.derivatives!r}; operator_data={self.operator_data!r})")
         return r
 
 

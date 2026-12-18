@@ -1,476 +1,495 @@
-# This file is part of PyOP2
-#
-# PyOP2 is Copyright (c) 2012, Imperial College London and
-# others. Please see the AUTHORS file in the main source directory for
-# a full list of copyright holders.  All rights reserved.
-#
-# Redistribution and use in source and binary forms, with or without
-# modification, are permitted provided that the following conditions
-# are met:
-#
-#     * Redistributions of source code must retain the above copyright
-#       notice, this list of conditions and the following disclaimer.
-#     * Redistributions in binary form must reproduce the above copyright
-#       notice, this list of conditions and the following disclaimer in the
-#       documentation and/or other materials provided with the distribution.
-#     * The name of Imperial College London or that of other
-#       contributors may not be used to endorse or promote products
-#       derived from this software without specific prior written
-#       permission.
-#
-# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTERS
-# ''AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-# COPYRIGHT HOLDERS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
-# INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
-# STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
-# OF THE POSSIBILITY OF SUCH DAMAGE.
-
-
-import pytest
+import loopy as lp
 import numpy as np
+import pytest
+from mpi4py import MPI
+from petsc4py import PETSc
 
-from pyop2 import op2
-from pyop2.datatypes import as_cstr, ScalarType
-from pyop2.exceptions import MapValueError
-from pyop2.mpi import COMM_WORLD
-
-
-ScalarType_c = as_cstr(ScalarType)
-
-nelems = 4096
+import pyop3 as op3
 
 
-@pytest.fixture(params=[(nelems, nelems, nelems),
-                        (0, nelems, nelems),
-                        (nelems // 2, nelems, nelems)])
-def iterset(request):
-    return op2.Set(request.param, "iterset")
+def test_scalar_copy(factory):
+    m = 10
+    axis = op3.Axis(m)
+    dat0 = op3.Dat(axis, data=np.arange(axis.size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    kernel = factory.copy_kernel(1)
+    op3.loop(p := axis.iter(), kernel(dat0[p], dat1[p]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro)
 
 
-@pytest.fixture
-def indset():
-    return op2.Set(nelems, "indset")
+def test_vector_copy(factory):
+    m, n = 10, 3
+
+    axes = op3.AxisTree.from_nest({op3.Axis(m): op3.Axis(n)})
+    dat0 = op3.Dat(axes, data=np.arange(axes.size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    kernel = factory.copy_kernel(3)
+    op3.loop(p := axes.root.iter(), kernel(dat0[p, :], dat1[p, :]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro)
 
 
-@pytest.fixture
-def unitset():
-    return op2.Set(1, "unitset")
+@pytest.mark.parametrize("use_slice", [False, True])
+def test_multi_component_vector_copy(factory, use_slice):
+    m, n, a, b = 4, 6, 2, 3
+
+    axes = op3.AxisTree.from_nest(
+        {op3.Axis({"pt0": m, "pt1": n}): [op3.Axis(a), op3.Axis(b)]}
+    )
+    dat0 = op3.Dat(axes, data=np.arange(axes.size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    kernel = factory.copy_kernel(3)
+
+    if use_slice:
+        op3.loop(
+            p := axes["pt1"].root.iter(),
+            kernel(dat0[p, :], dat1[p, :]),
+            eager=True,
+        )
+    else:
+        op3.loop(
+            p := axes["pt1"].root.iter(),
+            kernel(dat0[p], dat1[p]),
+            eager=True,
+        )
+
+    assert (dat1.data_ro[: m * a] == 0).all()
+    assert (dat1.data_ro[m * a:] == dat0.data_ro[m * a:]).all()
 
 
-@pytest.fixture
-def diterset(iterset):
-    return op2.DataSet(iterset, 1, "diterset")
+def test_copy_multi_component_inner(factory):
+    m = 4
+    n0, n1 = 2, 1
+
+    axes = op3.AxisTree.from_nest(
+        {op3.Axis(m): op3.Axis({"pt0": n0, "pt1": n1}, "ax1")}
+    )
+    dat0 = op3.Dat(axes, data=np.arange(axes.size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    kernel = factory.copy_kernel(3)
+    op3.loop(
+        p := axes.root.iter(), kernel(dat0[p], dat1[p]), eager=True,
+    )
+    assert np.allclose(dat1.data_ro, dat0.data_ro)
 
 
-@pytest.fixture
-def x(indset):
-    return op2.Dat(indset, list(range(nelems)), np.uint32, "x")
+def test_multi_component_scalar_copy_with_two_outer_loops(factory):
+    m, n, a, b = 8, 6, 2, 3
+
+    axes = op3.AxisTree.from_nest(
+        {
+            op3.Axis({"pt0": m, "pt1": n}): [
+                op3.Axis(a),
+                op3.Axis(b),
+            ]
+        },
+    )
+    dat0 = op3.Dat(axes, data=np.arange(m * a + n * b, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    kernel = factory.copy_kernel(1)
+    op3.loop(p := axes["pt1", :].iter(), kernel(dat0[p], dat1[p]), eager=True)
+    assert all(dat1.data_ro[: m * a] == 0)
+    assert all(dat1.data_ro[m * a:] == dat0.data_ro[m * a:])
 
 
-@pytest.fixture
-def x2(indset):
-    return op2.Dat(indset ** 2, np.array([list(range(nelems)), list(range(nelems))],
-                   dtype=np.uint32), np.uint32, "x2")
+@pytest.mark.parametrize("mode", ["max", "min"])
+def test_reduction_assignment(mode):
+    m = 10
+    initial = 0.5
+    axis = op3.Axis(m)
+    dat0 = op3.Dat(axis, data=np.arange(m, dtype=np.float64))
+    dat1 = op3.Dat(axis, data=np.full(m, initial, dtype=np.float64))
+
+    op3.loop(p := axis.iter(), dat1[p].assign(dat0[p], mode), eager=True)
+
+    reduction = {"max": np.maximum, "min": np.minimum}[mode]
+    assert np.allclose(dat1.data_ro, reduction(dat0.data_ro, initial))
 
 
-@pytest.fixture
-def mapd():
-    mapd = list(range(nelems))
-    return mapd[::-1]
+def _compile_loop(loop, compiler_parameters=None):
+    """Return the executable that is compiled for the loop."""
+    return loop._get_execution_context(compiler_parameters).compile().executable
 
 
-@pytest.fixture
-def iterset2indset(iterset, indset, mapd):
-    u_map = np.array(mapd, dtype=np.uint32)
-    return op2.Map(iterset, indset, 1, u_map, "iterset2indset")
+def test_assignment_does_not_use_petsc():
+    axis = op3.Axis(10)
+    dat0 = op3.Dat.zeros(axis, dtype=op3.ScalarType)
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    executable = _compile_loop(op3.loop(p := axis.iter(), dat1[p].assign(dat0[p])))
+    assert op3.cc.LIBPETSC not in executable.extra_compiler_options.libraries
+    assert "#include <petsc" not in executable._device_code
+    assert "#include <stdio.h>" not in executable._device_code
 
 
-@pytest.fixture
-def iterset2indset2(iterset, indset, mapd):
-    u_map = np.array([mapd, mapd], dtype=np.uint32)
-    return op2.Map(iterset, indset, 2, u_map, "iterset2indset2")
+@pytest.mark.parametrize("compiler_parameters, header", [
+    ({"add_petsc_event": True}, "petsclog.h"),
+    ({"attach_debugger": True}, "petscsys.h"),
+])
+def test_assignment_with_petsc_compiler_parameter_uses_petsc(compiler_parameters, header):
+    axis = op3.Axis(10)
+    dat0 = op3.Dat.zeros(axis, dtype=op3.ScalarType)
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    loop = op3.loop(p := axis.iter(), dat1[p].assign(dat0[p]))
+    executable = _compile_loop(loop, compiler_parameters)
+    assert op3.cc.LIBPETSC in executable.extra_compiler_options.libraries
+    assert "#include <petscmat.h>" in executable._device_code
+    assert f"#include <{header}>" in executable._device_code
+    assert "#include <petsc.h>" not in executable._device_code
 
 
-@pytest.fixture
-def iterset2unitset(iterset, unitset):
-    u_map = np.zeros(nelems, dtype=np.uint32)
-    return op2.Map(iterset, unitset, 1, u_map, "iterset2unitset")
+def test_called_function_does_not_use_petsc(factory):
+    axis = op3.Axis(10)
+    dat0 = op3.Dat.zeros(axis, dtype=op3.ScalarType)
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    kernel = factory.copy_kernel(1)
+    executable = _compile_loop(op3.loop(p := axis.iter(), kernel(dat0[p], dat1[p])))
+    assert op3.cc.LIBPETSC not in executable.extra_compiler_options.libraries
+    assert "#include <petsc" not in executable._device_code
 
 
-class TestIndirectLoop:
+@pytest.mark.parametrize("mode", ["max", "min"])
+def test_reduction_assignment_complex_raises(mode):
+    axis = op3.Axis(10)
+    dat0 = op3.Dat.zeros(axis, dtype=np.complex128)
+    dat1 = op3.Dat.zeros_like(dat0)
 
+    with pytest.raises(op3.exceptions.InvalidScalarTypeException):
+        op3.loop(p := axis.iter(), dat1[p].assign(dat0[p], mode), eager=True)
+
+
+def test_loop_over_parametrised_length(factory):
+    length = op3.Scalar(np.int32(0))
+    iter_axes = op3.Axis([op3.AxisComponent(length, "pt0")], "ax0")
+
+    dat_axes = op3.Axis([op3.AxisComponent(10, "pt0")], "ax0")
+    dat = op3.Dat.empty(dat_axes, dtype=int)
+
+    set_one = factory.set_kernel(1, dtype=int)
+    for l in [0, 3, 7, 10]:
+        dat.zero(eager=True)
+        assert (dat.data_ro == 0).all()
+        length.assign(l, eager=True)
+        op3.loop(p := iter_axes.iter(), set_one(dat[p]), eager=True)
+        assert (dat.data_ro[:l] == 1).all()
+        assert (dat.data_ro[l:] == 0).all()
+
+
+@pytest.mark.parametrize(
+    "touched,untouched",
+    [
+        (slice(2, None), slice(2)),
+        (slice(6), slice(6, None)),
+        (slice(None, None, 2), slice(1, None, 2)),
+    ],
+)
+def test_loop_over_slices(touched, untouched, factory):
+    npoints = 10
+    axes = op3.Axis(npoints)
+    dat0 = op3.Dat(axes, data=np.arange(npoints))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    copy = factory.copy_kernel(1, dat0.dtype)
+    op3.loop(p := axes[touched].iter(), copy(dat0[p], dat1[p]), eager=True)
+    assert np.allclose(dat1.data_ro[untouched], 0)
+    assert np.allclose(dat1.data_ro[touched], dat0.data_ro[touched])
+
+
+@pytest.mark.parametrize("size,touched", [(6, [2, 3, 5, 0])])
+def test_scalar_copy_of_subset(size, touched, factory):
+    untouched = list(set(range(size)) - set(touched))
+    subset_axes = op3.Axis(len(touched))
+    subset = op3.Dat(subset_axes, data=np.asarray(touched, dtype=op3.IntType))
+
+    axes = op3.Axis(size)
+    dat0 = op3.Dat(axes, data=np.arange(axes.size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    copy = factory.copy_kernel(1, dat0.dtype)
+    op3.loop(p := axes[subset].iter(), copy(dat0[p], dat1[p]), eager=True)
+    assert np.allclose(dat1.data_ro[touched], dat0.data_ro[touched])
+    assert np.allclose(dat1.data_ro[untouched], 0)
+
+
+@pytest.mark.parametrize("size,indices", [(6, [2, 3, 5, 0])])
+def test_write_to_subset(size, indices, factory):
+    n = len(indices)
+
+    subset_axes = op3.Axis(n)
+    subset = op3.Dat(subset_axes, data=np.asarray(indices, dtype=op3.IntType))
+
+    axes = op3.Axis(size)
+    dat0 = op3.Dat(axes, data=np.arange(axes.size, dtype=op3.IntType))
+    dat1 = op3.Dat.zeros(subset_axes, dtype=dat0.dtype)
+
+    copy = factory.copy_kernel(n, dat0.dtype)
+    op3.loop(op3.Axis(1).iter(), copy(dat0[subset], dat1), eager=True)
+    assert (dat1.data_ro == indices).all()
+
+
+def test_1d_slice_composition(factory):
+    m, n = 10, 2
+    dat0 = op3.Dat(op3.Axis(m), data=np.arange(m, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros(op3.Axis(n), dtype=dat0.dtype)
+
+    copy = factory.copy_kernel(2)
+    op3.loop(op3.Axis(1).iter(), copy(dat0[::2][1:3], dat1), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro[::2][1:3])
+
+
+def test_2d_slice_composition(factory):
+    # equivalent to dat0.data[::2, 1:][2:4, 1]
+    m0, m1, n = 10, 3, 2
+    axes0 = op3.AxisTree.from_nest({op3.Axis(m0): op3.Axis(m1)})
+    axis1 = op3.Axis(n)
+    dat0 = op3.Dat(axes0, data=np.arange(axes0.size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros(axis1, dtype=dat0.dtype)
+
+    copy = factory.copy_kernel(2)
+    op3.loop(op3.Axis(1).iter(), copy(dat0[::2, 1:][2:4, 1], dat1), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro.reshape((m0, m1))[::2, 1:][2:4, 1])
+
+
+def test_scalar_copy_with_ragged_axis(factory):
+    m = 5
+    nnz_data = np.array([3, 2, 1, 3, 2])
+
+    root = op3.Axis(m)
+    nnz = op3.Dat(root, name="nnz", data=nnz_data)
+
+    axes = op3.AxisTree.from_nest({root: op3.Axis(nnz)})
+    dat0 = op3.Dat(axes, data=np.arange(axes.local_size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    copy = factory.copy_kernel(1)
+    op3.loop(p := axes.iter(), copy(dat0[p], dat1[p]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro)
+
+
+def test_scalar_copy_with_two_ragged_axes(factory):
+    m = 3
+    nnz_data0 = np.asarray([3, 1, 2])
+    nnz_data1 = np.asarray([1, 1, 5, 4, 2, 3])
+
+    axis0 = op3.Axis(m)
+    nnz0 = op3.Dat(axis0, data=nnz_data0)
+
+    axis1 = op3.Axis(nnz0)
+    axes1 = op3.AxisTree.from_nest({axis0: axis1})
+    nnz1 = op3.Dat(axes1, name="nnz1", data=nnz_data1)
+
+    axis2 = op3.Axis(nnz1)
+    axes2 = op3.AxisTree.from_nest({axis0: {axis1: axis2}})
+    dat0 = op3.Dat(axes2, data=np.arange(axes2.local_size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    copy = factory.copy_kernel(1)
+    op3.loop(p := axes2.iter(), copy(dat0[p], dat1[p]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro)
+
+
+def test_scalar_copy_two_ragged_loops_with_fixed_loop_between(factory):
+    m, n = 3, 2
+    nnz_data0 = np.asarray([1, 3, 2], dtype=op3.IntType)
+    nnz_data1 = np.asarray(
+        op3.utils.flatten([[[1, 2]], [[2, 1], [1, 1], [1, 1]], [[2, 3], [3, 1]]]),
+        dtype=op3.IntType,
+    )
+
+    axis0 = op3.Axis(m)
+    nnz0 = op3.Dat(axis0, name="nnz0", data=nnz_data0)
+
+    axis1 = op3.Axis(nnz0)
+    axis2 = op3.Axis(n)
+    nnz_axes1 = op3.AxisTree.from_nest({axis0: {axis1: axis2}})
+    nnz1 = op3.Dat(nnz_axes1, name="nnz1", data=nnz_data1)
+
+    axis3 = op3.Axis(nnz1)
+    axes = op3.AxisTree.from_nest({axis0: {axis1: {axis2: axis3}}})
+    dat0 = op3.Dat(axes, data=np.arange(axes.local_size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    copy = factory.copy_kernel(1)
+    op3.loop(p := axes.iter(), copy(dat0[p], dat1[p]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro)
+
+
+def test_scalar_copy_ragged_axis_inside_two_fixed_axes(factory):
+    m, n = 2, 2
+    nnz_data = np.asarray([[1, 2], [1, 2]]).flatten()
+
+    axis0 = op3.Axis(m)
+    axis1 = op3.Axis(n)
+    nnz_axes = op3.AxisTree.from_nest({axis0: axis1})
+    nnz = op3.Dat(nnz_axes, data=nnz_data)
+
+    axis2 = op3.Axis(nnz)
+    axes = op3.AxisTree.from_nest({axis0: {axis1: axis2}})
+    dat0 = op3.Dat(axes, data=np.arange(axes.local_size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    copy = factory.copy_kernel(1)
+    op3.loop(p := axes.iter(), copy(dat0[p], dat1[p]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0.data_ro)
+
+
+def test_scalar_copy_of_ragged_component_in_multi_component_axis(factory):
+    m0, m1, m2 = 4, 5, 6
+    n0, n1 = 1, 2
+    nnz_data = np.asarray([3, 2, 1, 2, 1], dtype=op3.IntType)
+
+    nnz_axis = op3.Axis({"pt1": m1}, "ax0")
+    nnz = op3.Dat(nnz_axis, data=nnz_data)
+
+    axes = op3.AxisTree.from_nest(
+        {
+            op3.Axis({"pt0": m0, "pt1": m1, "pt2": m2}, "ax0"): [
+                op3.Axis(n0),
+                op3.Axis({"pt0": nnz}, "ax1"),
+                op3.Axis(n1),
+            ]
+        }
+    )
+
+    dat0 = op3.Dat(axes, data=np.arange(axes.local_size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros_like(dat0)
+
+    iterset = op3.AxisTree.from_nest({
+        nnz_axis: op3.Axis({"pt0": nnz}, "ax1"),
+    })
+    copy = factory.copy_kernel(1)
+    op3.loop(p := iterset.iter(), copy(dat0[p], dat1[p]), eager=True)
+
+    off = np.cumsum([m0 * n0, sum(nnz_data), m2 * n1])
+    assert np.allclose(dat1.data_ro[: off[0]], 0)
+    assert np.allclose(dat1.data_ro[off[0]:off[1]], dat0.data_ro[off[0]:off[1]])
+    assert np.allclose(dat1.data_ro[off[1]:], 0)
+
+
+@pytest.mark.xfail(reason="Index tree construction does not work perfectly")
+def test_different_axis_orderings_do_not_change_packing_order():
+    m0, m1, m2 = 5, 2, 2
+    npoints = m0 * m1 * m2
+
+    lpy_kernel = lp.make_kernel(
+        [f"{{ [i]: 0 <= i < {m1} }}", f"{{ [j]: 0 <= j < {m2} }}"],
+        "y[i, j] = x[i, j]",
+        [
+            lp.GlobalArg("x", op3.ScalarType, (m1, m2), is_input=True, is_output=False),
+            lp.GlobalArg("y", op3.ScalarType, (m1, m2), is_input=False, is_output=True),
+        ],
+        name="copy",
+        target=op3.compile.loopy.LOOPY_TARGET,
+        lang_version=op3.compile.loopy.LOOPY_LANG_VERSION,
+    )
+    copy_kernel = op3.Function(lpy_kernel, [op3.READ, op3.WRITE])
+
+    axis0 = op3.Axis(m0, "ax0")
+    axis1 = op3.Axis(m1, "ax1")
+    axis2 = op3.Axis(m2, "ax2")
+
+    axes0 = op3.AxisTree.from_nest({axis0: {axis1: axis2}})
+    axes1 = op3.AxisTree.from_nest({axis0: {axis2: axis1}})
+
+    data0 = np.arange(npoints).reshape((m0, m1, m2))
+    data1 = data0.swapaxes(1, 2)
+
+    dat0_0 = op3.Dat(axes0, data=data0.flatten())
+    dat0_1 = op3.Dat(axes1, data=data1.flatten())
+    dat1 = op3.Dat.zeros(axes0, dtype=dat0_0.dtype)
+
+    p = axis0.iter()
+    slice0 = op3.Slice(axis1.label, [op3.AffineSliceComponent(axis1.component.label)])
+    slice1 = op3.Slice(axis2.label, [op3.AffineSliceComponent(axis2.component.label)])
+    q = op3.IndexTree({p: [slice0, slice1]})
+
+    op3.loop(p, copy_kernel(dat0_0[q], dat1[q]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0_0.data_ro)
+
+    dat1.data_wo[...] = 0
+
+    op3.loop(p, copy_kernel(dat0_1[q], dat1[q]), eager=True)
+    assert np.allclose(dat1.data_ro, dat0_0.data_ro)
+
+
+def test_passthrough_mat():
+    c_kernel = """\
+PetscScalar values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+PetscInt idxs[] = {0, 2, 4};
+MatSetValues(mat, 3, idxs, 3, idxs, values, ADD_VALUES);
     """
-    Indirect Loop Tests
-    """
+    kernel = op3.Function.from_c_string(
+        # "mat_inc", c_kernel, [("mat", op3.dtypes.OpaqueType("Mat"), op3.WRITE)],
+        "mat_inc", c_kernel, [("mat", op3.dtypes.OpaqueType("Mat"), op3.READ)],
+        libraries=(op3.cc.LIBPETSC,),
+    )
 
-    def test_mismatching_iterset(self, iterset, indset, x):
-        """Accessing a par_loop argument via a Map with iterset not matching
-        the par_loop's should raise an exception."""
-        with pytest.raises(MapValueError):
-            op2.par_loop(op2.Kernel("", "dummy"), iterset,
-                         x(op2.WRITE, op2.Map(op2.Set(nelems), indset, 1)))
+    # create a 5x5 sparse matrix
+    petsc_mat = PETSc.Mat().create()
+    petsc_mat.setSizes(5)
+    petsc_mat.setUp()
+    petsc_mat.setValues([0, 2, 4], [0, 2, 4], np.zeros((3, 3), dtype=PETSc.ScalarType))
+    petsc_mat.assemble()
+    buf = op3.PetscMatBuffer(petsc_mat, comm=MPI.COMM_WORLD)
 
-    def test_mismatching_indset(self, iterset, x):
-        """Accessing a par_loop argument via a Map with toset not matching
-        the Dat's should raise an exception."""
-        with pytest.raises(MapValueError):
-            op2.par_loop(op2.Kernel("", "dummy"), iterset,
-                         x(op2.WRITE, op2.Map(iterset, op2.Set(nelems), 1)))
+    arg = op3.OpaqueTerminal(buf)
+    op3.loop(op3.Axis(10).iter(), kernel(arg), eager=True)
+    petsc_mat.assemble()
 
-    def test_uninitialized_map(self, iterset, indset, x):
-        """Accessing a par_loop argument via an uninitialized Map should raise
-        an exception."""
-        kernel_wo = "static void wo(unsigned int* x) { *x = 42; }\n"
-        with pytest.raises(MapValueError):
-            op2.par_loop(op2.Kernel(kernel_wo, "wo"), iterset,
-                         x(op2.WRITE, op2.Map(iterset, indset, 1)))
-
-    def test_onecolor_wo(self, iterset, x, iterset2indset):
-        """Set a Dat to a scalar value with op2.WRITE."""
-        kernel_wo = "static void kernel_wo(unsigned int* x) { *x = 42; }\n"
-
-        op2.par_loop(op2.Kernel(kernel_wo, "kernel_wo"),
-                     iterset, x(op2.WRITE, iterset2indset))
-        assert all(map(lambda x: x == 42, x.data))
-
-    def test_onecolor_rw(self, iterset, x, iterset2indset):
-        """Increment each value of a Dat by one with op2.RW."""
-        kernel_rw = "static void rw(unsigned int* x) { (*x) = (*x) + 1; }\n"
-
-        op2.par_loop(op2.Kernel(kernel_rw, "rw"),
-                     iterset, x(op2.RW, iterset2indset))
-        assert sum(x.data) == nelems * (nelems + 1) // 2
-
-    def test_indirect_inc(self, iterset, unitset, iterset2unitset):
-        """Sum into a scalar Dat with op2.INC."""
-        u = op2.Dat(unitset, np.array([0], dtype=np.uint32), np.uint32, "u")
-        kernel_inc = "static void inc(unsigned int* x) { (*x) = (*x) + 1; }\n"
-        op2.par_loop(op2.Kernel(kernel_inc, "inc"),
-                     iterset, u(op2.INC, iterset2unitset))
-        assert u.data[0] == nelems
-
-    def test_indirect_max(self, iterset, indset, iterset2indset):
-        a = op2.Dat(indset, dtype=np.int32)
-        b = op2.Dat(indset, dtype=np.int32)
-        a.data[:] = -10
-        b.data[:] = -5
-        kernel = "static void maxify(int *a, int *b) {*a = *a < *b ? *b : *a;}\n"
-        op2.par_loop(op2.Kernel(kernel, "maxify"),
-                     iterset, a(op2.MAX, iterset2indset), b(op2.READ, iterset2indset))
-        assert np.allclose(a.data_ro, -5)
-
-    def test_indirect_min(self, iterset, indset, iterset2indset):
-        a = op2.Dat(indset, dtype=np.int32)
-        b = op2.Dat(indset, dtype=np.int32)
-        a.data[:] = 10
-        b.data[:] = 5
-        kernel = "static void minify(int *a, int *b) {*a = *a > *b ? *b : *a;}\n"
-        op2.par_loop(op2.Kernel(kernel, "minify"),
-                     iterset, a(op2.MIN, iterset2indset), b(op2.READ, iterset2indset))
-        assert np.allclose(a.data_ro, 5)
-
-    def test_global_read(self, iterset, x, iterset2indset):
-        """Divide a Dat by a Global."""
-        g = op2.Global(1, 2, np.uint32, "g", comm=COMM_WORLD)
-
-        kernel_global_read = "static void global_read(unsigned int* x, unsigned int* g) { (*x) /= (*g); }\n"
-
-        op2.par_loop(op2.Kernel(kernel_global_read, "global_read"),
-                     iterset,
-                     x(op2.RW, iterset2indset),
-                     g(op2.READ))
-        assert sum(x.data) == sum(map(lambda v: v // 2, range(nelems)))
-
-    def test_global_inc(self, iterset, x, iterset2indset):
-        """Increment each value of a Dat by one and a Global at the same time."""
-        g = op2.Global(1, 0, np.uint32, "g", comm=COMM_WORLD)
-
-        kernel_global_inc = """
-        static void global_inc(unsigned int *x, unsigned int *inc) {
-          (*x) = (*x) + 1; (*inc) += (*x);
-        }"""
-
-        op2.par_loop(
-            op2.Kernel(kernel_global_inc, "global_inc"), iterset,
-            x(op2.RW, iterset2indset),
-            g(op2.INC))
-        assert sum(x.data) == nelems * (nelems + 1) // 2
-        assert g.data[0] == nelems * (nelems + 1) // 2
-
-    def test_2d_dat(self, iterset, iterset2indset, x2):
-        """Set both components of a vector-valued Dat to a scalar value."""
-        kernel_wo = "static void wo(unsigned int* x) { x[0] = 42; x[1] = 43; }\n"
-        op2.par_loop(op2.Kernel(kernel_wo, "wo"), iterset,
-                     x2(op2.WRITE, iterset2indset))
-        assert all(all(v == [42, 43]) for v in x2.data)
-
-    def test_2d_map(self):
-        """Sum nodal values incident to a common edge."""
-        nedges = nelems - 1
-        nodes = op2.Set(nelems, "nodes")
-        edges = op2.Set(nedges, "edges")
-        node_vals = op2.Dat(nodes, np.arange(nelems, dtype=np.uint32),
-                            np.uint32, "node_vals")
-        edge_vals = op2.Dat(edges, np.zeros(nedges, dtype=np.uint32),
-                            np.uint32, "edge_vals")
-
-        e_map = np.array([(i, i + 1) for i in range(nedges)], dtype=np.uint32)
-        edge2node = op2.Map(edges, nodes, 2, e_map, "edge2node")
-
-        kernel_sum = """
-        static void sum(unsigned int *edge, unsigned int *nodes) {
-          *edge = nodes[0] + nodes[1];
-        }"""
-        op2.par_loop(op2.Kernel(kernel_sum, "sum"), edges,
-                     edge_vals(op2.WRITE),
-                     node_vals(op2.READ, edge2node))
-
-        expected = np.arange(1, nedges * 2 + 1, 2)
-        assert all(expected == edge_vals.data)
+    assert np.allclose(
+        petsc_mat.getValues(range(5), range(5)),
+        [
+            [10, 0, 20, 0, 30],
+            [0]*5,
+            [40, 0, 50, 0, 60],
+            [0]*5,
+            [70, 0, 80, 0, 90],
+        ]
+    )
 
 
-@pytest.fixture
-def mset(indset, unitset):
-    return op2.MixedSet((indset, unitset))
+def test_transpose(factory):
+    n = 5
+    # axis0 and axis1 must have different labels
+    axis0 = op3.Axis(n, "ax0")
+    axis1 = op3.Axis(n, "ax1")
+    axes0 = op3.AxisTree.from_nest({axis0: axis1})
+    axes1 = op3.AxisTree.from_nest({axis1: axis0})
+
+    dat0 = op3.Dat(axes0, data=np.arange(axes0.size, dtype=op3.ScalarType))
+    dat1 = op3.Dat.zeros(axes1, dtype=dat0.dtype)
+
+    op3.loop(
+        p := axis0.iter(),
+        op3.loop(q := axis1.iter(), factory.copy_kernel(1)(dat0[p, q], dat1[q, p])),
+        eager=True,
+    )
+    assert np.allclose(
+        dat1.data.reshape((n, n)),
+        dat0.data.reshape((n, n)).T,
+    )
 
 
-@pytest.fixture
-def mdat(mset):
-    return op2.MixedDat(mset)
+def test_nested_multi_component_loops(factory):
+    a, b, c, d = 2, 3, 4, 5
+    axis0 = op3.Axis({"a": a, "b": b}, "ax0")
+    axis1 = op3.Axis({"c": c, "d": d}, "ax1")
+    axes = op3.AxisTree.from_nest({axis0: [axis1, axis1]})
 
+    dat0 = op3.Dat(
+        axes, name="dat0", data=np.arange(axes.size, dtype=op3.ScalarType)
+    )
+    dat1 = op3.Dat.zeros_like(dat0)
 
-@pytest.fixture
-def mmap(iterset2indset, iterset2unitset):
-    return op2.MixedMap((iterset2indset, iterset2unitset))
-
-
-class TestMixedIndirectLoop:
-    """Mixed indirect loop tests."""
-
-    def test_mixed_non_mixed_dat(self, mdat, mmap, iterset):
-        """Increment into a MixedDat from a non-mixed Dat."""
-        d = op2.Dat(iterset, np.ones(iterset.size), dtype=ScalarType)
-        kernel_inc = """static void inc({0} *d, {0} *x) {{
-          d[0] += x[0]; d[1] += x[0];
-        }}""".format(ScalarType_c)
-        op2.par_loop(op2.Kernel(kernel_inc, "inc"), iterset,
-                     mdat(op2.INC, mmap),
-                     d(op2.READ))
-        assert all(mdat[0].data == 1.0) and mdat[1].data == 4096.0
-
-    def test_mixed_non_mixed_dat_itspace(self, mdat, mmap, iterset):
-        """Increment into a MixedDat from a Dat using iteration spaces."""
-        d = op2.Dat(iterset, np.ones(iterset.size), dtype=ScalarType)
-        kernel_inc = """static void inc({0} *d, {0} *x) {{
-          for (int i=0; i<2; ++i)
-            d[i] += x[0];
-        }}""".format(ScalarType_c)
-        op2.par_loop(op2.Kernel(kernel_inc, "inc"), iterset,
-                     mdat(op2.INC, mmap),
-                     d(op2.READ))
-        assert all(mdat[0].data == 1.0) and mdat[1].data == 4096.0
-
-
-def test_permuted_map():
-    fromset = op2.Set(1)
-    toset = op2.Set(4)
-    d1 = op2.Dat(op2.DataSet(toset, 1), dtype=np.int32)
-    d2 = op2.Dat(op2.DataSet(toset, 1), dtype=np.int32)
-    d1.data[:] = np.arange(4, dtype=np.int32)
-    k = op2.Kernel("""
-    void copy(int *to, const int * restrict from) {
-        for (int i = 0; i < 4; i++) { to[i] = from[i]; }
-    }""", "copy")
-    m1 = op2.Map(fromset, toset, 4, values=[1, 2, 3, 0])
-    m2 = op2.PermutedMap(m1, [3, 2, 0, 1])
-    op2.par_loop(k, fromset, d2(op2.WRITE, m2), d1(op2.READ, m1))
-    expect = np.empty_like(d1.data)
-    expect[m1.values[..., m2.permutation]] = d1.data[m1.values]
-    assert (d1.data == np.arange(4, dtype=np.int32)).all()
-    assert (d2.data == expect).all()
-
-
-def test_permuted_map_both():
-    fromset = op2.Set(1)
-    toset = op2.Set(4)
-    d1 = op2.Dat(op2.DataSet(toset, 1), dtype=np.int32)
-    d2 = op2.Dat(op2.DataSet(toset, 1), dtype=np.int32)
-    d1.data[:] = np.arange(4, dtype=np.int32)
-    k = op2.Kernel("""
-    void copy(int *to, const int * restrict from) {
-        for (int i = 0; i < 4; i++) { to[i] = from[i]; }
-    }""", "copy")
-    m1 = op2.Map(fromset, toset, 4, values=[0, 2, 1, 3])
-    m2 = op2.PermutedMap(m1, [3, 2, 1, 0])
-    m3 = op2.PermutedMap(m1, [0, 2, 3, 1])
-    op2.par_loop(k, fromset, d2(op2.WRITE, m2), d1(op2.READ, m3))
-    expect = np.empty_like(d1.data)
-    expect[m1.values[..., m2.permutation]] = d1.data[m1.values[..., m3.permutation]]
-    assert (d1.data == np.arange(4, dtype=np.int32)).all()
-    assert (d2.data == expect).all()
-
-
-@pytest.mark.parametrize("permuted", ["none", "pre"])
-def test_composed_map_two_maps(permuted):
-    arity = 2
-    setB = op2.Set(3)
-    nodesetB = op2.Set(6)
-    datB = op2.Dat(op2.DataSet(nodesetB, 1), dtype=np.float64)
-    mapB = op2.Map(setB, nodesetB, arity, values=[[0, 1], [2, 3], [4, 5]])
-    setA = op2.Set(5)
-    nodesetA = op2.Set(8)
-    datA = op2.Dat(op2.DataSet(nodesetA, 1), dtype=np.float64)
-    datA.data[:] = np.array([.0, .1, .2, .3, .4, .5, .6, .7], dtype=np.float64)
-    mapA0 = op2.Map(setA, nodesetA, arity, values=[[0, 1], [2, 3], [4, 5], [6, 7], [0, 1]])
-    if permuted == "pre":
-        mapA0 = op2.PermutedMap(mapA0, [1, 0])
-    mapA1 = op2.Map(setB, setA, 1, values=[3, 1, 2])
-    mapA = op2.ComposedMap(mapA0, mapA1)
-    # "post" permutation is currently not supported
-    k = op2.Kernel("""
-    void copy(double *to, const double * restrict from) {
-        for (int i = 0; i < 2; ++i) { to[i] = from[i]; }
-    }""", "copy")
-    op2.par_loop(k, setB, datB(op2.WRITE, mapB), datA(op2.READ, mapA))
-    if permuted == "none":
-        assert (datB.data == np.array([.6, .7, .2, .3, .4, .5], dtype=np.float64)).all()
-    else:
-        assert (datB.data == np.array([.7, .6, .3, .2, .5, .4], dtype=np.float64)).all()
-
-
-@pytest.mark.parametrize("nested", ["none", "first", "last"])
-@pytest.mark.parametrize("subset", [False, True])
-def test_composed_map_three_maps(nested, subset):
-    arity = 2
-    setC = op2.Set(2)
-    nodesetC = op2.Set(4)
-    datC = op2.Dat(op2.DataSet(nodesetC, 1), dtype=np.float64)
-    mapC = op2.Map(setC, nodesetC, arity, values=[[0, 1], [2, 3]])
-    setB = op2.Set(3)
-    setA = op2.Set(5)
-    nodesetA = op2.Set(8)
-    datA = op2.Dat(op2.DataSet(nodesetA, 1), dtype=np.float64)
-    datA.data[:] = np.array([.0, .1, .2, .3, .4, .5, .6, .7], dtype=np.float64)
-    mapA0 = op2.Map(setA, nodesetA, arity, values=[[0, 1], [2, 3], [4, 5], [6, 7], [0, 1]])
-    mapA1 = op2.Map(setB, setA, 1, values=[3, 1, 2])
-    mapA2 = op2.Map(setC, setB, 1, values=[2, 0])
-    if nested == "none":
-        mapA = op2.ComposedMap(mapA0, mapA1, mapA2)
-    elif nested == "first":
-        mapA = op2.ComposedMap(op2.ComposedMap(mapA0, mapA1), mapA2)
-    elif nested == "last":
-        mapA = op2.ComposedMap(mapA0, op2.ComposedMap(mapA1, mapA2))
-    else:
-        raise ValueError(f"Unknown nested param: {nested}")
-    k = op2.Kernel("""
-    void copy(double *to, const double * restrict from) {
-        for (int i = 0; i < 2; ++i) { to[i] = from[i]; }
-    }""", "copy")
-    if subset:
-        indices = np.array([1], dtype=np.int32)
-        setC = op2.Subset(setC, indices)
-    op2.par_loop(k, setC, datC(op2.WRITE, mapC), datA(op2.READ, mapA))
-    if subset:
-        assert (datC.data == np.array([.0, .0, .6, .7], dtype=np.float64)).all()
-    else:
-        assert (datC.data == np.array([.4, .5, .6, .7], dtype=np.float64)).all()
-
-
-@pytest.mark.parametrize("variable", [False, True])
-@pytest.mark.parametrize("subset", [False, True])
-def test_composed_map_extrusion(variable, subset):
-    # variable: False
-    #
-    # +14-+-9-+-4-+
-    # |13 | 8 | 3 |
-    # +12-+-7-+-2-+
-    # |11 | 6 | 1 |
-    # +10-+-5-+-0-+
-    #
-    #   0   1   2   <- setA
-    #       0   1   <- setC
-    #
-    # variable: True
-    #
-    # +12-+-7-+-4-+
-    # |11 | 6 | 3 |
-    # +10-+-5-+-2-+
-    # | 9 |   | 1 |
-    # +-8-+   +-0-+
-    #
-    #   0   1   2   <- setA
-    #       0   1   <- setC
-    #
-    arity = 3
-    if variable:
-        # A layer is a copy of base layer, so cell_layer_index + 1
-        layersC = [[1, 2 + 1], [0, 2 + 1]]
-        setC = op2.ExtrudedSet(op2.Set(2), layersC)
-        nodesetC = op2.Set(8)
-        datC = op2.Dat(op2.DataSet(nodesetC, 1), dtype=np.float64)
-        mapC = op2.Map(setC, nodesetC, arity,
-                       values=[[5, 6, 7],
-                               [0, 1, 2]],
-                       offset=[2, 2, 2])
-        layersA = [[0, 2 + 1], [1, 2 + 1], [0, 2 + 1]]
-        setA = op2.ExtrudedSet(op2.Set(3), layersA)
-        nodesetA = op2.Set(13)
-        datA = op2.Dat(op2.DataSet(nodesetA, 1), dtype=np.float64)
-        datA.data[:] = np.arange(0, 13, dtype=np.float64)
-        mapA0 = op2.Map(setA, nodesetA, arity,
-                        values=[[8, 9, 10],
-                                [5, 6, 7],
-                                [0, 1, 2]],
-                        offset=[2, 2, 2])
-        mapA1 = op2.Map(setC, setA, 1, values=[1, 2])
-        mapA = op2.ComposedMap(mapA0, mapA1)
-        if subset:
-            expected = np.array([0., 1., 2., 3., 4., 0., 0., 0.], dtype=np.float64)
-        else:
-            expected = np.array([0., 1., 2., 3., 4., 5., 6., 7.], dtype=np.float64)
-    else:
-        # A layer is a copy of base layer, so cell_layer_index + 1
-        layersC = 2 + 1
-        setC = op2.ExtrudedSet(op2.Set(2), layersC)
-        nodesetC = op2.Set(10)
-        datC = op2.Dat(op2.DataSet(nodesetC, 1), dtype=np.float64)
-        mapC = op2.Map(setC, nodesetC, arity,
-                       values=[[5, 6, 7],
-                               [0, 1, 2]],
-                       offset=[2, 2, 2])
-        layersA = 2 + 1
-        setA = op2.ExtrudedSet(op2.Set(3), layersA)
-        nodesetA = op2.Set(15)
-        datA = op2.Dat(op2.DataSet(nodesetA, 1), dtype=np.float64)
-        datA.data[:] = np.arange(0, 15, dtype=np.float64)
-        mapA0 = op2.Map(setA, nodesetA, arity,
-                        values=[[10, 11, 12],
-                                [5, 6, 7],
-                                [0, 1, 2]],
-                        offset=[2, 2, 2])
-        mapA1 = op2.Map(setC, setA, 1, values=[1, 2])
-        mapA = op2.ComposedMap(mapA0, mapA1)
-        if subset:
-            expected = np.array([0., 1., 2., 3., 4., 0., 0., 0., 0., 0.], dtype=np.float64)
-        else:
-            expected = np.array([0., 1., 2., 3., 4., 5., 6., 7., 8., 9.], dtype=np.float64)
-    k = op2.Kernel("""
-    void copy(double *to, const double * restrict from) {
-        for (int i = 0; i < 3; ++i) { to[i] = from[i]; }
-    }""", "copy")
-    if subset:
-        indices = np.array([1], dtype=np.int32)
-        setC = op2.Subset(setC, indices)
-    op2.par_loop(k, setC, datC(op2.WRITE, mapC), datA(op2.READ, mapA))
-    assert (datC.data == expected).all()
-
-
-if __name__ == '__main__':
-    import os
-    pytest.main(os.path.abspath(__file__))
+    op3.loop(
+        p := axis0.iter(),
+        op3.loop(q := axis1.iter(), factory.copy_kernel(1)(dat0[p, q], dat1[p, q])),
+        eager=True,
+    )
+    assert np.allclose(dat1.data_ro, dat0.data_ro)

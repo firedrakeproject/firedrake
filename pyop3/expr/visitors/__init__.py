@@ -2,17 +2,15 @@ from __future__ import annotations
 
 import collections
 import functools
-import itertools
 import numbers
 import typing
 import weakref
-from collections.abc import Callable, Iterable, Mapping
-from functools import partial
+from collections.abc import Mapping
 from typing import Any, Literal
 
 import numpy as np
 from immutabledict import immutabledict as idict
-from petsc4py import PETSc
+from mpi4py import MPI
 
 import pyop3.axis_tree
 import pyop3.buffer
@@ -24,41 +22,30 @@ import pyop3.visitors
 from pyop3 import utils
 from pyop3.axis_tree.tree import (
     UNIT_AXIS_TREE,
-    AbstractNonUnitAxisTree,
-    Axis,
-    AxisForest,
     AxisTree,
-    IndexedAxisTree,
-    _UnitAxisTree,
-    matching_axis_tree,
     merge_axis_trees,
 )
-from pyop3.buffer import AbstractBuffer, ConcreteBuffer, NullBuffer, PetscMatBuffer
 from pyop3.cache import memory_cache
 from pyop3.collections import OrderedFrozenSet, OrderedSet
 from pyop3.dtypes import IntType
-from pyop3.expr.base import ExpressionT, conditional, loopified_shape
+from pyop3.expr.base import conditional, loopified_shape
 from pyop3.expr.tensor import Dat, Mat, Scalar
 from pyop3.expr.tensor.base import (
     OutOfPlaceCallableTensorTransform,
     ReshapeTensorTransform,
 )
-from pyop3.index_tree.tree import (
-    AffineSliceComponent,
-    IndexTree,
-    LoopIndex,
-    Slice,
-)
+from pyop3.index_tree.tree import Slice
 from pyop3.insn.base import ArrayAccessType, loop_
 
 # TODO: just namespace these
 from pyop3.labeled_tree import is_subpath
 from pyop3.node import NodeCollector, NodeTransformer, NodeVisitor, postorder
 
-from .evaluate_arraywise import evaluate_arraywise
+from pyop3.expr.visitors.evaluate_arraywise import evaluate_arraywise  # noqa: F401
+
 
 if typing.TYPE_CHECKING:
-    from pyop3.axis_tree import AxisLabelT
+    from pyop3.types import *
 
     AxisVarMapT = Mapping[AxisLabelT, int]
 
@@ -75,12 +62,12 @@ class ExpressionVisitor(NodeVisitor):
 
 
 # TODO: use overloadedexpressionevaluator
-def evaluate(expr: ExpressionT, *, axis_vars: AxisVarMapT | None = None, loop_indices = None, name_vars=idict()) -> Any:
+def evaluate(expr: ExpressionT, *, axis_vars: AxisVarMapT | None = None, loop_indices=None, name_vars=idict(), allow_missing: bool = False) -> Any:
     if axis_vars is None:
         axis_vars = {}
     if loop_indices is None:
         loop_indices = {}
-    return _evaluate(expr, axis_vars=axis_vars, loop_indices=loop_indices, name_vars=name_vars)
+    return _evaluate(expr, axis_vars=axis_vars, loop_indices=loop_indices, name_vars=name_vars, allow_missing=allow_missing)
 
 
 @functools.singledispatch
@@ -96,27 +83,36 @@ def _(num, /, **kwargs) -> Any:
 
 
 @_evaluate.register
-def _(var: pyop3.expr.NameVar, /, *, name_vars: Mapping, **kwargs) -> Any:
+def _(var: pyop3.expr.NameVar, /, *, name_vars: Mapping, allow_missing: bool, **kwargs) -> Any:
     try:
         return name_vars[var.name]
     except KeyError:
-        raise pyop3.exceptions.MissingVariableException(f"'{var.name}' not found in 'name_vars'")
+        if allow_missing:
+            return var
+        else:
+            raise pyop3.exceptions.MissingVariableException(f"'{var.name}' not found in 'name_vars'")
 
 
 @_evaluate.register(pyop3.expr.AxisVar)
-def _(axis_var: pyop3.expr.AxisVar, /, *, axis_vars: AxisVarMapT, **kwargs) -> Any:
+def _(axis_var: pyop3.expr.AxisVar, /, *, axis_vars: AxisVarMapT, allow_missing: bool, **kwargs) -> Any:
     try:
         return axis_vars[axis_var.axis.label]
     except KeyError:
-        raise pyop3.exceptions.MissingVariableException(f"'{axis_var.axis.label}' not found in 'axis_vars'")
+        if allow_missing:
+            return axis_var
+        else:
+            raise pyop3.exceptions.MissingVariableException(f"'{axis_var.axis.label}' not found in 'axis_vars'")
 
 
 @_evaluate.register(pyop3.expr.LoopIndexVar)
-def _(loop_var: pyop3.expr.LoopIndexVar, /, *, loop_indices, **kwargs) -> Any:
+def _(loop_var: pyop3.expr.LoopIndexVar, /, *, loop_indices, allow_missing: bool, **kwargs) -> Any:
     try:
         return loop_indices[loop_var.loop_index.id][loop_var.axis.label]
     except KeyError:
-        raise pyop3.exceptions.MissingVariableException(f"'({loop_var.loop_index.id}, {loop_var.axis.label})' not found in 'loop_indices'")
+        if allow_missing:
+            return loop_var
+        else:
+            raise pyop3.exceptions.MissingVariableException(f"'({loop_var.loop_index.id}, {loop_var.axis.label})' not found in 'loop_indices'")
 
 
 @_evaluate.register
@@ -179,19 +175,22 @@ def _(cond: pyop3.expr.Conditional, /, **kwargs) -> Any:
 
 @_evaluate.register(pyop3.expr.Dat)
 def _(dat: pyop3.expr.Dat, /, **kwargs) -> Any:
-    return _evaluate(dat.concretize(), **kwargs)
+    # if not linear I don't think we know what to do
+    return _evaluate(dat.concretize(linear=True), **kwargs)
 
 
 @_evaluate.register(pyop3.expr.ScalarBufferExpression)
-def _(scalar: pyop3.expr.ScalarBufferExpression, /, **kwargs) -> numbers.Number:
+def _(scalar: pyop3.expr.ScalarBufferExpression, /, **kwargs) -> NumberT:
     return scalar.value
 
 
 @_evaluate.register
 def _(dat_expr: pyop3.expr.LinearDatBufferExpression, /, **kwargs) -> Any:
     offset = _evaluate(dat_expr.layout, **kwargs)
-    return dat_expr.buffer.data_ro[offset]
-
+    if isinstance(offset, numbers.Integral):
+        return dat_expr.buffer.data_ro[offset]
+    else:
+        return dat_expr.record_new(layout=offset)
 
 
 @functools.singledispatch
@@ -211,6 +210,7 @@ def _(loop_var: pyop3.expr.LoopIndexVar):
 @collect_loop_index_vars.register(pyop3.expr.Scalar)
 def _(var):
     return OrderedSet()
+
 
 @collect_loop_index_vars.register(pyop3.expr.Operator)
 def _(op: pyop3.expr.BinaryOperator):
@@ -374,6 +374,7 @@ def _(op: pyop3.expr.Operator):
 def _(var):
     return OrderedSet()
 
+
 @collect_axis_vars.register(pyop3.expr.AxisVar)
 def _(var):
     return OrderedSet([var])
@@ -423,8 +424,6 @@ def _materialize_composite_dat_cached(
 ) -> pyop3.expr.NonlinearDatBufferExpression:
     import pyop3.visitors
 
-    axes = composite_dat.axis_tree
-
     big_tree, loop_var_replace_map = loopified_shape(composite_dat)
 
     # step 2: assign
@@ -453,7 +452,6 @@ def _materialize_composite_dat_cached(
                 compiler_parameters={"propagate_negatives": True},
             )
 
-
     # step 3: replace axis vars with loop indices in the layouts
     will_modify = len(loop_var_replace_map) > 0
     layouts = {}
@@ -475,9 +473,10 @@ def _materialize_composite_dat_cached(
     else:
         return pyop3.expr.NonlinearDatBufferExpression(assignee.buffer, layouts)
 
+
 # TODO: Better to just return the actual value probably...
 @functools.singledispatch
-def estimate(expr: Any) -> numbers.Number:
+def estimate(expr: Any) -> NumberT:
     raise TypeError(f"No handler defined for {type(expr).__name__}")
 
 
@@ -497,7 +496,7 @@ def _(mul: pyop3.expr.Mul) -> int:
 
 
 @estimate.register(pyop3.expr.BufferExpression)
-def _(buffer_expr: pyop3.expr.BufferExpression) -> numbers.Number:
+def _(buffer_expr: pyop3.expr.BufferExpression) -> NumberT:
     buffer = buffer_expr.buffer
     if buffer.size > 10:
         return buffer.max_value or 10
@@ -524,22 +523,22 @@ def _(op: pyop3.expr.Operator, /) -> tuple[AxisTree, ...]:
 
 @get_shape.register
 def _(axis_var: pyop3.expr.AxisVar, /) -> tuple[AxisTree, ...]:
-    return (axis_var.axis.as_tree(),)
+    return (axis_var.axis.as_tree().owned,)
 
 
 @get_shape.register
 def _(dat: pyop3.expr.Dat, /):
-    return (dat.axes,)
+    return (dat.axes.owned,)
 
 
 @get_shape.register
 def _(mat: pyop3.expr.Mat, /):
-    return (mat.row_axes, mat.column_axes)
+    return (mat.row_axes.owned, mat.column_axes.owned)
 
 
 @get_shape.register
 def _(cdat: pyop3.expr.CompositeDat, /) -> tuple[AxisTree]:
-    return (cdat.axis_tree,)
+    return (cdat.axis_tree.owned,)
 
 
 @get_shape.register
@@ -565,14 +564,13 @@ def _(obj: Any, /) -> tuple[AxisTree, ...]:
     return (UNIT_AXIS_TREE,)
 
 
-# NOTE: Bit of a strange return type...
 @functools.singledispatch
-def get_loop_axes(obj: Any) -> idict[LoopIndex: tuple[Axis, ...]]:
+def get_loop_axes(obj: Any) -> idict:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_loop_axes.register(pyop3.expr.Operator)
-def _(op: pyop3.expr.Operator, /) -> tuple[AxisTree, ...]:
+def _(op: pyop3.expr.Operator, /) -> idict:
     # NOTE: could be cleaned up
     a_loop_axes = get_loop_axes(op.a)
     axes = collections.defaultdict(tuple, a_loop_axes)
@@ -601,44 +599,44 @@ def _(obj: Any, /):
 
 
 @functools.singledispatch
-def get_local_max(obj: Any) -> numbers.Number:
+def get_local_max(obj: Any) -> NumberT:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_local_max.register(numbers.Number)
-def _(num: numbers.Number) -> numbers.Number:
+def _(num: NumberT) -> NumberT:
     return num
 
 
 @get_local_max.register(pyop3.expr.Expression)
-def _(expr: pyop3.expr.Expression) -> numbers.Number:
+def _(expr: pyop3.expr.Expression) -> NumberT:
     return expr.local_max
 
 
 @functools.singledispatch
-def get_local_min(obj: Any, /) -> numbers.Number:
+def get_local_min(obj: Any, /) -> NumberT:
     raise TypeError(f"No handler defined for {type(obj).__name__}")
 
 
 @get_local_min.register(numbers.Number)
-def _(num: numbers.Number, /) -> numbers.Number:
+def _(num: NumberT, /) -> NumberT:
     return num
 
 
 @get_local_min.register(pyop3.expr.Expression)
-def _(expr: pyop3.expr.Expression, /) -> numbers.Number:
+def _(expr: pyop3.expr.Expression, /) -> NumberT:
     return expr.local_min
 
 
-def find_max_value(expr: pyop3.expr.Expression) -> numbers.Number:
+def find_max_value(expr: pyop3.expr.Expression) -> NumberT:
     return get_extremum(expr, "max")
 
 
-def find_min_value(expr: pyop3.expr.Expression) -> numbers.Number:
+def find_min_value(expr: pyop3.expr.Expression) -> NumberT:
     return get_extremum(expr, "min")
 
 
-def get_extremum(expr, extremum: Literal["max", "min"]) -> numbers.Number:
+def get_extremum(expr, extremum: Literal["max", "min"]) -> NumberT:
     if extremum == "max":
         fn = max_
     else:
@@ -665,13 +663,14 @@ def get_extremum(expr, extremum: Literal["max", "min"]) -> numbers.Number:
     return utils.just_one(result.buffer.get_array())
 
 
-def max_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | numbers.Number:
+def max_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | NumberT:
     if not lazy:
         return conditional(a > b, a, b)
     else:
         return pyop3.expr.Conditional(pyop3.expr.GreaterThan(a, b), a, b)
 
-def min_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | numbers.Number:
+
+def min_(a, b, /, *, lazy: bool = False) -> pyop3.expr.Conditional | NumberT:
     if not lazy:
         return conditional(a < b, a, b)
     else:
@@ -693,7 +692,7 @@ class ArgumentCollector(NodeCollector):
     @process.register(pyop3.expr.NaN)
     @process.register(pyop3.expr.AxisVar)
     @process.register(pyop3.expr.LoopIndexVar)
-    def _(self, expr: pyop3.expr.ExpressionT, /) -> OrderedFrozenSet:
+    def _(self, expr: ExpressionT, /) -> OrderedFrozenSet:
         return OrderedFrozenSet()
 
     @process.register
@@ -715,115 +714,6 @@ class ArgumentCollector(NodeCollector):
 
 def collect_arguments(expr: ExpressionT) -> OrderedFrozenSet:
     return ArgumentCollector()(expr)
-
-
-# TODO: remove all the shallow stuff, now in above class
-class BufferCollector(NodeCollector):
-
-    def __init__(self, tree_collector: TreeBufferCollector | None = None, *, shallow: bool = False):
-        self._lazy_tree_collector = tree_collector
-        self.shallow = shallow
-        super().__init__()
-
-    @functools.singledispatchmethod
-    def process(self, obj: Any) -> OrderedFrozenSet:
-        return super().process(obj)
-
-    @process.register(pyop3.expr.Operator)
-    @postorder
-    def _(self, op: pyop3.expr.Operator, visited, /) -> OrderedFrozenSet:
-        return OrderedFrozenSet().union(*visited.values())
-
-    @process.register(numbers.Number)
-    @process.register(pyop3.expr.NaN)
-    def _(self, expr: pyop3.expr.ExpressionT, /) -> OrderedFrozenSet:
-        return OrderedFrozenSet()
-
-    @process.register(pyop3.expr.AxisVar)
-    def _(self, axis_var: pyop3.expr.AxisVar, /) -> OrderedFrozenSet:
-        if self.shallow:
-            return OrderedFrozenSet()
-        else:
-            return self._collect_tree(axis_var.axis.as_tree())
-
-    @process.register(pyop3.expr.LoopIndexVar)
-    def _(self, loop_var: pyop3.expr.LoopIndexVar, /) -> OrderedFrozenSet:
-        if self.shallow:
-            return OrderedFrozenSet()
-        else:
-            return (
-                self._collect_tree(loop_var.loop_index.iterset)
-                | self._collect_tree(loop_var.axis.as_tree())
-            )
-
-    # @process.register(pyop3.expr.OpaqueTerminal)
-    # @process.register(pyop3.expr.ScalarBufferExpression)
-    # def _(self, scalar_expr: pyop3.expr.ScalarBufferExpression, /) -> OrderedFrozenSet:
-    #     return OrderedFrozenSet([scalar_expr.buffer])
-
-    @process.register(pyop3.expr.Dat)
-    def _(self, dat: pyop3.expr.Dat, /) -> OrderedFrozenSet:
-        if not self.shallow:
-            raise NotImplementedError
-        return OrderedFrozenSet([dat.buffer])
-
-    # @process.register(pyop3.expr.LinearDatBufferExpression)
-    # @postorder
-    # def _(self, dat_expr: pyop3.expr.LinearDatBufferExpression, visited, /) -> OrderedFrozenSet:
-    #     if self.shallow:
-    #         return OrderedFrozenSet([dat_expr.buffer])
-    #     else:
-    #         return OrderedFrozenSet([dat_expr.buffer]).union(*visited.values())
-
-    # @process.register(pyop3.expr.NonlinearDatBufferExpression)
-    # @postorder
-    # def _(self, dat_expr: pyop3.expr.NonlinearDatBufferExpression, visited, /) -> OrderedFrozenSet:
-    #     assert len(visited) == 1
-    #     if self.shallow:
-    #         return OrderedFrozenSet([dat_expr.buffer])
-    #     else:
-    #         return OrderedFrozenSet([dat_expr.buffer]).union(
-    #             *visited["layouts"].values()
-    #         )
-
-    @process.register(pyop3.expr.MatPetscMatBufferExpression)
-    @postorder
-    def _(self, mat_expr: pyop3.expr.MatPetscMatBufferExpression, visited, /) -> OrderedFrozenSet:
-        assert len(visited) == 2
-        if self.shallow:
-            return OrderedFrozenSet([mat_expr.buffer])
-        else:
-            return OrderedFrozenSet([mat_expr.buffer]).union(
-                visited["row_layout"], visited["column_layout"]
-            )
-
-    @process.register(pyop3.expr.MatArrayBufferExpression)
-    @postorder
-    def _(self, mat_expr: pyop3.expr.MatArrayBufferExpression, visited, /) -> OrderedFrozenSet:
-        assert len(visited) == 2
-        if self.shallow:
-            return OrderedFrozenSet([mat_expr.buffer])
-        else:
-            return OrderedFrozenSet([mat_expr.buffer]).union(
-                *visited["row_layouts"].values(), *visited["column_layouts"].values()
-            )
-
-    def _collect_tree(self, axis_tree) -> OrderedFrozenSet:
-        from pyop3.axis_tree.visitors import BufferCollector as TreeBufferCollector
-
-        if self._lazy_tree_collector is None:
-            self._lazy_tree_collector = TreeBufferCollector(self)
-
-        # part way through an outer traversal, do not recurse
-        if self._lazy_tree_collector._tree is not None:
-            return OrderedFrozenSet()
-
-        return self._lazy_tree_collector(axis_tree, OrderedFrozenSet())
-
-
-def collect_buffers(expr: ExpressionT, *, shallow: bool = False) -> OrderedFrozenSet:
-    assert False, "old code"
-    return BufferCollector(shallow=shallow)(expr)
 
 
 class ExpressionLinearizer(NodeTransformer, ExpressionVisitor):
@@ -954,7 +844,11 @@ def _(tensor, /, access_type):
         return _expand_transforms_tensor(bare_tensor, tensor.transform, access_type)
 
 
-def _expand_transforms_tensor(tensor: Tensor, transform: TensorTransform | None, access_type: ArrayAccessType):
+def _expand_transforms_tensor(
+    tensor: pyop3.expr.Tensor,
+    transform: pyop3.expr.tensor.base.TensorTransform | None,
+    access_type: ArrayAccessType,
+):
     # For more exposition on this function refer to pyop3/insn/visitors.py::expand_transforms
     assert not tensor.transform, "Tensor transforms should already have been extracted"
 

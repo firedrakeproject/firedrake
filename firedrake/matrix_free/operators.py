@@ -25,15 +25,25 @@ def find_sub_block(iset, ises, comm):
     """Determine if iset comes from a concatenation of some subset of
     ises.
 
-    :arg iset: a PETSc IS to find in ``ises``.
-    :arg ises: An iterable of PETSc ISes.
-    :arg comm: User comm used to construct function space
+    Parameters
+    ----------
+    iset : petsc4py.PETSc.IS
+        A PETSc IS to find in ``ises``.
+    ises : collections.abc.Iterable[petsc4py.PETSc.IS]
+        An iterable of PETSc ISes.
+    comm : mpi4py.MPI.Comm
+        User comm used to construct function space.
 
-    :returns: The indices into ``ises`` that when concatenated
-        together produces ``iset``.
+    Returns
+    -------
+    list[int]
+        The indices into ``ises`` that when concatenated
+        together produce ``iset``.
 
-    :raises LookupError: if ``iset`` could not be found in
-        ``ises``.
+    Raises
+    ------
+    LookupError
+        If ``iset`` could not be found in ``ises``.
     """
     found = []
     target_indices = iset.indices
@@ -61,11 +71,33 @@ def find_sub_block(iset, ises, comm):
                 break
         if icomm.allreduce(len(target_indices), op=MPI.SUM) > 0:
             # We didn't manage to hoover up all the target indices, not a match
-            raise LookupError("Unable to find %s in %s" % (iset, ises))
+            raise LookupError(f"Unable to find {iset} in {ises}")
     return found
 
 
 class ImplicitMatrixContext:
+    r"""The Python context for a PETSc Python matrix.
+
+    Parameters
+    ----------
+    a : ufl.form.BaseForm
+        The bilinear form defining the matrix.
+    row_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
+        An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are
+        imposed on the test space. We distinguish between row and
+        column boundary conditions in the case of submatrices off
+        of the diagonal. Empty tuple by default.
+    col_bcs : collections.abc.Iterable[firedrake.bcs.DirichletBC]
+        An iterable of the :class:`~firedrake.bcs.DirichletBC` objects that are imposed
+        on the trial space. Empty tuple by default.
+    fc_params : dict[str, typing.Any] | None
+        A dictionary of parameters to pass on to the form compiler.
+        By default None.
+    appctx : dict[str, typing.Any] | None
+        Any extra user-supplied context, available to preconditioners
+        and the like. By default None.
+    """
+
     @PETSc.Log.EventDecorator()
     def __init__(
         self,
@@ -75,27 +107,6 @@ class ImplicitMatrixContext:
         fc_params: dict[str, Any] | None = None,
         appctx: dict[str, Any] | None = None
     ):
-        """This class gives the Python context for a PETSc Python matrix.
-
-        Parameters
-        ----------
-        a
-            The bilinear form defining the matrix.
-        row_bcs
-            An iterable of the :class.`.DirichletBC`s that are
-            imposed on the test space. We distinguish between row and
-            column boundary conditions in the case of submatrices off
-            of the diagonal. Empty tuple by default.
-        col_bcs
-            An iterable of the :class.`.DirichletBC`s that are imposed
-            on the trial space. Empty tuple by default.
-        fc_params
-            A dictionary of parameters to pass on to the form compiler.
-            By default None.
-        appctx
-            Any extra user-supplied context, available to preconditioners
-            and the like. By default None.
-        """
         from firedrake.assemble import get_assembler
 
         self.a = a
@@ -150,11 +161,11 @@ class ImplicitMatrixContext:
             self.actionT = ZeroBaseForm(self.aT.arguments()[:-1])
 
         # For assembling action(f, self._x)
+        # The DirichletBC rows are left out because mult sets them
+        # (on the diagonal) or zeroes them (off the diagonal) afterwards.
         self.bcs_action = []
         for bc in self.bcs:
-            if isinstance(bc, DirichletBC):
-                self.bcs_action.append(bc)
-            elif isinstance(bc, EquationBCSplit):
+            if isinstance(bc, EquationBCSplit):
                 self.bcs_action.append(bc.reconstruct(action_x=self._x))
 
         self._assemble_action = get_assembler(self.action,
@@ -164,22 +175,23 @@ class ImplicitMatrixContext:
 
         # For assembling action(adjoint(f), self._y)
         # Sorted list of equation bcs
-        self.objs_actionT = []
+        equation_bcs = []
         for bc in self.bcs:
-            self.objs_actionT += bc.sorted_equation_bcs()
-        self.objs_actionT.append(self)
+            if isinstance(bc, EquationBCSplit):
+                equation_bcs.append(bc)
+            equation_bcs += bc.sorted_equation_bcs()
+        equation_bcs.sort(key=lambda bc: bc._bc_depth, reverse=True)
+        self.equation_bcs_actionT = equation_bcs
         # Each par_loop is to run with appropriate masks on self._y
-        self._assemble_actionT = []
         # Deepest EquationBCs first
-        for bc in self.bcs:
-            for ebc in bc.sorted_equation_bcs():
-                self._assemble_actionT.append(
-                    get_assembler(action(adjoint(ebc.f), self._y),
-                                  form_compiler_parameters=self.fc_params).assemble)
+        self._assemble_equation_bcs_actionT = [
+            get_assembler(action(adjoint(ebc.f), self._y),
+                          form_compiler_parameters=self.fc_params).assemble
+            for ebc in equation_bcs
+        ]
         # Domain last
-        self._assemble_actionT.append(
-            get_assembler(self.actionT,
-                          form_compiler_parameters=self.fc_params).assemble)
+        self._assemble_actionT = get_assembler(self.actionT,
+                                               form_compiler_parameters=self.fc_params).assemble
 
     @cached_property
     def _diagonal(self):
@@ -240,12 +252,13 @@ class ImplicitMatrixContext:
 
     @PETSc.Log.EventDecorator()
     def multTranspose(self, mat, Y, X):
-        """
+        """Multiply by the transpose, accounting for EquationBC.
+
         EquationBC makes multTranspose different from mult.
 
         Decompose M^T into bundles of columns associated with
         the rows of M corresponding to cell, facet,
-        edge, and vertice equations (if exist) and add up their
+        edge, and vertex equations (if they exist) and add up their
         contributions.
 
         .. code-block:: text
@@ -254,15 +267,17 @@ class ImplicitMatrixContext:
                 ( a a a a 0 a a )    |
                 ( a a a a 0 a a )    |
                 ( a a a a 0 a a )    |   EBC1
-            M = ( b b b b b b b )    |    |   EBC2 DBC1
+            M = ( b b b b 0 b b )    |    |   EBC2 DBC1
                 ( 0 0 0 0 1 0 0 )    |    |    |    |
                 ( c c c c 0 c c )    |         |
                 ( c c c c 0 c c )    |         |
 
             Multiplication algorithm:
-            To avoid copys, use same y, and update it from left
-            (deepest ebc) to right (least deep ebc or domain).
-             * below can be any number
+            To avoid copies, use the same y for each action, from the
+            deepest EquationBC to the domain. Then replace the DirichletBC
+            entries of the sum with the entries of y on a diagonal block,
+            or set them to zero on an off-diagonal block. Each * below can
+            be any number.
 
                     ( a a a b 0 c c )  ( y0 )
                     ( a a a b 0 c c )  ( y1 )
@@ -296,42 +311,37 @@ class ImplicitMatrixContext:
                        ( a a a a a a a )  ( 0  )
                        ( a a a a a a a )  ( 0  )
 
-                       ( 0  )
-                       ( 0  ) Update y replace at the end (DBC1)
-                       ( 0  )
-                     + ( 0  )
-                       ( y4 )
-                       ( 0  )
-                       ( 0  )
-
+                       Replace the DBC1 entry of the sum with y4
         """
         with self._y.dat.vec_wo as v:
             Y.copy(v)
 
         if len(self.bcs) > 0:
-            # Accumulate values in self._x
-            self._xstar.dat.zero()
-            # Apply actionTs in sorted order
-            for aT, obj in zip(self._assemble_actionT, self.objs_actionT):
+            # Accumulate values in self._xstar
+            self._xstar.dat.zero(eager=True)
+            # Apply the EquationBC actionTs in sorted order
+            for aT, ebc in zip(self._assemble_equation_bcs_actionT, self.equation_bcs_actionT):
                 # zero columns associated with DirichletBCs/EquationBCs
-                for obc in obj.bcs:
+                for obc in ebc.bcs:
                     obc.zero(self._y)
                 aT(tensor=self._xbc)
                 self._xstar += self._xbc
+            # Apply the domain actionT last
+            for obc in self.bcs:
+                obc.zero(self._y)
+            self._assemble_actionT(tensor=self._xbc)
+            self._xstar += self._xbc
         else:
-            # No DirichletBC/EquationBC
-            # There is only a single element in the list (for the domain equation).
-            # Save to self._x directly
-            aT, = self._assemble_actionT
-            aT(tensor=self._xstar)
+            # No DirichletBC/EquationBC on the rows
+            # Save the domain actionT to self._xstar directly
+            self._assemble_actionT(tensor=self._xstar)
 
         if self.on_diag:
             if len(self.col_bcs) > 0:
-                # TODO, can we avoid the copy?
                 with self._ybc.dat.vec_wo as v:
                     Y.copy(v)
-                for bc in self.col_bcs:
-                    bc.set(self._xstar, self._ybc)
+            for bc in self.col_bcs:
+                bc.set(self._xstar, self._ybc)
         else:
             for bc in self.col_bcs:
                 bc.zero(self._xstar)
@@ -345,8 +355,7 @@ class ImplicitMatrixContext:
         typ = viewer.getType()
         if typ != PETSc.Viewer.Type.ASCII:
             return
-        viewer.printfASCII("Firedrake matrix-free operator %s\n" %
-                           type(self).__name__)
+        viewer.printfASCII(f"Firedrake matrix-free operator {type(self).__name__}\n")
 
     def getInfo(self, mat, info=None):
         memory = self._x.dat.nbytes + self._y.dat.nbytes
@@ -367,7 +376,7 @@ class ImplicitMatrixContext:
                 gmem = icomm.allreduce(memory, op=MPI.MAX)
             return {"memory": gmem}
         else:
-            raise ValueError("Unknown info type %s" % info)
+            raise ValueError(f"Unknown info type {info}")
 
     # Now, to enable fieldsplit preconditioners, we need to enable submatrix
     # extraction for our custom matrix type.  Note that we are splitting UFL

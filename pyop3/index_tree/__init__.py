@@ -1,13 +1,15 @@
 from .apply import index_axes  # noqa: F401
 from .tree import (  # noqa: F401
+    AbstractMap,
     AbstractCalledMap,
     AbstractLoopIndex,
     AffineSliceComponent,
     CalledMap,
     Index,
     IndexTree,
-    LoopIndex,
     LoopContextFreeLoopIndex,
+    LoopContextSensitive,
+    LoopIndex,
     Map,
     RegionSliceComponent,
     ScalarIndex,
@@ -16,5 +18,4 @@ from .tree import (  # noqa: F401
     SliceComponent,
     SubsetSliceComponent,
     TabulatedMapComponent,
-    LoopContextSensitive,
 )

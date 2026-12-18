@@ -1,4 +1,5 @@
 from firedrake import *
+from firedrake.mesh import VertexOnlyMeshSF
 from firedrake.petsc import DEFAULT_PARTITIONER
 from firedrake.utils import IntType
 import pytest
@@ -152,7 +153,9 @@ def verify_vertexonly_mesh(m, vm, inputvertexcoords, name):
     if not skip_in_bounds_checks:
         # Correct local coordinates (though not guaranteed to be in same order)
         # [*here]
-        np.allclose(np.sort(vm.coordinates.dat.data_ro), np.sort(inputvertexcoords[in_bounds]))
+        a = vm.coordinates.dat.data_ro.reshape(-1, gdim)
+        b = inputvertexcoords[in_bounds].reshape(-1, gdim)
+        assert np.allclose(a[np.lexsort(a.T[::-1])], b[np.lexsort(b.T[::-1])])
     else:
         # Accessing data_ro [*here] is collective, hence this redundant call
         _ = len(vm.coordinates.dat.data_ro)
@@ -161,9 +164,9 @@ def verify_vertexonly_mesh(m, vm, inputvertexcoords, name):
     assert vm.topology._parent_mesh is m.topology
     # Correct generic cell properties
     if not skip_in_bounds_checks:
-        assert vm._fiat_cell_closures.shape == (vm.num_cells(), 1)
+        assert vm._flat_dm_closures_oriented(0).shape == (vm.num_cells(), 1)
     else:
-        vm._fiat_cell_closures.shape
+        vm._flat_dm_closures_oriented(0).shape
     with pytest.raises(AttributeError):
         vm.exterior_facets
     with pytest.raises(AttributeError):
@@ -171,7 +174,7 @@ def verify_vertexonly_mesh(m, vm, inputvertexcoords, name):
     with pytest.raises(AttributeError):
         vm.cell_to_facets
     if not skip_in_bounds_checks:
-        assert vm.num_cells() == vm._fiat_cell_closures.shape[0] == vm.cells.local_size
+        assert vm.num_cells() == vm._flat_dm_closures_oriented(0).shape[0] == vm.cells.local_size
         assert vm.cells.owned.local_size == len(inputvertexcoords[in_bounds])
     assert vm.num_facets() == 0
     assert vm.num_faces() == vm.num_entities(2) == 0
@@ -276,7 +279,8 @@ def test_generate_cell_midpoints(parentmesh, redundant):
             assert (f_data[cell_num] == vm_coords[i]).all()
 
     assert vm.cells.owned.local_size == parentmesh.cells.owned.local_size
-    assert vm.cells.local_size == parentmesh.cells.local_size
+    # Check that the vom has no halos
+    assert vm.cells.local_size == vm.cells.owned.local_size
 
 
 @pytest.mark.parallel([1, 3])
@@ -312,7 +316,7 @@ def test_redistribution():
     else:
         with pytest.warns(UserWarning):
             vm2 = VertexOnlyMesh(m, np.array([[0.1, 0.9], [0.9, 0.1], [2, 3]]), missing_points_behaviour='warn', redundant=False)
-    assert np.allclose(vm1.coordinates.dat.data_ro, vm2.coordinates.dat.data_ro)
+    parallel_assert(np.allclose(vm1.coordinates.dat.data_ro, vm2.coordinates.dat.data_ro))
 
 
 def test_point_tolerance():
@@ -447,15 +451,14 @@ def test_inside_boundary_behaviour(parentmesh):
 @pytest.mark.parallel(2)
 def test_ghost_labelling():
     m = UnitIntervalMesh(4)
-    # We inherit parallel labelling (owned vs ghost) from the parent mesh
-    # cell. Here we have one point per cell so can check directly
+    # The vom inherits owned and core labelling from the parent mesh, but voms
+    # have no halo points
     points = np.asarray([[0.125], [0.375], [0.625], [0.875]])
     vm = VertexOnlyMesh(m, points, redundant=True)
-    assert vm.cells.owned.local_size == m.cells.owned.local_size
-    assert vm.cells.local_size == m.cells.local_size
+    assert vm.cells.local_size == m.cells.owned.local_size
     points = np.asarray([[0.125], [0.125], [0.375], [0.375], [0.625], [0.625], [0.875], [0.875]])
     vm = VertexOnlyMesh(m, points, redundant=True)
-    assert vm.cells.local_size == 2*m.cells.local_size
+    assert vm.cells.local_size == 2 * m.cells.owned.local_size
     points = np.asarray([[-5.0]])
     vm = VertexOnlyMesh(m, points, redundant=False, missing_points_behaviour="ignore")
     assert vm.cells.local_size == 0
@@ -492,3 +495,20 @@ def test_vertex_only_mesh_particle_ids(redundant):
     all_ids = np.concatenate(gathered)
 
     assert np.array_equal(np.sort(all_ids), np.arange(len(all_ids), dtype=IntType))
+
+
+def test_vom_in_vom_raises():
+    m = UnitSquareMesh(2, 2)
+    vom = VertexOnlyMesh(m, [[0.1, 0.1]])
+    with pytest.raises(NotImplementedError, match="topological dimension 0"):
+        VertexOnlyMesh(vom, [[0.1, 0.1]])
+
+
+def test_candidate_sf_rejects_transposed_data():
+    m = UnitSquareMesh(2, 2)
+    coords = np.asarray([[0.1, 0.1], [0.2, 0.2]])
+    sf = VertexOnlyMeshSF.candidate_sf(m, coords)
+
+    root_data = np.asarray([[666, 666], [777, 777]]).T.copy().T
+    with pytest.raises(ValueError):
+        sf.broadcast(root_data)
