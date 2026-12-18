@@ -8,9 +8,9 @@ class _fake_module:
 
     Parameters
     ----------
-    new_location:
+    new_location :
         Where to find old functionality
-    functions:
+    functions :
         List of functions that have moved
 
     """

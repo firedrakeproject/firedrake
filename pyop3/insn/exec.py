@@ -456,7 +456,7 @@ class Executable:
 
     Parameters
     ----------
-    code:
+    code :
         The computation to be performed.
     comm
         The communicator.
