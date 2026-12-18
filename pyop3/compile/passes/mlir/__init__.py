@@ -22,6 +22,13 @@ from pyop3.device import AMDGPU, CPU, CUDAGPU, Device
 from pyop3.exceptions import CompilationException
 
 
+BUFFERIZE_PASSES = ("--one-shot-bufferize", "--convert-linalg-to-loops")
+"""The passes that lower the linalg operations on tensors of `MLIRBuilder` to loops on memrefs.
+
+Every tensor is a writable view of a memref that `MLIRBuilder` declares, so bufferization works in place.
+"""
+
+
 def _gpu_mlir_opt_passes(attach_target: str, *convert_gpu: str) -> tuple[str, ...]:
     """Return the `mlir-opt` passes of a GPU, given the passes of its vendor.
 
@@ -33,6 +40,7 @@ def _gpu_mlir_opt_passes(attach_target: str, *convert_gpu: str) -> tuple[str, ..
         The passes that lower the `gpu` dialect to the LLVM dialect of the vendor.
     """
     return (
+        *BUFFERIZE_PASSES,
         "--canonicalize",
         "--cse",
         "--gpu-launch-sink-index-computations",
@@ -55,6 +63,7 @@ def _gpu_mlir_opt_passes(attach_target: str, *convert_gpu: str) -> tuple[str, ..
 
 MLIR_OPT_PASSES = {
     CPU: (
+        *BUFFERIZE_PASSES,
         "--canonicalize",
         "--cse",
         "--symbol-dce",
