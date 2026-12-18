@@ -17,6 +17,7 @@ import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
 from finat.cell_tools import max_complex
+from finat.duffy import DuffyElement
 from finat.quadrature import AbstractQuadratureRule
 from gem.node import traversal
 from gem.optimise import constant_fold_zero
@@ -239,8 +240,6 @@ class KernelBuilderMixin:
                     (variable.index_ordering(),)
                 ))
         self.return_variables = tuple(return_variables)
-        # Argument factorisation does not cancel every Delta here, so lower them.
-        ctx["finalise_options"]["replace_delta"] = True
         return reps
 
     def compile_integrand(self, integrand, params, ctx):
@@ -378,7 +377,6 @@ class KernelBuilderMixin:
         options = dict(reduce(operator.and_,
                               [mode.finalise_options.items()
                                for mode in mode_irs.keys()]))
-        options.update(ctx['finalise_options'])
         expressions = impero_utils.preprocess_gem(expressions, **options)
 
         # Let the kernel interface inspect the optimised IR to register
@@ -390,11 +388,8 @@ class KernelBuilderMixin:
         active_variables = gem.extract_type(expressions, gem.Variable)
         # Construct ImperoC
         assignments = list(zip(return_variables, expressions))
-        index_ordering = get_index_ordering(ctx['quadrature_indices'], return_variables)
         try:
-            impero_c = impero_utils.compile_gem(assignments, index_ordering,
-                                                remove_zeros=return_increments,
-                                                emit_return_accumulate=return_increments)
+            impero_c = impero_utils.compile_integrals(assignments, ctx['quadrature_indices'], return_increments)
         except impero_utils.NoopError:
             impero_c = None
         return impero_c, oriented, needs_cell_sizes, tabulations, active_variables
@@ -438,11 +433,6 @@ class KernelBuilderMixin:
 
         Dict for mode representations.
 
-        *finalise_options*
-
-        Options overriding the modes' own :func:`tsfc.impero_utils.preprocess_gem`
-        options.
-
         For each set of integrals to make a kernel for (i,e.,
         `integral_data.integrals`), one must first create a ctx object by
         calling :meth:`create_context` method.
@@ -465,7 +455,6 @@ class KernelBuilderMixin:
         """
         return {'index_cache': {},
                 'quadrature_indices': [],
-                'finalise_options': {},
                 'mode_irs': collections.OrderedDict()}
 
 
@@ -519,18 +508,19 @@ def set_quad_rule(params, cell, integral_type, functions):
                 fiat_cells = [c if c.get_dimension() == dimension else
                               c.construct_subcomplex(dimension) for c in fiat_cells]
             fiat_cell = max_complex(fiat_cells)
+        if (scheme == "default" and integral_type == "cell"
+                and not fiat_cell.is_macrocell()
+                and any(isinstance(finat_el, DuffyElement)
+                        for finat_el in finat_elements)):
+            # Duffy tabulation requires a collapsed-coordinate point set,
+            # which only exists on an unsplit simplex.
+            scheme = "collapsed"
         integration_dim, _ = lower_integral_type(fiat_cell, integral_type)
         quad_rule = fem.get_quadrature_rule(fiat_cell, integration_dim, quadrature_degree, scheme)
         params["quadrature_rule"] = quad_rule
 
     if not isinstance(quad_rule, AbstractQuadratureRule):
         raise ValueError(f"Expected to find a QuadratureRule object, not a {type(quad_rule)}")
-
-
-def get_index_ordering(quadrature_indices, return_variables):
-    split_argument_indices = tuple(chain(*(var.index_ordering()
-                                           for var in return_variables)))
-    return tuple(quadrature_indices) + split_argument_indices
 
 
 def get_index_names(quadrature_indices, argument_multiindices, index_cache):

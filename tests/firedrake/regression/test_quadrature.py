@@ -3,6 +3,7 @@ from math import sqrt
 from firedrake import *
 import pytest
 import numpy as np
+import pyop3 as op3
 
 
 @pytest.fixture(params=[False, True], ids=["triangle", "quadrilateral"])
@@ -65,6 +66,13 @@ def simplex_mesh(request):
     return mesh
 
 
+@pytest.fixture(params=[("CG", "integral"), ("DG", "integral"), ("Bernstein", None)],
+                ids=["CG", "DG", "Bernstein"])
+def simplex_space(simplex_mesh, request):
+    family, variant = request.param
+    return FunctionSpace(simplex_mesh, family, 3, variant=variant)
+
+
 @pytest.mark.parametrize("degree", [1, 2, 3])
 def test_piola_map_on_simplex(simplex_mesh, degree):
     V = FunctionSpace(simplex_mesh, "RT", degree)
@@ -75,6 +83,125 @@ def test_piola_map_on_simplex(simplex_mesh, degree):
     expected = assemble(a, form_compiler_parameters={"mode": "vanilla"})
     result = assemble(a, form_compiler_parameters={"mode": "spectral"})
     np.testing.assert_allclose(result.M.values, expected.M.values, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("integrand", [
+    inner,
+    pytest.param(lambda u, v: inner(grad(u), grad(v)), id="laplacian"),
+])
+def test_collapsed_quadrature_matrix(simplex_space, integrand):
+    u = TrialFunction(simplex_space)
+    v = TestFunction(simplex_space)
+    a = integrand(u, v)
+
+    expected = assemble(a * dx(scheme="canonical"))
+    result = assemble(a * dx(scheme="collapsed"))
+    np.testing.assert_allclose(result.M.values, expected.M.values, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("make_space", [FunctionSpace, VectorFunctionSpace])
+def test_collapsed_helmholtz_action(simplex_mesh, make_space):
+    V = make_space(simplex_mesh, "CG", 3, variant="integral")
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    pcg = PCG64(seed=0)
+    rng = RandomGenerator(pcg)
+    w = rng.uniform(V, 0, 1)
+    integrand = inner(u, v) + inner(grad(u), grad(v))
+
+    A = assemble(integrand * dx(scheme="canonical"))
+    form = action(integrand * dx(scheme="collapsed"), w)
+    b = assemble(form)
+    expected = A.M.values @ w.dat.data_ro.ravel()
+    np.testing.assert_allclose(b.dat.data_ro.ravel(), expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("mode", ["spectral", "coffee"])
+def test_collapsed_laplacian_assignment(simplex_space, mode):
+    V = simplex_space
+    v = TestFunction(V)
+    coefficients = np.arange(V.dim(), dtype=float)
+    w = Function(V, val=coefficients)
+    integrand = inner(grad(w), grad(v))
+
+    expected = assemble(integrand * dx(scheme="canonical"))
+    Vdual = V.dual()
+    result = Cofunction(Vdual).assign(2)
+    assemble(integrand * dx(scheme="collapsed"), tensor=result, access=op3.WRITE,
+             needs_zeroing=False, form_compiler_parameters={"mode": mode})
+    np.testing.assert_allclose(result.dat.data_ro, expected.dat.data_ro, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("family", ["CG", "DG"])
+@pytest.mark.parametrize("mode", ["spectral", "coffee"])
+def test_collapsed_laplacian_single_point(simplex_mesh, family, mode):
+    V = FunctionSpace(simplex_mesh, family, 1, variant="integral")
+    v = TestFunction(V)
+    x = SpatialCoordinate(simplex_mesh)
+    u = Function(V).interpolate(sum(x))
+    integrand = inner(grad(u), grad(v))
+
+    expected = assemble(integrand * dx(scheme="canonical"))
+    result = assemble(integrand * dx(scheme="collapsed"), form_compiler_parameters={"mode": mode})
+    np.testing.assert_allclose(result.dat.data_ro, expected.dat.data_ro, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("mode", ["spectral", "coffee"])
+def test_collapsed_quadrature_weighted_derivative(mode):
+    mesh = UnitTriangleMesh()
+    V = FunctionSpace(mesh, "Bernstein", 1)
+    Q = FunctionSpace(mesh, "Quadrature", 2, quad_scheme="collapsed")
+    u = TrialFunction(V)
+    v = TestFunction(Q)
+    x, _ = SpatialCoordinate(mesh)
+    c = Function(V).interpolate(1 + x)
+
+    A = assemble(inner(u.dx(0) / c, v) * dx, form_compiler_parameters={"mode": mode})
+    # Use the fact that the derivative of c with respect to x is one.
+    expected = assemble(inner(1 / c, v) * dx)
+    np.testing.assert_allclose(A.M.values @ c.dat.data_ro, expected.dat.data_ro)
+
+
+def test_bernstein_laplacian_invariant_under_constant_shift():
+    mesh = UnitTriangleMesh()
+    V = FunctionSpace(mesh, "Bernstein", 3)
+    v = TestFunction(V)
+    # Use integers so that the shift preserves every coefficient difference exactly.
+    coefficients = np.arange(V.dim(), dtype=float)
+    u = Function(V, val=coefficients)
+    shifted = Function(V, val=coefficients + 2**40)
+
+    expected = assemble(inner(grad(u), grad(v)) * dx(scheme="canonical"))
+    result = assemble(inner(grad(shifted), grad(v)) * dx)
+    np.testing.assert_allclose(result.dat.data_ro, expected.dat.data_ro, atol=1e-12, rtol=1e-12)
+
+
+def test_collapsed_quadrature_lowest_degree_mass_matrix(simplex_mesh):
+    V = FunctionSpace(simplex_mesh, "DG", 0, variant="integral")
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(u, v) * dx(scheme="collapsed")
+    A = assemble(a).M.values
+
+    volume = assemble(1 * dx(domain=simplex_mesh))
+    np.testing.assert_allclose(A, [[volume]])
+
+
+def test_collapsed_quadrature_rectangular_matrix():
+    # Add integrals with different schemes in one form, whose trial and test
+    # spaces have different dimensions.
+    mesh = UnitTetrahedronMesh()
+    V = FunctionSpace(mesh, "Bernstein", 2)
+    W = FunctionSpace(mesh, "CG", 3, variant="integral")
+    u = TrialFunction(V)
+    w = TestFunction(W)
+    integrand = inner(grad(u), grad(w))
+    canonical = integrand * dx(scheme="canonical")
+    collapsed = integrand * dx(scheme="collapsed")
+
+    A = assemble(canonical + 2 * collapsed).M.values
+    expected = assemble(3 * canonical).M.values
+    np.testing.assert_allclose(A, expected, rtol=1e-12, atol=1e-12)
 
 
 @pytest.fixture(params=[FunctionSpace, VectorFunctionSpace, TensorFunctionSpace],
