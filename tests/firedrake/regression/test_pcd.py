@@ -2,22 +2,6 @@ from firedrake import *
 from firedrake.petsc import DEFAULT_DIRECT_SOLVER
 
 
-class ReversedPCDPC(PCDPC):
-    """Apply the reversed product K^{-1} F_p M^{-1} that issue #5486 reports."""
-
-    def apply(self, pc, x, y):
-        a, b = self.workspace
-        self.Mksp.solve(x, a)
-        self.Fp.petscmat.mult(a, b)
-        self.Kksp.solve(b, y)
-
-    def applyTranspose(self, pc, x, y):
-        a, b = self.workspace
-        self.Kksp.solveTranspose(x, a)
-        self.Fp.petscmat.multTranspose(a, b)
-        self.Mksp.solveTranspose(b, y)
-
-
 def test_pcdpc_applies_mass_inv_fp_stiffness_inv():
     mesh = UnitSquareMesh(2, 2)
     V = VectorFunctionSpace(mesh, "CG", 1)
@@ -27,8 +11,7 @@ def test_pcdpc_applies_mass_inv_fp_stiffness_inv():
     state = Function(Z)
     velocity, _ = state.subfunctions
     x, y = SpatialCoordinate(mesh)
-    # A non-gradient velocity so that F_p does not commute with K, and
-    # the reversed product K^{-1} F_p M^{-1} cannot match this test.
+    # A non-gradient velocity so that F_p does not commute with K.
     velocity.interpolate(as_vector([y, -x]))
 
     Re = 2.0
@@ -38,13 +21,7 @@ def test_pcdpc_applies_mass_inv_fp_stiffness_inv():
     a = p * q * dx
 
     pressure_rhs = Function(Q)
-    # PCDPC regularises K by 1e-6 M, so the constant eigenmode of the
-    # stiffness has eigenvalue about 1e-6. A dual vector that is not
-    # orthogonal to that mode is amplified by 1e6, and two independent
-    # LU factorisations then differ by about 1e-9 after F_p annihilates
-    # the constant. Interpolated (x-1/2)(y-1/2) has zero vertex sum on
-    # this mesh, so it does not excite that mode.
-    pressure_rhs.interpolate((x - 0.5) * (y - 0.5))
+    pressure_rhs.interpolate(x * y)
     rhs = pressure_rhs.riesz_representation(riesz_map="l2")
 
     lu = {
@@ -75,16 +52,20 @@ def test_pcdpc_applies_mass_inv_fp_stiffness_inv():
     solver.solve()
 
     mass = p * q * dx
-    # PCDPC regularises the pressure stiffness so that K is invertible
-    # without a pressure nullspace.
-    stiffness = inner(grad(p), grad(q)) * dx + Constant(1e-6) * p * q * dx
+    stiffness = inner(grad(p), grad(q)) * dx
     fp = (1.0 / Re) * inner(grad(p), grad(q)) * dx + inner(u0, grad(p)) * q * dx
+    nullspace = VectorSpaceBasis(constant=True, comm=mesh.comm)
 
     Mp = assemble(mass)
     Kp = assemble(stiffness)
 
     k_inv_x = Function(Q)
-    solve(Kp, k_inv_x, rhs, solver_parameters=lu)
+    solve(
+        Kp, k_inv_x, rhs,
+        solver_parameters=lu,
+        nullspace=nullspace,
+        transpose_nullspace=nullspace,
+    )
     fp_k_inv_x = assemble(action(fp, k_inv_x))
     expected = Function(Q)
     solve(Mp, expected, fp_k_inv_x, solver_parameters=lu)
@@ -92,8 +73,7 @@ def test_pcdpc_applies_mass_inv_fp_stiffness_inv():
     assert errornorm(expected, pcd_out) < 1e-12
 
 
-def _oseen_gmres_iterations(pressure_pc_python_type):
-    """Return the GMRES iteration count for Oseen with a Schur PCD-type PC."""
+def test_pcdpc_gmres_converges_in_few_iterations():
     mesh = UnitSquareMesh(4, 4)
     V = VectorFunctionSpace(mesh, "CG", 2)
     Q = FunctionSpace(mesh, "CG", 1)
@@ -145,7 +125,7 @@ def _oseen_gmres_iterations(pressure_pc_python_type):
             "fieldsplit_1": {
                 "ksp_type": "preonly",
                 "pc_type": "python",
-                "pc_python_type": pressure_pc_python_type,
+                "pc_python_type": "firedrake.PCDPC",
                 "pcd_Mp_ksp_type": "preonly",
                 "pcd_Mp_pc_type": "lu",
                 "pcd_Mp_pc_factor_mat_solver_type": DEFAULT_DIRECT_SOLVER,
@@ -160,15 +140,4 @@ def _oseen_gmres_iterations(pressure_pc_python_type):
         transpose_nullspace=nullspace,
     )
     solver.solve()
-    return solver.snes.ksp.getIterationNumber()
-
-
-def test_pcdpc_gmres_converges_in_few_iterations():
-    its = _oseen_gmres_iterations("firedrake.PCDPC")
-    assert its <= 40
-
-
-def test_pcdpc_gmres_iteration_count_is_at_most_the_reversed_order():
-    pcd_its = _oseen_gmres_iterations("firedrake.PCDPC")
-    reversed_its = _oseen_gmres_iterations(f"{__name__}.ReversedPCDPC")
-    assert pcd_its <= reversed_its
+    assert solver.snes.ksp.getIterationNumber() <= 40

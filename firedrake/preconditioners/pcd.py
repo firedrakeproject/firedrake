@@ -22,7 +22,12 @@ class PCDPC(PCBase):
     and :math:`M = \mathbb{I}`.
 
     The inverse of :math:`K` is approximated by a KSP which can be
-    controlled using the options prefix ``pcd_Kp_``.
+    controlled using the options prefix ``pcd_Kp_``.  The Neumann
+    Laplacian :math:`K` has a constant kernel.  This preconditioner
+    attaches the parent operator's nullspace to :math:`K` when that
+    operator has a nullspace, and otherwise a constant nullspace.  The
+    mass matrix has no kernel, so this preconditioner does not attach
+    a nullspace to :math:`M`.
 
     The inverse of :math:`M` is similarly approximated by a KSP which
     can be controlled using the options prefix ``pcd_Mp_``.
@@ -41,7 +46,7 @@ class PCDPC(PCBase):
     """
     def initialize(self, pc):
         from firedrake import (TrialFunction, TestFunction, dx, inner,
-                               grad, split, Constant, parameters)
+                               grad, split, parameters)
         from firedrake.assemble import assemble, get_assembler
         if pc.getType() != "python":
             raise ValueError("Expecting PC type python")
@@ -61,9 +66,7 @@ class PCDPC(PCBase):
         q = TestFunction(Q)
 
         mass = p*q*dx
-
-        # Regularisation to avoid having to think about nullspaces.
-        stiffness = inner(grad(p), grad(q))*dx + Constant(1e-6)*p*q*dx
+        stiffness = inner(grad(p), grad(q))*dx
 
         opts = PETSc.Options()
         # we're inverting Mp and Kp, so default them to assembled.
@@ -83,7 +86,20 @@ class PCDPC(PCBase):
                       mat_type=Kp_mat_type,
                       options_prefix=prefix + "Kp_")
 
-        # FIXME: Should we transfer nullspaces over.  I think not.
+        # The Neumann Laplacian has a constant kernel. Use the parent
+        # operator's nullspace when that operator has one, otherwise
+        # create a constant nullspace so that the K solve is well-posed.
+        nsp = P.getNullSpace()
+        if nsp.handle == 0:
+            nsp = PETSc.NullSpace().create(constant=True, comm=pc.comm)
+        Kp.petscmat.setNullSpace(nsp)
+        tnsp = P.getTransposeNullSpace()
+        if tnsp.handle == 0:
+            tnsp = nsp
+        Kp.petscmat.setTransposeNullSpace(tnsp)
+        nnsp = P.getNearNullSpace()
+        if nnsp.handle != 0:
+            Kp.petscmat.setNearNullSpace(nnsp)
 
         Mksp = PETSc.KSP().create(comm=pc.comm)
         Mksp.incrementTabLevel(1, parent=pc)
