@@ -332,7 +332,7 @@ def reconstruct_nlvp(problem, self, coefficient_mapping=None):
 
 @refine.register(firedrake.LinearEigenproblem)
 def refine_eigenproblem(problem, self, coefficient_mapping=None):
-    """Return the eigenproblem on the refined mesh, for grid sequencing.
+    """Return the eigenproblem on the refined mesh.
 
     Coarsening uses `reconstruct_nlvp` instead, because a multigrid
     preconditioner only assembles J = A - shift M on the coarse meshes.

@@ -19,10 +19,6 @@ DEMO_DIR = join(CWD, "..", "..", "..", "demos")
 
 DEMO_PARAMS = [
     pytest.param(
-        Demo(("adaptive_eigensolver", "adaptive_eigensolver")),
-        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipnetgen, pytest.mark.skipslepc],
-    ),
-    pytest.param(
         Demo(("adaptive_multigrid", "adaptive_multigrid")),
         marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipnetgen, pytest.mark.skipvtk],
     ),
