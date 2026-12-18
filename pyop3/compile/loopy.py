@@ -106,33 +106,11 @@ class LoopyExecutable(Executable):
         return _loopy_to_c_string(self)
 
     @cached_property
-    def arguments(self):  # arg_names
-        assert False, "old code"
-        return tuple(a.name for a in self.translation_unit.default_entrypoint.args)
-
-    @cached_property
     def arg_ctypes(self):
         return tuple(
             _cast_loopy_arg_to_ctypes_type(a)
             for a in self.translation_unit.default_entrypoint.args
         )
-
-    @functools.singledispatchmethod
-    @staticmethod
-    def as_callable_arg(handle: Any, /) -> int:
-        utils.raise_missing_dispatch_handler(handle)
-
-    @as_callable_arg.register
-    @staticmethod
-    def _(arr: np.ndarray, /) -> int:
-        return arr.ctypes.data
-
-    @as_callable_arg.register
-    @staticmethod
-    def _(mat: PETSc.Mat, /) -> int:
-        assert mat.type != PETSc.Mat.Type.PYTHON, \
-            "Python-type mats should be unpacked by now"
-        return mat.handle
 
 
 # TODO: This should probably get folded into '_compile_static', otherwise we
@@ -317,7 +295,6 @@ class SolveCallable(LACallable):
 class LoopyCompiler(Pyop3Compiler):
 
     def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
         self._within_inames = frozenset()
         self._last_insn_id = None  # determine dependence
 
@@ -329,14 +306,7 @@ class LoopyCompiler(Pyop3Compiler):
             "20_complex": "#include <complex.h>",
             "20_math": "#include <math.h>",
         }
-
-    @property
-    def domains(self) -> tuple:
-        return tuple(self._domains)
-
-    @property
-    def instructions(self) -> tuple:
-        return tuple(self._instructions)
+        super().__init__(**kwargs)
 
     @property
     def arguments(self) -> tuple:
@@ -345,6 +315,10 @@ class LoopyCompiler(Pyop3Compiler):
     @property
     def subkernels(self) -> tuple:
         return tuple(self._subkernels)
+
+    @property
+    def _depends_on(self):
+        return frozenset({self._last_insn_id}) - {None}
 
     def add_subkernel(self, subkernel):
         self._subkernels.append(subkernel)

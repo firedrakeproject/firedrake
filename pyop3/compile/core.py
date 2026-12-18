@@ -197,11 +197,6 @@ class Executable:
     def _callable(self):
         pass
 
-    @staticmethod
-    @abc.abstractmethod
-    def as_callable_arg(buffer_view):
-        pass
-
 
 class LoopVisitor(pyop3.visitors.ObjectVisitor):
     """Abstract class for visitors that compile pyop3 objects.
@@ -301,7 +296,8 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
             new_paths = paths.copy()
             new_paths[-1] = paths[-1] | {axis.label: component.label}
 
-            if axis_tree.linearize(new_paths[-1], partial=True).size == 0:
+            subtree = axis_tree.subtree(new_paths[-1])
+            if not subtree.is_empty and subtree.size == 0:
                 continue
 
             with self.enter_loop(component.size, iname_replace_maps[-1]) as iname:
@@ -355,7 +351,8 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
         for component in axis.components:
             path_ = path | {axis.label: component.label}
 
-            if axis_tree.linearize(path_, partial=True).size == 0:
+            subtree = axis_tree.subtree(path_)
+            if not subtree.is_empty and subtree.size == 0:
                 continue
 
             with self.enter_loop(component.size, iname_map) as iname:
@@ -399,7 +396,6 @@ class Pyop3Compiler(LoopVisitor):
         self._instructions = []
         self._arguments = []
         self._subkernels = []
-        self._last_insn_id = None  # determine dependence
 
         self._name_generator = utils.UniqueNameGenerator()
 
@@ -430,13 +426,8 @@ class Pyop3Compiler(LoopVisitor):
     def subkernels(self) -> tuple:
         return tuple(self._subkernels)
 
-    @property
-    def _depends_on(self):
-        return frozenset({self._last_insn_id}) - {None}
-
     def _add_instruction(self, insn):
         self._instructions.append(insn)
-        self._last_insn_id = insn.id
 
     # {{{ abstract methods
 
@@ -578,10 +569,6 @@ class Pyop3Compiler(LoopVisitor):
         paths,
         iname_maps,
     ):
-        pass
-
-    @abc.abstractmethod
-    def register_extent(self, obj: Any, inames):
         pass
 
     # }}}
