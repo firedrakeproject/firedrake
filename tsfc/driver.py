@@ -67,7 +67,7 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
     Returns
     -------
     list
-        list of kernels
+        A list of kernels.
 
     """
     cpu_time = time.time()

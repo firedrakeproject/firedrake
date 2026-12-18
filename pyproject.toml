@@ -239,7 +239,6 @@ checks = [
   "SS05",  # summary must start with infinitive verb
   "SS02",  # summary must start with capital letter
   "PR07",  # parameter has no description
-  "RT04",  # return value description must start with capital letter
   # don't require summary, See Also, and Examples sections
   "ES01",
   "SA01",
