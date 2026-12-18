@@ -12,7 +12,7 @@ Trivia:
 
 from abc import ABCMeta, abstractmethod
 
-from gem.gem import as_gem
+from gem import gem
 from gem.node import Node as NodeBase
 from gem.pprint import Context as PPrintContext, to_str as gem_to_str
 
@@ -204,7 +204,7 @@ class For(Node):
         self.children = (statement,)
 
     @property
-    def statement(self):
+    def statement(self) -> Node:
         stmt, = self.children
         return stmt
 
@@ -220,32 +220,33 @@ class Assignment(Node):
 
     Parameters
     ----------
-    assignee
+    assignee : gem.gem.Node
         The assignee GEM expression, must have scalar shape.
-    expression
-        The GEM expression that is getting assigned to ``assignee``
+    expression : gem.gem.Node
+        The GEM expression that is getting assigned to ``assignee``. For
+        increment assigns this may contain ``assignee``.
 
     """
     __slots__ = ("assignee", "expression")
 
-    def __init__(self, assignee, expression):
+    def __init__(self, /, assignee: gem.Node, expression: gem.Node) -> None:
         self.assignee = assignee
-        self.expression = as_gem(expression)
+        self.expression = gem.as_gem(expression)
 
-    def __eq__(self, other):
+    def __eq__(self, other, /) -> bool:
         return type(other) == type(self) and other._key == self._key
 
-    def __hash__(self):
+    def __hash__(self, /) -> int:
         return hash(self._key)
 
     @property
-    def _key(self):
+    def _key(self, /):
         return (type(self), self.assignee, self.expression)
 
-    def __repr__(self):
+    def __repr__(self, /) -> str:
         return f"{type(self).__name__}({self.assignee!r}, {self.expression!r})"
 
-    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
+    def _pretty_string(self, /, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.assignee, ctx)
         rhs = gem_to_str(self.expression, ctx)
         return f"{' '*indent}{lhs} ← {rhs}"
@@ -258,34 +259,43 @@ class Call(Node):
     ----------
     name : str
         The name of the function.
-    assignee
-        The assignee GEM expression, needn't have scalar shape.
-    expressions
-        Read only arguments.
+    assignee : gem.gem.Node
+        The assignee GEM expression. It does not need to have scalar shape.
+    *expressions : gem.gem.Node
+        Read-only arguments passed to the function.
+    flop_count : int | None
+        The FLOP count of the operation. May be :data:`None` if unknown.
 
     """
     __slots__ = ("name", "assignee", "expressions", "flop_count")
 
-    def __init__(self, name, assignee, *expressions, flop_count: int | None = None):
+    def __init__(
+        self,
+        /,
+        name: str,
+        assignee: gem.Node,
+        *expressions: gem.Node,
+        flop_count: int | None = None,
+    ):
         self.name = name
         self.assignee = assignee
-        self.expressions = tuple(map(as_gem, expressions))
+        self.expressions = tuple(map(gem.as_gem, expressions))
         self.flop_count = flop_count
 
-    def __eq__(self, other):
+    def __eq__(self, other, /) -> bool:
         return type(other) == type(self) and other._key == self._key
 
-    def __hash__(self):
+    def __hash__(self, /) -> int:
         return hash(self._key)
 
     @property
-    def _key(self):
+    def _key(self, /) -> tuple:
         return (type(self), self.name, self.assignee, self.expressions)
 
-    def __repr__(self):
+    def __repr__(self, /) -> str:
         return f"{type(self).__name__}({self.name}, {self.assignee!r}, {self.expressions!r})"
 
-    def _pretty_string(self, *, indent: int, ctx: PPrintContext) -> str:
+    def _pretty_string(self, /, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.assignee, ctx)
         rhs = ", ".join(gem_to_str(e, ctx) for e in self.expressions)
         return f"{' '*indent}{lhs} ← {self.name}({rhs})"

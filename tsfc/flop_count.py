@@ -1,5 +1,4 @@
 import functools
-from collections.abc import Sequence
 
 from gem.flop_count import expression_flops
 

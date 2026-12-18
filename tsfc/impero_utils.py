@@ -6,15 +6,15 @@ What this module does is independent of the generated code target.
 """
 
 import collections
-import contextlib
-import numbers
+from collections.abc import Mapping
 from functools import singledispatch, singledispatchmethod
 from itertools import chain, groupby
 
 import numpy as np
+import numpy.typing as npt
 import pytools
 
-from gem import gem, optimise
+import gem
 from gem.flop_count import flops as gem_flops
 from gem.node import Memoizer, traversal, collect_refcount
 
@@ -29,9 +29,9 @@ class NoopError(Exception):
 def preprocess_gem(expressions, replace_delta=True, remove_componenttensors=True):
     """Lower GEM nodes that cannot be translated to C directly."""
     if remove_componenttensors:
-        expressions = optimise.remove_componenttensors(expressions)
+        expressions = gem.optimise.remove_componenttensors(expressions)
     if replace_delta:
-        expressions = optimise.replace_delta(expressions)
+        expressions = gem.optimise.replace_delta(expressions)
     return expressions
 
 
@@ -46,6 +46,8 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         List of (return variable, expression DAG root) pairs.
     prefix_ordering : collections.abc.Iterable[gem.gem.Index]
         Outermost loop indices.
+    scalar_type : numpy.typing.DTypeLike
+        The scalar type. Used in cases where the type is not yet known.
     remove_zeros : bool
         Remove zero assignment to return variables.
     emit_return_accumulate : bool
@@ -53,10 +55,9 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
 
     Returns
     -------
-    tuple[tsfc.impero.Node, ...]
+    tsfc.impero.Node
         The Impero operations.
     """
-    # Remove zeros
     if remove_zeros:
         def nonzero(assignment):
             variable, expression = assignment
@@ -285,7 +286,33 @@ def place_declarations(tree, temporaries, get_indices):
     return indices
 
 
-def materialise_temporaries(insn, temp_indices, scalar_type):
+def materialise_temporaries(
+    insn: imp.Node,
+    temp_indices: Mapping,
+    scalar_type: npt.DTypeLike,
+) -> imp.Node:
+    """Replace tricky Impero nodes with assignments.
+
+    This function traverses the Impero and replaces nodes that are difficult
+    to generate code for (e.g. :class:`tsfc.impero.Evaluate`) and replaces
+    them with :class:`tsfc.impero.Assignment`. GEM temporaries are spawned
+    to make everything work.
+
+    Parameters
+    ----------
+    insn : tsfc.impero.Node
+        The input Impero AST.
+    temp_indices : Mapping
+        Mapping between GEM expressions and the loops that they exist inside.
+    scalar_type : numpy.typing.DTypeLike
+        The scalar type.
+
+    Returns
+    -------
+    tsfc.impero.Node
+        The processed Impero AST.
+
+    """
     visitor = TemporaryMaterialiser(temp_indices, scalar_type)
     new_insn = visitor(insn)
     unused = set(visitor.temporaries.keys()).difference(visitor.used)
@@ -298,28 +325,27 @@ def materialise_temporaries(insn, temp_indices, scalar_type):
 
 class TemporaryMaterialiser:
     def __init__(self, temp_indices, scalar_type):
-        self.temp_indices = temp_indices  # needed at all?
+        self.temp_indices = temp_indices
         self.scalar_type = scalar_type
 
         self.name_gen = pytools.UniqueNameGenerator()
         self.temporaries = {}
         self.used = set()
-        super().__init__()
 
     @singledispatchmethod
-    def __call__(self, insn):
-        raise TypeError(f"dont know for {type(insn).__name__}")
+    def __call__(self, insn, /):
+        raise TypeError(f"Do not know what to do for {type(insn).__name__}")
 
     @__call__.register
-    def _(self, block: imp.Block) -> imp.Block:
+    def _(self, block: imp.Block, /) -> imp.Block:
         return block.reconstruct((self(c) for c in block.children))
 
     @__call__.register
-    def _(self, for_: imp.For) -> imp.For:
+    def _(self, for_: imp.For, /) -> imp.For:
         return for_.reconstruct(self(for_.statement))
 
     @__call__.register
-    def _(self, evaluate: imp.Evaluate) -> imp.For | imp.Assignment:
+    def _(self, evaluate: imp.Evaluate, /) -> imp.Node:
         orig_expr = evaluate.expression
         expr = self._replace(orig_expr)
         if isinstance(expr, gem.Temporary):
@@ -353,12 +379,12 @@ class TemporaryMaterialiser:
                 return imp.Assignment(temp, expr)
 
     @__call__.register
-    def _(self, init: imp.Initialise) -> imp.Initialise:
+    def _(self, init: imp.Initialise, /) -> imp.Assignment:
         temp = self._make_temp_for_expr(init.indexsum, "acc")
         return imp.Assignment(temp, gem.Literal(0))
 
     @__call__.register
-    def _(self, ret: imp.Return) -> imp.Return:
+    def _(self, ret: imp.Return, /) -> imp.Return:
         assert ret.variable not in self.temporaries, \
             "Cannot replace LHS with a temporary"
         var = self._replace(ret.variable)
@@ -366,13 +392,13 @@ class TemporaryMaterialiser:
         return type(ret)(var, expr)
 
     @__call__.register
-    def _(self, acc: imp.Accumulate):
+    def _(self, acc: imp.Accumulate, /) -> imp.Assignment:
         rhs = self._replace(acc.indexsum.summand)
         lhs = self.temporaries[acc.indexsum]
         return imp.Assignment(lhs, lhs+rhs)
 
     @__call__.register
-    def _(self, acc: imp.ReturnAccumulate) -> imp.Return:
+    def _(self, acc: imp.ReturnAccumulate, /) -> imp.Assignment:
         assert acc.variable not in self.temporaries, \
             "Cannot replace LHS with a temporary"
         var = self._replace(acc.variable)
@@ -380,11 +406,11 @@ class TemporaryMaterialiser:
         return imp.Assignment(var, var+expr)
 
     def _replace(self, expr):
-        new_expr, used = replace(expr, self.temporaries, return_used=True)
+        new_expr, used = gem.replace(expr, self.temporaries, return_used=True)
         self.used.update(used)
         return new_expr
 
-    def _make_temp_for_expr(self, expr, prefix: str):
+    def _make_temp_for_expr(self, /, expr: gem.Node, prefix: str) -> gem.Node:
         (_, dtype), = assign_dtypes([expr], self.scalar_type)
         loop_idxs = self.temp_indices[expr]
         shape = tuple(i.extent for i in loop_idxs) + expr.shape
@@ -446,84 +472,9 @@ def temp_refcount(temporaries, op):
     elif isinstance(op, imp.Noop):
         pass
     else:
-        raise AssertionError("unhandled operation: %s" % type(op))
+        raise AssertionError(f"unhandled operation: {type(op).__name__}")
 
     return counter
-
-
-def replace(insn, replace_map, *, return_used: bool = False):
-    replacer = Replacer(replace_map)
-    replaced = replacer(insn)
-    return (replaced, replacer.used) if return_used else replaced
-
-
-class Replacer:
-    def __init__(self, replace_map):
-        self.replace_map = replace_map
-        self.used = set()
-
-    def __call__(self, expr):
-        try:
-            replaced = self.replace_map[expr]
-        except KeyError:
-            return self.process(expr)
-        else:
-            self.used.add(expr)
-            return replaced
-
-    @singledispatchmethod
-    def process(self, insn):
-        raise TypeError("huh, ", type(insn).__name__)
-
-    @process.register(numbers.Number)
-    @process.register(gem.Terminal)
-    @process.register(gem.Index)
-    def _(self, obj, /):
-        return obj
-
-    @process.register
-    def _(self, vi: gem.VariableIndex, /):
-        return type(vi)(self(vi.expression))
-
-    @process.register
-    def _(self, node: gem.Node, /):
-        if hasattr(node, "multiindex"):
-            raise NotImplementedError(type(node).__name__)
-        return node.reconstruct(*(self(c) for c in node.children))
-
-    @process.register
-    def _(self, ct: gem.ComponentTensor):
-        new_expr = self(ct.expression)
-        new_ii = tuple(self(i) for i in ct.multiindex)
-        return type(ct)(new_expr, new_ii)
-
-    @process.register
-    def _(self, lt: gem.ListTensor):
-        return lt.reconstruct([self(c) for c in lt.children])
-
-    @process.register
-    def _(self, indexed: gem.Indexed):
-        new_agg = self(indexed.aggregate)
-        new_ii = tuple(self(i) for i in indexed.multiindex)
-        return type(indexed)(new_agg, new_ii)
-
-    @process.register
-    def _(self, indexed: gem.FlexiblyIndexed, /):
-        new_var = self(indexed.variable)
-        new_dim2idxs = []
-        for per_axis in indexed.dim2idxs:
-            new_per_axis = [per_axis[0]]  # first entry is an offset
-            for entries in per_axis[1:]:
-                new_per_axis.append(
-                    tuple((self(idx), self(stride)) for idx, stride in entries)
-                )
-            new_dim2idxs.append(tuple(new_per_axis))
-        return type(indexed)(new_var, new_dim2idxs)
-
-    @process.register
-    def _(self, indexsum: gem.IndexSum):
-        new_ii = tuple(self(i) for i in indexed.multiindex)
-        return type(indexsum)(self(indexsum.summand), new_ii)
 
 
 @singledispatch

@@ -18,7 +18,6 @@ from loopy.symbolic import SubArrayRef
 from pytools import UniqueNameGenerator
 
 from tsfc import impero as imp
-from tsfc.impero_utils import assign_dtypes
 from tsfc.parameters import is_complex
 
 from contextlib import contextmanager
