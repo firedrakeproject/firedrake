@@ -565,3 +565,36 @@ def test_solve_jacobian_without_prior_solve(solver_type):
     expected = Function(V)
     solve(solver._problem.J == L, expected, bcs=bc, solver_parameters=solver_parameters)
     assert np.allclose(actual.dat.data_ro, expected.dat.data_ro)
+
+
+@pytest.mark.parallel([1, 2])
+def test_solve_jacobian_uses_fieldsplit_options():
+    # The Jacobian is block triangular, so one multiplicative sweep is exact if
+    # the KSP of each field is exact. The default PC of each field is not.
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    Z = V * V
+    z = Function(Z)
+    u, p = split(z)
+    v, q = TestFunctions(Z)
+    F = inner(u, v)*dx + inner(u + p, q)*dx
+    L = inner(Constant(1), v)*dx + inner(Constant(3), q)*dx
+
+    problem = NonlinearVariationalProblem(F, z)
+    solver = NonlinearVariationalSolver(problem, solver_parameters={
+        "mat_type": "matfree",
+        "ksp_type": "preonly",
+        "pc_type": "fieldsplit",
+        "pc_fieldsplit_type": "multiplicative",
+        "fieldsplit": {
+            "ksp_type": "preonly",
+            "pc_type": "python",
+            "pc_python_type": "firedrake.AssembledPC",
+            "assembled_pc_type": "lu",
+        },
+    })
+    b = assemble(L)
+    actual = Function(Z)
+    solver._ctx.solve_jacobian(b, actual)
+    for sub, expected in zip(actual.subfunctions, (1, 2)):
+        assert np.allclose(sub.dat.data_ro, expected)

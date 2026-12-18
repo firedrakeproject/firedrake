@@ -500,6 +500,8 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
                                          pre_apply_bcs=pre_apply_bcs)
 
         self.snes = PETSc.SNES().create(comm=problem.dm.comm)
+        # Let petsctools.get_options find the options of the SNES.
+        self.snes.setAttr("options", self)
         ctx.set_snes(self.snes)
 
         self._ctx = ctx
