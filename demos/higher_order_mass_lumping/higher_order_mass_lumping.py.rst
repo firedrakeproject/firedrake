@@ -226,7 +226,7 @@ We use filled contours because a GIF file is much smaller when the plots have fe
 The levels are closer together near zero, where most of the values of the solution lie, and consecutive levels are equally spaced in the colormap.
 
 On this coarse mesh, the solution is a polynomial of degree 5 in each large cell, because the ``KMV`` element of degree 4 adds bubble functions of degree 5.
-:func:`~.tricontourf` divides each cell into triangles, evaluates the solution at their vertices,
+:func:`tricontourf <firedrake.pyplot.tricontourf>` divides each cell into triangles, evaluates the solution at their vertices,
 and draws a linear function on each triangle. The keyword argument ``num_sample_points`` controls how many times each cell is divided.
 The default value, ``num_sample_points=10``, divides each edge into only two segments.
 For this solution, the plot would then show a coarse and angular wavefront that does not represent the computed solution.
