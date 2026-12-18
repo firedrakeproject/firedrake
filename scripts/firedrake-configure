@@ -340,6 +340,13 @@ class Arch:
             print_and_stop(" ".join(packages))
 
     def show_petsc_configure_options(self, extra_options: Sequence[str] = ()) -> None:
+        """Print options for PETSc configure and exit.
+
+        Parameters
+        ----------
+        extra_options : collections.abc.Sequence[str]
+            Options to append to those for this configuration.
+        """
         include_dirs = " ".join(f"-I{idir}" for idir in self.include_dirs)
         library_dirs = " ".join(f"-L{ldir}" for ldir in self.library_dirs)
         dir_flags = " ".join((include_dirs, library_dirs))
@@ -467,7 +474,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "libhypre-dev",
             "libmumps-ptscotch-dev",
             "libmetis-dev",
-            "libnetcdf-dev",
+            "libnetcdf-pnetcdf-dev",
             "libopenblas-dev",
             "libopenmpi-dev",
             "libpnetcdf-dev",
@@ -528,7 +535,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "libhdf5-mpi-dev",
             "libmumps-ptscotch-dev",
             "libmetis-dev",
-            "libnetcdf-dev",
+            "libnetcdf-pnetcdf-dev",
             "libopenblas-dev",
             "libopenmpi-dev",
             "libpnetcdf-dev",
@@ -585,7 +592,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "libfftw3-mpi-dev",
             "libhdf5-mpi-dev",
             "libhwloc-dev",
-            "libnetcdf-dev",
+            "libnetcdf-pnetcdf-dev",
             "libopenblas-dev",
             "libopenmpi-dev",
             "libpnetcdf-dev",
@@ -647,7 +654,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "libhypre-dev",
             "libmumps-ptscotch-dev",
             "libmetis-dev",
-            "libnetcdf-dev",
+            "libnetcdf-pnetcdf-dev",
             "libopenblas-dev",
             "libopenmpi-dev",
             "libpnetcdf-dev",
@@ -708,7 +715,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "libhdf5-mpi-dev",
             "libmumps-ptscotch-dev",
             "libmetis-dev",
-            "libnetcdf-dev",
+            "libnetcdf-pnetcdf-dev",
             "libopenblas-dev",
             "libopenmpi-dev",
             "libpnetcdf-dev",
@@ -770,7 +777,7 @@ OFFICIAL_ARCHS: Mapping[ArchKey, Arch] = {
             "libhwloc-dev",
             "libmumps-ptscotch-dev",
             "libmetis-dev",
-            "libnetcdf-dev",
+            "libnetcdf-pnetcdf-dev",
             "libopenblas-dev",
             "libopenmpi-dev",
             "libpnetcdf-dev",

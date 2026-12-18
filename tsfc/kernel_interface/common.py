@@ -337,7 +337,7 @@ class KernelBuilderMixin:
         for var, rep in zip(self.return_variables, reps):
             mode_irs[mode].setdefault(var, []).append(rep)
 
-    def compile_gem(self, ctx):
+    def compile_gem(self, ctx, return_increments=True):
         r"""
         Compile gem representation of integrals to impero_c.
 
@@ -345,6 +345,11 @@ class KernelBuilderMixin:
         ----------
         ctx : object
             The context containing the gem representation of integrals.
+        return_increments : bool
+            Whether the kernel will increment the output argument, rather than
+            assign to it. An assignment must also store zero values, because
+            the output argument can contain nonzero values on entry to the
+            kernel.
 
         Returns
         -------
@@ -360,7 +365,7 @@ class KernelBuilderMixin:
 
         assignments = []
         for mode, var_reps in mode_irs.items():
-            assignments.extend(mode.flatten(var_reps.items(), ctx['index_cache']))
+            assignments.extend(mode.flatten(var_reps.items(), ctx['index_cache'], return_increments))
 
         if assignments:
             return_variables, expressions = zip(*assignments)
@@ -387,7 +392,13 @@ class KernelBuilderMixin:
         assignments = list(zip(return_variables, expressions))
         index_ordering = get_index_ordering(ctx['quadrature_indices'], return_variables)
         try:
-            impero_c = impero_utils.compile_gem(assignments, index_ordering, self.scalar_type, remove_zeros=True)
+            impero_c = impero_utils.compile_gem(
+                assignments,
+                index_ordering,
+                self.scalar_type,
+                remove_zeros=return_increments,
+                emit_return_accumulate=return_increments,
+            )
         except impero_utils.NoopError:
             impero_c = None
         return impero_c, oriented, needs_cell_sizes, tabulations, active_variables
