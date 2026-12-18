@@ -313,6 +313,7 @@ TODO: add a function to automatically assign the lines to the physical groups.
    model.addPhysicalGroup(dim = 2, tags = [disc_obj_tag], tag = 4, name="Disc")
 
    gmsh.option.setNumber("Mesh.Algorithm", 6)
+   gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
    gmsh.model.mesh.generate(2)
    gmsh.write('gmsh_occ_demo.msh')
    gmsh.finalize()
@@ -387,7 +388,7 @@ using linear Lagrangian finite elements.
    # define the bilinear form of the problem under consideration
    # to specify the domain of integration, the surface tag is specified in brackets after dx
    # in this example, 3 is the tag of the rectangle without the disc, and 4 is the disc tag
-   a = 2*dot(grad(v), grad(u))*dx(4) + dot(grad(v), grad(u))*dx(3) + v*u*dx
+   a = 2*inner(grad(u), grad(v))*dx(4) + inner(grad(u), grad(v))*dx(3) + inner(u, v)*dx
 
    # define the linear form of the problem under consideration
    # to specify the boundary of the boundary integral, the boundary tag is specified after dS
@@ -395,7 +396,7 @@ using linear Lagrangian finite elements.
    # Since the dS integral is an interior one, we must restrict the
    # test function: since the space is continuous, we arbitrarily pick
    # the '+' side.
-   L = Constant(5.) * v * dx + Constant(3.)*v('+')*dS(13)
+   L = inner(Constant(5.), v) * dx + inner(Constant(3.), v('+'))*dS(13)
 
    # set homogeneous Dirichlet boundary conditions on the rectangle boundaries
    # the tag  11 referes to the horizontal edges, the tag 12 refers to the vertical edges
