@@ -170,8 +170,8 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
 
     Parameters
     ----------
-    impero_c : tsfc.impero_utils.ImperoC
-        ImperoC tuple with Impero AST and other data.
+    impero_c : tsfc.impero.Node
+        Impero AST.
     args : list[loopy.ArrayArg]
         List of loopy.GlobalArgs.
     scalar_type : str
@@ -191,25 +191,13 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         Loopy kernel.
     """
     ctx = LoopyContext(target=target)
-    # ctx.indices = impero_c.indices
     ctx.index_names = defaultdict(lambda: "i", index_names)
     ctx.epsilon = numpy.finfo(scalar_type).resolution
     ctx.scalar_type = scalar_type
     ctx.return_increments = return_increments
 
-    # Create arguments
-    # data = list(args)
-    # for i, (temp, dtype) in enumerate(assign_dtypes(impero_c.temporaries, scalar_type)):
-    #     name = f"t{i}"
-    #     if isinstance(temp, gem.Constant):
-    #         data.append(lp.TemporaryVariable(name, shape=temp.shape, dtype=dtype, initializer=temp.array, address_space=lp.AddressSpace.LOCAL, read_only=True))
-    #     else:
-    #         shape = tuple([i.extent for i in ctx.indices[temp]]) + temp.shape
-    #         data.append(lp.TemporaryVariable(name, shape=shape, dtype=dtype, initializer=None, address_space=lp.AddressSpace.LOCAL, read_only=False))
-    #     ctx.gem_to_pymbolic[temp] = p.Variable(name)
-
     # Create instructions
-    instructions = statement(impero_c.tree, ctx)
+    instructions = statement(impero_c, ctx)
 
     # add a no-op touching all kernel arguments to make sure they
     # are not silently dropped
@@ -371,51 +359,6 @@ def _(call: imp.Call, ctx):
     rhs = p.Call(p.Variable(call.name), tuple(reads))
 
     return [lp.CallInstruction((lhs,), rhs, within_inames=ctx.active_inames())]
-
-
-# @statement.register(imp.Evaluate)
-# def statement_evaluate(leaf, ctx):
-#     expr = leaf.expression
-#     if isinstance(expr, gem.ListTensor):
-#         ops = []
-#         var, index = ctx.pymbolic_variable_and_destruct(expr)
-#         for multiindex, value in numpy.ndenumerate(expr.array):
-#             ops.append(lp.Assignment(p.Subscript(var, index + multiindex), expression(value, ctx), within_inames=ctx.active_inames()))
-#         return ops
-#     elif isinstance(expr, gem.Constant):
-#         return []
-#     elif isinstance(expr, gem.ComponentTensor):
-#         idx = ctx.gem_to_pym_multiindex(expr.multiindex)
-#         var, sub_idx = ctx.pymbolic_variable_and_destruct(expr)
-#         lhs = p.Subscript(var, sub_idx + idx)
-#         with active_indices(dict(zip(expr.multiindex, idx)), ctx) as ctx_active:
-#             return [lp.Assignment(lhs, expression(expr.children[0], ctx_active), within_inames=ctx_active.active_inames())]
-#     elif isinstance(expr, gem.Inverse):
-#         idx = ctx.pymbolic_multiindex(expr.shape)
-#         var = ctx.pymbolic_variable(expr)
-#         lhs = (SubArrayRef(idx, p.Subscript(var, idx)),)
-#
-#         idx_reads = ctx.pymbolic_multiindex(expr.children[0].shape)
-#         var_reads = ctx.pymbolic_variable(expr.children[0])
-#         reads = (SubArrayRef(idx_reads, p.Subscript(var_reads, idx_reads)),)
-#         rhs = p.Call(p.Variable("inverse"), reads)
-#
-#         return [lp.CallInstruction(lhs, rhs, within_inames=ctx.active_inames())]
-#     elif isinstance(expr, gem.Solve):
-#         idx = ctx.pymbolic_multiindex(expr.shape)
-#         var = ctx.pymbolic_variable(expr)
-#         lhs = (SubArrayRef(idx, p.Subscript(var, idx)),)
-#
-#         reads = []
-#         for child in expr.children:
-#             idx_reads = ctx.pymbolic_multiindex(child.shape)
-#             var_reads = ctx.pymbolic_variable(child)
-#             reads.append(SubArrayRef(idx_reads, p.Subscript(var_reads, idx_reads)))
-#         rhs = p.Call(p.Variable("solve"), tuple(reads))
-#
-#         return [lp.CallInstruction(lhs, rhs, within_inames=ctx.active_inames())]
-#     else:
-#         return [lp.Assignment(ctx.pymbolic_variable(expr), expression(expr, ctx, top=True), within_inames=ctx.active_inames())]
 
 
 def expression(expr, ctx, top=False):
@@ -593,20 +536,6 @@ def _expression_scalar(expr, ctx):
 @_expression.register(gem.Tensor)
 def _expression_variable(expr, ctx):
     return ctx.pymbolic_variable(expr)
-
-
-# @_expression.register
-# def _(expr: gem.ComponentTensor, ctx):
-#     idx = ctx.gem_to_pym_multiindex(expr.multiindex)
-#     var, sub_idx = ctx.pymbolic_variable_and_destruct(expr)
-#     lhs = p.Subscript(var, sub_idx + idx)
-#     with active_indices(dict(zip(expr.multiindex, idx)), ctx) as ctx_active:
-#         assign = lp.Assignment(
-#             lhs,
-#             expression(expr.children[0], ctx_active),
-#             within_inames=ctx_active.active_inames(),
-#         )
-#     return [assign]
 
 
 @_expression.register(gem.Indexed)

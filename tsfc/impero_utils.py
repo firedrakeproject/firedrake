@@ -21,15 +21,6 @@ from gem.node import Memoizer, traversal, collect_refcount
 from tsfc import impero as imp, scheduling
 
 
-# ImperoC is named tuple for C code generation.
-#
-# Attributes:
-#     tree        - Impero AST describing the loop structure and operations
-#     temporaries - List of GEM expressions which have assigned temporaries
-#     indices     - Indices for declarations and referencing values
-ImperoC = collections.namedtuple('ImperoC', ['tree'])
-
-
 class NoopError(Exception):
     """No operations in the kernel."""
     pass
@@ -59,6 +50,11 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         Remove zero assignment to return variables.
     emit_return_accumulate : bool
         Emit ReturnAccumulate nodes (see :func:`~.scheduling.emit_operations`)? If False, split into Accumulate/Return pairs. Set to False if the output tensor of kernels is not guaranteed to be zero on entry.
+
+    Returns
+    -------
+    tuple[tsfc.impero.Node, ...]
+        The Impero operations.
     """
     # Remove zeros
     if remove_zeros:
@@ -96,20 +92,14 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
     # Build Impero AST
     tree = make_loop_tree(ops, get_indices)
 
-    # Collect temporaries
+    # Collect temporary indices
     temporaries = collect_temporaries(tree)
-
-    # Determine declarations
     indices = place_declarations(tree, temporaries, get_indices)
-
-    # I think? means more cleanup
     assert indices.keys() == set(temporaries)
+
     tree = materialise_temporaries(tree, indices, scalar_type)
 
-    # Prepare ImperoC (Impero AST + other data for code generation)
-    # TODO: temporaries no longer needed? indices too?
-    return ImperoC(tree)
-    return ImperoC(tree, temporaries, indices)
+    return tree
 
 
 def make_prefix_ordering(indices, prefix_ordering):
@@ -347,7 +337,7 @@ class TemporaryMaterialiser:
         else:
             if isinstance(expr, gem.Inverse | gem.Solve):
                 try:
-                    flop_count = gem_flops(expr, self.temporaries)
+                    flop_count = gem_flops(expr)
                 except (ValueError, TypeError):
                     flop_count = None
                 if isinstance(expr, gem.Inverse):
