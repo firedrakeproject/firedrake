@@ -184,24 +184,3 @@ def _(call: StandaloneCalledFunction):
         )
     else:
         return idict()
-
-
-def _petsc_mat_load(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatGetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
-    else:
-        return f"MatGetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
-
-
-def _petsc_mat_store(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
-    else:
-        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
-
-
-def _petsc_mat_add(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"
-    else:
-        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"

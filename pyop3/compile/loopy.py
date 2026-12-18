@@ -503,7 +503,7 @@ class LoopyCompiler(Pyop3Compiler):
             depends_on=self._depends_on,
         )
         self._add_instruction(cinsn)
-        self._last_insn_id = insn.id
+        self._last_insn_id = cinsn.id
 
 
     def add_temporary(self, prefix="t", dtype=IntType, *, shape=(), initializer: np.ndarray = None, read_only: bool = False) -> str:
@@ -904,3 +904,22 @@ class LoopyCompiler(Pyop3Compiler):
         self.add_cinstruction(call_str)
 
 
+def _petsc_mat_load(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
+    if blocked:
+        return f"MatGetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
+    else:
+        return f"MatGetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
+
+
+def _petsc_mat_store(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
+    if blocked:
+        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
+    else:
+        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
+
+
+def _petsc_mat_add(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
+    if blocked:
+        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"
+    else:
+        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"

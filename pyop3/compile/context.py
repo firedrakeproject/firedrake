@@ -10,10 +10,12 @@ from functools import cached_property
 from typing import Any, List, Dict, Tuple, Self
 from mpi4py import MPI
 
+import loopy as lp
 import numpy as np
 import cupy as cp
 import petsctools
 from immutabledict import immutabledict as idict
+from petsc4py import PETSc
 
 import pyop3.axis_tree
 import pyop3.buffer
