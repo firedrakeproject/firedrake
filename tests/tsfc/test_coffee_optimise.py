@@ -1,7 +1,12 @@
+import numpy
 import pytest
 
-from gem.gem import Index, Indexed, Product, Variable, Division, Literal, Sum
+from gem.gem import (ComponentTensor, Delta, Division, Index, Indexed, IndexSum,
+                     Literal, Product, Sum, Variable, indices, one)
+from gem.interpreter import evaluate
 from gem.optimise import replace_division
+from gem.refactorise import MonomialSum
+from tsfc.coffee import optimise_monomial_sum
 from tsfc.coffee_mode import optimise_expressions
 
 
@@ -70,6 +75,55 @@ def test_loop_optimise():
     expected = Product(Sum(Product(Ek, Sum(Sum(Product(Z, A1i), Product(Z, A2i)), A3i)),
                            Product(Fk, Product(Z, A1i))), Bj)
     assert result == expected
+
+
+def evaluate_monomials(monomials, indices):
+    expression = optimise_monomial_sum(monomials, indices)
+    tensor = ComponentTensor(expression, indices)
+    result, = evaluate([tensor])
+    return result.arr
+
+
+def test_collocated_coefficient():
+    q = Index(extent=2)
+    i = Index(extent=2)
+    values = numpy.array([2., 3.])
+    c = Literal(values)
+    delta = Delta(q, i)
+    terms = MonomialSum()
+    terms.add((q,), (delta,), 1 / c[q])
+
+    assert numpy.allclose(evaluate_monomials(terms, (i,)), 1 / values)
+
+
+@pytest.mark.parametrize("extent", [2, 3, 5])
+def test_sum_preserves_terms_independent_of_the_index(extent):
+    i = Index(extent=2)
+    j = Index(extent=2)
+    k = Index(extent=extent)
+    values = numpy.arange(2 * extent, dtype=float).reshape(2, extent)
+    weights = numpy.array([1., 2.])
+    A = Literal(values)
+    b = Literal(weights)
+    terms = MonomialSum()
+    terms.add((k,), (A[i, k] + b[i], b[j]), one)
+    terms.add((k,), (b[i], b[j]), one)
+
+    expected = numpy.outer(values.sum(axis=1) + 2 * extent * weights, weights)
+    assert numpy.array_equal(evaluate_monomials(terms, (i, j)), expected)
+
+
+def test_linear_maps_with_reused_bound_index():
+    i, j, k = indices(3)
+    values = numpy.arange(6, dtype=float).reshape(2, 3)
+    A = Literal(values)
+    left = IndexSum(A[i, k], (k,))
+    right = IndexSum(A[j, k], (k,))
+    terms = MonomialSum()
+    terms.add((), (left, right), one)
+
+    sums = values.sum(axis=1)
+    assert numpy.array_equal(evaluate_monomials(terms, (i, j)), numpy.outer(sums, sums))
 
 
 if __name__ == "__main__":

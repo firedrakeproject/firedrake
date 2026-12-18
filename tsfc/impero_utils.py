@@ -10,7 +10,7 @@ from functools import singledispatch
 from itertools import chain, groupby
 
 from gem import gem, optimise
-from gem.node import traversal, collect_refcount
+from gem.node import collect_refcount, traversal, traversal_children
 
 from tsfc import impero as imp, scheduling
 
@@ -61,8 +61,9 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
             return not isinstance(expression, gem.Zero)
         assignments = list(filter(nonzero, assignments))
 
-    # Just the expressions
-    expressions = [expression for variable, expression in assignments]
+    # Include both sides of each assignment. An output can have indirect
+    # indices or loops over which the right-hand side is constant.
+    expressions = list(chain.from_iterable(assignments))
 
     # Collect indices in a deterministic order
     indices = list(collections.OrderedDict.fromkeys(chain.from_iterable(
@@ -76,9 +77,38 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     apply_ordering = make_index_orderer(index_ordering)
 
     get_indices = lambda expr: apply_ordering(expr.free_indices)
+    output_indices = {i for variable, _ in assignments for i in variable.free_indices}
+
+    def get_loop_indices(expr: gem.Node) -> tuple[gem.Index, ...]:
+        r"""
+        Return the indices of the loops that evaluate an expression.
+
+        For a ``ComponentTensor``, also return the indices that it binds,
+        unless an output uses them. The loop tree then holds the loops over
+        those indices, and several tensors can share these loops and the
+        scalar work in them. If an output used the same indices, the loops
+        of the output would fuse with the loops of the tensor, and the output
+        would read the tensor before all of its entries are set.
+
+        Parameters
+        ----------
+        expr : gem.gem.Node
+            The expression to evaluate.
+
+        Returns
+        -------
+        tuple[gem.gem.Index, ...]
+            The loop indices, outermost first.
+        """
+        indices = expr.free_indices
+        if (isinstance(expr, gem.ComponentTensor)
+                and output_indices.isdisjoint(expr.multiindex)):
+            indices = (*indices, *expr.multiindex)
+        return apply_ordering(indices)
 
     # Build operation ordering
-    ops = scheduling.emit_operations(assignments, get_indices, emit_return_accumulate)
+    ops = scheduling.emit_operations(
+        assignments, get_loop_indices, emit_return_accumulate)
 
     # Empty kernel
     if len(ops) == 0:
@@ -88,7 +118,7 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     ops = inline_temporaries(expressions, ops)
 
     # Build Impero AST
-    tree = make_loop_tree(ops, get_indices)
+    tree = make_loop_tree(ops, get_loop_indices)
 
     # Collect temporaries
     temporaries = collect_temporaries(tree)
@@ -220,11 +250,16 @@ def place_declarations(tree, temporaries, get_indices):
     numbering = {t: n for n, t in enumerate(temporaries)}
     assert len(numbering) == len(temporaries)
 
-    # Collect the total number of temporary references
+    # Count each occurrence of an Impero statement. The GEM traversal
+    # would count equal subtrees only once.
     total_refcount = collections.Counter()
-    for node in traversal((tree,)):
+    pending = [tree]
+    while pending:
+        node = pending.pop()
         if isinstance(node, imp.Terminal):
             total_refcount.update(temp_refcount(numbering, node))
+        else:
+            pending.extend(reversed(node.children))
     assert set(total_refcount) == set(temporaries)
 
     # Result
@@ -308,7 +343,7 @@ def temp_refcount(temporaries, op):
         if o in temporaries:
             counter[o] += 1
         else:
-            for c in o.children:
+            for c in traversal_children(o):
                 recurse(c)
 
     def recurse_top(o):
@@ -317,7 +352,7 @@ def temp_refcount(temporaries, op):
         once, even when the root is a temporary."""
         if o in temporaries:
             counter[o] += 1
-        for c in o.children:
+        for c in traversal_children(o):
             recurse(c)
 
     if isinstance(op, imp.Initialise):
@@ -327,8 +362,10 @@ def temp_refcount(temporaries, op):
     elif isinstance(op, imp.Evaluate):
         recurse_top(op.expression)
     elif isinstance(op, imp.Return):
+        recurse(op.variable)
         recurse(op.expression)
     elif isinstance(op, imp.ReturnAccumulate):
+        recurse(op.variable)
         recurse(op.indexsum.children[0])
     elif isinstance(op, imp.Noop):
         pass

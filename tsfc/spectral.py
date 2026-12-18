@@ -1,13 +1,16 @@
 from collections import OrderedDict, defaultdict, namedtuple
+from collections.abc import Iterable, Iterator
 from functools import partial
 from itertools import chain, zip_longest
 
-from gem.gem import Delta, FlexiblyIndexed, Indexed, Sum, index_sum, one
+from gem.gem import Delta, FlexiblyIndexed, Index, Indexed, Node, Sum, index_sum, one
 from gem.node import Memoizer, MemoizerArg
-from gem.optimise import filtered_replace_indices
+from gem.cost import estimate_cost
+from gem.optimise import (cancel_indirect_deltas, filtered_replace_indices,
+                          has_linear_maps)
 from gem.optimise import delta_elimination as _delta_elimination
 from gem.optimise import replace_division, unroll_indexsum
-from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomials
+from gem.refactorise import ATOMIC, COMPOUND, OTHER, Monomial, MonomialSum, collect_monomials
 from gem.unconcatenate import unconcatenate
 from gem.utils import groupby
 
@@ -26,7 +29,7 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
 
     Parameters
     ----------
-    expressions : collections.abc.Iterable[gem.node.Node]
+    expressions : collections.abc.Iterable[gem.gem.Node]
         Integrand multiplied with quadrature weight; multi-root GEM expression DAG.
     quadrature_multiindex : tuple[gem.gem.Index, ...]
         Quadrature multiindex (tuple).
@@ -42,6 +45,10 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
     """
     # Rewrite: a / b => a * (1 / b)
     expressions = replace_division(expressions)
+
+    # Cancel indirect Deltas before preserving argument linear maps.
+    # This turns sparse basis-column selection into ordinary indexed access.
+    expressions = [cancel_indirect_deltas(e) for e in expressions]
 
     # Unroll
     max_extent = parameters["unroll_indexsum"]
@@ -59,6 +66,74 @@ def _delta_inside(node, self):
     """Does node contain a Delta?"""
     return any(isinstance(child, Delta) or self(child)
                for child in node.children)
+
+
+def _argument_monomials(pairs: list[tuple[Node, Node]], preserve_maps: bool = False
+                        ) -> Iterator[tuple[Node, Monomial]]:
+    r"""
+    Collect monomials for assignments with the same argument indices.
+
+    Parameters
+    ----------
+    pairs : list[tuple[gem.gem.Node, gem.gem.Node]]
+        The output variables and their integrands.
+    preserve_maps : bool
+        Whether to keep linear maps of the arguments as atomic factors.
+
+    Yields
+    ------
+    tuple[gem.gem.Node, gem.refactorise.Monomial]
+        The output variable and one term of its integrand.
+    """
+    delta_inside = Memoizer(_delta_inside)
+    for indices, group in groupby(pairs, key=lambda pair: frozenset(pair[0].free_indices)):
+        variables, expressions = zip(*group)
+        classifier = partial(classify, indices, delta_inside=delta_inside)
+        sums = collect_monomials(expressions, classifier, indices if preserve_maps else ())
+        for variable, terms in zip(variables, sums):
+            for term in terms:
+                yield variable, term
+
+
+def _factorise(pairs: list[tuple[Node, Node]], quadrature_indices: Iterable[Index],
+               preserve_maps: bool, return_increments: bool) -> tuple[tuple[Node, Node], ...]:
+    r"""
+    Factorise each assignment over its form arguments.
+
+    Parameters
+    ----------
+    pairs : list[tuple[gem.gem.Node, gem.gem.Node]]
+        Return variables and their integrands.
+    quadrature_indices : collections.abc.Iterable[gem.gem.Index]
+        Quadrature indices in source order.
+    preserve_maps : bool
+        Whether to keep linear maps of the arguments as atomic factors.
+    return_increments : bool
+        Whether the kernel will increment the return variables.
+
+    Returns
+    -------
+    tuple[tuple[gem.gem.Node, gem.gem.Node], ...]
+        Return variables and their factorised expressions.
+    """
+    index_replacer = MemoizerArg(filtered_replace_indices)
+    delta_simplified = defaultdict(MonomialSum)
+    for variable, term in _argument_monomials(pairs, preserve_maps):
+        var, indices, atomics, rest = delta_elimination(variable, *term, index_replacer, return_increments)
+        delta_simplified[var].add(indices, atomics, rest)
+
+    plan = []
+    for variable, monomial_sum in delta_simplified.items():
+        # Collect sum indices applicable to the current MonomialSum
+        sum_indices = set(chain.from_iterable(m.sum_indices for m in monomial_sum))
+        # Put them in a deterministic order, quadrature indices first
+        sum_indices = ([i for i in quadrature_indices if i in sum_indices]
+                       + sorted(sum_indices.difference(quadrature_indices),
+                                key=lambda index: index.count))
+        # Apply sum factorisation combined with COFFEE technology
+        expression = sum_factorise(variable, sum_indices, monomial_sum)
+        plan.append((variable, expression))
+    return tuple(plan)
 
 
 def flatten(var_reps, index_cache, return_increments=True):
@@ -104,48 +179,16 @@ def flatten(var_reps, index_cache, return_increments=True):
     # Split Concatenate nodes
     pairs = unconcatenate(pairs, cache=index_cache)
 
-    def group_key(pair):
-        variable, expression = pair
-        return frozenset(variable.free_indices)
-
-    # Common memoizer to remove ComponentTensors
-    index_replacer = MemoizerArg(filtered_replace_indices)
-    # Common memoizer to test for Deltas inside expressions
-    delta_inside = Memoizer(_delta_inside)
-    # Variable ordering after delta cancellation
-    narrow_variables = OrderedDict()
-    # Assignments are variable -> MonomialSum map
-    delta_simplified = defaultdict(MonomialSum)
-    # Group assignment pairs by argument indices
-    for free_indices, pair_group in groupby(pairs, group_key):
-        variables, expressions = zip(*pair_group)
-        # Argument factorise expressions
-        classifier = partial(classify, set(free_indices), delta_inside=delta_inside)
-        monomial_sums = collect_monomials(expressions, classifier)
-        # For each monomial, apply delta cancellation and insert
-        # result into delta_simplified.
-        for variable, monomial_sum in zip(variables, monomial_sums):
-            for monomial in monomial_sum:
-                var, s, a, r = delta_elimination(variable, *monomial, index_replacer,
-                                                 return_increments)
-                narrow_variables.setdefault(var)
-                delta_simplified[var].add(s, a, r)
-
-    # Final factorisation
-    for variable in narrow_variables:
-        monomial_sum = delta_simplified[variable]
-        # Collect sum indices applicable to the current MonomialSum
-        sum_indices = set(chain.from_iterable(m.sum_indices for m in monomial_sum))
-        # Put them in a deterministic order, quadrature indices first
-        sum_indices = ([i for i in quadrature_indices if i in sum_indices]
-                       + sorted(sum_indices.difference(quadrature_indices),
-                                key=lambda index: index.count))
-        # Apply sum factorisation combined with COFFEE technology
-        expression = sum_factorise(variable, sum_indices, monomial_sum)
-        yield (variable, expression)
+    # Compare the cost of factorising the entries of each linear map
+    # with the cost of sharing its tabulation across arguments.
+    plans = [_factorise(pairs, quadrature_indices, False, return_increments)]
+    if any(has_linear_maps([expression], variable.free_indices) for variable, expression in pairs):
+        plans.append(_factorise(pairs, quadrature_indices, True, return_increments))
+    return min(plans, key=lambda plan: estimate_cost(
+        expression for _, expression in plan))
 
 
-finalise_options = dict(replace_delta=False)
+finalise_options = dict(replace_delta=False, remove_componenttensors=False)
 
 
 def classify(argument_indices, expression, delta_inside):
