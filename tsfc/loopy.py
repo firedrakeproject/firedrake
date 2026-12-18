@@ -54,7 +54,6 @@ class LoopyContext:
         self.target = target
         self.loop_priorities = set()  # used to avoid disadvantageous loop interchanges
         self.temporaries = {}  # mapping from gem expr to loopy temporary variable
-        self.used_temporaries = set()
 
     def fetch_multiindex(self, multiindex):
         indices = []
@@ -224,7 +223,6 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         preambles=preamble,
         loop_priority=frozenset(ctx.loop_priorities),
     )
-    # breakpoint()
 
     return knl, event_name
 

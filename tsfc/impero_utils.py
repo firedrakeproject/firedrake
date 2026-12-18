@@ -46,7 +46,7 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         List of (return variable, expression DAG root) pairs.
     prefix_ordering : collections.abc.Iterable[gem.gem.Index]
         Outermost loop indices.
-    scalar_type : numpy.typing.DTypeLike
+    scalar_type : :data:`numpy.typing.DTypeLike`
         The scalar type. Used in cases where the type is not yet known.
     remove_zeros : bool
         Remove zero assignment to return variables.
@@ -304,7 +304,7 @@ def materialise_temporaries(
         The input Impero AST.
     temp_indices : Mapping
         Mapping between GEM expressions and the loops that they exist inside.
-    scalar_type : numpy.typing.DTypeLike
+    scalar_type : :data:`numpy.typing.DTypeLike`
         The scalar type.
 
     Returns
