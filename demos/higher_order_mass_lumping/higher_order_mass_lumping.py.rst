@@ -5,7 +5,7 @@ Scalar wave equation with higher-order mass lumping
 
     In this demo, we solve the scalar wave equation with a fully explicit, higher-order
     (up to degree 6) mass lumping technique for triangular and tetrahedral meshes.
-    The top boundary is a free surface, and a Clayton-Engquist absorbing boundary condition removes most reflections from the other sides.
+    The boundary is a free surface, which reflects the waves back into the domain.
 
     The demo was contributed by `Keith J. Roberts <mailto:krober@usp.br>`__, with additions from `Alexandre Olender <mailto:olender@usp.br>`__.
 
@@ -28,29 +28,19 @@ The scalar wave equation is:
 
 where :math:`c` is the scalar wave speed and :math:`\rho` is the density (assumed to be 1 for simplicity).
 
-The domain :math:`\Omega` represents a small part of a medium below a free surface, for example the surface of the Earth.
-The top boundary :math:`\Gamma_F` is the free surface:
+The boundary :math:`\partial \Omega` of the domain :math:`\Omega` is a free surface:
 
 .. math::
 
-    c^2 \nabla u \cdot n = 0 \quad \text{on} \ \Gamma_F
+    c^2 \nabla u \cdot n = 0 \quad \text{on} \ \partial \Omega
 
-The other sides :math:`\Gamma_A` are artificial. Thus waves must leave :math:`\Omega` through
-:math:`\Gamma_A` and not reflect back into the domain.
-We apply the first-order Clayton-Engquist absorbing boundary condition of :cite:`Clayton:1977`:
-
-.. math::
-
-    \partial_{t} u + c \nabla u \cdot n = 0 \quad \text{on} \ \Gamma_A
-
-where :math:`n` is the outward unit normal. This condition absorbs exactly the plane waves that arrive
-normal to the boundary. It absorbs most of the other waves, but a small part of them reflects back into the domain. Therefore, other absorbing boundary conditions can also be used instead of this one or together with it.
+where :math:`n` is the outward unit normal. The free surface reflects all waves back into the domain.
 
 The weak formulation is finding :math:`u \in V` such that, for all :math:`v \in V`:
 
 .. math::
 
-    (\rho \partial_{t}^2 u, v) + a(u,v) + b(\partial_{t} u, v) = \langle f, v \rangle
+    (\rho \partial_{t}^2 u, v) + a(u,v) = \langle f, v \rangle
 
 where :math:`\langle \cdot, \cdot \rangle` denotes the pairing between :math:`V^{*}` and :math:`V`, :math:`(\cdot, \cdot)` denotes the :math:`L^{2}(\Omega)` inner product, and :math:`a(\cdot, \cdot) : H^{1}(\Omega) \times H^{1}(\Omega)\rightarrow \mathbb{R}` is the elliptic operator given by:
 
@@ -58,15 +48,9 @@ where :math:`\langle \cdot, \cdot \rangle` denotes the pairing between :math:`V^
 
     a(u, v) := \int_{\Omega} c^2 \nabla u \cdot \nabla v  \mathrm d x
 
-The boundary term :math:`b(\cdot, \cdot)` comes from integration by parts and the absorbing boundary condition:
-
-.. math::
-
-    b(\partial_{t} u, v) := \int_{\Gamma_A} c \, \partial_{t} u \, v \mathrm d s
-
 The free surface condition is natural in the finite element method: integration by parts gives the term
-:math:`-\int_{\Gamma_F} c^2 \nabla u \cdot n \, v \mathrm d s`, which is zero on :math:`\Gamma_F`.
-Thus we impose this condition when we leave out the integral over :math:`\Gamma_F`.
+:math:`-\int_{\partial \Omega} c^2 \nabla u \cdot n \, v \mathrm d s`, which is zero on :math:`\partial \Omega`.
+Thus we impose this condition when we leave out the integral over :math:`\partial \Omega`.
 
 We solve the above weak formulation using the finite element method.
 
@@ -116,7 +100,7 @@ The explicit central scheme that we use below is stable only if the timestep is 
     \Delta t_{\max} = \frac{2}{\sqrt{\mu_{\max}}}
 
 where :math:`\mu_{\max}` is the largest eigenvalue of :math:`M^{-1} K`, :math:`M` is the lumped mass matrix,
-and :math:`K` is the matrix of :math:`a(\cdot, \cdot)`. The applied absorbing boundary condition introduces a dissipative contribution and does not impose a more restrictive stability condition than the undamped central-difference scheme.
+and :math:`K` is the matrix of :math:`a(\cdot, \cdot)`.
 For this mesh, :math:`\Delta t_{\max} \approx 5.6` ms.
 We round it down to :math:`\Delta t = 5` ms, so that the simulation time :math:`T = 1` second contains a whole number of timesteps:
 
@@ -156,59 +140,18 @@ We select it by passing ``scheme="lump"`` to the measure, along with the degree 
 
     dxlump = dx(scheme="lump", degree=degree)
 
-We also lump the boundary term :math:`b(\cdot, \cdot)`. On each boundary edge, we use the ``KMV`` nodes on
-that edge as the quadrature points. The weight of each node is the integral of its basis function over the edge,
-which we compute with FIAT. Thus the boundary term also gives a diagonal matrix:
-
-.. code-block:: python
-
-    import FIAT
-    import finat
-    import numpy as np
-
-    def kmv_edge_rule(degree):
-        triangle = FIAT.ufc_simplex(2)
-        interval = FIAT.ufc_simplex(1)
-        element = FIAT.KongMulderVeldhuizen(triangle, degree)
-        nodes = np.array([next(iter(ell.get_point_dict())) for ell in element.dual_basis()])
-        on_edge = np.isclose(nodes[:, 1], 0.0)  # The edge where the second coordinate is zero
-
-        # Integrate the basis functions along the edge
-        line_rule = FIAT.create_quadrature(interval, element.degree())
-        s = np.asarray(line_rule.get_points())[:, 0]
-        values = element.tabulate(0, np.column_stack([s, 0 * s]))[(0, 0)]
-        weights = values[on_edge] @ line_rule.get_weights()
-
-        points = finat.point_set.PointSet(nodes[on_edge, :1])
-        return finat.quadrature.QuadratureRule(points, weights, ref_el=interval)
-
-We pass this rule to the exterior facet measure ``ds``.
-:func:`.UnitSquareMesh` marks the sides :math:`x = 0`, :math:`x = 1`, :math:`y = 0` and :math:`y = 1`
-with the boundary ids 1, 2, 3 and 4. We integrate only over :math:`\Gamma_A`, which has the ids 1, 2 and 3:
-
-.. code-block:: python
-
-    absorbing_ids = (1, 2, 3)
-    dslump = ds(absorbing_ids, scheme=kmv_edge_rule(degree))
-
 To discretize :math:`\partial_{t}^2 u` we use a central scheme
 
 .. math::
 
     \partial_{t}^2 u = \frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}
 
-We also approximate :math:`\partial_{t} u` in the boundary term with the central difference
-
-.. math::
-
-    \partial_{t} u = \frac{u^{n+1} - u^{n-1}}{2 \Delta t}
-
-which has the same second-order accuracy. We evaluate :math:`a(\cdot, \cdot)` at the known solution :math:`u^{n}`.
+We evaluate :math:`a(\cdot, \cdot)` at the known solution :math:`u^{n}`.
 Substituting the above into the variational form leads to
 
 .. math::
 
-    \left(\frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}, v\right) + a(u^{n},v) + b\left(\frac{u^{n+1} - u^{n-1}}{2 \Delta t}, v\right) = \langle f, v \rangle
+    \left(\frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}, v\right) + a(u^{n},v) = \langle f, v \rangle
 
 Using Firedrake, we specify the mass matrix using the special quadrature rule with the Measure object we created above like so:
 
@@ -224,13 +167,6 @@ The stiffness matrix :math:`a(u,v)` is formed using a standard quadrature rule a
 .. code-block:: python
 
     a = c*c*dot(grad(u_n), grad(v)) * dx
-
-The boundary term contains the unknown :math:`u^{n+1}`, which we represent with the trial function ``u``.
-The lumped boundary term adds a diagonal matrix to the diagonal mass matrix, thus the time integration stays explicit:
-
-.. code-block:: python
-
-    b = c * (u - u_nm1) / Constant(2 * dt) * v * dslump
 
 The source is a Dirac delta function at the center :math:`x_0` of the unit square, scaled by the Ricker wavelet :math:`\psi(t)`:
 
@@ -249,17 +185,17 @@ To apply it to :math:`v`, we interpolate the test function at :math:`x_0`:
     f = interpolate(v, RickerWavelet(t, freq) * v_s * dx)
 
 Next, we define the variational form :math:`F`, add the source term to its right-hand side, and create a :class:`.LinearVariationalSolver` to timestep with.
-The matrix on the left-hand side is the sum of the mass matrix and the matrix of the boundary term.
+The matrix on the left-hand side is the mass matrix.
 This matrix does not change in time, so we set ``constant_jacobian=True`` to assemble it only once:
 
 .. code-block:: python
 
-    F = m + a + b
+    F = m + a
     problem = LinearVariationalProblem(lhs(F), rhs(F) + f, u_np1, constant_jacobian=True)
     solver = LinearVariationalSolver(problem, solver_parameters={"ksp_type": "preonly", "pc_type": "jacobi"})
 
 .. note::
-    Since we have arranged that the mass matrix and the matrix of the boundary term are diagonal, we can invert their sum with a single application of Jacobi iteration. We select this here using appropriate solver parameters, which tell PETSc to construct a solver which just applies a single step of Jacobi preconditioning.
+    Since we have arranged that the mass matrix is diagonal, we can invert it with a single application of Jacobi iteration. We select this here using appropriate solver parameters, which tell PETSc to construct a solver which just applies a single step of Jacobi preconditioning.
 
 Now we are ready to start the time-stepping loop:
 
@@ -305,6 +241,7 @@ Thus the plot evaluates the solution at points that are approximately 0.014 apar
 
     from firedrake.pyplot import tricontourf
     import matplotlib.pyplot as plt
+    import numpy as np
     from matplotlib.animation import ArtistAnimation
     from matplotlib.colors import BoundaryNorm
 
@@ -326,7 +263,7 @@ Thus the plot evaluates the solution at points that are approximately 0.014 apar
 
     .. image:: higher_order_mass_lumping.gif
         :align: center
-        :alt: wave that propagates from the center of the unit square, reflects from the top, and leaves through the other sides
+        :alt: wave that propagates from the center of the unit square and reflects from its sides
 
 A Python script version of this demo can be found :demo:`here <higher_order_mass_lumping.py>`.
 
