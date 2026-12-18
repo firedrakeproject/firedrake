@@ -327,6 +327,28 @@ def test_grid_sequence_uniform_refinement(restrict):
 
 @pytest.mark.skipslepc
 @pytest.mark.parallel(nprocs=[1, 3])
+def test_grid_sequence_preserves_eigenfunction_output_space():
+    mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, 0, "on_boundary")
+    problem = LinearEigenproblem(inner(grad(u), grad(v)) * dx, bcs=bc)
+    solver = LinearEigensolver(problem, 1, solver_parameters={
+        "eps_target": 0,
+        "st_type": "sinvert",
+        "eps_grid_sequence": 1,
+    })
+    solver.solve()
+    uh, _ = solver.eigenfunction(0)
+    fine_mesh = uh.function_space().mesh()
+    expected = V.reconstruct(mesh=fine_mesh)
+    assert uh.function_space() == expected
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
 def test_grid_sequence_marking_callback():
     coarse_mesh = UnitSquareMesh(4, 4)
     MeshHierarchy(coarse_mesh)
