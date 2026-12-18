@@ -225,17 +225,7 @@ Finally, we plot each snapshot with matplotlib, and save the plots as an animati
 We use filled contours because a GIF file is much smaller when the plots have few colors.
 The levels are closer together near zero, where most of the values of the solution lie, and consecutive levels are equally spaced in the colormap.
 
-On this coarse mesh, the solution is a polynomial of degree 5 in each large cell, because the ``KMV`` element of degree 4 adds bubble functions of degree 5.
-:func:`tricontourf <firedrake.pyplot.tricontourf>` divides each cell into triangles, evaluates the solution at their vertices,
-and draws a linear function on each triangle. The keyword argument ``num_sample_points`` controls how many times each cell is divided.
-The default value, ``num_sample_points=10``, divides each edge into only two segments.
-For this solution, the plot would then show a coarse and angular wavefront that does not represent the computed solution.
-When a solution of high degree is plotted, the resolution of the plot must be sufficient
-for the polynomials in each cell, not only for the mesh.
-Each increase of ``num_sample_points`` by a factor of four divides each edge into two times as many segments,
-thus the value should be 4, 16, 64, 256, and so on.
-We use ``num_sample_points=64``, which divides each edge into 8 segments.
-Thus the plot evaluates the solution at points that are approximately 0.014 apart:
+The KMV degree 4 element includes degree 5 bubble functions, therefore, adequate plotting resolution is essential to represent the solution within each cell. The default in :func:`tricontourf <firedrake.pyplot.tricontourf>` of `num_sample_points=10` is too coarse for this purpose; we use `num_sample_points=64`:
 
 .. code-block:: python
 
