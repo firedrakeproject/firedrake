@@ -1,12 +1,17 @@
 """Specify and solve finite element eigenproblems."""
 from petsctools import OptionsManager, flatten_parameters
-from firedrake.assemble import assemble
+from firedrake import dmhooks
+from firedrake.assemble import assemble, make_mat_spec
 from firedrake.bcs import extract_subdomain_ids, restricted_function_space
+from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.ufl_expr import TrialFunction, TestFunction
 from firedrake.exceptions import ConvergenceError
+from firedrake.petsc import PETSc
+from firedrake.solving import _extract_bcs
+from firedrake.solving_utils import _SNESContext
+from firedrake.variational_solver import LinearVariationalProblem
 from ufl import replace, inner, dx
-from functools import cached_property
 try:
     from slepc4py import SLEPc
 except ImportError:
@@ -15,7 +20,7 @@ __all__ = ["LinearEigenproblem",
            "LinearEigensolver"]
 
 
-class LinearEigenproblem:
+class LinearEigenproblem(LinearVariationalProblem):
     """Generalised linear eigenvalue problem.
 
     The problem has the form, find ``u``, ``λ`` such that::
@@ -36,6 +41,13 @@ class LinearEigenproblem:
     restrict : bool
         If True, replace the function spaces of u and v with their restricted
         version. The output space remains unchanged.
+    Jp : ufl.Form | None
+        The bilinear form that is assembled into the preconditioner matrix of
+        the spectral transformation. If `None`, the preconditioner matrix is
+        the operator ``A - sigma M`` of the spectral transformation, where ``sigma`` is
+        the shift.
+    form_compiler_parameters : dict | None
+        The form compiler parameters of the operator and mass forms.
 
     Notes
     -----
@@ -46,6 +58,11 @@ class LinearEigenproblem:
     and allows only the non-boundary eigenvalues to be returned. The
     eigenvectors will be in the original, non-restricted space.
 
+    The KSP of the spectral transformation solves linear systems with the
+    operator ``J = A - shift M``. Inherited methods such as
+    :meth:`~.NonlinearVariationalProblem.rediscretise` act on the linear
+    variational problem with this operator.
+
     If ``restrict == False`` and Dirichlet boundary conditions are supplied, then
     these conditions will result in the eigenproblem having a nullspace spanned
     by the basis functions with support on the boundary. To facilitate
@@ -53,47 +70,46 @@ class LinearEigenproblem:
     responsibility to ensure that the shift is not close to an actual
     eigenvalue of the system.
     """
-    def __init__(self, A, M=None, bcs=None, bc_shift=0.0, restrict=True):
+    def __init__(self, A, M=None, bcs=None, bc_shift=0.0, restrict=True, *,
+                 Jp=None, form_compiler_parameters: dict | None = None):
         if not SLEPc:
             raise ImportError(
                 "Unable to import SLEPc, eigenvalue computation not possible "
                 "(see https://www.firedrakeproject.org/install.html#slepc)"
             )
 
-        args = A.arguments()
-        v, u = args
-        self.output_space = u.function_space()
-        self.bc_shift = bc_shift
-        self.restrict = restrict and bcs
+        v, u = A.arguments()
+        output_space = u.function_space()
+        restrict = restrict and bcs
+        bcs = _extract_bcs(bcs)
 
         if not M:
             M = inner(u, v) * dx
 
-        if self.restrict:  # assumed u and v are in the same space here
-            V_res = restricted_function_space(self.output_space, extract_subdomain_ids(bcs))
+        if restrict:  # assumed u and v are in the same space here
+            V_res = restricted_function_space(output_space, extract_subdomain_ids(bcs))
             u_res = TrialFunction(V_res)
             v_res = TestFunction(V_res)
-            self.M = replace(M, {u: u_res, v: v_res})
-            self.A = replace(A, {u: u_res, v: v_res})
-            self.bcs = [bc.reconstruct(V=V_res, indices=bc._indices) for bc in bcs]
+            M = replace(M, {u: u_res, v: v_res})
+            A = replace(A, {u: u_res, v: v_res})
+            if Jp is not None:
+                Jp = replace(Jp, {u: u_res, v: v_res})
+            bcs = [bc.reconstruct(V=V_res, indices=bc._indices) for bc in bcs]
             self.restricted_space = V_res
-        else:
-            self.A = A  # LHS
-            self.M = M
-            self.bcs = bcs
 
-    def dirichlet_bcs(self):
-        """Return an iterator over the Dirichlet boundary conditions."""
-        for bc in self.bcs:
-            yield from bc.dirichlet_bcs()
-
-    @cached_property
-    def dm(self):
-        r"""Return the dm associated with the output space."""
-        if self.restrict:
-            return self.restricted_space.dm
-        else:
-            return self.output_space.dm
+        # Use A - shift * M so that multigrid coarsens the shifted operator.
+        self.shift = Constant(0)
+        J = A - self.shift * M
+        u_restrict = Function(A.arguments()[1].function_space())
+        super().__init__(J, 0, u_restrict, bcs=bcs, aP=Jp,
+                         form_compiler_parameters=form_compiler_parameters)
+        self.A = A
+        self.M = M
+        self.bc_shift = bc_shift
+        # The eigenfunctions are in the space of the arguments of A, not in the
+        # restricted space of u.
+        self.output_space = output_space
+        self.restrict = restrict
 
 
 class LinearEigensolver(OptionsManager):
@@ -149,8 +165,10 @@ class LinearEigensolver(OptionsManager):
     def __init__(self, problem, n_evals, *, options_prefix=None,
                  solver_parameters=None, ncv=None, mpd=None):
 
-        self.es = SLEPc.EPS().create(comm=problem.dm.comm)
         self._problem = problem
+        self.es = SLEPc.EPS().create(comm=problem.dm.comm)
+        # The EPS passes the DM to the KSP of the spectral transformation.
+        self.es.setDM(problem.dm)
         self.n_evals = n_evals
         self.ncv = ncv
         self.mpd = mpd
@@ -159,7 +177,17 @@ class LinearEigensolver(OptionsManager):
             value = self.DEFAULT_EPS_PARAMETERS[key]
             solver_parameters.setdefault(key, value)
         super().__init__(solver_parameters, options_prefix)
-        self.set_from_options(self.es)
+
+        # The spectral transformation sets the shift of the eigenproblem on
+        # the current mesh before it sets up its KSP.
+        self.es.getST().setShiftCallback(_set_shift)
+
+        # Attach an appctx so we can use Python PCs.
+        mat_type = make_mat_spec(None, None, problem.A.arguments()).mat_type
+        self._ctx = _SNESContext(problem, mat_type=mat_type, pmat_type=mat_type,
+                                 options_prefix=self.options_prefix + "st_")
+        with dmhooks.add_hooks(problem.dm, self, save=False, appctx=self._ctx):
+            self.set_from_options(self.es)
 
     def check_es_convergence(self):
         r"""Check the convergence of the eigenvalue problem."""
@@ -184,15 +212,26 @@ class LinearEigensolver(OptionsManager):
         int
             The number of eigenvalues found.
         """
-        self.A_mat = assemble(self._problem.A, bcs=self._problem.bcs).petscmat
-        self.M_mat = assemble(
-            self._problem.M, bcs=self._problem.bcs,
-            weight=self._problem.bc_shift and 1./self._problem.bc_shift
-        ).petscmat
-
         self.es.setDimensions(nev=self.n_evals, ncv=self.ncv, mpd=self.mpd)
-        self.es.setOperators(self.A_mat, self.M_mat)
-        with self.inserted_options():
+        with dmhooks.add_hooks(self._problem.dm, self, appctx=self._ctx), self.inserted_options():
+            problem = self._problem
+            A = assemble(
+                problem.A, bcs=problem.bcs,
+                form_compiler_parameters=problem.form_compiler_parameters,
+            )
+            M = assemble(
+                problem.M, bcs=problem.bcs,
+                form_compiler_parameters=problem.form_compiler_parameters,
+                weight=problem.bc_shift and 1./problem.bc_shift
+            )
+            if problem.Jp is not None:
+                P = assemble(
+                    problem.Jp, bcs=problem.bcs,
+                    form_compiler_parameters=problem.form_compiler_parameters,
+                )
+                self.es.getST().setPreconditionerMat(P.petscmat)
+            self.A_mat, self.M_mat = A.petscmat, M.petscmat
+            self.es.setOperators(self.A_mat, self.M_mat)
             self.es.solve()
         nconv = self.es.getConverged()
         if nconv == 0:
@@ -232,6 +271,20 @@ class LinearEigensolver(OptionsManager):
             with eigenmodes_imag.dat.vec_wo as vi:
                 self.es.getEigenvector(i, vr, vi)  # gets the i-th eigenvector
         if self._problem.restrict:
-            eigenmodes_real = Function(self._problem.output_space).interpolate(eigenmodes_real)
-            eigenmodes_imag = Function(self._problem.output_space).interpolate(eigenmodes_imag)
+            eigenmodes_real = Function(self._problem.output_space).assign(eigenmodes_real)
+            eigenmodes_imag = Function(self._problem.output_space).assign(eigenmodes_imag)
         return eigenmodes_real, eigenmodes_imag  # returns Firedrake fns
+
+
+def _set_shift(st: "SLEPc.ST", sigma: PETSc.ScalarType) -> None:
+    """Set the shift of the eigenproblem on the DM of the KSP of a spectral transformation.
+
+    Parameters
+    ----------
+    st
+        The spectral transformation whose KSP holds the DM of the eigenproblem.
+    sigma
+        The shift of the spectral transformation.
+    """
+    problem = dmhooks.get_appctx(st.getKSP().getDM())._problem
+    problem.shift.assign(sigma)
