@@ -62,8 +62,10 @@ class LoopyContext:
                 indices.append(self.active_indices[index])
             elif isinstance(index, gem.VariableIndex):
                 indices.append(expression(index.expression, self))
+            elif isinstance(index, gem.Literal):
+                indices.append(index.value)
             else:
-                assert isinstance(index, int)
+                assert isinstance(index, Integral)
                 indices.append(index)
         return tuple(indices)
 
@@ -390,6 +392,17 @@ def _expression(expr, ctx):
 @_expression.register(gem.Failure)
 def _expression_failure(expr, ctx):
     raise expr.exception
+
+
+# TODO: unnecessary type
+@_expression.register(gem.VariableIndex)
+def _(vi, ctx):
+    return expression(vi.expression, ctx)
+
+
+@_expression.register(gem.Index)
+def _(index, ctx):
+    return ctx.active_indices[index]
 
 
 @_expression.register(gem.Product)

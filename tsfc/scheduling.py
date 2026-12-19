@@ -134,7 +134,7 @@ def handle(ops, push, decref, node):
         pass
     elif isinstance(node, gem.Zero):  # should rarely happen
         assert not node.shape
-    elif isinstance(node, (gem.Indexed, gem.FlexiblyIndexed)):
+    elif isinstance(node, gem.Indexed):
         for child in itertools.chain(node.children, node.indirect_children):
             decref(child)
     elif isinstance(node, gem.IndexSum):

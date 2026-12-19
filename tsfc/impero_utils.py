@@ -71,7 +71,7 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
     indices = list(collections.OrderedDict.fromkeys(chain.from_iterable(
         node.index_ordering()
         for node in traversal(expressions)
-        if isinstance(node, (gem.Indexed, gem.FlexiblyIndexed))
+        if isinstance(node, gem.Indexed)
     )))
 
     # Build ordered index map
