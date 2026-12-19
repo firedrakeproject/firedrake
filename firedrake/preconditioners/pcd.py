@@ -46,7 +46,7 @@ class PCDPC(PCBase):
     """
     def initialize(self, pc):
         from firedrake import (TrialFunction, TestFunction, dx, inner,
-                               grad, split, parameters)
+                               dot, grad, split, parameters)
         from firedrake.assemble import assemble, get_assembler
         if pc.getType() != "python":
             raise ValueError("Expecting PC type python")
@@ -65,7 +65,7 @@ class PCDPC(PCBase):
         p = TrialFunction(Q)
         q = TestFunction(Q)
 
-        mass = p*q*dx
+        mass = inner(p, q)*dx
         stiffness = inner(grad(p), grad(q))*dx
 
         opts = PETSc.Options()
@@ -124,7 +124,7 @@ class PCDPC(PCBase):
         velid = context.appctx["velocity_space"]
 
         u0 = split(state)[velid]
-        fp = 1.0/Re * inner(grad(p), grad(q))*dx + inner(u0, grad(p))*q*dx
+        fp = 1.0/Re * inner(grad(p), grad(q))*dx + inner(dot(u0, grad(p)), q)*dx
 
         self.Re = Re
         form_assembler = get_assembler(fp, bcs=None, form_compiler_parameters=context.fc_params, mat_type=self.Fp_mat_type, options_prefix=prefix + "Fp_")

@@ -18,7 +18,7 @@ def test_pcdpc_applies_mass_inv_fp_stiffness_inv():
     p = TrialFunction(Q)
     q = TestFunction(Q)
     u0 = split(state)[0]
-    a = p * q * dx
+    a = inner(p, q) * dx
 
     pressure_rhs = Function(Q)
     pressure_rhs.interpolate(x * y)
@@ -51,9 +51,9 @@ def test_pcdpc_applies_mass_inv_fp_stiffness_inv():
     )
     solver.solve()
 
-    mass = p * q * dx
+    mass = inner(p, q) * dx
     stiffness = inner(grad(p), grad(q)) * dx
-    fp = (1.0 / Re) * inner(grad(p), grad(q)) * dx + inner(u0, grad(p)) * q * dx
+    fp = (1.0 / Re) * inner(grad(p), grad(q)) * dx + inner(dot(u0, grad(p)), q) * dx
     nullspace = VectorSpaceBasis(constant=True, comm=mesh.comm)
 
     Mp = assemble(mass)

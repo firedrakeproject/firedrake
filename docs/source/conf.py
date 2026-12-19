@@ -220,9 +220,6 @@ suppress_warnings = [
 
 # Dodgy links
 linkcheck_ignore = [
-    # TEMPORARY ONLY
-    'https://gmsh.info',
-
     # journals and institutions
     r'https://zenodo.org/.*',
     r'https://doi\.org/.*',
