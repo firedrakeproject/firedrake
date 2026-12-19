@@ -582,6 +582,7 @@ jobs:
         run: |
           pip install --verbose -r requirements-build.txt
           pip install --verbose --no-build-isolation --editable .
+          pip install git+https://github.com/firedrakeproject/fiat.git@connorjward/more-gem-fixes --no-deps --force-reinstall
           pip install pyrefly
           firedrake-clean
           pip list
@@ -620,8 +621,8 @@ jobs:
         id: install
         run: |
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
-          CC=mpicc CXX=mpicxx \
-            pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          pip install git+https://github.com/firedrakeproject/fiat.git@connorjward/more-gem-fixes --no-deps --force-reinstall
           firedrake-clean
           pip list
 
