@@ -2,7 +2,7 @@ Using patch relaxation for multigrid
 ====================================
 
 Contributed by `Robert Kirby <https://sites.baylor.edu/robert_kirby/>`_
-and `Pablo Brubeck <https://www.maths.ox.ac.uk/people/pablo.brubeckmartinez/>`_.
+and `Pablo Brubeck <mailto:brubeck@protonmail.com>`_.
 
 Simple multigrid relaxation methods like point Jacobi are not optimal or even suitable
 smoothers for all applications.  Firedrake supports additive Schwarz methods

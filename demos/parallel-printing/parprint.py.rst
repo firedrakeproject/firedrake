@@ -56,11 +56,10 @@ demo:
     V = FunctionSpace(mesh, "CG", 1)
     u = TrialFunction(V)
     v = TestFunction(V)
-    f = Function(V)
     x,y = SpatialCoordinate(mesh)
-    f.interpolate((1+8*pi*pi)*cos(x*pi*2)*cos(y*pi*2))
-    a = (dot(grad(v), grad(u)) + v * u) * dx
-    L = f * v * dx
+    f = (1+8*pi*pi)*cos(x*pi*2)*cos(y*pi*2)
+    a = (inner(grad(u), grad(v)) + inner(u, v)) * dx
+    L = inner(f, v) * dx
 
 Then solve:
 
@@ -88,13 +87,13 @@ by halo exchanges if needed.  Here we only need read-only access here so we use
 
 Finally we compute and print the numerical error, relative to the exact
 solution, in two norms.  The :math:`L^2` norm is computed with
-``assemble`` which already includes an MPI reduction across the ``mesh.comm``
-communicator:
+:func:`~.errornorm`, which assembles an integral and so already includes an MPI
+reduction across the ``mesh.comm`` communicator:
 
 .. code-block:: python
 
-    udiff = Function(V).interpolate(u - cos(x*pi*2)*cos(y*pi*2))
-    L_2_err = sqrt(assemble(dot(udiff,udiff) * dx))
+    u_exact = cos(x*pi*2)*cos(y*pi*2)
+    L_2_err = errornorm(u_exact, u)
 
 We compute the :math:`L^\infty` error a different way.  Note that
 ``u.dat.data.max()`` works in serial but in parallel that only
@@ -103,7 +102,7 @@ approach:
 
 .. code-block:: python
 
-    udiffabs = Function(V).interpolate(abs(udiff))
+    udiffabs = Function(V).interpolate(abs(u - u_exact))
     with udiffabs.dat.vec_ro as v:
         L_inf_err = v.max()[1]
     PETSc.Sys.Print('L_2 error norm = %g, L_inf error norm = %g' \

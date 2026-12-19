@@ -92,6 +92,7 @@ class DeflatedSNES(SNESBase):
         from firedrake import Function
         out = self.inner.solve(b, x)
         snes.reason = self.inner.reason
+        snes.its = self.inner.its
 
         # Record the solution we've just found
         if snes.reason > 0:

@@ -41,7 +41,8 @@ We use :doc:`netgen <netgen_mesh.py>` to build a curved mesh of order :math:`k=3
 
     Omega = wp.Face()
     
-    # Label the inlets and outlet; the other walls are unlabelled
+    # Name the walls, then assign separate names to the inlets and outlet.
+    Omega.edges.name = "walls"
     Omega.edges.Max(ngocc.Y).name = "inlet_1"
     Omega.edges.Min(ngocc.Y).name = "inlet_2"
     Omega.edges.Max(ngocc.X).name = "outlet"
@@ -62,7 +63,7 @@ We use :doc:`netgen <netgen_mesh.py>` to build a curved mesh of order :math:`k=3
     inlet_1_id = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "inlet_1")
     inlet_2_id = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "inlet_2")
     outlet_id = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "outlet")
-    walls_ids = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "")
+    walls_ids = tuple(i+1 for i, name in enumerate(ngmesh.GetRegionNames(dim=1)) if name == "walls")
 
     # Define the surface and volume measures using a fixed quadrature degree
     deg_max = 3*k
@@ -410,10 +411,10 @@ This leads to the following implementation:
                                                     - (1 / (M_1_ND * M_2_ND)) * (inner(J_1, W_2) + inner(J_2, W_1))) * dx
 
     # The augmentation terms (for symmetry we also test these terms against u)
-    osm_terms += Pe * gamma * inner(v - (rho_inv * (J_1 + J_2)), u - (rho_inv * (W_1 + W_2))) * dx
+    osm_terms += Pe * gamma * inner(v - (rho_inv * (J_1 + J_2)), u - (conj(rho_inv) * (W_1 + W_2))) * dx
 
     # The pressure diffusion terms
-    osm_terms += ((Me * inner(p, div(rho_inv * (W_1 + W_2))))) * dx
+    osm_terms += ((Me * inner(p, div(conj(rho_inv) * (W_1 + W_2))))) * dx
 
     # The chemical potential terms
     osm_terms -= ((1.0 / M_1_ND) * inner(mu_1, div(W_1)) + (1.0 / M_2_ND) * inner(mu_2, div(W_2))) * dx

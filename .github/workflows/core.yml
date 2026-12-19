@@ -19,6 +19,10 @@ on:
         description: Whether to deploy the website
         type: boolean
         default: false
+      only_docs:
+        description: Are the changes only to the documentation?
+        type: boolean
+        default: false
       test_complex:
         description: Whether to test a complex build
         type: boolean
@@ -96,6 +100,7 @@ jobs:
 
   test_default:
     name: Test default
+    if: inputs.only_docs == false
     runs-on: [self-hosted, Linux]
     container:
       image: ubuntu:latest
@@ -117,6 +122,18 @@ jobs:
         with:
           path: firedrake-repo
           ref: ${{ inputs.source_ref }}
+
+      # Check that the Dockerfile is using the latest Ubuntu version.
+      # The version is hardcoded into the Dockerfile so that the OS
+      # for each release is fixed.
+      - name: Check Dockerfile Ubuntu version
+        run: |
+          latest_version=$(grep "VERSION_ID=" /etc/os-release | cut -d '"' -f 2)
+          docker_version=$(grep FROM firedrake-repo/docker/Dockerfile.vanilla | cut -d ':' -f 2)
+          if [ "$docker_version" != "$latest_version" ]; then
+            echo "Ubuntu version ${docker_version} in Dockerfile is out of date with latest version ${latest_version}"
+            exit 1
+          fi
 
       - name: Install Firedrake
         id: install
@@ -268,6 +285,7 @@ jobs:
   # we have to build the matrix as a separate step
   gen_linux_extra_matrix:
     name: Prepare matrix for Linux extra tests
+    if: inputs.only_docs == false
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.generate.outputs.matrix }}
@@ -302,14 +320,14 @@ jobs:
   test_linux_extra:
     name: Test Linux extra
     needs: gen_linux_extra_matrix
+    if: needs.gen_linux_extra_matrix.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.gen_linux_extra_matrix.outputs.matrix) }}
     runs-on: [self-hosted, Linux, gpu]
     container:
-      # TODO: set to 'ubuntu:latest' for GPU case
-      image: ${{ case(matrix.gpu == 'cuda', 'ubuntu:noble', 'ubuntu:latest') }}
+      image: ubuntu:latest
       options: --gpus all
     env:
       # Disable some compiler optimisations as they cause runner-specific bugs
@@ -472,7 +490,7 @@ jobs:
   test_macos:
     name: Test macOS
     runs-on: [self-hosted, macOS]
-    if: inputs.test_macos
+    if: inputs.only_docs == false && inputs.test_macos
     steps:
       - name: Pre-run cleanup
         # Make sure the current directory is empty
