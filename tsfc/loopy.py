@@ -426,10 +426,15 @@ def statement_evaluate(leaf, ctx):
     elif isinstance(expr, gem.Constant):
         return []
     elif isinstance(expr, gem.ComponentTensor):
-        idx = ctx.gem_to_pym_multiindex(expr.multiindex)
+        implicit_axes = tuple(
+            index for index in expr.multiindex
+            if index not in ctx.active_indices)
+        implicit_indices = dict(zip(implicit_axes, ctx.gem_to_pym_multiindex(implicit_axes)))
+        lookup = {**ctx.active_indices, **implicit_indices}
+        value_indices = tuple(lookup[index] for index in expr.multiindex)
         var, sub_idx = ctx.pymbolic_variable_and_destruct(expr)
-        lhs = p.Subscript(var, sub_idx + idx)
-        with active_indices(dict(zip(expr.multiindex, idx)), ctx) as ctx_active:
+        lhs = p.Subscript(var, sub_idx + value_indices)
+        with active_indices(implicit_indices, ctx) as ctx_active:
             return [lp.Assignment(lhs, expression(expr.children[0], ctx_active), within_inames=ctx_active.active_inames())]
     elif isinstance(expr, gem.Inverse):
         idx = ctx.pymbolic_multiindex(expr.shape)

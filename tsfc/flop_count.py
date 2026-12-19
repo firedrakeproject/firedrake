@@ -1,6 +1,7 @@
 import functools
 
 from gem.flop_count import expression_flops
+from gem.gem import Index, Node
 
 import tsfc.impero as imp
 
@@ -26,49 +27,58 @@ def count_flops(impero_c):
 
 
 @functools.singledispatch
-def statement(tree, temporaries):
+def statement(tree: imp.Node, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
+    r"""
+    Count the operations in an Impero statement.
+
+    Parameters
+    ----------
+    tree : tsfc.impero.Node
+        The statement to evaluate.
+    temporaries : set[gem.gem.Node]
+        Expressions stored in temporaries.
+    loops : tuple[gem.gem.Index, ...]
+        Indices of the enclosing loops, outermost first.
+
+    Returns
+    -------
+    int | float
+        The estimated operation count.
+    """
     raise NotImplementedError
 
 
 @statement.register(imp.Block)
-def statement_block(tree, temporaries):
-    flops = sum(statement(child, temporaries) for child in tree.children)
+def statement_block(tree: imp.Block, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
+    flops = sum(statement(child, temporaries, loops) for child in tree.children)
     return flops
 
 
 @statement.register(imp.For)
-def statement_for(tree, temporaries):
-    extent = tree.index.extent
-    assert extent is not None
+def statement_for(tree: imp.For, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
     child, = tree.children
-    flops = statement(child, temporaries)
-    return flops * extent
+    return statement(child, temporaries, (*loops, tree.index)) * tree.index.extent
 
 
 @statement.register(imp.Initialise)
-def statement_initialise(tree, temporaries):
+def statement_initialise(tree: imp.Initialise, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
     return 0
 
 
 @statement.register(imp.Accumulate)
-def statement_accumulate(tree, temporaries):
-    flops = expression_flops(tree.indexsum.children[0], temporaries)
+@statement.register(imp.ReturnAccumulate)
+def statement_accumulate(tree: imp.Accumulate | imp.ReturnAccumulate,
+                         temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
+    flops = expression_flops(tree.indexsum.children[0], temporaries, active_indices=frozenset(loops))
     return flops + 1
 
 
 @statement.register(imp.Return)
-def statement_return(tree, temporaries):
-    flops = expression_flops(tree.expression, temporaries)
-    return flops + 1
-
-
-@statement.register(imp.ReturnAccumulate)
-def statement_returnaccumulate(tree, temporaries):
-    flops = expression_flops(tree.indexsum.children[0], temporaries)
+def statement_return(tree: imp.Return, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
+    flops = expression_flops(tree.expression, temporaries, active_indices=frozenset(loops))
     return flops + 1
 
 
 @statement.register(imp.Evaluate)
-def statement_evaluate(tree, temporaries):
-    flops = expression_flops(tree.expression, temporaries, top=True)
-    return flops
+def statement_evaluate(tree: imp.Evaluate, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
+    return expression_flops(tree.expression, temporaries, top=True, active_indices=frozenset(loops))
