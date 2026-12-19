@@ -406,7 +406,7 @@ class TemporaryMaterialiser:
         return imp.Assignment(var, var+expr)
 
     def _replace(self, expr):
-        new_expr, used = gem.replace(expr, self.temporaries, return_used=True)
+        new_expr, used = gem.replace_node(expr, self.temporaries, return_used=True)
         self.used.update(used)
         return new_expr
 
