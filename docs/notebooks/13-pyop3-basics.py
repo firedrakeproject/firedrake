@@ -13,14 +13,14 @@
 # ---
 
 # %% [markdown]
+# # Introduction to pyop3
+
+# %% [markdown]
 # This notebook's primary focus is to give Firedrake users an accessible introduction to `pyop3`. `pyop3` is the library that Firedrake uses to store finite element data and to run computations over the mesh. The values of every `Function` live in a `pyop3` data container, and operations such as assembly and interpolation are carried out as `pyop3` loops. In essence, `pyop3` is just `numpy` but tailored to facilitate exactly this kind of infrastructure that in finite-element computations rely on. Throughout this notebook we work with `pyop3` on its own, so we start by importing it as a standalone library.
 
 # %%
 import numpy as np
 import pyop3 as op3
-
-# %% [markdown]
-# # Introduction to pyop3
 
 # %% [markdown]
 # ## Axis trees
@@ -29,7 +29,7 @@ import pyop3 as op3
 # ### A first axis tree
 
 # %% [markdown]
-# `pyop3` stores data in an object called a `Dat`. A `Dat` is essentially a flat 1D `numpy` array equipped with an `AxisTree` that describes how to address it. The axis tree essentially plays the same role as the `shape` of a `numpy` array.
+# Storing data associated with unstructured meshes is challenging because it cannot be stored in a regular array such as those provided by `numpy`. Different mesh entities carry different numbers of values, and the values themselves can be nested as (by field, entity, DoF, component etc.). In parallel, this becomes even more complex as data is split between processes. `pyop3` addresses these challenges by describing data using `AxisTree`s. These essentially generalise the shape of an array to a tree, in which each branch is allowed to have its own size and own sub-structure.
 #
 # In the example below, we describe a 2D 5x3 array where each dimension is specified as an `Axis` object. Each `Axis` is built by specifying the number of entries in it and a label which will be used to uniquely refer to the dimension described by that axis.
 #
@@ -87,6 +87,8 @@ print(mesh_points["cells"])
 # %%
 mesh_axes = mesh_points.as_tree()
 print(mesh_axes)
+print(type(mesh_points))
+print(type(mesh_axes))
 
 # %% [markdown]
 # ### Sub-axes
@@ -171,7 +173,7 @@ for path, layout in mesh_axes_with_subaxes.layouts.items():
 #     -> + 7                            -> 2 * 2          -> + 1
 # ```
 #
-# Note that this is fundamentally the same thing that `numpy` does for N-dimensional arrays. If you have a `numpy` array with shape `(4, 2)` and address it with indices `2` and `1` (i.e. `array[2, 1]`) then `numpy` will compute the offset as `2 * i + j`, giving an offset of 5.
+# Note that this is fundamentally the same thing that `numpy` does for N-dimensional arrays. If you have a `numpy` array with shape `(4, 2)` and address it with indices `2` and `1` (i.e. `array[2, 1]`) then `numpy` will compute the offset as `2 * i + j`, giving an offset of 5. The only real difference with `pyop3` is that a much greater range of offset expressions is supported. In the example above, the offset first skips the components listed before the selected one, and the stride then depends on the component we are in (2 for vertices and 1 for cell and edges). A single `numpy` array cannot have rows of different lengths and so it cannot describe this irregular structure in the mesh data.
 #
 # It is worth pointing out the advantage of representing a layout as a symbolic expression. A single expression describes every entry on a given path, with the indices left as symbols whose values are to be supplied at run time. This allows `pyop3` to insert the layout expression directly into the code it generates for loops over the mesh.
 
@@ -184,11 +186,13 @@ for path, layout in mesh_axes_with_subaxes.layouts.items():
 # 3. Using the P3 tree, at which offset in the flat array is the second value of edge 3 stored (i.e. `e31`)? Work it out by hand, then check it with the layouts.
 # 4. Create a new `AxisTree` where components are listed in the order of vertices, edges then cells. Where is the same value stored in this new layout?
 
+# %%
+
 # %% [markdown]
 # ## Dats
 
 # %% [markdown]
-# A `Dat` is the structure that stores the data carried by a Firedrake object such as a `Function`, a `Cofunction` or a `Constant`. The `Dat` of an object can be accessed by calling `object.dat`.
+# A `Dat` is the structure that stores the data carried by a Firedrake object such as a `Function`, a `Cofunction` or a `Constant` (which you can access by calling `object.dat`).
 
 # %% [markdown]
 # ### Creating a simple Dat
@@ -197,7 +201,7 @@ for path, layout in mesh_axes_with_subaxes.layouts.items():
 # In the previous section, we saw how to describe the structure of our data with an `AxisTree`. To store actual values, we combine it with a flat 1D `numpy` array in a `Dat`. The array needs to have one value per entry in the tree.
 
 # %%
-# Let us reuse the `axes` tree which we created at the start of the notebook
+# Let us recreate the `axes` tree which we created at the start of the notebook
 # to define a Dat storing the equivalent of 5x3 matrix.
 row = op3.Axis(5, "row")
 col = op3.Axis(3, "col")
@@ -211,13 +215,15 @@ my_dat = op3.Dat(axes, data=vals, name="my-dat")
 
 # %%
 # Below are two equivalent ways of creating an empty dat
-zero_dat_1 = op3.Dat.zeros(axes)
-zero_dat_2 = op3.Dat.empty(axes)
+zero_dat = op3.Dat.zeros(axes)
+empty_dat = op3.Dat.empty(axes)
 
 # %% [markdown]
 # ### Exercises
 #
 # Build a `Dat` with three nested axes of sizes 4, 2 and 3, labelled "x", "y" and "z". How many values does it contain?
+
+# %%
 
 # %% [markdown]
 # ### Attributes and data accessors
@@ -231,7 +237,6 @@ zero_dat_2 = op3.Dat.empty(axes)
 # The main attributes of a `Dat` are:
 # - `Dat.axes` which refers to the `Dat`'s `AxisTree`
 # - `Dat.buffer` which refers to the `Dat`s buffer that wraps the underlying 1D `numpy` array
-# - `Dat.size` which gives the total number of entries in the `Dat`'s buffer array.
 #
 # The values stored in a `Dat` are accessed as a `numpy` array through one of three properties:
 # - `Dat.data_ro` (read-only): returns the values as an array that cannot be modified. Any out-of-date halo values are updated first.
@@ -299,7 +304,7 @@ print(my_dat.data_ro)
 # ### Assignment
 
 # %% [markdown]
-# As previously seen, the values of a `Dat` can be set or updated using the `data_wo` accessor. However, since that only modifies objects as `numpy` arrays we are limited in what can be expressed at that level. For more general modifications `Dat.assign` can be used instead.
+# As previously seen, the values of a `Dat` can be set or updated using the `data_wo` accessor. However, since that only modifies objects as `numpy` arrays, we are limited to only being able to apply operations that are valid in `numpy`. For more general modifications, `Dat.assign` can be used instead.
 #
 # Note that we pass `eager=True` to `Dat.assign` to make the assignment execute straight away. We will demonstrate what happens if you do not pass this option in a later section.
 
@@ -355,6 +360,9 @@ other.data_ro
 # %%
 # Define the assignment operation
 insn = other.assign(0)
+
+# But the data has not yet been modified
+print(other.data_ro)
 
 # Call it now: the Dat should have all 0s now
 insn()
@@ -412,3 +420,5 @@ print(my_dat.data_ro[0, 0])  # -5.0
 # 1. Create a `Dat` using the `P3` axis tree you created earlier and then set all its edge values to -1 using `assign`.
 # 2. Use in-place multiplication to double the values stored at the vertices.
 # 3. View the values of this `Dat` as a 4x4 array using `with_axes`. Which value is at row 1, column 0? Does any value change position in the flat array?
+
+# %%
