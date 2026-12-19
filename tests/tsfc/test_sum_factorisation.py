@@ -1,11 +1,14 @@
+import loopy as lp
 import numpy
 import pytest
 
-from ufl import (Mesh, FunctionSpace, TestFunction, TrialFunction,
+from ufl import (Coefficient, Mesh, MeshSequence, FunctionSpace,
+                 TestFunction, TestFunctions, TrialFunction,
                  TensorProductCell, dx, action, interval, triangle,
-                 quadrilateral, hexahedron, curl, dot, div, grad, inner,
-                 Interpolate)
-from finat.ufl import (FiniteElement, VectorElement, EnrichedElement,
+                 quadrilateral, hexahedron, curl, dot, div,
+                 grad, inner, Interpolate)
+from finat.element_factory import create_element
+from finat.ufl import (FiniteElement, MixedElement, VectorElement, EnrichedElement,
                        TensorProductElement, HCurlElement, HDivElement)
 
 from tsfc import compile_form
@@ -221,6 +224,61 @@ def test_equivalent_cells(cell, equivalent_cell, degree):
     b = helmholtz(equivalent_cell, degree)
     assert count_flops(a) == count_flops(b)
     assert count_flops(action(a)) == count_flops(action(b))
+
+
+def assemble_on_triangle(form, result, mode="spectral", **coefficients):
+    kernel, = compile_form(form, parameters={"mode": mode})
+    run = kernel.ast.copy(target=lp.ExecutableCTarget()).executor()
+    coords = numpy.array([0., 0., 1., 0., 0., 1.])
+    run(A=result, coords_0=coords, **coefficients)
+
+
+def test_collapsed_mixed_helmholtz_action():
+    coordinates = VectorElement("CG", triangle, 1)
+    mesh = Mesh(coordinates)
+    domain = MeshSequence([mesh, mesh])
+    cubic = FiniteElement("CG", triangle, 3, variant="integral")
+    quadratic = FiniteElement("CG", triangle, 2, variant="integral")
+    element = MixedElement(cubic, quadratic)
+    V = FunctionSpace(domain, element)
+    u = Coefficient(V)
+    v = TestFunction(V)
+    integrand = inner(u, v) + inner(grad(u), grad(v))
+
+    # Supply one array per field to the unsplit kernel.
+    n = create_element(cubic).space_dimension()
+    m = create_element(quadratic).space_dimension()
+    x = numpy.arange(n, dtype=float)
+    y = numpy.arange(m, dtype=float)
+    expected = numpy.zeros(n + m)
+    result = numpy.zeros_like(expected)
+    assemble_on_triangle(integrand * dx(scheme="canonical"), expected, w_0=x, w_1=y)
+    assemble_on_triangle(integrand * dx(scheme="collapsed"), result, w_0=x, w_1=y)
+    numpy.testing.assert_allclose(result, expected, atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.parametrize("mode", ["spectral", "coffee"])
+def test_collapsed_and_lumped_quadrature(mode):
+    # Compile both integrals in one kernel. Firedrake splits the form by field.
+    coordinates = VectorElement("CG", triangle, 1)
+    mesh = Mesh(coordinates)
+    domain = MeshSequence([mesh, mesh])
+    cg = FiniteElement("CG", triangle, 1, variant="integral")
+    kmv = FiniteElement("KMV", triangle, 1)
+    element = MixedElement(cg, kmv)
+    V = FunctionSpace(domain, element)
+    W = FunctionSpace(mesh, kmv)
+    u, v = TestFunctions(V)
+    c = Coefficient(W)
+    form = u * dx(scheme="collapsed") + v / c * dx(scheme="KMV", degree=1)
+
+    values = numpy.array([2., 3., 4.])
+    result = numpy.zeros(6)
+    assemble_on_triangle(form, result, mode, w_0=values)
+
+    # Each linear basis function integrates to one third of the area.
+    expected = numpy.concatenate((numpy.ones(3), 1 / values)) / 6
+    numpy.testing.assert_allclose(result, expected)
 
 
 if __name__ == "__main__":

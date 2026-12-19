@@ -1,5 +1,6 @@
 import functools
 
+from gem.cost import domain_size
 from gem.flop_count import expression_flops
 from gem.gem import Index, Node
 
@@ -57,7 +58,7 @@ def statement_block(tree: imp.Block, temporaries: set[Node], loops: tuple[Index,
 @statement.register(imp.For)
 def statement_for(tree: imp.For, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
     child, = tree.children
-    return statement(child, temporaries, (*loops, tree.index)) * tree.index.extent
+    return statement(child, temporaries, (*loops, tree.index))
 
 
 @statement.register(imp.Initialise)
@@ -70,15 +71,16 @@ def statement_initialise(tree: imp.Initialise, temporaries: set[Node], loops: tu
 def statement_accumulate(tree: imp.Accumulate | imp.ReturnAccumulate,
                          temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
     flops = expression_flops(tree.indexsum.children[0], temporaries, active_indices=frozenset(loops))
-    return flops + 1
+    return (flops + 1) * domain_size(loops)
 
 
 @statement.register(imp.Return)
 def statement_return(tree: imp.Return, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
     flops = expression_flops(tree.expression, temporaries, active_indices=frozenset(loops))
-    return flops + 1
+    return (flops + 1) * domain_size(loops)
 
 
 @statement.register(imp.Evaluate)
 def statement_evaluate(tree: imp.Evaluate, temporaries: set[Node], loops: tuple[Index, ...] = ()) -> int | float:
-    return expression_flops(tree.expression, temporaries, top=True, active_indices=frozenset(loops))
+    flops = expression_flops(tree.expression, temporaries, top=True, active_indices=frozenset(loops))
+    return flops * domain_size(loops)
