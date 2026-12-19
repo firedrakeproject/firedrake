@@ -2,6 +2,7 @@
 *.dat
 .deps/
 .vscode/
+.idea/
 *.l[ao]
 *.log
 *.pyc

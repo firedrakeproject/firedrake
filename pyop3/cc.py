@@ -480,11 +480,11 @@ class MLIRCompiler(Compiler):
 
     _mlir_opt = None
     _mlir_translate = None
-    _cc = None
+    _cc = "/Users/ac422/llvm-project/build/bin/clang++"
 
     _cflags = ("-fPIC",)
     # TODO: Add the MLIR/LLVM binary wheel. Requires linking for CUDA/AMD runtime binary
-    _ldflags = ("-shared", "-L/home/sam/Documents/llvm-project/build/lib")
+    _ldflags = ("-shared", "-L/Users/ac422/llvm-project/build/lib")
 
     _optflags = ("-O3", "-ffast-math",)
     _debugflags = ("-O0", "-g")
@@ -718,7 +718,8 @@ def make_so(compiler, code, extension, comm):
                     # NOTE: How can I guarantee this is clang??
                     cc = (
                         (compiler.cc,) + compiler.cflags + ("-march=native",)
-                        + (str(llname),) + compiler.ldflags
+                        + (str(llname),) + compiler.ldflags 
+                        # + ("-lmlir_cuda_runtime",)
                         + ('-o', str(soname))
                     )
 
