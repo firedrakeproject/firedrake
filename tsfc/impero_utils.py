@@ -10,7 +10,7 @@ from functools import singledispatch
 from itertools import chain, groupby
 
 from gem import gem, optimise
-from gem.node import collect_refcount, traversal, traversal_children
+from gem.node import collect_refcount, post_traversal, traversal, traversal_children
 
 from tsfc import impero as imp, scheduling
 
@@ -149,15 +149,14 @@ def make_index_orderer(index_ordering):
     return apply_ordering
 
 
-def inline_temporaries(expressions, ops):
+def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> list[imp.Terminal]:
     r"""
-    Inline temporaries which could be inlined without blowing up
-    the code.
+    Inline scalar expressions that are used once and views of sums.
 
     Parameters
     ----------
-    expressions : collections.abc.Iterable[gem.node.Node]
-        A multi-root GEM expression DAG, used for reference counting.
+    expressions : list[gem.gem.Node]
+        The expressions to evaluate.
     ops : list[tsfc.impero.Terminal]
         Ordered list of Impero terminals.
 
@@ -168,18 +167,53 @@ def inline_temporaries(expressions, ops):
     """
     refcount = collect_refcount(expressions)
 
-    candidates = set()  # candidates for inlining
+    candidates = set()
+    views = set()
     for op in ops:
         if isinstance(op, imp.Evaluate):
             expr = op.expression
             if expr.shape == () and refcount[expr] == 1:
                 candidates.add(expr)
+            elif isinstance(expr, gem.ComponentTensor) and isinstance(expr.children[0], gem.IndexSum):
+                views.add(expr)
 
-    # Prevent inlining that pulls expressions into inner loops
+    # Prevent inlining that pulls expressions into inner loops.
     for node in traversal(expressions):
-        for child in node.children:
+        for child in traversal_children(node):
             if child in candidates and set(child.free_indices) < set(node.free_indices):
                 candidates.remove(child)
+
+    if views:
+        # A component tensor of a sum can use the storage of the sum.
+        # Follow each read through the inlined expressions to find the
+        # loops in which it takes place.
+        loops = collections.defaultdict(set)
+        stored = set()
+        for op in ops:
+            if isinstance(op, imp.Return):
+                loops[op.expression].update(op.variable.free_indices)
+            elif isinstance(op, imp.Evaluate) and op.expression not in candidates:
+                expr = op.expression
+                stored.add(expr)
+                loops[expr].update(expr.free_indices)
+                if isinstance(expr, gem.ComponentTensor):
+                    loops[expr].update(expr.multiindex)
+            elif isinstance(op, (imp.Accumulate, imp.ReturnAccumulate)):
+                stored.add(op.indexsum)
+                loops[op.indexsum].update(op.indexsum.children[0].free_indices)
+
+        for node in reversed(list(post_traversal(expressions))):
+            for child in traversal_children(node):
+                if child in views:
+                    # In a loop over i, the sum for T[i] cannot supply
+                    # T[j] or the whole tensor T.
+                    if not isinstance(node, gem.Indexed):
+                        views.remove(child)
+                    elif node.multiindex != child.multiindex and not loops[node].isdisjoint(child.multiindex):
+                        views.remove(child)
+                if child not in stored:
+                    loops[child].update(loops[node])
+        candidates.update(views)
 
     # Filter out candidates
     return [op for op in ops if not (isinstance(op, imp.Evaluate) and op.expression in candidates)]

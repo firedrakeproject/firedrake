@@ -4,7 +4,7 @@ algorithm operating on a GEM representation.
 This file is NOT for code generation as a COFFEE AST.
 """
 
-from collections import defaultdict
+from collections import Counter
 from collections.abc import Iterable
 from itertools import chain, repeat
 import logging
@@ -15,7 +15,7 @@ from gem.gem import ComponentTensor, Index, Indexed, IndexSum, Node, one
 from gem.node import MemoizerArg
 from gem.cost import has_arithmetic
 from gem.optimise import (delta_elimination, filtered_replace_indices, make_product,
-                          make_sum, remove_componenttensors)
+                          make_sum, remove_componenttensors, traverse_sum)
 from gem.refactorise import Monomial, MonomialSum
 from gem.utils import groupby
 
@@ -267,18 +267,23 @@ def share_linear_maps(monomial_sum: MonomialSum, linear_indices: Iterable[Index]
     canonical = {i.extent: Index(extent=i.extent) for i in linear_indices}
     arguments = frozenset(linear_indices)
     replacer = MemoizerArg(filtered_replace_indices)
-    groups = defaultdict(list)
+    groups = {}
     for monomial in monomial_sum:
         for atomic in monomial.atomics:
             involved = arguments.intersection(atomic.free_indices)
             if len(involved) != 1:
                 continue
             index, = involved
-            normal = replacer(atomic, ((index, canonical[index.extent]),))
-            groups[normal, canonical[index.extent]].append((atomic, index))
+            common = canonical[index.extent]
+            normal = replacer(atomic, ((index, common),))
+            # Ignore the order of the summands, but count repeated terms.
+            terms = Counter(traverse_sum(normal))
+            key = common, frozenset(terms.items())
+            _, occurrences = groups.setdefault(key, (normal, []))
+            occurrences.append((atomic, index))
 
     replacements = {}
-    for (normal, index), occurrences in groups.items():
+    for (index, _), (normal, occurrences) in groups.items():
         indices = {i for _, i in occurrences}
         if len(indices) < 2 or not has_arithmetic((normal,)):
             continue
