@@ -111,6 +111,11 @@ runs:
         fi
 
         cd petsc
+        : # DROP BEFORE MERGE: test local coarsening with PETSc !9678
+        git fetch --depth 1 origin refs/merge-requests/9678/head
+        git checkout --detach FETCH_HEAD
+        git rev-parse HEAD
+
         python3 ../firedrake-repo/scripts/firedrake-configure \
           --scalar-type ${{ inputs.scalar_type }} \
           --int-type ${{ inputs.int_type }} \
