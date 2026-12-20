@@ -118,6 +118,54 @@ def set_function_space(dm, V):
     dm.setAttr("__fs_info__", info)
 
 
+def _attach_function_space(dm: PETSc.DM, V: "firedrake.functionspaceimpl.WithGeometry") -> PETSc.DM:
+    """Attach Firedrake callbacks and the mesh layout to a DM.
+
+    Parameters
+    ----------
+    dm
+        The shell DM to configure.
+    V
+        The function space that supplies the mesh layout.
+
+    Returns
+    -------
+    petsc4py.PETSc.DM
+        The configured DM.
+    """
+    from firedrake.mg.utils import get_level
+    from firedrake.functionspaceimpl import is_mixed
+
+    if is_mixed(V):
+        sf = section = None
+    else:
+        sf = V.mesh().topology_dm.getPointSF()
+        section = V.section
+    _, level = get_level(V.mesh())
+    attach_hooks(dm, level=level, sf=sf, section=section)
+    set_function_space(dm, V)
+    return dm
+
+
+def _create_dm(V: "firedrake.functionspaceimpl.WithGeometry") -> PETSc.DM:
+    """Create a DM for one split equation.
+
+    Parameters
+    ----------
+    V
+        The function space of the split.
+
+    Returns
+    -------
+    petsc4py.PETSc.DM
+        A shell DM with its own SNES callbacks, even when another
+        equation uses the same function space.
+    """
+    dm = PETSc.DMShell().create(comm=V.comm)
+    dm.setGlobalVector(V.template_vec)
+    return _attach_function_space(dm, V)
+
+
 # Attribute management on DMs. Since they are reused in multiple
 # places, use a stack.
 def push_attr(attr, dm, obj):
@@ -335,29 +383,26 @@ class ctx_coarsener(object):
         pop_ctx_coarsener(self.V.dm, self.coarsen)
 
 
-def create_matrix(dm):
-    """Create a matrix from this DM.
+def create_matrices(dm: PETSc.DM) -> PETSc.Mat | tuple[PETSc.Mat, PETSc.Mat]:
+    """Return the matrices that the active application context assembles.
 
     Parameters
     ----------
-    dm : petsc4py.PETSc.DM
-        The DM.
+    dm
+        The DM of the current solver level.
 
-    Notes
-    -----
-    .. note::
-
-       This only works if an application context is set, in which case
-       it returns the stored Jacobian.  This *does not* make a new
-       matrix.
+    Returns
+    -------
+    petsc4py.PETSc.Mat or tuple of petsc4py.PETSc.Mat
+        The Jacobian, paired with the preconditioning matrix if it is distinct.
     """
     ctx = get_appctx(dm)
     if ctx is None:
         raise ValueError("Cannot create matrix from DM with no AppCtx")
-    # TODO, should make new matrix and change solver
-    # form_function/jacobian to be able to assemble into a provided
-    # PETSc matrix.
-    return ctx._jac.petscmat
+    A = ctx._jac.petscmat
+    if ctx.Jp is None:
+        return A
+    return A, ctx._pjac.petscmat
 
 
 @PETSc.Log.EventDecorator()
@@ -383,20 +428,23 @@ def create_field_decomposition(dm, *args, **kwargs):
     # Don't pass split number if name is None (this way the
     # recursively created splits have the names you want)
     names = [s.name for s in W]
-    dms = [V.dm for V in W]
     ctx = get_appctx(dm)
+    # Give each split its own callbacks even when the subspaces share a cached DM.
+    dms = [V.dm if ctx is None else _create_dm(V) for V in W]
     coarsen = get_ctx_coarsener(dm)
     parent = get_parent(dm)
     for d in dms:
         add_hook(parent, setup=partial(push_parent, d, parent), teardown=partial(pop_parent, d, parent),
                  call_setup=True)
-    if ctx is not None and len(W) > 1:
-        ctxs = ctx.split([(i,) for i in range(len(W))])
+    if ctx is not None:
+        # A single field is the whole problem, so its DM takes the full context.
+        ctxs = ctx.split([(i,) for i in range(len(W))]) if len(W) > 1 else [ctx]
         for d, c in zip(dms, ctxs):
             add_hook(parent, setup=partial(push_appctx, d, c), teardown=partial(pop_appctx, d, c),
                      call_setup=True)
             add_hook(parent, setup=partial(push_ctx_coarsener, d, coarsen), teardown=partial(pop_ctx_coarsener, d, coarsen),
                      call_setup=True)
+            set_snes_callbacks(d)
     return names, W.field_ises, dms
 
 
@@ -422,7 +470,7 @@ def create_subdm(dm, fields, *args, **kwargs):
     if len(fields) == 1:
         # Subspace is just a single FunctionSpace.
         idx, = fields
-        subdm = W[idx].dm
+        subdm = W[idx].dm if ctx is None else _create_dm(W[idx])
         iset = W.field_ises[idx]
         add_hook(parent, setup=partial(push_parent, subdm, parent), teardown=partial(pop_parent, subdm, parent),
                  call_setup=True)
@@ -433,13 +481,17 @@ def create_subdm(dm, fields, *args, **kwargs):
                      call_setup=True)
             add_hook(parent, setup=partial(push_ctx_coarsener, subdm, coarsen), teardown=partial(pop_ctx_coarsener, subdm, coarsen),
                      call_setup=True)
+            set_snes_callbacks(subdm)
         return iset, subdm
     else:
         # Need to build an MFS for the subspace
         labels = [W._labels[f] for f in fields]
         subspace = firedrake.MixedFunctionSpace([W[f] for f in fields], _labels=labels)
+        subdm = subspace.dm
+        if ctx is not None or subdm == parent:
+            subdm = _create_dm(subspace)
 
-        add_hook(parent, setup=partial(push_parent, subspace.dm, parent), teardown=partial(pop_parent, subspace.dm, parent),
+        add_hook(parent, setup=partial(push_parent, subdm, parent), teardown=partial(pop_parent, subdm, parent),
                  call_setup=True)
         # Index set mapping from W into subspace.
         iset = PETSc.IS().createGeneral(numpy.concatenate([W.field_ises[f].indices
@@ -447,13 +499,14 @@ def create_subdm(dm, fields, *args, **kwargs):
                                         comm=W.comm)
         if ctx is not None:
             ctx, = ctx.split([fields])
-            add_hook(parent, setup=partial(push_appctx, subspace.dm, ctx),
-                     teardown=partial(pop_appctx, subspace.dm, ctx),
+            add_hook(parent, setup=partial(push_appctx, subdm, ctx),
+                     teardown=partial(pop_appctx, subdm, ctx),
                      call_setup=True)
-            add_hook(parent, setup=partial(push_ctx_coarsener, subspace.dm, coarsen),
-                     teardown=partial(pop_ctx_coarsener, subspace.dm, coarsen),
+            add_hook(parent, setup=partial(push_ctx_coarsener, subdm, coarsen),
+                     teardown=partial(pop_ctx_coarsener, subdm, coarsen),
                      call_setup=True)
-        return iset, subspace.dm
+            set_snes_callbacks(subdm)
+        return iset, subdm
 
 
 def set_ksp_operators(dm: PETSc.DM) -> None:
@@ -462,10 +515,31 @@ def set_ksp_operators(dm: PETSc.DM) -> None:
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
-        The DM that receives the operator callbacks of :class:`~firedrake.solving_utils._SNESContext`.
+        The DM that receives the assembly callback of :class:`~firedrake.solving_utils._SNESContext`.
     """
-    dm.setKSPCreateOperators(firedrake.solving_utils._SNESContext.create_operators)
     dm.setKSPComputeOperators(firedrake.solving_utils._SNESContext.compute_operators)
+
+
+def set_snes_callbacks(dm: PETSc.DM) -> None:
+    """Register callbacks that evaluate the equations of the application context.
+
+    Parameters
+    ----------
+    dm
+        The DM that receives the callbacks of
+        :class:`~firedrake.solving_utils._SNESContext`.
+
+    Notes
+    -----
+    The callbacks look up the application context of the SNES's DM when
+    they are called, so a DM shared between solvers can keep them. The
+    Jacobian matrices of an SNES without its own come from the operator
+    creation callback of the DM.
+    """
+    ctx = get_appctx(dm)
+    dm.setSNESFunction(firedrake.solving_utils._SNESContext.form_function)
+    dm.setSNESJacobian(firedrake.solving_utils._SNESContext.form_jacobian)
+    dm.setSNESObjective(firedrake.solving_utils._SNESContext.form_objective if ctx._problem.E else None)
 
 
 @PETSc.Log.EventDecorator()
@@ -483,6 +557,7 @@ def coarsen(dm, comm):
         The communicator for the new DM (ignored).
     """
     from firedrake.mg.utils import get_level
+    from firedrake.mg.ufl_utils import add_coarsen_hook
     V = get_function_space(dm)
     mesh = V.mesh()
     hierarchy, level = get_level(mesh)
@@ -504,13 +579,12 @@ def coarsen(dm, comm):
     ctx = get_appctx(dm)
     if ctx is not None:
         cctx = coarsen(ctx, coarsen)
+        add_coarsen_hook(dm)
         add_hook(parent, setup=partial(push_appctx, cdm, cctx),
                  teardown=partial(pop_appctx, cdm, cctx),
                  call_setup=True)
-        # These callbacks tell the KSPs on the coarse level how to assemble
-        # their matrices. cdm inherits them from dm, and a different solver on
-        # this function space might overwrite them, so we set the callbacks on
-        # dm before each solve.
+        # The coarse DM inherits the assembly callback. Restore it before each
+        # solve because another solver on the same space can replace it.
         add_hook(parent, setup=partial(set_ksp_operators, dm), call_setup=True)
     return cdm
 
@@ -649,7 +723,7 @@ def attach_hooks(dm, level=None, sf=None, section=None):
     # Multilevel hierarchies
     dm.setRefine(refine)
     dm.setCoarsen(coarsen)
-    dm.setCreateMatrix(create_matrix)
+    dm.setCreateMatrices(create_matrices)
     dm.setCreateInterpolation(create_interpolation)
     dm.setCreateInjection(create_injection)
     if level is not None:

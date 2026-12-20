@@ -748,4 +748,4 @@ class LinearVariationalSolver(NonlinearVariationalSolver):
         r"""
         Force the matrix to be reassembled next time it is required.
         """
-        self._ctx._jacobian_assembled = False
+        self._ctx.invalidate_jacobian()
