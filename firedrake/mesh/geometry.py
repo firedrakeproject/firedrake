@@ -103,6 +103,7 @@ class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
         # these are set by firedrake.adapt.refine_marked_elements
         self._adaptive_parent = None
         self._adaptive_fine_to_coarse_points = None
+        self._adaptive_cell_maps = None
 
         self.topology = topology
         self.geometric_shared_data_cache = defaultdict(dict)
@@ -793,20 +794,21 @@ values from f.)"""
 
     @PETSc.Log.EventDecorator()
     def refine_marked_elements(self, mark):
-        """Adaptively refine a mesh using a DG0 marking function.
+        """Refine or coarsen the marked cells of this mesh.
 
         Parameters
         ----------
         mark : firedrake.function.Function
-            A DG0 `~firedrake.function.Function` on this mesh: cells
-            with a positive value ``n`` are refined ``n`` times.
+            A DG0 function on this mesh. A positive integer requests that
+            many refinements. If any marker is negative, the mesh adapts
+            once. A refinement request from the last step is undone only
+            if all children of the cell have negative markers. Cells with
+            positive markers are then refined once.
 
         Returns
         -------
         MeshGeometry
-            The adaptively refined mesh, recording this mesh as its
-            ``_adaptive_parent`` and the DMPlex points relative to it as its
-            ``_adaptive_fine_to_coarse_points``, ready to be passed to
+            The adapted mesh, ready to be passed to
             :meth:`~firedrake.mg.mesh.HierarchyBase.add_mesh`.
         """
         from firedrake.adapt import refine_marked_elements

@@ -382,9 +382,13 @@ def _inject_loops(fine, coarse):
     Vf = fine.function_space()
     (kernel, oriented, needs_cell_sizes), dg = kernels.inject_kernel(Vf, Vc)
     if dg:
-        hierarchy, _ = utils.get_level(Vc.mesh())
+        hierarchy, fine_level = utils.get_level(Vf.mesh())
         if not hierarchy.nested:
             raise NotImplementedError("Multigrid DG injection not implemented on non-nested hierarchies.")
+        # A fine cell has several candidate coarse cells if the mesh was coarsened.
+        fine_to_coarse_cells = hierarchy.fine_to_coarse_cells[fine_level]
+        if fine_to_coarse_cells is not None and fine_to_coarse_cells.shape[1] > 1:
+            raise NotImplementedError("Multigrid DG injection not implemented from a coarsened mesh.")
         c = Vc.mesh().cells.owned.iter()
         compose_map = lambda u: utils.coarse_cell_to_fine_node_map(Vc, u.function_space())(c)
         coarse_coords = Vc.mesh().coordinates

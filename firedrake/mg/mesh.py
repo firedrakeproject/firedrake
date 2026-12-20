@@ -149,14 +149,18 @@ class HierarchyBase(object):
             raise NotImplementedError("Cannot add a mesh to a hierarchy with "
                                       "refinements_per_level > 1")
         fine_to_coarse_points = None
+        adapted_cell_maps = None
         if mesh._adaptive_parent is self[-1]:
             fine_to_coarse_points = mesh._adaptive_fine_to_coarse_points
+            adapted_cell_maps = mesh._adaptive_cell_maps
         if coarse_to_fine_cells is None or fine_to_coarse_cells is None:
             if fine_to_coarse_points is not None:
                 coarse_to_fine_cells, fine_to_coarse_cells = impl.coarse_to_fine_cells(
                     self[-1], mesh, fine_to_coarse_points)
+            elif adapted_cell_maps is not None:
+                coarse_to_fine_cells, fine_to_coarse_cells = adapted_cell_maps
             elif self.nested:
-                raise ValueError("Expecting a mesh adaptively refined from the finest "
+                raise ValueError("Expecting a mesh adapted from the finest "
                                  "level of this hierarchy, or explicit cell maps")
 
         level = len(self.meshes)

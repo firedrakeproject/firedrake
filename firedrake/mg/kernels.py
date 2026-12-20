@@ -415,7 +415,7 @@ def restrict_kernel(Vf, Vc):
         num_verts = len(element.cell.get_vertices())
 
         kernel_call_args = _make_kernel_args(
-            kernel, "Ri", "b", "Xref", coordinates="Xc",
+            kernel, "Ri", "b", "Xref", coordinates=f"Xc+cell*{coords_element.space_dimension()}",
             cell_orientations="co+cell", cell_sizes=f"cs+cell*{num_verts}",
         )
         inside_cell = inside_check(element.cell, eps=1e-8, X="Xref")

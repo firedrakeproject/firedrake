@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ufl
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from types import MappingProxyType
 from petsctools import OptionsManager, flatten_parameters
 from typing import Literal
@@ -399,8 +399,9 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
         adaptive refinement. The callback receives the `_SNESContext` and the
         current Firedrake solution, and must return a DG0
         :class:`firedrake.function.Function` or :class:`.Cofunction` with positive
-        values on cells to refine. If the callback returns ``None``, grid sequencing
-        stops and keeps the current mesh and solution.
+        values on cells to refine and negative values on cells to coarsen.
+        If the callback returns ``None``, grid sequencing stops and keeps the
+        current mesh and solution.
 
     Examples
     --------
@@ -546,7 +547,8 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
         solution DM to refine, where ``ctx`` is the current
         `_SNESContext`. It must return a DG0
         :class:`firedrake.function.Function` or :class:`.Cofunction` on the
-        current solution mesh, with positive values on cells to refine. If the
+        current solution mesh, with positive values on cells to refine and
+        negative values on cells to coarsen. If the
         callback returns ``None``, grid sequencing stops and keeps the current
         mesh and solution.
         """
@@ -557,6 +559,23 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
     def get_solution(self):
         r"""Return the current (possibly adapted) solution."""
         return self._ctx._problem.u
+
+    @contextmanager
+    def _adaptor_references(self, dm, solution):
+        """Keep our references to the DM and the solution when ``-snes_adapt_sequence`` adapts the mesh."""
+        steps = PETSc.Options(self.snes.getOptionsPrefix()).getInt("snes_adapt_sequence", 0)
+        if steps == 0:
+            yield
+            return
+        # DMAdaptorAdapt() destroys the DM and the solution that it adapts,
+        # and SNESSolve() does not release the ones that it returns.
+        dm.incRef()
+        solution.incRef()
+        try:
+            yield
+        finally:
+            self.snes.getDM().decRef()
+            self.snes.getSolution().decRef()
 
     def set_transfer_manager(self, manager):
         r"""Set the object that manages transfer between grid levels.
@@ -627,6 +646,7 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
         with ExitStack() as stack:
             stack.enter_context(self.inserted_options())
             stack.enter_context(self._ctx.problem_hooks(solution_dm, include_coefficient_dms=True))
+            stack.enter_context(self._adaptor_references(solution_dm, work))
 
             self.snes.solve(None, work)
 

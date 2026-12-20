@@ -217,13 +217,20 @@ def test_goal_estimate_objective_equals_primal_adjoint_for_energy():
 
 
 @pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("sequence", ["snes_grid_sequence", "snes_adapt_sequence"])
 @pytest.mark.parametrize("refine", [False, True], ids=["noop", "refine"])
-def test_adaptive_refine_references(refine: bool) -> None:
+def test_adaptive_refine_references(refine: bool, sequence: str) -> None:
     problem = poisson_problem(2)
+    parameters = {
+        "ksp_type": "preonly",
+        "pc_type": "lu",
+        "adaptor_criterion": "refine",
+        sequence: 1,
+    }
     mesh = problem.u.function_space().mesh()
     markers = Function(FunctionSpace(mesh, "DG", 0)).assign(1) if refine else None
     solver = NonlinearVariationalSolver(
-        problem, solver_parameters=goal_parameters(1),
+        problem, solver_parameters=parameters,
         marking_callback=lambda ctx, u: None,
     )
     solver.solve()
@@ -434,3 +441,78 @@ def test_snes_grid_sequence_with_adaptive_multigrid():
     assert adapted_mesh is not mesh
     assert u_adapted is not uh
     assert u_adapted.function_space().dim() > old_dim
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("sequence", ["snes_grid_sequence", "snes_adapt_sequence"])
+@pytest.mark.parametrize("pc_type", ["lu", "mg"])
+def test_transient_coarsening_and_refinement(sequence, pc_type):
+    """Follow a moving source with markers that refine ahead of it and coarsen behind it."""
+    n = 8
+    radius = 0.2
+    base_volume = 0.5 / n**2
+    dt = Constant(0.05)
+    centre = Constant(0)
+    parameters = {
+        "snes_type": "ksponly",
+        "mat_type": "aij",
+        "ksp_type": "cg",
+        "ksp_rtol": 1e-12,
+        "pc_type": pc_type,
+        "mg_levels": {"ksp_type": "chebyshev", "pc_type": "jacobi"},
+        "mg_coarse": {"ksp_type": "preonly", "pc_type": "lu"},
+        "adaptor_criterion": "refine",
+        sequence: 1,
+    }
+
+    def distance(mesh):
+        x, y = SpatialCoordinate(mesh)
+        return sqrt((x - centre)**2 + (y - 0.5)**2)
+
+    def mark_cells(ctx, current_solution):
+        mesh = current_solution.function_space().mesh()
+        M = FunctionSpace(mesh, "DG", 0)
+        unrefined = conditional(gt(CellVolume(mesh), 0.75 * base_volume), 1, 0)
+        return Function(M).interpolate(conditional(lt(distance(mesh), radius), unrefined, -1))
+
+    def heat_equation(V, u_old):
+        source = exp(-distance(V.mesh())**2 / 0.01)
+        u = TrialFunction(V)
+        v = TestFunction(V)
+        a = inner(u, v)*dx + dt*inner(grad(u), grad(v))*dx
+        L = inner(u_old + dt*source, v)*dx
+        return a, L
+
+    mesh = UnitSquareMesh(n, n)
+    u_old = Function(FunctionSpace(mesh, "CG", 1))
+    for step in range(4):
+        centre.assign(0.2 + 0.2*step)
+        V = u_old.function_space()
+        a, L = heat_equation(V, u_old)
+        problem = LinearVariationalProblem(a, L, Function(V))
+        solver = LinearVariationalSolver(problem, solver_parameters=parameters, marking_callback=mark_cells)
+        u = solver.solve()
+
+        Vnew = u.function_space()
+        hierarchy, level = get_level(Vnew.mesh())
+        assert level == step + 1
+        assert hierarchy[level - 1] is V.mesh()
+
+        # The source is resolved, and no refined cells remain far behind it.
+        M = FunctionSpace(Vnew.mesh(), "DG", 0)
+        volume = Function(M).interpolate(conditional(lt(distance(Vnew.mesh()), radius), CellVolume(Vnew.mesh()), 0))
+        with volume.dat.vec_ro as vec:
+            assert vec.max()[1] < 0.75 * base_volume
+        volume.interpolate(conditional(gt(distance(Vnew.mesh()), radius + 2/n), CellVolume(Vnew.mesh()), base_volume))
+        with volume.dat.vec_ro as vec:
+            assert vec.min()[1] > 0.75 * base_volume
+        if step > 0:
+            cell_maps = Vnew.mesh()._adaptive_cell_maps
+            assert cell_maps is not None
+
+        # Solve the same step directly on the adapted mesh.
+        a, L = heat_equation(Vnew, assemble(interpolate(u_old, Vnew)))
+        expected = Function(Vnew)
+        solve(a == L, expected, solver_parameters={"ksp_type": "preonly", "pc_type": "lu"})
+        assert errornorm(expected, u) < 1e-9 * norm(expected)
+        u_old = u
