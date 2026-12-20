@@ -487,7 +487,7 @@ def make_full_mat_buffer_spec(
                 sub_column_axes = column_axes
 
             sub_spec = make_full_mat_buffer_spec(sub_partial_spec, sub_row_axes, sub_column_axes)
-            full_spec[i] = sub_spec  # type: ignore [index]
+            full_spec[i] = sub_spec
         full_spec = pyop3.buffer.NestedPetscMatBufferSpec(full_spec)
 
     return full_spec

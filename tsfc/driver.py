@@ -46,7 +46,8 @@ TSFCIntegralDataInfo.__doc__ = """
 
 def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), diagonal=False,
                  return_increments=True):
-    """Compiles a UFL form into a set of assembly kernels.
+    r"""
+    Compile a UFL form into a set of assembly kernels.
 
     Parameters
     ----------
@@ -68,7 +69,6 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
     -------
     list
         list of kernels
-
     """
     cpu_time = time.time()
 
@@ -135,14 +135,26 @@ def make_kernel_builder(integral_data_info: TSFCIntegralDataInfo,
 
 def compile_integral(integral_data, form_data, prefix, parameters, *, diagonal=False,
                      return_increments=True):
-    """Compiles a UFL integral into an assembly kernel.
+    r"""
+    Compile a UFL integral into an assembly kernel.
 
-    :arg integral_data: UFL integral data
-    :arg form_data: UFL form data
-    :arg prefix: kernel name will start with this string
-    :arg parameters: parameters object
-    :arg diagonal: Are we building a kernel for the diagonal of a rank-2 element tensor?
-    :returns: a kernel constructed by the kernel interface
+    Parameters
+    ----------
+    integral_data : ufl.algorithms.domain_analysis.IntegralData
+        UFL integral data.
+    form_data : ufl.algorithms.formdata.FormData
+        UFL form data.
+    prefix : str
+        Kernel name will start with this string.
+    parameters : dict
+        Parameters object.
+    diagonal : bool
+        Are we building a kernel for the diagonal of a rank-2 element tensor?
+
+    Returns
+    -------
+    object
+        A kernel constructed by the kernel interface.
     """
     parameters = preprocess_parameters(parameters)
     integral_type = integral_data.integral_type
@@ -237,17 +249,28 @@ def preprocess_parameters(parameters):
 def compile_expression_dual_evaluation(expression, ufl_element, *,
                                        domain=None, parameters=None, name=None,
                                        return_increments=False):
-    """Compile a UFL expression to be evaluated against a compile-time known reference element's dual basis.
+    r"""
+    Compile a UFL expression to be evaluated against a compile-time known reference element's dual basis.
 
     Useful for interpolating UFL expressions into e.g. N1curl spaces.
 
-    :arg expression: UFL expression
-    :arg ufl_element: The UFL element of the target space.
-    :arg domain: optional UFL domain the expression is defined on (required when expression contains no domain).
-    :arg parameters: parameters object
-    :arg return_increments: Whether the output argument is incremented rather
-        than assigned.
-    :returns: Loopy-based Kernel object.
+    Parameters
+    ----------
+    expression : ufl.core.expr.Expr
+        UFL expression.
+    ufl_element : finat.ufl.finiteelementbase.FiniteElementBase
+        The UFL element of the target space.
+    domain : ufl.domain.Mesh | None
+        Optional UFL domain the expression is defined on (required when expression contains no domain).
+    parameters : dict
+        Parameters object.
+    return_increments : bool
+        Whether the output argument is incremented rather than assigned.
+
+    Returns
+    -------
+    tsfc.kernel_interface.firedrake_loopy.Kernel
+        Loopy-based Kernel object.
     """
     parameters = preprocess_parameters(parameters)
     if not isinstance(expression, ufl.Interpolate):

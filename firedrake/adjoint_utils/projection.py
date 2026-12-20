@@ -12,6 +12,14 @@ def annotate_project(project):
 
     @wraps(project)
     def wrapper(*args, **kwargs):
+        """Annotate the project call, which performs an equation solve, so that the
+        adjoint and tangent linear models may be constructed automatically by pyadjoint.
+
+        To disable the annotation of this function, just pass ``annotate=False``. This is useful in
+        cases where the solve is known to be irrelevant or diagnostic for the purposes of the adjoint
+        computation (such as projecting fields to other function spaces for the purposes of
+        visualisation).
+        """
         annotate = annotate_tape(kwargs)
         if annotate:
             # annotation enabled: let the Projector or Assigner record
@@ -131,4 +139,10 @@ class ProjectorMixin(NonlinearVariationalSolverMixin):
 
     @staticmethod
     def _ad_annotate_project(project):
+        """Annotate the projection performed by a (possibly reused)
+        Projector, so that repeatedly calling ``project`` tapes one
+        ProjectBlock per call against the current value of the source.
+
+        To disable the annotation, just pass ``annotate=False``.
+        """
         return NonlinearVariationalSolverMixin._ad_annotate_solve(project)
