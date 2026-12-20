@@ -7,7 +7,6 @@ from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.ufl_expr import TrialFunction, TestFunction
 from firedrake.exceptions import ConvergenceError
-from firedrake.petsc import PETSc
 from firedrake.solving import _extract_bcs
 from firedrake.solving_utils import _SNESContext
 from firedrake.variational_solver import LinearVariationalProblem
@@ -276,7 +275,7 @@ class LinearEigensolver(OptionsManager):
         return eigenmodes_real, eigenmodes_imag  # returns Firedrake fns
 
 
-def _set_shift(st: "SLEPc.ST", sigma: PETSc.ScalarType) -> None:
+def _set_shift(st: "SLEPc.ST", sigma: float | complex) -> None:
     """Set the shift of the eigenproblem on the DM of the KSP of a spectral transformation.
 
     Parameters
