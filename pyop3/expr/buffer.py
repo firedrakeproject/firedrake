@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import abc
 import functools
-import numbers
 import weakref
 from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any
@@ -38,14 +37,12 @@ class BufferExpression(Expression, metaclass=abc.ABCMeta):
     def dtype(self) -> np.dtype:
         return self.buffer_view.buffer.dtype
 
-    # used?
     def assign(self, other, *, _weakref: bool = True) -> pyop3.insn.Assignment:
         from pyop3.insn import Assignment
 
         assignee = weakref.ref(self) if _weakref else self
         return Assignment(assignee, other, "write")
 
-    # used?
     def iassign(self, other, *, _weakref: bool = True) -> pyop3.insn.Assignment:
         from pyop3.insn import Assignment
 
@@ -87,11 +84,11 @@ class ScalarBufferExpression(BufferExpression):
     child_attrs = ()
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         return self.value
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         return self.value
 
     @property
@@ -131,7 +128,7 @@ class ScalarBufferExpression(BufferExpression):
     # }}}
 
     @property
-    def value(self) -> numbers.Number:
+    def value(self) -> NumberT:
         return self.buffer_view.buffer.data_ro.item()
 
 
@@ -194,13 +191,13 @@ class LinearDatBufferExpression(DatBufferExpression, LinearBufferExpression):
     child_attrs = ("layout",)
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "max")
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         from pyop3.expr.visitors import get_extremum
 
         return get_extremum(self, "min")
@@ -255,11 +252,11 @@ class NonlinearDatBufferExpression(DatBufferExpression, NonlinearBufferExpressio
     child_attrs = ("layouts",)
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property
@@ -324,11 +321,11 @@ class MatPetscMatBufferExpression(MatBufferExpression, LinearBufferExpression):
     child_attrs = ("row_layout", "column_layout")
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property
@@ -379,11 +376,11 @@ class MatArrayBufferExpression(MatBufferExpression, NonlinearBufferExpression):
     child_attrs = ("row_layouts", "column_layouts")
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         raise NotImplementedError
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         raise NotImplementedError
 
     @property

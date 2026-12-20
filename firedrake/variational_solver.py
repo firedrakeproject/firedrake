@@ -4,6 +4,7 @@ import ufl
 from contextlib import ExitStack
 from types import MappingProxyType
 from petsctools import OptionsManager, flatten_parameters
+from typing import Literal
 
 import pyop3 as op3
 from pyop3.cache import with_heavy_caches
@@ -19,11 +20,6 @@ from firedrake.adjoint_utils import NonlinearVariationalProblemMixin, NonlinearV
 from ufl import as_ufl, replace, Form, BaseForm
 from functools import cached_property
 from collections.abc import Callable
-
-__all__ = ["LinearVariationalProblem",
-           "LinearVariationalSolver",
-           "NonlinearVariationalProblem",
-           "NonlinearVariationalSolver"]
 
 
 def check_pde_args(F, J, Jp, E=None):
@@ -99,7 +95,32 @@ def _restrict_form(form: BaseForm, u: Function, u_restricted: Function) -> BaseF
 
 
 class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
-    r"""Nonlinear variational problem F(u; v) = 0."""
+    r"""Nonlinear variational problem F(u; v) = 0.
+
+    Parameters
+    ----------
+    F : ufl.BaseForm | firedrake.slate.slate.TensorBase
+        The nonlinear form.
+    u : firedrake.function.Function
+        The :class:`firedrake.function.Function` to solve for.
+    bcs : firedrake.bcs.BCBase | firedrake.bcs.EquationBC | list | tuple | None
+        The boundary conditions (optional).
+    J : ufl.BaseForm | firedrake.slate.slate.TensorBase | None
+        The Jacobian J = dF/du (optional).
+    Jp : ufl.BaseForm | firedrake.slate.slate.TensorBase | None
+        A form used for preconditioning the linear system, optional, if not supplied
+        then the Jacobian itself will be used.
+    objective : ufl.BaseForm | firedrake.slate.slate.TensorBase | None
+        A form used for line-search or trust-region methods, optional.
+    form_compiler_parameters : dict | None
+        Parameters to pass to the form compiler (optional).
+    is_linear : bool
+        Internally used to check if all domain/bc forms are given either in 'A == b'
+        style or in 'F == 0' style.
+    restrict : bool
+        (optional) If `True`, use restricted function spaces, that exclude Dirichlet
+        boundary condition nodes, internally for the test and trial spaces.
+    """
 
     @PETSc.Log.EventDecorator()
     @NonlinearVariationalProblemMixin._ad_annotate_init
@@ -108,23 +129,6 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
                  objective=None,
                  form_compiler_parameters=None,
                  is_linear=False, restrict=False):
-        r"""
-        :param F: the nonlinear form
-        :param u: the :class:`firedrake.function.Function` to solve for
-        :param bcs: the boundary conditions (optional)
-        :param J: the Jacobian J = dF/du (optional)
-        :param Jp: a form used for preconditioning the linear system,
-                 optional, if not supplied then the Jacobian itself
-                 will be used.
-        :param objective: a form used for line-search or trust-region methods, optional
-        :param dict form_compiler_parameters: parameters to pass to the form
-            compiler (optional)
-        :is_linear: internally used to check if all domain/bc forms
-            are given either in 'A == b' style or in 'F == 0' style.
-        :param restrict: (optional) If `True`, use restricted function spaces,
-            that exclude Dirichlet boundary condition nodes,  internally for
-            the test and trial spaces.
-        """
         V = u.function_space()
         self.output_space = V
         self.u = u
@@ -243,7 +247,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
             An optional callable ``form_transform(form, coefficient_mapping)``
             used instead of `ufl.replace` to reconstruct each UFL form.
         homogenize_bcs
-            Whether to homogenize the :class:`~.DirichletBC` values.
+            Whether to homogenize the :class:`.DirichletBC` values.
 
         Returns
         -------
@@ -311,7 +315,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
     @staticmethod
     def compute_bc_lifting(J: ufl.BaseForm | slate.TensorBase,
                            u: Function,
-                           L: ufl.BaseForm | slate.TensorBase | 0 = 0):
+                           L: ufl.BaseForm | slate.TensorBase | Literal[0] = 0):
         """Compute the residual after lifting DirichletBCs.
 
         Parameters
@@ -323,8 +327,8 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
         L
             The unlifted residual linear form.
 
-        Return
-        ------
+        Returns
+        -------
         F : ufl.BaseForm | slate.TensorBase
             The residual J*u-L after lifting DirichletBCs.
         """
@@ -348,7 +352,87 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
 
 
 class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin):
-    r"""Solves a :class:`NonlinearVariationalProblem`."""
+    r"""Solves a :class:`NonlinearVariationalProblem`.
+
+    Parameters
+    ----------
+    problem : NonlinearVariationalProblem
+        A :class:`NonlinearVariationalProblem` to solve.
+    nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        An optional :class:`.VectorSpaceBasis` (or :class:`.MixedVectorSpaceBasis`)
+        spanning the null space of the operator.
+    transpose_nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        As for the nullspace, but used to make the right hand side consistent. If it
+        is not given, an annotated solve takes it to be equal to the nullspace for
+        the adjoint solve. For a nonsymmetric singular operator, pass it, or the
+        adjoint nullspace is wrong.
+    near_nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        As for the nullspace, but used to specify the near nullspace (for multigrid
+        solvers).
+    solver_parameters : dict | None
+        Solver parameters to pass to PETSc. This should be a dict mapping PETSc
+        options to values.
+    appctx : dict | None
+        A dictionary containing application context that is passed to the
+        preconditioner if matrix-free.
+    options_prefix : str | None
+        An optional prefix used to distinguish PETSc options. If not provided a
+        unique prefix will be created. Use this option if you want to pass options
+        to the solver from the command line in addition to through the
+        ``solver_parameters`` dict.
+    pre_jacobian_callback : collections.abc.Callable | None
+        A user-defined function that will be called immediately before Jacobian
+        assembly. This can be used, for example, to update a coefficient function
+        that has a complicated dependence on the unknown solution.
+    post_jacobian_callback : collections.abc.Callable | None
+        As above, but called after the Jacobian has been assembled.
+    pre_function_callback : collections.abc.Callable | None
+        As above, but called immediately before residual assembly.
+    post_function_callback : collections.abc.Callable | None
+        As above, but called immediately after residual assembly.
+    pre_apply_bcs : bool
+        If True, the bcs are applied before the solve. Otherwise, the problem is
+        linearised around the initial guess before imposing bcs, and the bcs are
+        appended to the nonlinear system.
+    marking_callback : collections.abc.Callable | None
+        An optional callable of the form ``callback(ctx, u)`` for PETSc-driven
+        adaptive refinement. The callback receives the `_SNESContext` and the
+        current Firedrake solution, and must return a DG0
+        :class:`firedrake.function.Function` or :class:`.Cofunction` with positive
+        values on cells to refine. If the callback returns ``None``, grid sequencing
+        stops and keeps the current mesh and solution.
+
+    Examples
+    --------
+    Example usage of the ``solver_parameters`` option: to set the
+    nonlinear solver type to just use a linear solver, use
+
+    .. code-block:: python
+
+        {'snes_type': 'ksponly'}
+
+    PETSc flag options (where the presence of the option means something) should
+    be specified with ``None``.
+    For example:
+
+    .. code-block:: python
+
+        {'snes_monitor': None}
+
+    To use the ``pre_jacobian_callback`` or ``pre_function_callback``
+    functionality, the user-defined function must accept the current
+    solution as a petsc4py Vec. Example usage is given below:
+
+    .. code-block:: python
+
+        def update_diffusivity(current_solution):
+            with cursol.dat.vec_wo as v:
+                current_solution.copy(v)
+            solve(trial*test*dx == dot(grad(cursol), grad(test))*dx, diffusivity)
+
+        solver = NonlinearVariationalSolver(problem,
+                                            pre_jacobian_callback=update_diffusivity)
+    """
 
     DEFAULT_SNES_PARAMETERS = DEFAULT_SNES_PARAMETERS
 
@@ -375,78 +459,6 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
                  post_function_callback=None,
                  pre_apply_bcs=True,
                  marking_callback=None):
-        r"""
-        :arg problem: A :class:`NonlinearVariationalProblem` to solve.
-        :kwarg nullspace: an optional :class:`.VectorSpaceBasis` (or
-               :class:`.MixedVectorSpaceBasis`) spanning the null
-               space of the operator.
-        :kwarg transpose_nullspace: as for the nullspace, but used to
-               make the right hand side consistent. If it is not given, an
-               annotated solve takes it to be equal to the nullspace for the
-               adjoint solve. For a nonsymmetric singular operator, pass it,
-               or the adjoint nullspace is wrong.
-        :kwarg near_nullspace: as for the nullspace, but used to
-               specify the near nullspace (for multigrid solvers).
-        :kwarg solver_parameters: Solver parameters to pass to PETSc.
-               This should be a dict mapping PETSc options to values.
-        :kwarg appctx: A dictionary containing application context that
-               is passed to the preconditioner if matrix-free.
-        :kwarg options_prefix: an optional prefix used to distinguish
-               PETSc options.  If not provided a unique prefix will be
-               created.  Use this option if you want to pass options
-               to the solver from the command line in addition to
-               through the ``solver_parameters`` dict.
-        :kwarg pre_jacobian_callback: A user-defined function that will
-               be called immediately before Jacobian assembly. This can
-               be used, for example, to update a coefficient function
-               that has a complicated dependence on the unknown solution.
-        :kwarg post_jacobian_callback: As above, but called after the
-               Jacobian has been assembled.
-        :kwarg pre_function_callback: As above, but called immediately
-               before residual assembly.
-        :kwarg post_function_callback: As above, but called immediately
-               after residual assembly.
-        :kwarg pre_apply_bcs: If True, the bcs are applied before the solve.
-               Otherwise, the problem is linearised around the initial guess
-               before imposing bcs, and the bcs are appended to the nonlinear system.
-        :kwarg marking_callback: An optional callable of the form
-               ``callback(ctx, u)`` for PETSc-driven adaptive refinement.
-               The callback receives the `_SNESContext`
-               and the current Firedrake solution, and must return a DG0
-               :class:`firedrake.function.Function` or :class:`.Cofunction`
-               with positive values on cells to refine. If the callback returns
-               ``None``, grid sequencing stops and keeps the current mesh and solution.
-
-        Example usage of the ``solver_parameters`` option: to set the
-        nonlinear solver type to just use a linear solver, use
-
-        .. code-block:: python
-
-            {'snes_type': 'ksponly'}
-
-        PETSc flag options (where the presence of the option means something) should
-        be specified with ``None``.
-        For example:
-
-        .. code-block:: python
-
-            {'snes_monitor': None}
-
-        To use the ``pre_jacobian_callback`` or ``pre_function_callback``
-        functionality, the user-defined function must accept the current
-        solution as a petsc4py Vec. Example usage is given below:
-
-        .. code-block:: python
-
-            def update_diffusivity(current_solution):
-                with cursol.dat.vec_wo as v:
-                    current_solution.copy(v)
-                solve(trial*test*dx == dot(grad(cursol), grad(test))*dx, diffusivity)
-
-            solver = NonlinearVariationalSolver(problem,
-                                                pre_jacobian_callback=update_diffusivity)
-
-        """
         assert isinstance(problem, NonlinearVariationalProblem)
 
         solver_parameters = flatten_parameters(solver_parameters or {})
@@ -524,7 +536,7 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
 
     @property
     def _problem(self):
-        """The :class:`NonlinearVariationalProblem` to solve"""
+        """Return the :class:`NonlinearVariationalProblem` to solve."""
         return self._ctx._problem
 
     def set_marking_callback(self, callback):
@@ -550,9 +562,15 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
         r"""Set the object that manages transfer between grid levels.
         Typically a :class:`~.TransferManager` object.
 
-        :arg manager: Transfer manager, should conform to the
-            TransferManager interface.
-        :raises ValueError: if called after the transfer manager is setup.
+        Parameters
+        ----------
+        manager : firedrake.mg.embedded.TransferManager
+            Transfer manager, should conform to the TransferManager interface.
+
+        Raises
+        ------
+        ValueError
+            if called after the transfer manager is setup.
         """
         self._ctx.transfer_manager = manager
 
@@ -630,30 +648,37 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
 
 
 class LinearVariationalProblem(NonlinearVariationalProblem):
-    r"""Linear variational problem a(u, v) = L(v)."""
+    r"""Linear variational problem a(u, v) = L(v).
+
+    Parameters
+    ----------
+    a : ufl.BaseForm | firedrake.slate.slate.TensorBase
+        The bilinear form.
+    L : ufl.BaseForm | firedrake.slate.slate.TensorBase | int
+        The linear form.
+    u : firedrake.function.Function
+        The :class:`firedrake.function.Function` to which the solution will be
+        assigned.
+    bcs : firedrake.bcs.BCBase | firedrake.bcs.EquationBC | list | tuple | None
+        The boundary conditions (optional).
+    aP : ufl.BaseForm | firedrake.slate.slate.TensorBase | None
+        An optional operator to assemble to precondition the system (if not provided
+        a preconditioner may be computed from ``a``).
+    form_compiler_parameters : dict | None
+        Parameters to pass to the form compiler (optional).
+    constant_jacobian : bool
+        (optional) flag indicating that the Jacobian is constant (i.e. does not
+        depend on varying fields). If your Jacobian does not change, set this flag
+        to ``True``.
+    restrict : bool
+        (optional) If `True`, use restricted function spaces, that exclude Dirichlet
+        boundary condition nodes, internally for the test and trial spaces.
+    """
 
     @PETSc.Log.EventDecorator()
     def __init__(self, a, L, u, bcs=None, aP=None,
                  form_compiler_parameters=None,
                  constant_jacobian=False, restrict=False):
-        r"""
-        :param a: the bilinear form
-        :param L: the linear form
-        :param u: the :class:`firedrake.function.Function` to which the solution will be assigned
-        :param bcs: the boundary conditions (optional)
-        :param aP: an optional operator to assemble to precondition
-                 the system (if not provided a preconditioner may be
-                 computed from ``a``)
-        :param dict form_compiler_parameters: parameters to pass to the form
-            compiler (optional)
-        :param constant_jacobian: (optional) flag indicating that the
-                 Jacobian is constant (i.e. does not depend on
-                 varying fields).  If your Jacobian does not change, set
-                 this flag to ``True``.
-        :param restrict: (optional) If `True`, use restricted function spaces,
-            that exclude Dirichlet boundary condition nodes,  internally for
-            the test and trial spaces.
-        """
         # In the linear case, the Jacobian is the equation LHS (J=a).
         # Jacobian is checked in superclass, but let's check L here.
         if isinstance(L, (ufl.BaseForm, slate.slate.TensorBase)):
@@ -672,38 +697,46 @@ class LinearVariationalProblem(NonlinearVariationalProblem):
 class LinearVariationalSolver(NonlinearVariationalSolver):
     r"""Solves a :class:`LinearVariationalProblem`.
 
-    :arg problem: A :class:`LinearVariationalProblem` to solve.
-    :kwarg solver_parameters: Solver parameters to pass to PETSc.
-        This should be a dict mapping PETSc options to values.
-    :kwarg nullspace: an optional :class:`.VectorSpaceBasis` (or
-        :class:`.MixedVectorSpaceBasis`) spanning the null
-        space of the operator.
-    :kwarg transpose_nullspace: as for the nullspace, but used to
-        make the right hand side consistent. If it is not given, an
-        annotated solve takes it to be equal to the nullspace for the
-        adjoint solve. For a nonsymmetric singular operator, pass it,
-        or the adjoint nullspace is wrong.
-    :kwarg options_prefix: an optional prefix used to distinguish
-        PETSc options.  If not provided a unique prefix will be
-        created.  Use this option if you want to pass options
-        to the solver from the command line in addition to
-        through the ``solver_parameters`` dict.
-    :kwarg appctx: A dictionary containing application context that
-        is passed to the preconditioner if matrix-free.
-    :kwarg pre_jacobian_callback: A user-defined function that will
-           be called immediately before Jacobian assembly. This can
-           be used, for example, to update a coefficient function
-           that has a complicated dependence on the unknown solution.
-    :kwarg post_jacobian_callback: As above, but called after the
-           Jacobian has been assembled.
-    :kwarg pre_function_callback: As above, but called immediately
-           before residual assembly.
-    :kwarg post_function_callback: As above, but called immediately
-           after residual assembly.
-    :kwarg pre_apply_bcs: If `True`, the bcs are applied before the solve.
-           Otherwise, the bcs are included as part of the linear system.
+    Parameters
+    ----------
+    problem : LinearVariationalProblem
+        A :class:`LinearVariationalProblem` to solve.
+    solver_parameters : dict | None
+        Solver parameters to pass to PETSc. This should be a dict mapping PETSc options
+        to values.
+    nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        An optional :class:`.VectorSpaceBasis` (or :class:`.MixedVectorSpaceBasis`)
+        spanning the null space of the operator.
+    transpose_nullspace : firedrake.nullspace.VectorSpaceBasis | firedrake.nullspace.MixedVectorSpaceBasis | None
+        As for the nullspace, but used to make the right hand side consistent. If it is
+        not given, an annotated solve takes it to be equal to the nullspace for the
+        adjoint solve. For a nonsymmetric singular operator, pass it, or the adjoint
+        nullspace is wrong.
+    options_prefix : str | None
+        An optional prefix used to distinguish PETSc options. If not provided a unique
+        prefix will be created. Use this option if you want to pass options to the
+        solver from the command line in addition to through the ``solver_parameters``
+        dict.
+    appctx : dict | None
+        A dictionary containing application context that is passed to the preconditioner
+        if matrix-free.
+    pre_jacobian_callback : collections.abc.Callable | None
+        A user-defined function that will be called immediately before Jacobian
+        assembly. This can be used, for example, to update a coefficient function that
+        has a complicated dependence on the unknown solution.
+    post_jacobian_callback : collections.abc.Callable | None
+        As above, but called after the Jacobian has been assembled.
+    pre_function_callback : collections.abc.Callable | None
+        As above, but called immediately before residual assembly.
+    post_function_callback : collections.abc.Callable | None
+        As above, but called immediately after residual assembly.
+    pre_apply_bcs : bool
+        If `True`, the bcs are applied before the solve. Otherwise, the bcs are included
+        as part of the linear system.
 
-    See also :class:`NonlinearVariationalSolver` for nonlinear problems.
+    See Also
+    --------
+    NonlinearVariationalSolver : Solver for nonlinear variational problems.
     """
 
     DEFAULT_SNES_PARAMETERS = {"snes_type": "ksponly"}
@@ -713,6 +746,6 @@ class LinearVariationalSolver(NonlinearVariationalSolver):
 
     def invalidate_jacobian(self):
         r"""
-        Forces the matrix to be reassembled next time it is required.
+        Force the matrix to be reassembled next time it is required.
         """
         self._ctx._jacobian_assembled = False

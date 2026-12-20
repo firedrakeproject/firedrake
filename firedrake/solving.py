@@ -17,8 +17,6 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with DOLFIN. If not, see <http://www.gnu.org/licenses/>.
 
-__all__ = ["solve"]
-
 import warnings
 
 import ufl
@@ -40,6 +38,17 @@ def solve(*args, **kwargs):
     systems or variational problems. The following list explains the
     various ways in which the solve() function can be used.
 
+    Returns
+    -------
+    firedrake.function.Function | None
+        For a variational problem (cases 2 and 3 above), the (possibly
+        adapted) solution :class:`firedrake.function.Function`. This may differ from the
+        ``u`` that was passed in if the solver performed mesh adaptation
+        during the solve. `None` is returned when solving a pre-assembled
+        linear system (case 1 above).
+
+    Examples
+    --------
     *1. Solving linear systems*
 
     A linear system Ax = b may be solved by calling
@@ -55,7 +64,7 @@ def solve(*args, **kwargs):
     to apply and PDEs to solve on the boundaries.
     For the format of ``solver_parameters`` see below.
 
-    Optionally, an argument ``P`` of type :class:`~.MatrixBase` can be passed to
+    Optionally, an argument ``P`` of type :class:`MatrixBase <firedrake.MatrixBase>` can be passed to
     construct any preconditioner from; if none is supplied ``A`` is used to
     construct the preconditioner.
 
@@ -110,7 +119,7 @@ def solve(*args, **kwargs):
 
     The nonlinear solver uses a PETSc SNES object under the hood. To
     pass options to it, use the same options names as you would for
-    pure PETSc code.  See :class:`~.NonlinearVariationalSolver` for more
+    pure PETSc code.  See :class:`.NonlinearVariationalSolver` for more
     details.
 
     .. code-block:: python
@@ -152,15 +161,6 @@ def solve(*args, **kwargs):
 
     To linearise around the initial guess before imposing boundary
     conditions, set the ``pre_apply_bcs`` keyword argument to be False.
-
-    Returns
-    -------
-    firedrake.function.Function or None
-        For a variational problem (cases 2 and 3 above), the (possibly
-        adapted) solution :class:`firedrake.function.Function`. This may differ from the
-        ``u`` that was passed in if the solver performed mesh adaptation
-        during the solve. `None` is returned when solving a pre-assembled
-        linear system (case 1 above).
     """
 
     assert len(args) > 0
@@ -272,11 +272,14 @@ def _la_solve(A, x, b, **kwargs):
            A = assemble(a, bcs=[bc1])
            solve(A, x, b)
 
+    Examples
+    --------
     Example usage:
 
     .. code-block:: python
 
-        _la_solve(A, x, b, solver_parameters=parameters_dict)."""
+        _la_solve(A, x, b, solver_parameters=parameters_dict).
+    """
 
     (P, bcs, solver_parameters, nullspace, nullspace_T, near_nullspace,
      options_prefix, appctx, pre_apply_bcs,
@@ -341,7 +344,7 @@ def _extract_linear_solver_args(*args, **kwargs):
 
 
 def _extract_args(*args, **kwargs):
-    "Extraction of arguments for _solve_varproblem"
+    "Extract arguments for _solve_varproblem."
 
     # Check for use of valid kwargs
     valid_kwargs = ["bcs", "J", "Jp", "objective",
@@ -399,7 +402,7 @@ def _extract_args(*args, **kwargs):
 
 
 def _extract_bcs(bcs):
-    "Extract and check argument bcs"
+    """Extract and check argument bcs."""
     from firedrake.bcs import BCBase, EquationBC
     if bcs is None:
         return ()

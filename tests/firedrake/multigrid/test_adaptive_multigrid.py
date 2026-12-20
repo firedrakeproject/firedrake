@@ -470,7 +470,8 @@ def test_transfers(mh, family, degree):
 
 
 @pytest.mark.parallel([1, 2])
-def test_mg_jacobi(mh):
+@pytest.mark.parametrize("restrict", [False, True])
+def test_mg_jacobi(mh, restrict):
     """Test multigrid with jacobi smoothers"""
     V = FunctionSpace(mh[-1], "CG", 1)
     x = SpatialCoordinate(mh[-1])
@@ -496,7 +497,7 @@ def test_mg_jacobi(mh):
         "mg_coarse_pc_factor_mat_solver_type": "mumps",
     }
 
-    problem = NonlinearVariationalProblem(F, u, bc)
+    problem = NonlinearVariationalProblem(F, u, bc, restrict=restrict)
     solver = NonlinearVariationalSolver(problem, solver_parameters=params)
     solver.solve()
     assert errornorm(u_ex, u) <= 1e-8

@@ -70,7 +70,7 @@ def _autoscale_view(axes, coords):
 
 
 def _point_collection(axes, vertices, colors=None, **kwargs):
-    r"""Draw a collection of round markers at the given points
+    r"""Draw a collection of round markers at the given points.
 
     The markers are sized in points like those of a scatter plot, so their
     paths live in display space and only their offsets are in data
@@ -82,7 +82,7 @@ def _point_collection(axes, vertices, colors=None, **kwargs):
         Axes whose data transform positions the markers.
     vertices : numpy.ndarray
         Array of shape ``(num_points, gdim)`` of point coordinates.
-    colors : optional
+    colors : str | collections.abc.Sequence | numpy.ndarray | None
         Colour or array of colours for the markers. The colours arrive under
         the same keyword that the line collections bounding a 2D mesh take
         them under.
@@ -112,7 +112,7 @@ def _point_collection(axes, vertices, colors=None, **kwargs):
 
 
 def _add_collection(axes, vertices, **kwargs):
-    r"""Draw the mesh entities whose vertices are given and add them to the axes
+    r"""Draw the mesh entities whose vertices are given and add them to the axes.
 
     The shape of ``vertices`` decides how each entity is drawn: entities with a
     single vertex become round markers, those with two vertices become line
@@ -149,7 +149,7 @@ def _add_collection(axes, vertices, **kwargs):
 
 
 def _entity_node_list(cell, dimension):
-    r"""Local node numbers of each entity of the given dimension of a cell
+    r"""Return the local node numbers of each entity of the given dimension of a cell.
 
     The vertices of each entity come out in a cycle around its perimeter. FInAT
     numbers the vertices of a quadrilateral lexicographically, putting 1 and 2
@@ -161,7 +161,7 @@ def _entity_node_list(cell, dimension):
     ----------
     cell : FIAT.reference_element.Cell
         Reference cell whose topology is queried.
-    dimension : int or tuple of int
+    dimension : int | tuple[int, int]
         Dimension of the entities to look up. Tensor product cells index their
         entities by a pair of horizontal and vertical dimensions.
 
@@ -183,10 +183,10 @@ def scatter(vom_or_function: MeshGeometry | Function, axes: matplotlib.axes.Axes
 
     Parameters
     ----------
-    vom_or_function
+    vom_or_function : firedrake.mesh.geometry.MeshGeometry | firedrake.function.Function
         A :func:`.VertexOnlyMesh` or a scalar-valued :class:`firedrake.function.Function` defined on one.
         If a :class:`firedrake.function.Function` is provided, its values are used to colour the points.
-    axes
+    axes : matplotlib.axes.Axes | None
         The axes on which to plot. If not provided, the current active axes are used.
     **kwargs
         Additional keyword arguments passed to :meth:`matplotlib.axes.Axes.scatter`.
@@ -245,7 +245,7 @@ def scatter(vom_or_function: MeshGeometry | Function, axes: matplotlib.axes.Axes
 
 @PETSc.Log.EventDecorator()
 def triplot(mesh, axes=None, interior_kw={}, boundary_kw={}):
-    r"""Plot a mesh colouring marked facet segments
+    r"""Plot a mesh colouring marked facet segments.
 
     Only the exterior facets are coloured. Markers on interior facets are
     ignored, so an internal boundary is drawn like the rest of the interior.
@@ -258,11 +258,21 @@ def triplot(mesh, axes=None, interior_kw={}, boundary_kw={}):
     the markers ``"bottom"`` and ``"top"``. A periodic extrusion identifies
     the bottom with the top, so neither is drawn.
 
-    :arg mesh: mesh to be plotted
-    :arg axes: matplotlib :class:`Axes <matplotlib.axes.Axes>` object on which to plot mesh
-    :arg interior_kw: keyword arguments to apply when plotting the mesh interior
-    :arg boundary_kw: keyword arguments to apply when plotting the mesh boundary
-    :return: list of matplotlib :class:`Collection <matplotlib.collections.Collection>` objects
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        Mesh to be plotted.
+    axes : matplotlib.axes.Axes | None
+        Matplotlib :class:`Axes <matplotlib.axes.Axes>` object on which to plot mesh.
+    interior_kw : dict
+        Keyword arguments to apply when plotting the mesh interior.
+    boundary_kw : dict
+        Keyword arguments to apply when plotting the mesh boundary.
+
+    Returns
+    -------
+    list[matplotlib.collections.Collection]
+        List of matplotlib :class:`Collection <matplotlib.collections.Collection>` objects.
     """
     if mesh.comm.size > 1:
         raise SerialExecutionOnlyError("Firedrake plotting functions can only be used in serial.")
@@ -352,7 +362,7 @@ def triplot(mesh, axes=None, interior_kw={}, boundary_kw={}):
         else:
             subset_dm_idxs = mesh.iter(facet_type, int(marker)).dm_indices
             subset_idxs = dmcommon.section_offsets(
-                mesh._plex_to_entity_numbering_sec(facet_type), subset_dm_idxs
+                mesh._dm_to_entity_numbering_sec(facet_type), subset_dm_idxs
             )
 
         return exterior_facet_nodes_per_exterior_facet[subset_idxs]
@@ -415,48 +425,78 @@ def _plot_2d_field(method_name, function, *args, complex_component="real", **kwa
 
 @PETSc.Log.EventDecorator()
 def tricontourf(function, *args, complex_component="real", **kwargs):
-    r"""Create a filled contour plot of a 2D Firedrake :class:`firedrake.function.Function`
+    r"""Create a filled contour plot of a 2D Firedrake :class:`firedrake.function.Function`.
 
     If the input function is a vector field, the magnitude will be plotted.
 
-    :arg function: the Firedrake :class:`firedrake.function.Function` to plot
-    :arg args: same as for matplotlib :func:`tricontourf <matplotlib.pyplot.tricontourf>`
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :arg kwargs: same as for matplotlib
-    :return: matplotlib :class:`ContourSet <matplotlib.contour.ContourSet>` object
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        The Firedrake :class:`firedrake.function.Function` to plot.
+    *args
+        Same as for matplotlib :func:`tricontourf <matplotlib.pyplot.tricontourf>`.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Same as for matplotlib.
+
+    Returns
+    -------
+    matplotlib.contour.ContourSet
+        Matplotlib :class:`ContourSet <matplotlib.contour.ContourSet>` object.
     """
     return _plot_2d_field("tricontourf", function, *args, complex_component=complex_component, **kwargs)
 
 
 @PETSc.Log.EventDecorator()
 def tricontour(function, *args, complex_component="real", **kwargs):
-    r"""Create a contour plot of a 2D Firedrake :class:`firedrake.function.Function`
+    r"""Create a contour plot of a 2D Firedrake :class:`firedrake.function.Function`.
 
     If the input function is a vector field, the magnitude will be plotted.
 
-    :arg function: the Firedrake :class:`firedrake.function.Function` to plot
-    :arg args: same as for matplotlib :func:`tricontour <matplotlib.pyplot.tricontour>`
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :arg kwargs: same as for matplotlib
-    :return: matplotlib :class:`ContourSet <matplotlib.contour.ContourSet>` object
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        The Firedrake :class:`firedrake.function.Function` to plot.
+    *args
+        Same as for matplotlib :func:`tricontour <matplotlib.pyplot.tricontour>`.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Same as for matplotlib.
+
+    Returns
+    -------
+    matplotlib.contour.ContourSet
+        Matplotlib :class:`ContourSet <matplotlib.contour.ContourSet>` object.
     """
     return _plot_2d_field("tricontour", function, *args, complex_component=complex_component, **kwargs)
 
 
 @PETSc.Log.EventDecorator()
 def tripcolor(function, *args, complex_component="real", **kwargs):
-    r"""Create a pseudo-color plot of a 2D Firedrake :class:`firedrake.function.Function`
+    r"""Create a pseudo-color plot of a 2D Firedrake :class:`firedrake.function.Function`.
 
     If the input function is a vector field, the magnitude will be plotted.
 
-    :arg function: the function to plot
-    :arg args: same as for matplotlib :func:`tripcolor <matplotlib.pyplot.tripcolor>`
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :arg kwargs: same as for matplotlib
-    :return: matplotlib :class:`PolyCollection <matplotlib.collections.PolyCollection>` object
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        The function to plot.
+    *args
+        Same as for matplotlib :func:`tripcolor <matplotlib.pyplot.tripcolor>`.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Same as for matplotlib.
+
+    Returns
+    -------
+    matplotlib.collections.PolyCollection
+        Matplotlib :class:`PolyCollection <matplotlib.collections.PolyCollection>` object.
     """
     kwargs["shading"] = kwargs.get("shading", "gouraud")
     return _plot_2d_field("tripcolor", function, *args, complex_component=complex_component, **kwargs)
@@ -485,16 +525,26 @@ def _trisurf_3d(axes, function, *args, complex_component="real", vmin=None, vmax
 
 @PETSc.Log.EventDecorator()
 def trisurf(function, *args, complex_component="real", **kwargs):
-    r"""Create a 3D surface plot of a 2D Firedrake :class:`firedrake.function.Function`
+    r"""Create a 3D surface plot of a 2D Firedrake :class:`firedrake.function.Function`.
 
     If the input function is a vector field, the magnitude will be plotted.
 
-    :arg function: the Firedrake :class:`firedrake.function.Function` to plot
-    :arg args: same as for matplotlib :meth:`plot_trisurf <mpl_toolkits.mplot3d.axes3d.Axes3D.plot_trisurf>`
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :arg kwargs: same as for matplotlib
-    :return: matplotlib :class:`Poly3DCollection <mpl_toolkits.mplot3d.art3d.Poly3DCollection>` object
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        The Firedrake :class:`firedrake.function.Function` to plot.
+    *args
+        Same as for matplotlib :meth:`plot_trisurf <mpl_toolkits.mplot3d.axes3d.Axes3D.plot_trisurf>`.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Same as for matplotlib.
+
+    Returns
+    -------
+    mpl_toolkits.mplot3d.art3d.Poly3DCollection
+        Matplotlib :class:`Poly3DCollection <mpl_toolkits.mplot3d.art3d.Poly3DCollection>` object.
     """
     axes = kwargs.pop("axes", None)
     if axes is None:
@@ -532,9 +582,9 @@ def quiver(function: Function, *, complex_component: str = "real", **kwargs) -> 
 
     Parameters
     ----------
-    function
+    function : firedrake.function.Function
         The 2D vector field to plot.
-    complex_component
+    complex_component : str
         Which component to plot if the data is complex. Either ``'real'``
         or ``'imag'``. Defaults to ``'real'``.
     **kwargs
@@ -584,16 +634,28 @@ def _step_to_boundary(mesh, x, u, dt, loc_tolerance):
 @PETSc.Log.EventDecorator()
 def streamline(function, point, direction=+1, tolerance=3e-3, loc_tolerance=1e-10,
                complex_component="real"):
-    r"""Generate a streamline of a vector field starting from a point
+    r"""Generate a streamline of a vector field starting from a point.
 
-    :arg function: the Firedrake :class:`firedrake.function.Function` to plot
-    :arg point: the starting point of the streamline
-    :arg direction: either +1 or -1 to integrate forward or backward
-    :arg tolerance: dimensionless tolerance for the RK12 adaptive integration
-    :arg loc_tolerance: tolerance for point location
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :returns: a generator of the position, velocity, and timestep ``(x, v, dt)``
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        The Firedrake :class:`firedrake.function.Function` to plot.
+    point : :data:`numpy.typing.ArrayLike`
+        The starting point of the streamline.
+    direction : int
+        Either +1 or -1 to integrate forward or backward.
+    tolerance : float
+        Dimensionless tolerance for the RK12 adaptive integration.
+    loc_tolerance : float
+        Tolerance for point location.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+
+    Yields
+    ------
+    tuple[numpy.ndarray, numpy.ndarray, float]
+        The position, velocity, and timestep ``(x, v, dt)``.
     """
     mesh = extract_unique_domain(function)
     if mesh.comm.size > 1:
@@ -662,13 +724,14 @@ class Reason(enum.IntEnum):
 
 
 class Streamplotter(object):
+    r"""A generator of a dense set of streamlines of a vector field.
+
+    This class is a utility for the :func:`~firedrake.pyplot.mpl.streamplot`
+    function.
+    """
+
     def __init__(self, function, resolution, min_length, max_time, tolerance,
                  loc_tolerance, *, complex_component="real"):
-        r"""Generates a dense set of streamlines of a vector field
-
-        This class is a utility for the :func:`~firedrake.plot.streamplot`
-        function.
-        """
         self.function = function
         self.resolution = resolution
         self.min_length = min_length
@@ -689,16 +752,17 @@ class Streamplotter(object):
         self.streamlines = []
 
     def _grid_index(self, x):
-        r"""Return the indices in the grid where the given point lies"""
+        r"""Return the indices in the grid where the given point lies."""
         return tuple(((x - self._xmin) / self._r).astype(int))
 
     def _grid_point(self, index):
-        r"""Return the position of the given grid index"""
+        r"""Return the position of the given grid index."""
         return self._xmin + self._r * np.array(index)
 
     def _approx_distance_to_streamlines(self, x):
         r"""Return the approximate distance to the set of streamlines that have
-        been added, capped out to twice the resolution"""
+        been added, capped out to twice the resolution.
+        """
         index = self._grid_index(x)
         g = self._grid[index[0]:index[0] + 2, index[1]:index[1] + 2]
         lx, ly = (x - self._grid_point(index)) / self._r
@@ -706,7 +770,7 @@ class Streamplotter(object):
                 + ly * ((1 - lx) * g[0, 1] + lx * g[1, 1]))
 
     def _compute_chunk(self, start_point, direction):
-        r"""Compute a short segment of a streamline starting at a given point"""
+        r"""Compute a short segment of a streamline starting at a given point."""
         s = [start_point]
         L = 0.
         T = 0.
@@ -743,7 +807,8 @@ class Streamplotter(object):
 
     def _index_of_first_bad_point(self, chunk):
         r"""Return the index of the first point in the chunk that is close to
-        another streamline"""
+        another streamline.
+        """
         for k, x in enumerate(chunk):
             if self._approx_distance_to_streamlines(x) < self.resolution:
                 return k
@@ -804,21 +869,33 @@ class Streamplotter(object):
 def streamplot(function, resolution=None, min_length=None, max_time=None,
                start_width=0.5, end_width=1.5, tolerance=3e-3, loc_tolerance=1e-10,
                seed=None, complex_component="real", **kwargs):
-    r"""Create a streamline plot of a vector field
+    r"""Create a streamline plot of a vector field.
 
-    Similar to matplotlib :func:`streamplot <matplotlib.pyplot.streamplot>`
+    Similar to matplotlib :func:`streamplot <matplotlib.pyplot.streamplot>`.
 
-    :arg function: the Firedrake :class:`firedrake.function.Function` to plot
-    :arg resolution: minimum spacing between streamlines (defaults to domain size / 20)
-    :arg min_length: minimum length of a streamline (defaults to 4x resolution)
-    :arg max_time: maximum time to integrate a streamline
-    :arg start_width: line width at beginning of streamline
-    :arg end_width: line width at end of streamline, to convey direction
-    :arg tolerance: dimensionless tolerance for adaptive ODE integration
-    :arg loc_tolerance: point location tolerance for :meth:`~firedrake.function.Function.at`
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :kwarg kwargs: same as for matplotlib :class:`~matplotlib.collections.LineCollection`
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        The Firedrake :class:`firedrake.function.Function` to plot.
+    resolution : float | None
+        Minimum spacing between streamlines (defaults to domain size / 20).
+    min_length : float | None
+        Minimum length of a streamline (defaults to 4x resolution).
+    max_time : float | None
+        Maximum time to integrate a streamline.
+    start_width : float
+        Line width at beginning of streamline.
+    end_width : float
+        Line width at end of streamline, to convey direction.
+    tolerance : float
+        Dimensionless tolerance for adaptive ODE integration.
+    loc_tolerance : float
+        Point location tolerance for :meth:`~firedrake.function.Function.at`.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Same as for matplotlib :class:`~matplotlib.collections.LineCollection`.
     """
     if function.ufl_shape != (2,):
         raise ValueError("Streamplot only defined for 2D vector fields!")
@@ -943,15 +1020,26 @@ matplotlib.legend.Legend.update_default_handler_map(
 
 @PETSc.Log.EventDecorator()
 def plot(function, *args, num_sample_points=10, complex_component="real", **kwargs):
-    r"""Plot a 1D Firedrake :class:`firedrake.function.Function`
+    r"""Plot a 1D Firedrake :class:`firedrake.function.Function`.
 
-    :arg function: The :class:`firedrake.function.Function` to plot
-    :arg args: same as for matplotlib :func:`plot <matplotlib.pyplot.plot>`
-    :arg num_sample_points: number of sample points for high-degree functions
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :arg kwargs: same as for matplotlib :class:`PathPatch <matplotlib.patches.PathPatch>`
-    :return: list of matplotlib :class:`Line2D <matplotlib.lines.Line2D>`
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        The :class:`firedrake.function.Function` to plot.
+    *args
+        Same as for matplotlib :func:`plot <matplotlib.pyplot.plot>`.
+    num_sample_points : int
+        Number of sample points for high-degree functions.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Same as for matplotlib :class:`PathPatch <matplotlib.patches.PathPatch>`.
+
+    Returns
+    -------
+    list[matplotlib.lines.Line2D]
+        List of matplotlib :class:`Line2D <matplotlib.lines.Line2D>`.
     """
 
     axes = kwargs.pop("axes", None)
@@ -1000,9 +1088,12 @@ def plot(function, *args, num_sample_points=10, complex_component="real", **kwar
 
 
 def _bezier_calculate_points(function):
-    """Calculate points values for a function used for bezier plotting
+    """Calculate points values for a function used for bezier plotting.
 
-    :arg function: 1D Function with 1 < deg < 4
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        1D Function with 1 < deg < 4.
     """
     Q = function.function_space()
     deg = Q.ufl_element().degree()
@@ -1022,14 +1113,24 @@ def _bezier_calculate_points(function):
 
 def _bezier_plot(function, axes, complex_component="real", **kwargs):
     """Plot a 1D function on a function space with order no more than 4 using
-    Bezier curves within each cell
+    Bezier curves within each cell.
 
-    :arg function: 1D :class:`firedrake.function.Function` to plot
-    :arg axes: :class:`Axes <matplotlib.axes.Axes>` for plotting
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :arg kwargs: additional key work arguments to plot
-    :return: matplotlib :class:`PathPatch <matplotlib.patches.PathPatch>`
+    Parameters
+    ----------
+    function : firedrake.function.Function
+        1D :class:`firedrake.function.Function` to plot.
+    axes : matplotlib.axes.Axes
+        :class:`Axes <matplotlib.axes.Axes>` for plotting.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Additional keyword arguments to plot.
+
+    Returns
+    -------
+    matplotlib.patches.PathPatch
+        Matplotlib :class:`PathPatch <matplotlib.patches.PathPatch>`.
     """
     deg = function.function_space().ufl_element().degree()
     mesh = function.function_space().mesh()
@@ -1070,14 +1171,21 @@ def _bezier_plot(function, axes, complex_component="real", **kwargs):
 
 
 def _interp_bezier(pts, num_cells, axes, complex_component="real", **kwargs):
-    """Interpolate points of a 1D function into piece-wise Bezier curves
+    """Interpolate points of a 1D function into piece-wise Bezier curves.
 
-    :arg pts: Points of the 1D function evaluated by _calculate_one_dim_points
-    :arg num_cells: Number of cells containing the points
-    :arg axes: Axes to be plotted on
-    :kwarg complex_component: If plotting complex data, which
-        component? (``'real'`` or ``'imag'``). Default is ``'real'``.
-    :arg kwargs: Addition key word argument for plotting
+    Parameters
+    ----------
+    pts : numpy.ndarray
+        Points of the 1D function evaluated by _calculate_one_dim_points.
+    num_cells : int
+        Number of cells containing the points.
+    axes : matplotlib.axes.Axes
+        Axes to be plotted on.
+    complex_component : str
+        If plotting complex data, which component?
+        (``'real'`` or ``'imag'``). Default is ``'real'``.
+    **kwargs
+        Additional keyword argument for plotting.
     """
     pts = pts.T.reshape(num_cells, -1, 2)
     vertices = np.array([]).reshape(-1, 2)

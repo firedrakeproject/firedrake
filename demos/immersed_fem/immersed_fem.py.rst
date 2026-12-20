@@ -10,7 +10,7 @@ the creation the same mesh, three different ways:
 * Using OpenCASCADE through Gmsh
   
 For more details about Gmsh, please
-refer to the `Gmsh documentation <http://gmsh.info/#Documentation>`_.
+refer to the `Gmsh documentation <https://gmsh.info/#Documentation>`_.
 The Gmsh syntax used in this document is for Gmsh version 4.4.1.
 
 .. code-block:: python

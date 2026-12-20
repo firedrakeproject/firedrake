@@ -74,7 +74,7 @@ def manufacture_solution(V):
     # eigenmode.  This stresses the preconditioner much more.  e.g. 10
     # iterations of ilu fails to converge this problem sufficiently.
     x = SpatialCoordinate(V.mesh())
-    f = function.Function(V)
+    f = Function(V)
     f.interpolate(-0.5*pi*pi*(4*cos(pi*x[0]) - 5*cos(pi*x[0]*0.5) + 2)*sin(pi*x[1]))
 
     exact = Function(V[-1])
@@ -92,7 +92,7 @@ def run_poisson(solver_type, rhs_type="form"):
 
     V = FunctionSpace(mh[-1], 'CG', 2)
     exact, f = manufacture_solution(V)
-    u = function.Function(V)
+    u = Function(V)
     v = TestFunction(V)
 
     L = inner(f, v)*dx
@@ -159,7 +159,7 @@ def test_preconditioner_coarsening(solver_type):
     bcs = DirichletBC(V, 0.0, (1, 2, 3, 4))
     L = inner(alpha * f, v)*dx
 
-    uh = function.Function(V)
+    uh = Function(V)
     parameters = solver_parameters(solver_type)
     parameters.update({
         "snes_type": "ksponly",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from textwrap import dedent
 from functools import cached_property, partial
 from itertools import chain, product
@@ -8,6 +9,7 @@ from firedrake.preconditioners.base import PCBase
 from firedrake.preconditioners.facet_split import restricted_dofs, split_dofs
 from firedrake.formmanipulation import ExtractSubBlock
 from firedrake.functionspace import FunctionSpace
+from firedrake.functionspaceimpl import WithGeometry
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
 from firedrake.cython.dmcommon import get_preallocation
@@ -24,6 +26,7 @@ from pyop3.cc import load
 from pyop3.mpi import COMM_SELF
 from pyop3.pyop2_utils import as_tuple
 from pyop3.cache import serial_cache
+from pyop3.compile.loopy import LOOPY_LANG_VERSION, LOOPY_TARGET
 from tsfc.ufl_utils import extract_firedrake_constants
 from firedrake.tsfc_interface import compile_form
 
@@ -40,9 +43,6 @@ import numpy
 import ctypes
 import os
 import tempfile
-
-
-__all__ = ("FDMPC", "PoissonFDMPC")
 
 
 class FDMPC(PCBase):
@@ -173,20 +173,32 @@ class FDMPC(PCBase):
 
     @PETSc.Log.EventDecorator("FDMPrealloc")
     def allocate_matrix(self, Amat, V, J, bcs, fcp, pmat_type, use_static_condensation, use_amat):
-        """
-        Allocate the FDM sparse preconditioner.
+        """Allocate the FDM sparse preconditioner.
 
-        :arg Amat: the original Jacobian :class:`PETSc.Mat`
-        :arg V: the :class:`.FunctionSpace` of the form arguments
-        :arg J: the Jacobian bilinear form
-        :arg bcs: an iterable of boundary conditions on V
-        :arg fcp: form compiler parameters to assemble coefficients
-        :arg pmat_type: the `PETSc.Mat.Type` for the blocks in the diagonal
-        :arg use_static_condensation: are we assembling the statically-condensed Schur complement on facets?
-        :arg use_amat: are we computing the Schur complement exactly?
+        Parameters
+        ----------
+        Amat : petsc4py.PETSc.Mat
+            The original Jacobian :class:`petsc4py.PETSc.Mat`.
+        V : firedrake.functionspaceimpl.WithGeometry
+            The :class:`.FunctionSpace` of the form arguments.
+        J : ufl.Form
+            The Jacobian bilinear form.
+        bcs : collections.abc.Iterable[firedrake.bcs.BCBase]
+            An iterable of boundary conditions on V.
+        fcp : dict | None
+            Form compiler parameters to assemble coefficients.
+        pmat_type : petsc4py.PETSc.Mat.Type
+            The `petsc4py.PETSc.Mat.Type` for the blocks in the diagonal.
+        use_static_condensation : bool
+            Are we assembling the statically-condensed Schur complement on facets?
+        use_amat : bool
+            Are we computing the Schur complement exactly?
 
-        :returns: 3-tuple with the Jacobian :class:`PETSc.Mat`, the
-                  preconditioner :class:`PETSc.Mat`, and a list of assembly callables
+        Returns
+        -------
+        tuple[petsc4py.PETSc.Mat, petsc4py.PETSc.Mat, list[collections.abc.Callable]]
+            3-tuple with the Jacobian :class:`petsc4py.PETSc.Mat`, the
+            preconditioner :class:`petsc4py.PETSc.Mat`, and a list of assembly callables.
         """
         symmetric = pmat_type.endswith("sbaij")
         ifacet = [i for i, Vsub in enumerate(V) if is_restricted(Vsub.finat_element)[1]]
@@ -354,94 +366,132 @@ class FDMPC(PCBase):
 
     def condense(self, A, J, bcs, fcp, pc_type="icc"):
         """Construct block matrices used for matrix-free static condensation.
+
         The inversion of the interior-interior block is replaced with a local
         KSP object that is reused on each cell within an MPI rank.
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The matrix to statically condense.
         J : ufl.Form
             The bilinear form to statically condense.
-        bcs : .BCBase[]
+        bcs : collections.abc.Iterable[firedrake.bcs.BCBase]
             An iterable of boundary conditions to apply on ``A``.
         fcp : dict
             The form compiler parameters.
-        pc_type : PETSc.PC.Type
+        pc_type : petsc4py.PETSc.PC.Type
             The preconditioner type for the interior solver.
 
         Returns
         -------
-        Smat : PETSc.Mat
+        Smat : petsc4py.PETSc.Mat
             A matrix with the original blocks of ``A``, except that
             the matrix-free Schur complement replaces the interface-interface block.
         Pmat : dict
             A dict mapping pairs of function spaces to the preconditioner blocks
             ``[[inv(A00), A01], [A10, inv(S)]]``.
         """
-        raise NotImplementedError
-        # Smats = {}
-        # V = J.arguments()[0].function_space()
-        # V0 = next((Vi for Vi in V if is_restricted(Vi.finat_element)[0]), None)
-        # V1 = next((Vi for Vi in V if is_restricted(Vi.finat_element)[1]), None)
-        # if V0 is None:
-        #     V0 = V.reconstruct(element=restrict_element(self.embedding_element, "interior"))
-        # if V1 is None:
-        #     V1 = V.reconstruct(element=restrict_element(self.embedding_element, "facet"))
-        # if len(V) == 1:
-        #     J00 = J(*(t.reconstruct(function_space=V0) for t in J.arguments()))
-        # elif len(V) == 2:
-        #     J00 = ExtractSubBlock().split(J, argument_indices=(V0.index, V0.index))
-        #     ises = V.field_ises
-        #     Smats[V[0], V[1]] = A.createSubMatrix(ises[0], ises[1])
-        #     Smats[V[1], V[0]] = A.createSubMatrix(ises[1], ises[0])
-        #     unindexed = {Vsub: Vsub.collapse() for Vsub in V}
-        #     bcs = tuple(bc.reconstruct(V=unindexed[bc.function_space()], g=0) for bc in bcs)
-        # else:
-        #     raise ValueError("Expecting at most 2 components")
-        #
-        # Pmats = dict(Smats)
-        # C0 = self.assemble_reference_tensor(V0)
-        # R0 = self.assemble_reference_tensor(V0, transpose=True)
-        #
-        # A0 = TripleProductKernel(R0, self._element_mass_matrix, C0)
-        # K0 = InteriorSolveKernel(A0, J00, fcp=fcp, pc_type=pc_type)
-        # K1 = ImplicitSchurComplementKernel(K0)
-        # kernels = {V0: K0, V1: K1}
-        # comm = self.comm
-        # args = [self.coefficients["cell"], V0.mesh().coordinates, *J00.coefficients(), *extract_firedrake_constants(J00)]
-        # args_acc = [arg.dat(op2.READ, arg.cell_node_map()) for arg in args]
-        # for Vsub in V:
-        #     K = kernels[Vsub]
-        #     x = Function(Vsub)
-        #     y = Function(Vsub)
-        #     sizes = (Vsub.template_vec.getSizes(),) * 2
-        #     raise NotImplementedError
-        #     parloop = op2.ParLoop(K.kernel(), Vsub.mesh().cell_set,
-        #                           op3.OpaqueTerminal(op3.PetscMatBuffer(K.result, comm=V.comm)),
-        #                           *args_acc,
-        #                           x.dat(op2.READ, x.cell_node_map()),
-        #                           y.dat(op2.INC, y.cell_node_map()))
-        #     ctx = PythonMatrixContext(parloop, x, y, bcs=bcs)
-        #     Smats[Vsub, Vsub] = PETSc.Mat().createPython(sizes, context=ctx, comm=comm)
-        #     if Vsub == V0:
-        #         Pmats[Vsub, Vsub] = Smats[Vsub, Vsub]
-        #         Smats[Vsub, Vsub] = A.createSubMatrix(ises[Vsub.index], ises[Vsub.index])
-        # Smat = Smats[V, V] if len(V) == 1 else PETSc.Mat().createNest([[Smats[Vrow, Vcol] for Vcol in V] for Vrow in V], comm=comm)
-        # return Smat, Pmats
+        Smats = {}
+        V = J.arguments()[0].function_space()
+        V0 = next((Vi for Vi in V if is_restricted(Vi.finat_element)[0]), None)
+        V1 = next((Vi for Vi in V if is_restricted(Vi.finat_element)[1]), None)
+        if V0 is None:
+            V0 = V.reconstruct(element=restrict_element(self.embedding_element, "interior"))
+        if V1 is None:
+            V1 = V.reconstruct(element=restrict_element(self.embedding_element, "facet"))
+        if len(V) == 1:
+            J00 = J(*(t.reconstruct(function_space=V0) for t in J.arguments()))
+        elif len(V) == 2:
+            J00 = ExtractSubBlock().split(J, argument_indices=(V0.index, V0.index))
+            ises = V.field_ises
+            Smats[V[0], V[1]] = A.createSubMatrix(ises[0], ises[1])
+            Smats[V[1], V[0]] = A.createSubMatrix(ises[1], ises[0])
+            unindexed = {Vsub: Vsub.collapse() for Vsub in V}
+            bcs = tuple(bc.reconstruct(V=unindexed[bc.function_space()], g=0) for bc in bcs)
+        else:
+            raise ValueError("Expecting at most 2 components")
+
+        Pmats = dict(Smats)
+        C0 = self.assemble_reference_tensor(V0)
+        R0 = self.assemble_reference_tensor(V0, transpose=True)
+
+        A0 = TripleProductKernel(R0, self._element_mass_matrix, C0)
+        K0 = InteriorSolveKernel(A0, J00, fcp=fcp, pc_type=pc_type)
+        K1 = ImplicitSchurComplementKernel(K0)
+        kernels = {V0: K0, V1: K1}
+        comm = self.comm
+        loop_index = V0.mesh().iter("cell")
+        cell_coefficients = pack(self.coefficients["cell"], loop_index)
+        form_args = [V0.mesh().coordinates, *J00.coefficients(), *extract_firedrake_constants(J00)]
+        packed_form_args = [pack(arg, loop_index) for arg in form_args]
+        for Vsub in V:
+            K = kernels[Vsub]
+            x = Function(Vsub)
+            y = Function(Vsub)
+            sizes = (Vsub.template_vec.getSizes(),) * 2
+            cell_x = pack(x, loop_index)
+            cell_y = pack(y, loop_index)
+            # Use TSFC's shapes for the form arguments because the size of a
+            # packed Constant can be symbolic.
+            loopy_args = [
+                loopy.ValueArg("ksp", dtype=op3.dtypes.OpaqueType("KSP")),
+                loopy.GlobalArg("coefficients", dtype=ScalarType, shape=(cell_coefficients.size,)),
+                *K.ctx_args,
+                loopy.GlobalArg("input", dtype=ScalarType, shape=(cell_x.size,)),
+                loopy.GlobalArg("output", dtype=ScalarType, shape=(cell_y.size,)),
+            ]
+            insn = loopy.CInstruction(
+                (), K.code, read_variables=frozenset(arg.name for arg in loopy_args), assignees=("output",),
+            )
+            loopy_kernel = loopy.make_kernel(
+                [], [insn], loopy_args, name=K.name, target=LOOPY_TARGET, lang_version=LOOPY_LANG_VERSION,
+                preambles=[
+                    ("20_petscksp", "#include <petscksp.h>"),
+                    ("50_preambles", MAT_SET_VALUES_ARRAY),
+                    ("60_matmult", K.matmult_struct),
+                ],
+            )
+            intents = (op3.READ,) * (len(loopy_args) - 1) + (op3.INC,)
+            kernel = op3.Function(loopy_kernel, intents, libraries=(op3.cc.LIBPETSC,))
+            parloop = op3.loop(
+                loop_index,
+                kernel(
+                    *K.make_args(comm=comm),
+                    cell_coefficients,
+                    *packed_form_args,
+                    cell_x,
+                    cell_y,
+                ),
+            )
+            ctx = PythonMatrixContext(parloop, x, y, bcs=bcs)
+            Smats[Vsub, Vsub] = PETSc.Mat().createPython(sizes, context=ctx, comm=comm)
+            if Vsub == V0:
+                Pmats[Vsub, Vsub] = Smats[Vsub, Vsub]
+                Smats[Vsub, Vsub] = A.createSubMatrix(ises[Vsub.index], ises[Vsub.index])
+        Smat = Smats[V, V] if len(V) == 1 else PETSc.Mat().createNest([[Smats[Vrow, Vcol] for Vcol in V] for Vrow in V], comm=comm)
+        return Smat, Pmats
 
     @PETSc.Log.EventDecorator("FDMCoefficients")
     def assemble_coefficients(self, J, fcp, block_diagonal=False):
-        """
-        Obtain coefficients for the auxiliary operator as the diagonal of a
+        """Obtain coefficients for the auxiliary operator as the diagonal of a
         weighted mass matrix in broken(V^k) * broken(V^{k+1}).
+
         See Section 3.2 of Brubeck2024.
 
-        :arg J: the Jacobian bilinear :class:`ufl.Form`,
-        :arg fcp: form compiler parameters to assemble the diagonal of the mass matrices.
-        :arg block_diagonal: are we assembling the block diagonal of the mass matrices?
+        Parameters
+        ----------
+        J : ufl.Form
+            The Jacobian bilinear :class:`ufl.Form`.
+        fcp : dict | None
+            Form compiler parameters to assemble the diagonal of the mass matrices.
+        block_diagonal : bool
+            Are we assembling the block diagonal of the mass matrices?
 
-        :returns: a 2-tuple of a dict of coefficients and a list of assembly callables.
+        Returns
+        -------
+        tuple[dict, list[collections.abc.Callable]]
+            A 2-tuple of a dict of coefficients and a list of assembly callables.
         """
         assembly_callables = []
         # Basic idea: take the original bilinear form and
@@ -537,14 +587,21 @@ class FDMPC(PCBase):
 
     @PETSc.Log.EventDecorator("FDMRefTensor")
     def assemble_reference_tensor(self, V, transpose=False, sort_interior=False):
-        """
-        Return the reference tensor used in the diagonal factorisation of the
-        sparse cell matrices.  See Section 3.2 of Brubeck2024.
+        """Return the reference tensor used in the diagonal factorisation of the
+        sparse cell matrices.
 
-        :arg V: a :class:`.FunctionSpace`
+        See Section 3.2 of Brubeck2024.
 
-        :returns: a :class:`PETSc.Mat` interpolating V^k * d(V^k) onto
-                  broken(V^k) * broken(V^{k+1}) on the reference element.
+        Parameters
+        ----------
+        V : firedrake.functionspaceimpl.WithGeometry
+            A :class:`.FunctionSpace`.
+
+        Returns
+        -------
+        petsc4py.PETSc.Mat
+            A :class:`petsc4py.PETSc.Mat` interpolating V^k * d(V^k) onto
+            broken(V^k) * broken(V^{k+1}) on the reference element.
         """
         bsize = V.block_size
         fe = V.finat_element
@@ -716,11 +773,11 @@ class FDMPC(PCBase):
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The (initialized) matrix to assemble.
-        Vrow : FunctionSpace
+        Vrow : firedrake.functionspaceimpl.WithGeometry
             The test space.
-        Vcol : FunctionSpace
+        Vcol : firedrake.functionspaceimpl.WithGeometry
             The trial space.
         """
         key = (Vrow.ufl_element(), Vcol.ufl_element())
@@ -784,6 +841,22 @@ class FDMPC(PCBase):
         assembler(**arg_replace_map)
 
 
+# C code that overwrites the nonzero values of a SeqAIJ matrix with an array
+MAT_SET_VALUES_ARRAY = dedent("""
+    static inline PetscErrorCode MatSetValuesArray(Mat A, const PetscScalar *restrict values) {
+        PetscBool done;
+        PetscInt m;
+        const PetscInt *ai;
+        PetscScalar *vals;
+        PetscCall(MatGetRowIJ(A, 0, PETSC_FALSE, PETSC_FALSE, &m, &ai, NULL, &done));
+        PetscCall(MatSeqAIJGetArrayWrite(A, &vals));
+        PetscCall(PetscMemcpy(vals, values, ai[m] * sizeof(*vals)));
+        PetscCall(MatSeqAIJRestoreArrayWrite(A, &vals));
+        PetscCall(MatRestoreRowIJ(A, 0, PETSC_FALSE, PETSC_FALSE, &m, &ai, NULL, &done));
+        return PETSC_SUCCESS;
+    }""")
+
+
 class ElementKernel:
     """Base class for sparse element kernel builders.
     By default, it inserts the same matrix on each cell."""
@@ -809,14 +882,17 @@ class ElementKernel:
 
     def __init__(self, A, name=None):
         self.result = A
-        self.mats = [self.result]
+        self.petsc_args = [self.result]
         self.name = name or type(self).__name__
-        self.rules = {}
 
-    def make_args(self, *mats: PETSc.Mat, comm: MPI.Comm) -> tuple[op3.OpaqueTerminal, ...]:
+    def make_args(self, *petsc_args: PETSc.Object, comm: MPI.Comm) -> tuple[op3.OpaqueTerminal, ...]:
         return tuple(
-            op3.OpaqueTerminal(op3.PetscMatBuffer(mat, comm=comm))
-            for mat in chain(mats, self.mats)
+            op3.OpaqueTerminal(
+                op3.PetscMatBuffer(arg, comm=comm)
+                if isinstance(arg, PETSc.Mat)
+                else op3.OpaqueObject(arg, op3.dtypes.OpaqueType(arg.klass), comm=comm)
+            )
+            for arg in chain(petsc_args, self.petsc_args)
         )
 
     def kernel(self, mat_type="aij", on_diag=False, addv=None):
@@ -826,19 +902,7 @@ class ElementKernel:
         code = self._kernel_code(indices[0], indices[-1], addv)
         preambles = []
         if "MatSetValuesArray" in code:
-            preambles.append(dedent("""
-                static inline PetscErrorCode MatSetValuesArray(Mat A, const PetscScalar *restrict values) {
-                    PetscBool done;
-                    PetscInt m;
-                    const PetscInt *ai;
-                    PetscScalar *vals;
-                    PetscCall(MatGetRowIJ(A, 0, PETSC_FALSE, PETSC_FALSE, &m, &ai, NULL, &done));
-                    PetscCall(MatSeqAIJGetArrayWrite(A, &vals));
-                    PetscCall(PetscMemcpy(vals, values, ai[m] * sizeof(*vals)));
-                    PetscCall(MatSeqAIJRestoreArrayWrite(A, &vals));
-                    PetscCall(MatRestoreRowIJ(A, 0, PETSC_FALSE, PETSC_FALSE, &m, &ai, NULL, &done));
-                    return PETSC_SUCCESS;
-                }"""))
+            preambles.append(MAT_SET_VALUES_ARRAY)
         if mat_type != "matfree":
             preambles.append(dedent("""
                 static inline PetscErrorCode MatSetValuesLocalSparse(const Mat A, const Mat B,
@@ -951,7 +1015,7 @@ PetscCallVoid(MatSetValuesLocalSparse(A, B, {rows}, {cols}, {addv:d}));"""
         result = self.condense()
         result.axpy(1.0, self.submats[0])
         super().__init__(result, name=name)
-        self.mats.extend(self.submats)
+        self.petsc_args.extend(self.submats)
 
     def condense(self, result=None):
         return result
@@ -981,7 +1045,7 @@ class SchurComplementPattern(SchurComplementKernel):
         """)
 
     def condense(self, result=None):
-        """Pad with zeros the statically condensed pattern"""
+        """Pad the statically condensed pattern with zeros."""
         if result is None:
             _, A10, A01, A00 = self.submats
             result = A10.matMatMult(A00, A01, result=result)
@@ -1264,22 +1328,24 @@ def matmult_kernel_code(a, prefix="form", fcp=None, matshell=False):
         The bilinear form.
     prefix : str
         The kernel prefix.
-    fcp : dict
+    fcp : dict | None
         The form compiler parameters.
     matshell : bool
-        A flag to wrap the kernel with a :class:`PETSc.Mat` of type shell.
+        A flag to wrap the kernel with a :class:`petsc4py.PETSc.Mat` of type shell.
         This is used for the local matrix-free KSP for the interior solve.
 
     Returns
     -------
     matmult_struct : str
         The C code to compute the matrix-vector product.
-    matmult_call : callable
+    matmult_call : collections.abc.Callable
         - ``x``: the pointer name of the input vector (`str`).
         - ``y``: the pointer name of the output vector (`str`).
+
         A lambda to generate the C code calling the matrix-vector product.
-    ctx_struct : str
-        The signature of the kernel.
+    ctx_args : tuple[loopy.ArrayArg, ...]
+        The kernel arguments that hold the coordinates,
+        the coefficients, and the constants of the form.
     ctx_pack : str
         Code to update the coefficient array pointers to be called before
         applying the matshell.
@@ -1287,28 +1353,32 @@ def matmult_kernel_code(a, prefix="form", fcp=None, matshell=False):
     cache = a._cache.setdefault("fdm_kernels", {})
     key = (prefix,)
     try:
-        matmult_struct, matmult_call, ctx_struct, ctx_pack = cache[key]
+        matmult_struct, matmult_call, ctx_args, ctx_pack = cache[key]
     except KeyError:
         v, u = a.arguments()
         V = u.function_space()
         F = a(v, ufl.Coefficient(V))
         kernels = compile_form(F, prefix, parameters=fcp)
-        kernel = kernels[-1].kinfo.kernel
-        nargs = len(kernel.arguments) - len(a.arguments())
+        kinfo = kernels[-1].kinfo
+        kernel_name = kinfo.kernel.code.default_entrypoint.name
+        nargs = len(kinfo.arguments) - len(a.arguments())
         ncoef = nargs - len(extract_firedrake_constants(F))
 
-        matmult_struct = cache_generate_code(kernel, V.comm)
-        matmult_struct = matmult_struct.replace("void "+kernel.name, "static void "+kernel.name)
+        matmult_struct = cache_generate_code(kinfo.kernel, V.comm)
+        matmult_struct = matmult_struct.replace("void "+kernel_name, "static void "+kernel_name)
 
         ctx_coeff = "".join(f"appctx[{i}], " for i in range(ncoef))
         ctx_const = "".join(f", appctx[{i}]" for i in range(ncoef, nargs))
-        matmult_call = lambda x, y: f"{kernel.name}({y}, {ctx_coeff}{x}{ctx_const});"
+        matmult_call = lambda x, y: f"{kernel_name}({y}, {ctx_coeff}{x}{ctx_const});"
 
-        ctx_struct = "".join(f"const PetscScalar *restrict c{i}, " for i in range(nargs))
-        ctx_pointers = ", ".join(f"c{i}" for i in range(nargs))
-        ctx_pack = f"const PetscScalar *appctx[{nargs}] = {{ {ctx_pointers} }};"
+        loopy_args = kinfo.kernel.code.default_entrypoint.args
+        ctx_args = tuple(
+            arg.copy(name=f"c{i}")
+            for i, arg in enumerate(chain(loopy_args[1:ncoef + 1], loopy_args[ncoef + 2:]))
+        )
+        ctx_pack = f"const PetscScalar *appctx[{nargs}] = {{ {', '.join(arg.name for arg in ctx_args)} }};"
 
-        cache[key] = (matmult_struct, matmult_call, ctx_struct, ctx_pack)
+        cache[key] = (matmult_struct, matmult_call, ctx_args, ctx_pack)
 
     if matshell:
         matmult_struct += dedent(f"""
@@ -1324,40 +1394,12 @@ def matmult_kernel_code(a, prefix="form", fcp=None, matshell=False):
                 PetscCall(VecRestoreArray(Y, &y));
                 return PETSC_SUCCESS;
             }}""")
-    return matmult_struct, matmult_call, ctx_struct, ctx_pack
+    return matmult_struct, matmult_call, ctx_args, ctx_pack
 
 
 class InteriorSolveKernel(ElementKernel):
     """Kernel builder that solves the interior block using a local KSP
     across cells owned by an MPI rank."""
-
-    def _kernel_code(self, rows: str, cols: str, addv: PETSc.InsertMode) -> str:
-        """Return the C code for the element kernel."""
-        return f"""
-{self.rules["A_struct"]}
-PetscErrorCode {self.name}(const KSP ksp,
-                        const PetscScalar *restrict coefficients,
-                        {self.rules["ctx_struct"]}
-                        const PetscScalar *restrict y,
-                        PetscScalar *restrict x){{
-    {self.rules["ctx_pack"]}
-    PetscInt m;
-    Mat A, B, C;
-    Vec X, Y;
-    PetscCall(KSPGetOperators(ksp, &A, &B));
-    PetscCall(MatShellSetContext(A, &appctx));
-    PetscCall(MatShellSetOperation(A, MATOP_MULT, (void(*)(void))A_interior));
-    PetscCall(MatProductGetMats(B, NULL, &C, NULL));
-    PetscCall(MatSetValuesArray(C, coefficients));
-    PetscCall(MatProductNumeric(B));
-    PetscCall(MatGetSize(B, &m, NULL));
-    PetscCall(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, y, &Y));
-    PetscCall(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, x, &X));
-    PetscCall(KSPSolve(ksp, Y, X));
-    PetscCall(VecDestroy(&X));
-    PetscCall(VecDestroy(&Y));
-    return PETSC_SUCCESS;
-}}"""
 
     def __init__(self, kernel, form, name=None, prefix="interior_", fcp=None, pc_type="icc"):
         self.child = kernel
@@ -1386,67 +1428,37 @@ PetscErrorCode {self.name}(const KSP ksp,
         ksp.setTolerances(rtol=rtol, atol=atol)
         ksp.setFromOptions()
         ksp.setUp()
+        A_struct, _, ctx_args, ctx_pack = matmult_kernel_code(self.form, prefix="A_interior", fcp=self.fcp, matshell=True)
         super().__init__(ksp, name=name)
-        A_struct, _, ctx_struct, ctx_pack = matmult_kernel_code(self.form, prefix="A_interior", fcp=self.fcp, matshell=True)
-        rules = dict(A_struct=A_struct, ctx_struct=ctx_struct, ctx_pack=ctx_pack)
-        self.rules.update(rules)
+        self.matmult_struct = A_struct
+        self.ctx_args = ctx_args
+        self.code = dedent(f"""
+            {ctx_pack}
+            PetscInt m;
+            Mat A, B, C;
+            Vec X, Y;
+            PetscCallVoid(KSPGetOperators(ksp, &A, &B));
+            PetscCallVoid(MatShellSetContext(A, &appctx));
+            PetscCallVoid(MatShellSetOperation(A, MATOP_MULT, (void(*)(void))A_interior));
+            PetscCallVoid(MatProductGetMats(B, NULL, &C, NULL));
+            PetscCallVoid(MatSetValuesArray(C, coefficients));
+            PetscCallVoid(MatProductNumeric(B));
+            PetscCallVoid(MatGetSize(B, &m, NULL));
+            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, input, &Y));
+            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, m, output, &X));
+            PetscCallVoid(KSPSolve(ksp, Y, X));
+            PetscCallVoid(VecDestroy(&X));
+            PetscCallVoid(VecDestroy(&Y));""")
 
 
 class ImplicitSchurComplementKernel(ElementKernel):
     """Kernel builder that applies the matrix-free Schur complement matvec
     reusing a local KSP to invert the interior blocks."""
 
-    def _kernel_code(self, rows: str, cols: str, addv: PETSc.InsertMode) -> str:
-        """Return the C code for the element kernel."""
-        return f"""
-{self.rules["A_struct"]}
-{self.rules["A00_struct"]}
-PetscErrorCode {self.name}(const KSP ksp,
-                        const PetscScalar *restrict coefficients,
-                        {self.rules["ctx_struct"]}
-                        const PetscScalar *restrict xf,
-                        PetscScalar *restrict yf) {{
-    {self.rules["ctx_pack"]}
-    static const PetscInt idofs[{self.rules["isize"]:d}] = {{{self.rules["idofs"]}}};
-    static const PetscInt fdofs[{self.rules["fsize"]:d}] = {{{self.rules["fdofs"]}}};
-    static PetscScalar xi[{self.rules["isize"]:d}], yi[{self.rules["isize"]:d}], x[{self.rules["size"]:d}], y[{self.rules["size"]:d}];
-    PetscInt i;
-    Mat A, B, C;
-    Vec X, Y;
-    PetscCall(KSPGetOperators(ksp, &A, &B));
-    PetscCall(MatShellSetContext(A, &appctx));
-    PetscCall(MatShellSetOperation(A, MATOP_MULT, (void(*)(void))A_interior));
-    PetscCall(MatProductGetMats(B, NULL, &C, NULL));
-    PetscCall(MatSetValuesArray(C, coefficients));
-    PetscCall(MatProductNumeric(B));
-
-    // x[fdofs] = x1; y = A * x;
-    for (i = 0; i < {self.rules["size"]:d}; i++) y[i] = 0.0;
-    for (i = 0; i < {self.rules["size"]:d}; i++) x[i] = 0.0;
-    for (i = 0; i < {self.rules["fsize"]:d}; i++) x[fdofs[i]] = xf[i];
-    {self.rules["A_call"]}
-
-    // x[idofs] = -inv(Aii) * y[idofs];
-    for (i = 0; i < {self.rules["isize"]:d}; i++) yi[i] = y[idofs[i]];
-    PetscCall(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, {self.rules["isize"]:d}, yi, &Y));
-    PetscCall(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, {self.rules["isize"]:d}, xi, &X));
-    PetscCall(KSPSolve(ksp, Y, X));
-    PetscCall(VecDestroy(&X));
-    PetscCall(VecDestroy(&Y));
-    for (i = 0; i < {self.rules["isize"]:d}; i++) x[idofs[i]] = -xi[i];
-
-    // y = A * x; y1 += y[fdofs];
-    for (i = 0; i < {self.rules["size"]:d}; i++) y[i] = 0.0;
-    {self.rules["A_call"]}
-    for (i = 0; i < {self.rules["fsize"]:d}; i++) yf[i] += y[fdofs[i]];
-    return PETSC_SUCCESS;
-}}"""
-
     def __init__(self, kernel, name=None):
         self.child = kernel
-        super().__init__(kernel.result, name=name)
-
-        comm = self.result.getComm()
+        ksp = kernel.result
+        comm = ksp.getComm()
         form = self.child.form
         fcp = self.child.fcp
         args = form.arguments()
@@ -1461,37 +1473,69 @@ PetscErrorCode {self.name}(const KSP ksp,
         # Bilinear form on the space with interior and interface
         a = form if Q == V else form(*(t.reconstruct(function_space=V) for t in args))
         # Generate code to apply the action of A within the Schur complement action
-        A_struct, A_call, ctx_struct, ctx_pack = matmult_kernel_code(a, prefix="A", fcp=fcp)
+        A_struct, A_call, ctx_args, ctx_pack = matmult_kernel_code(a, prefix="A", fcp=fcp)
 
         # Bilinear form on the interior
         a00 = form if Q == V0 else form(*(t.reconstruct(function_space=V0) for t in args))
         # Generate code to apply A00 as a PETSc.Mat of type shell within the interior KSP
         A00_struct, *_ = matmult_kernel_code(a00, prefix="A_interior", fcp=fcp, matshell=True)
         A00_struct = A00_struct.replace("#include <stdint.h>", "")
+        super().__init__(ksp, name=name)
+        self.matmult_struct = A_struct + A00_struct
+        self.ctx_args = ctx_args
+        isize, fsize = idofs.size, fdofs.size
+        self.code = dedent(f"""
+            {ctx_pack}
+            static const PetscInt idofs[{isize:d}] = {{{', '.join(map(str, idofs.indices))}}};
+            static const PetscInt fdofs[{fsize:d}] = {{{', '.join(map(str, fdofs.indices))}}};
+            static PetscScalar xi[{isize:d}], yi[{isize:d}], x[{size:d}], y[{size:d}];
+            PetscInt i;
+            Mat A, B, C;
+            Vec X, Y;
+            PetscCallVoid(KSPGetOperators(ksp, &A, &B));
+            PetscCallVoid(MatShellSetContext(A, &appctx));
+            PetscCallVoid(MatShellSetOperation(A, MATOP_MULT, (void(*)(void))A_interior));
+            PetscCallVoid(MatProductGetMats(B, NULL, &C, NULL));
+            PetscCallVoid(MatSetValuesArray(C, coefficients));
+            PetscCallVoid(MatProductNumeric(B));
 
-        rules = dict(A_struct=A_struct, A_call=A_call("x", "y"), ctx_struct=ctx_struct, ctx_pack=ctx_pack,
-                     A00_struct=A00_struct, size=size, isize=idofs.size, fsize=fdofs.size,
-                     idofs=", ".join(map(str, idofs.indices)),
-                     fdofs=", ".join(map(str, fdofs.indices)))
-        self.rules.update(rules)
+            // x[fdofs] = input; y = A * x;
+            for (i = 0; i < {size:d}; i++) y[i] = 0.0;
+            for (i = 0; i < {size:d}; i++) x[i] = 0.0;
+            for (i = 0; i < {fsize:d}; i++) x[fdofs[i]] = input[i];
+            {A_call("x", "y")}
+
+            // x[idofs] = -inv(Aii) * y[idofs];
+            for (i = 0; i < {isize:d}; i++) yi[i] = y[idofs[i]];
+            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, {isize:d}, yi, &Y));
+            PetscCallVoid(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, {isize:d}, xi, &X));
+            PetscCallVoid(KSPSolve(ksp, Y, X));
+            PetscCallVoid(VecDestroy(&X));
+            PetscCallVoid(VecDestroy(&Y));
+            for (i = 0; i < {isize:d}; i++) x[idofs[i]] = -xi[i];
+
+            // y = A * x; output += y[fdofs];
+            for (i = 0; i < {size:d}; i++) y[i] = 0.0;
+            {A_call("x", "y")}
+            for (i = 0; i < {fsize:d}; i++) output[i] += y[fdofs[i]];""")
 
 
 class PythonMatrixContext:
-    """Python matrix context that handles boundary conditions."""
+    r"""Python matrix context that handles boundary conditions.
+
+    Parameters
+    ----------
+    mult_callable : collections.abc.Callable
+        The callable performing the matrix-vector product.
+    x : firedrake.function.Function
+        The tensor holding the input to the matrix-vector product.
+    y : firedrake.function.Function
+        The tensor holding the output to the matrix-vector product.
+    bcs : collections.abc.Iterable[firedrake.bcs.BCBase] | None
+        An iterable of boundary conditions to apply on ``x`` and ``y``.
+    """
 
     def __init__(self, mult_callable, x, y, bcs=None):
-        """
-        Parameters
-        ----------
-        mult_callable : callable
-            The callable performing the matrix-vector product.
-        x : Function
-            The tensor holding the input to the matrix-vector product.
-        y : Function
-            The tensor holding the output to the matrix-vector product.
-        bcs : .BCBase[] or None
-            An iterable of boundary conditions to apply on ``x`` and ``y``.
-        """
         self._mult_callable = mult_callable
         self._x = x
         self._y = y
@@ -1538,7 +1582,7 @@ class PythonMatrixContext:
 
 
 def is_restricted(finat_element):
-    """Determine if an element is a restriction onto interior or facets"""
+    """Determine if an element is a restriction onto interior or facets."""
     tdim = finat_element.cell.get_dimension()
     idofs = len(finat_element.entity_dofs()[tdim][0])
     is_interior = idofs == finat_element.space_dimension()
@@ -1547,7 +1591,7 @@ def is_restricted(finat_element):
 
 
 def petsc_sparse(A_numpy, rtol=1E-10, comm=None):
-    """Convert dense numpy matrix into a sparse PETSc matrix"""
+    """Convert dense numpy matrix into a sparse PETSc matrix."""
     atol = rtol * abs(max(A_numpy.min(), A_numpy.max(), key=abs))
     sparsity = abs(A_numpy) > atol
     nnz = numpy.count_nonzero(sparsity, axis=1).astype(PETSc.IntType)
@@ -1562,7 +1606,7 @@ def petsc_sparse(A_numpy, rtol=1E-10, comm=None):
 
 
 def kron3(A, B, C, scale=None):
-    """Returns scale * kron(A, kron(B, C))"""
+    """Return scale * kron(A, kron(B, C))."""
     temp = B.kron(C)
     if scale is not None:
         temp.scale(scale)
@@ -1571,7 +1615,7 @@ def kron3(A, B, C, scale=None):
 
 
 def get_submat(A, isrow=None, iscol=None, permute=False):
-    """Return the sub matrix A[isrow, iscol]"""
+    """Return the sub matrix A[isrow, iscol]."""
     needs_rows = isrow is None
     needs_cols = iscol is None
     if needs_rows and needs_cols:
@@ -1879,10 +1923,17 @@ class SparseAssembler:
 
     @staticmethod
     def setSubMatCSR(comm, triu=False):
-        """
-        Compile C code to insert sparse submatrices and store in class cache
-        :arg triu: are we inserting onto the upper triangular part of the matrix?
-        :returns: a python wrapper for the matrix insertion function
+        """Compile C code to insert sparse submatrices and store in class cache.
+
+        Parameters
+        ----------
+        triu : bool
+            Are we inserting onto the upper triangular part of the matrix?
+
+        Returns
+        -------
+        collections.abc.Callable
+            A python wrapper for the matrix insertion function.
         """
         cache = SparseAssembler._cache.setdefault("setSubMatCSR", {})
         key = (id(comm), triu)
@@ -2018,13 +2069,13 @@ class PoissonFDMPC(FDMPC):
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The (initialized) matrix to assemble.
-        Vrow : FunctionSpace
+        Vrow : firedrake.functionspaceimpl.WithGeometry
             The test space.
-        Vcol : FunctionSpace
+        Vcol : firedrake.functionspaceimpl.WithGeometry
             The trial space.
-        mat_type : PETSc.Mat.Type
+        mat_type : petsc4py.PETSc.Mat.Type | None
             The matrix type of auxiliary operator. This only used when ``A`` is a preallocator
             to determine the nonzeros on the upper triangual part of an ``'sbaij'`` matrix.
         """
@@ -2383,7 +2434,7 @@ def get_piola_tensor(mapping, domain):
 
 
 def pull_axis(x, pshape, idir):
-    """permute x by reshaping into pshape and moving axis idir to the front"""
+    """Permute x by reshaping into pshape and moving axis idir to the front."""
     return numpy.reshape(numpy.moveaxis(numpy.reshape(x.copy(), pshape), idir, 0), x.shape)
 
 
@@ -2416,21 +2467,30 @@ def numpy_to_petsc(A_numpy, dense_indices, diag=True, block=False, comm=None):
 
 
 def fdm_setup_ipdg(fdm_element, eta, comm=None):
-    """
-    Setup for the fast diagonalisation method for the IP-DG formulation.
+    """Set up the fast diagonalisation method for the IP-DG formulation.
+
     Compute sparsified interval stiffness and mass matrices
     and tabulate the normal derivative of the shape functions.
 
-    :arg fdm_element: a :class:`FIAT.FDMElement`
-    :arg eta: penalty coefficient as a `float`
-    :arg comm: an mpi4py communicator
+    Parameters
+    ----------
+    fdm_element : FIAT.fdm_element.FDMFiniteElement
+        A :class:`FIAT.fdm_element.FDMFiniteElement`.
+    eta : float
+        Penalty coefficient as a `float`.
+    comm : mpi4py.MPI.Intracomm | None
+        An mpi4py communicator.
 
-    :returns: 3-tuple of:
-        Afdm: a list of :class:`PETSc.Mats` with the sparse interval matrices
+    Returns
+    -------
+    Afdm : list[petsc4py.PETSc.Mat]
+        A list of :class:`petsc4py.PETSc.Mat` objects with the sparse interval matrices
         Bhat, and bcs(Ahat) for every combination of either natural or weak
         Dirichlet BCs on each endpoint.
-        Dfdm: the tabulation of the normal derivatives of the Dirichlet eigenfunctions.
-        bdof: the indices of the vertex degrees of freedom.
+    Dfdm : numpy.ndarray
+        The tabulation of the normal derivatives of the Dirichlet eigenfunctions.
+    bdof : list[int]
+        The indices of the vertex degrees of freedom.
     """
     ref_el = fdm_element.get_reference_element()
     degree = fdm_element.degree()
@@ -2463,88 +2523,70 @@ def fdm_setup_ipdg(fdm_element, eta, comm=None):
     return Afdm, Dfacet, bdof
 
 
-def extrude_interior_facet_maps(V):
-    """
-    Extrude V.interior_facet_node_map and V.mesh().interior_facets.local_facet_dat
+def extrude_interior_facet_maps(V: WithGeometry | Function | Cofunction) -> tuple[Callable, Callable, int]:
+    """Tabulate the nodes and the local facet numbers of the cells that share each interior facet.
 
-    :arg V: a :class:`.FunctionSpace`
+    On extruded meshes, the vertical facets come before the horizontal facets.
+    The local facet numbers follow the numbering of the facets of the reference
+    tensor-product cell, where the facets ``2*k`` and ``2*k+1`` are normal to the
+    ``k``-th axis.
 
-    :returns: the 3-tuple of
-        facet_to_nodes_fun: maps interior facets to the nodes of the two cells sharing it,
-        local_facet_data_fun: maps interior facets to the local facet numbering in the two cells sharing it,
-        nfacets: the total number of interior facets owned by this process
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry | firedrake.function.Function | firedrake.cofunction.Cofunction
+        The function space, or a function in the function space.
+
+    Returns
+    -------
+    facet_to_nodes_fun : collections.abc.Callable
+        Maps an interior facet to the nodes of the two cells that share it.
+    local_facet_data_fun : collections.abc.Callable
+        Maps an interior facet to its local facet number in each of the two cells that share it.
+    nfacets : int
+        The number of interior facets that this process owns.
     """
-    raise NotImplementedError
     if isinstance(V, (Function, Cofunction)):
         V = V.function_space()
     mesh = V.mesh()
-    intfacets = mesh.interior_facets
-    facet_to_cells = intfacets.facet_cell_map.values
-    local_facet_data = intfacets.local_facet_dat.data_ro
-
-    facet_node_map = V.interior_facet_node_map()
-    facet_to_nodes = facet_node_map.values
-    nbase = facet_to_nodes.shape[0]
-
     if mesh.extruded:
-        facet_offset = facet_node_map.offset
-        local_facet_data_h = numpy.array([5, 4], local_facet_data.dtype)
-
-        cell_node_map = V.cell_node_map()
-        cell_to_nodes = cell_node_map.values_with_halo
-        cell_offset = cell_node_map.offset
-
-        nelv = cell_node_map.values.shape[0]
-        layers = facet_node_map.iterset.layers_array
-        itype = cell_offset.dtype
-        shift_h = numpy.array([[0], [1]], itype)
-
-        if mesh.variable_layers:
-            nv = 0
-            to_base = []
-            to_layer = []
-            for f, cells in enumerate(facet_to_cells):
-                istart = max(layers[cells, 0])
-                iend = min(layers[cells, 1])
-                nz = iend-istart-1
-                nv += nz
-                to_base.append(numpy.full((nz,), f, itype))
-                to_layer.append(numpy.arange(nz, dtype=itype))
-
-            nh = layers[:, 1]-layers[:, 0]-2
-            to_base.append(numpy.repeat(numpy.arange(len(nh), dtype=itype), nh))
-            to_layer += [numpy.arange(nf, dtype=itype) for nf in nh]
-
-            to_base = numpy.concatenate(to_base)
-            to_layer = numpy.concatenate(to_layer)
-            nfacets = nv + sum(nh[:nelv])
-
-            local_facet_data_fun = lambda e: local_facet_data[to_base[e]] if e < nv else local_facet_data_h
-            facet_to_nodes_fun = lambda e: facet_to_nodes[to_base[e]] + to_layer[e]*facet_offset if e < nv else numpy.reshape(cell_to_nodes[to_base[e]] + numpy.kron(to_layer[e]+shift_h, cell_offset), (-1,))
-        else:
-            nelz = layers[0, 1]-layers[0, 0]-1
-            nv = nbase * nelz
-            nh = nelv * (nelz-1)
-            nfacets = nv + nh
-
-            local_facet_data_fun = lambda e: local_facet_data[e//nelz] if e < nv else local_facet_data_h
-            facet_to_nodes_fun = lambda e: facet_to_nodes[e//nelz] + (e % nelz)*facet_offset if e < nv else numpy.reshape(cell_to_nodes[(e-nv)//(nelz-1)] + numpy.kron(((e-nv) % (nelz-1))+shift_h, cell_offset), (-1,))
+        iterset_vert = mesh.interior_facets_vert.owned
+        iterset_horiz = mesh.interior_facets_horiz.owned
+        nvert = iterset_vert.local_size
+        nhoriz = iterset_horiz.local_size
+        facet_to_nodes = numpy.concatenate([
+            V._iterset_to_node_map_dat("interior_facet_vert").data_ro[:nvert],
+            V._iterset_to_node_map_dat("interior_facet_horiz").data_ro[:nhoriz],
+        ])
+        # The first cell is below a horizontal facet, so the facet is the
+        # top facet (5) of the first cell and the bottom facet (4) of the second cell.
+        local_facet_data = numpy.concatenate([
+            mesh.interior_facet_vert_local_facet_indices.data_ro.reshape((-1, 2))[:nvert],
+            numpy.tile(numpy.array([5, 4], dtype=PETSc.IntType), (nhoriz, 1)),
+        ])
     else:
-        facet_to_nodes_fun = lambda e: facet_to_nodes[e]
-        local_facet_data_fun = lambda e: local_facet_data[e]
-        nfacets = nbase
+        nfacets = mesh.interior_facets.owned.local_size
+        facet_to_nodes = V.interior_facet_node_list[:nfacets]
+        local_facet_data = mesh.interior_facet_local_facet_indices.data_ro.reshape((-1, 2))[:nfacets]
 
-    return facet_to_nodes_fun, local_facet_data_fun, nfacets
+    facet_to_nodes_fun = lambda e: facet_to_nodes[e]
+    local_facet_data_fun = lambda e: local_facet_data[e]
+    return facet_to_nodes_fun, local_facet_data_fun, len(facet_to_nodes)
 
 
 def extrude_node_map(node_map, bsize=1):
-    """
-    Construct a (possibly vector-valued) cell to node map from an un-extruded scalar map.
+    """Construct a (possibly vector-valued) cell to node map from an un-extruded scalar map.
 
-    :arg node_map: a numpy array mapping entities to their local dofs, including ghost entities.
-    :arg bsize: the block size
+    Parameters
+    ----------
+    node_map : numpy.ndarray
+        A numpy array mapping entities to their local dofs, including ghost entities.
+    bsize : int
+        The block size.
 
-    :returns: the cell to node map
+    Returns
+    -------
+    collections.abc.Callable
+        The cell to node map.
     """
     def _scalar_map(map_values, e, result=None):
         if result is None:
@@ -2574,7 +2616,7 @@ def cache_generate_code(kernel, comm):
                                os.path.join(tempfile.gettempdir(),
                                             f'pyop3-cache-uid{os.getuid()}'))
 
-    key = kernel.cache_key[0]
+    key = op3.utils._loopy_key_builder(kernel.code)
     shard, disk_key = key[:2], key[2:]
     filepath = os.path.join(_cachedir, shard, disk_key)
     if os.path.exists(filepath):
@@ -2591,8 +2633,10 @@ def cache_generate_code(kernel, comm):
 
 
 def hash_fiat_element(element):
-    """FIAT elements are not hashable,
-       this is not the best way to create a hash"""
+    """Create a hash for a FIAT element.
+
+    FIAT elements are not hashable. This is not the best way to create a hash.
+    """
     restriction = None
     e = element
     if isinstance(e, FIAT.DiscontinuousElement):
@@ -2614,7 +2658,7 @@ def generate_key_evaluate_dual(source, target, derivative=None):
 
 @serial_cache(hashkey=generate_key_evaluate_dual)
 def compare_element(e1, e2):
-    """Numerically compare two :class:`FIAT.elements`.
+    """Numerically compare two :class:`FIAT.finite_element.FiniteElement` objects.
        Equality is satisfied if e2.dual_basis(e1.primal_basis) == identity."""
     if e1 is e2:
         return True
@@ -2661,19 +2705,20 @@ def get_permutation_to_nodal_elements(V):
     prolongation of NCE or NCF accross vector components, by permuting all
     components into a common TensorProductElement.
 
-    This is temporary while we wait for dual evaluation of :class:`finat.EnrichedElement`.
+    This is temporary while we wait for dual evaluation of :class:`finat.enriched.EnrichedElement`.
 
     Parameters
     ----------
-    V :
+    V : firedrake.functionspaceimpl.WithGeometry
         A :class:`.FunctionSpace`.
 
     Returns
     -------
-    A 3-tuple of the DOF permutation, the unique terms in expansion
-    as a list of tuples of :class:`FIAT.FiniteElements`, and the cyclic
-    permutations of the axes to form the element given by their shifts
-    in list of `int` tuples
+    tuple[numpy.ndarray, list[tuple[FIAT.finite_element.FiniteElement, ...]], list[tuple[int, ...]]]
+        A 3-tuple of the DOF permutation, the unique terms in expansion
+        as a list of tuples of :class:`FIAT.finite_element.FiniteElement` objects, and the cyclic
+        permutations of the axes to form the element given by their shifts
+        in list of `int` tuples.
     """
     finat_element = V.finat_element
     expansion = expand_element(finat_element)
@@ -2744,18 +2789,19 @@ def evaluate_dual(source, target, derivative=None):
 
     Parameters
     ----------
-    source :
-        A :class:`FIAT.CiarletElement` to interpolate.
-    target :
-        A :class:`FIAT.CiarletElement` defining the interpolation space.
-    derivative : ``str`` or ``None``
+    source : FIAT.finite_element.CiarletElement
+        A :class:`FIAT.finite_element.CiarletElement` to interpolate.
+    target : FIAT.finite_element.CiarletElement
+        A :class:`FIAT.finite_element.CiarletElement` defining the interpolation space.
+    derivative : str | None
         An optional differential operator to apply on the source expression,
         either "grad", "curl", or "div".
 
     Returns
     -------
-    A read-only :class:`numpy.ndarray` with the evaluation of the target
-    dual basis on the (derivative of the) source primal basis.
+    numpy.ndarray
+        A read-only :class:`numpy.ndarray` with the evaluation of the target
+        dual basis on the (derivative of the) source primal basis.
     """
     primal = source.get_nodal_basis()
     dual = target.get_dual_set()

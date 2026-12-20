@@ -59,6 +59,7 @@ from pyop3.buffer import (
     NestedPetscMatInitBufferSpec,
     NullBuffer,
     PetscMatBuffer,
+    OpaqueObject,
 )
 __all__ += [
     "ArrayBuffer",
@@ -72,6 +73,7 @@ __all__ += [
     "NestedPetscMatInitBufferSpec",
     "NullBuffer",
     "PetscMatBuffer",
+    "OpaqueObject",
 ]
 from pyop3.constants import (
     DECIDE,
@@ -199,8 +201,8 @@ __all__ += [
     "exscan",
     "loop",
 ]
-from pyop3.sf import StarForest, local_sf, single_star_sf
-__all__ += ["StarForest", "local_sf", "single_star_sf"]
+from pyop3.sf import StarForest, LocalStarForest, single_star_sf
+__all__ += ["StarForest", "LocalStarForest", "single_star_sf"]
 from pyop3.utils import atom
 __all__ += ["atom"]
 from pyop3.visitors import replace

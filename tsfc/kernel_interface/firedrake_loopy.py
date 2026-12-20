@@ -1,8 +1,9 @@
 import numpy
 from collections import namedtuple, OrderedDict
+from typing import Any
 
 from ufl import Coefficient, FunctionSpace
-from ufl.domain import MeshSequence
+from ufl.domain import AbstractDomain, MeshSequence
 
 from finat.ufl import FiniteElement
 
@@ -96,18 +97,29 @@ class Kernel:
 
 
 class KernelBuilderBase(_KernelBuilderBase):
+    r"""
+    An instance of KernelBuilderBase.
+    """
 
     def __init__(self, scalar_type):
-        """Initialise a kernel builder."""
         super().__init__(scalar_type=scalar_type)
 
     def _coefficient(self, coefficient, name):
-        """Prepare a coefficient. Adds glue code for the coefficient
+        r"""
+        Prepare a coefficient. Adds glue code for the coefficient
         and adds the coefficient to the coefficient map.
 
-        :arg coefficient: :class:`ufl.Coefficient`
-        :arg name: coefficient name
-        :returns: GEM expression representing the coefficient
+        Parameters
+        ----------
+        coefficient : ufl.coefficient.Coefficient
+            :class:`ufl.Coefficient`.
+        name : str
+            Coefficient name.
+
+        Returns
+        -------
+        gem.node.Node
+            GEM expression representing the coefficient.
         """
         expr = prepare_coefficient(coefficient, name, self._domain_integral_type_map)
         self.coefficient_map[coefficient] = expr
@@ -157,11 +169,6 @@ class KernelBuilderBase(_KernelBuilderBase):
     def set_cell_sizes(self, domains):
         """Setup a fake coefficient for "cell sizes" for each domain.
 
-        Parameters
-        ----------
-        domains : list or tuple
-            All domains in the form.
-
         This is required for scaling of derivative basis functions on
         physically mapped elements (Argyris, Bell, etc...).  We need a
         measure of the mesh size around each vertex (hence this lives
@@ -170,6 +177,12 @@ class KernelBuilderBase(_KernelBuilderBase):
         A domain of topological dimension 0 gets a ``(None, None)`` entry:
         every domain must keep its slot, since the active domain numbers
         index this dict positionally.
+
+        Parameters
+        ----------
+        domains : list or tuple
+            All domains in the form.
+
         """
         self._cell_sizes = {}
         for i, domain in enumerate(domains):
@@ -189,31 +202,50 @@ class KernelBuilderBase(_KernelBuilderBase):
         return create_element(element, **kwargs)
 
     def generate_arg_from_variable(self, var, dtype=None):
-        """Generate kernel arg from a :class:`gem.Variable`.
+        r"""
+        Generate kernel arg from a :class:`gem.gem.Variable`.
 
-        :arg var: a :class:`gem.Variable`
-        :arg dtype: dtype of the kernel arg
-        :returns: kernel arg
+        Parameters
+        ----------
+        var : gem.gem.Variable
+            A :class:`gem.gem.Variable`.
+        dtype : :data:`numpy.typing.DTypeLike`
+            Dtype of the kernel arg.
+
+        Returns
+        -------
+        loopy.ArrayArg
+            Kernel arg.
         """
         return lp.GlobalArg(var.name, dtype=dtype or self.scalar_type, shape=var.shape)
 
     def generate_arg_from_expression(self, expr, dtype=None):
-        """Generate kernel arg from gem expression(s).
+        r"""
+        Generate kernel arg from gem expression(s).
 
-        :arg expr: gem expression(s) representing a coefficient or the output tensor
-        :arg dtype: dtype of the kernel arg
-        :returns: kernel arg
+        Parameters
+        ----------
+        expr : gem.node.Node
+            Gem expression(s) representing a coefficient or the output tensor.
+        dtype : :data:`numpy.typing.DTypeLike`
+            Dtype of the kernel arg.
+
+        Returns
+        -------
+        loopy.ArrayArg
+            Kernel arg.
         """
         var, = gem.extract_type(expr if isinstance(expr, tuple) else (expr, ), gem.Variable)
         return self.generate_arg_from_variable(var, dtype=dtype or self.scalar_type)
 
 
 class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
-    """Helper class for building a :class:`Kernel` object."""
+    r"""
+    Helper class for building a :class:`Kernel` object.
+    """
 
     def __init__(self, integral_data_info, scalar_type,
                  diagonal=False):
-        """Initialise a kernel builder."""
         super(KernelBuilder, self).__init__(scalar_type)
         self.fem_scalar_type = scalar_type
         self.diagonal = diagonal
@@ -254,7 +286,8 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_numbers = {}
+        self._entity_numbers: \
+            dict[AbstractDomain, dict[str | None, gem.Node | None]] = {}
         self._entity_ids = {}
         for i, domain in enumerate(domains):
             fiat_cell = as_fiat_cell(domain.ufl_cell())
@@ -288,7 +321,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_orientations = {}
+        self._entity_orientations: dict[Any, dict[str | None, Any]] = {}
         for i, domain in enumerate(domains):
             integral_type = self.integral_data_info.domain_integral_type_map[domain]
             variable_name = f"entity_orientations_{i}"
@@ -337,19 +370,29 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         return check_requirements(ir)
 
     def construct_kernel(self, name, ctx, log=False, return_increments=True):
-        """Construct a fully built :class:`Kernel`.
+        r"""
+        Construct a fully built :class:`Kernel`.
 
         This function contains the logic for building the argument
         list for assembly kernels.
 
-        :arg name: kernel name
-        :arg ctx: kernel builder context to get impero_c from
-        :arg log: bool if the Kernel should be profiled with Log events
-        :arg return_increments: Does codegen for Return nodes increment the
-            output argument, or assign to it?
-        :returns: :class:`Kernel` object
+        Parameters
+        ----------
+        name : str
+            Kernel name.
+        ctx : object
+            Kernel builder context to get impero_c from.
+        log : bool
+            Bool if the Kernel should be profiled with Log events.
+        return_increments : bool
+            Does codegen for Return nodes increment the output argument, or assign to it?
+
+        Returns
+        -------
+        tsfc.kernel_interface.firedrake_loopy.Kernel
+            :class:`Kernel` object.
         """
-        impero_c, _, _, tabulations, active_variables = self.compile_gem(ctx)
+        impero_c, _, _, tabulations, active_variables = self.compile_gem(ctx, return_increments=return_increments)
         if impero_c is None:
             return self.construct_empty_kernel(name)
         info = self.integral_data_info
@@ -398,7 +441,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         coefficient_indices = tuple(tuple(v) for v in coefficient_indices.values())
         assert len(coefficient_indices) == len(info.coefficient_numbers)
 
-        ext_dict = {}
+        ext_dict: dict[AbstractDomain, tuple] = {}
         for domain, expr in self._entity_numbers.items():
             integral_type = info.domain_integral_type_map[domain]
             if integral_type == "exterior_facet":
@@ -414,7 +457,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         )
         args.extend(args_)
 
-        int_dict = {}
+        int_dict: dict[AbstractDomain, tuple] = {}
         for domain, expr in self._entity_numbers.items():
             integral_type = info.domain_integral_type_map[domain]
             if integral_type == "interior_facet":
@@ -489,10 +532,18 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
                       event=event_name)
 
     def construct_empty_kernel(self, name):
-        """Return None, since Firedrake needs no empty kernels.
+        r"""
+        Return None, since Firedrake needs no empty kernels.
 
-        :arg name: function name
-        :returns: None
+        Parameters
+        ----------
+        name : str
+            Function name.
+
+        Returns
+        -------
+        None
+            None.
         """
         return None
 
