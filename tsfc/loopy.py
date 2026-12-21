@@ -56,18 +56,7 @@ class LoopyContext:
         self.temporaries = {}  # mapping from gem expr to loopy temporary variable
 
     def fetch_multiindex(self, multiindex):
-        indices = []
-        for index in multiindex:
-            if isinstance(index, gem.Index):
-                indices.append(self.active_indices[index])
-            elif isinstance(index, gem.VariableIndex):
-                indices.append(expression(index.expression, self))
-            elif isinstance(index, gem.Literal):
-                indices.append(index.value)
-            else:
-                assert isinstance(index, Integral)
-                indices.append(index)
-        return tuple(indices)
+        return tuple(expression(i, self) for i in multiindex)
 
     # Generate index from gem multiindex
     def gem_to_pym_multiindex(self, multiindex):
@@ -283,6 +272,8 @@ def statement_block(tree, ctx):
 
 @statement.register(imp.For)
 def statement_for(tree, ctx):
+    if repr(tree.index) == "Index(262)":
+        breakpoint()
     extent = tree.index.extent
     assert extent
     idx = ctx.name_gen(ctx.index_names[tree.index])

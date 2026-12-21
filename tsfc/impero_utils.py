@@ -100,6 +100,9 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
 
     tree = materialise_temporaries(tree, indices, scalar_type)
 
+    print(tree)
+    breakpoint()
+
     return tree
 
 
@@ -273,6 +276,8 @@ def place_declarations(tree, temporaries, get_indices):
                 # If all references are within this block, then this
                 # block is the right place to declare the temporary.
                 assert loop_indices == get_indices(e)[:len(loop_indices)]
+                if isinstance(e, gem.Index) and e.count == 262:
+                    breakpoint()
                 indices[e] = get_indices(e)[len(loop_indices):]
                 # Remove expression from the ``refcount`` so it will
                 # not be declared again.
@@ -387,6 +392,8 @@ class TemporaryMaterialiser:
                     insn = imp.For(idx, imp.Block([insn]))
                 return insn
             else:
+                if temp.name == "eval":
+                    breakpoint()
                 return imp.Assignment(temp, expr)
 
     @__call__.register
