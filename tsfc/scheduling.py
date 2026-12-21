@@ -12,10 +12,16 @@ from tsfc import impero
 
 
 class OrderedDefaultDict(collections.OrderedDict):
-    """A dictionary that provides a default value and ordered iteration.
+    r"""
+    A dictionary that provides a default value and ordered iteration.
 
-    :arg factory: The callable used to create the default value.
+    Parameters
+    ----------
+    factory : collections.abc.Callable
+        The callable used to create the default value.
 
+    Notes
+    -----
     See :class:`collections.OrderedDict` for description of the
     remaining arguments.
     """
@@ -28,19 +34,21 @@ class OrderedDefaultDict(collections.OrderedDict):
         return val
 
 
-class ReferenceStager:
-    """Provides staging for nodes in reference counted expression
+class ReferenceStager(object):
+    r"""
+    Provides staging for nodes in reference counted expression
     DAGs.  A callback function is called once the reference count is
-    exhausted."""
+    exhausted.
+
+    Parameters
+    ----------
+    reference_count : dict
+        Initial reference counts for all expected nodes.
+    callback : collections.abc.Callable
+        Function to call on each node when reference count is exhausted.
+    """
 
     def __init__(self, reference_count, callback):
-        """Initialises a ReferenceStager.
-
-        :arg reference_count: initial reference counts for all
-                              expected nodes
-        :arg callback: function to call on each node when
-                       reference count is exhausted
-        """
         self.waiting = reference_count.copy()
         self.callback = callback
 
@@ -59,29 +67,36 @@ class ReferenceStager:
         return not any(self.waiting.values())
 
 
-class Queue:
-    """Special queue for operation scheduling.  GEM / Impero nodes are
+class Queue(object):
+    r"""
+    Special queue for operation scheduling.  GEM / Impero nodes are
     inserted when they are ready to be scheduled, i.e. any operation
     which depends on the operation to be inserted must have been
     scheduled already.  This class implements a heuristic for ordering
     operations within the constraints in a way which aims to achieve
     maximum loop fusion to minimise the size of temporaries which need
     to be introduced.
+
+    Parameters
+    ----------
+    callback : collections.abc.Callable
+        Function called on each element "popped" from the queue.
     """
     def __init__(self, callback):
-        """Initialises a Queue.
-
-        :arg callback: function called on each element "popped" from the queue
-        """
         # Must have deterministic iteration over the queue
         self.queue = OrderedDefaultDict(list)
         self.callback = callback
 
     def insert(self, indices, elem):
-        """Insert element into queue.
+        r"""
+        Insert element into queue.
 
-        :arg indices: loop indices used by the scheduling heuristic
-        :arg elem: element to be scheduled
+        Parameters
+        ----------
+        indices : collections.abc.Iterable
+            Loop indices used by the scheduling heuristic.
+        elem : gem.node.Node
+            Element to be scheduled.
         """
         self.queue[indices].append(elem)
 
@@ -108,17 +123,8 @@ class Queue:
 
 
 def handle(ops, depends_on, push, decref, node):
-    """Helper function for scheduling.
-
-    The idea is:
-
-    ``ops`` is the sequence of scheduled operations (in reverse order). When we
-    append to it we are therefore concretely scheduling something.
-
-    When we consume something we say "we have now consumed this attribute" and can
-    decref its sub-attributes so that they may then get processed. When a reference
-    count drops to zero then the object has no outstanding dependencies and can be scheduled.
-
+    r"""
+    Helper function for scheduling.
     """
     if isinstance(node, gem.Variable):
         # Declared in the kernel header
@@ -162,19 +168,23 @@ def handle(ops, depends_on, push, decref, node):
 
 
 def emit_operations(assignments, get_indices, emit_return_accumulate=True):
-    """Makes an ordering of operations to evaluate a multi-root
+    r"""
+    Make an ordering of operations to evaluate a multi-root
     expression DAG.
 
-    :arg assignments: Iterable of (variable, expression) pairs.
-                      The value of expression is written into variable
-                      upon execution.
-    :arg get_indices: mapping from GEM nodes to an ordering of free
-                      indices
-    :arg emit_return_accumulate: emit ReturnAccumulate nodes? Set to
-                      False if the output variables are not guaranteed
-                      zero on entry to the kernel.
-    :returns: list of Impero terminals correctly ordered to evaluate
-              the assignments
+    Parameters
+    ----------
+    assignments : collections.abc.Iterable[tuple[gem.node.Node, gem.node.Node]]
+        Iterable of (variable, expression) pairs. The value of expression is written into variable upon execution.
+    get_indices : collections.abc.Callable
+        Mapping from GEM nodes to an ordering of free indices.
+    emit_return_accumulate : bool
+        Emit ReturnAccumulate nodes? Set to False if the output variables are not guaranteed zero on entry to the kernel.
+
+    Returns
+    -------
+    list[tsfc.impero.Terminal]
+        List of Impero terminals correctly ordered to evaluate the assignments.
     """
     # Prepare reference counts
     refcount = collect_refcount([e for v, e in assignments])

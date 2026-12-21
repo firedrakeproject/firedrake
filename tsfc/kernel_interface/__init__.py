@@ -2,10 +2,15 @@ from abc import ABCMeta, abstractmethod, abstractproperty
 
 
 def make_proxy_class(name, cls):
-    """Constructs a proxy class for a given class.
+    r"""
+    Construct a proxy class for a given class.
 
-    :arg name: name of the new proxy class
-    :arg cls: the wrapee class to create a proxy for
+    Parameters
+    ----------
+    name : str
+        Name of the new proxy class.
+    cls : type
+        The wrapee class to create a proxy for.
     """
     def __init__(self, wrapee):
         self._wrapee = wrapee
@@ -76,7 +81,9 @@ class KernelInterface(metaclass=ABCMeta):
 
     @abstractproperty
     def domain_integral_type_map(self):
-        """domain integral_type map."""
+        r"""
+        Domain integral_type map.
+        """
 
 
 ProxyKernelInterface = make_proxy_class('ProxyKernelInterface', KernelInterface)

@@ -270,7 +270,8 @@ class InstructionExecutionContext:
         array_pattern = \
             r"\(<class 'pyop3.buffer.ArrayBuffer'>, dtype\('\S+'\), 'ArrayBuffer_\d+', \w+, \w+, \w+\)"
         petscmat_pattern = r"\(<class 'pyop3.buffer.PetscMatBuffer'>, 'PetscMatBuffer_\d+', \w+\)"
-        for pattern in [array_pattern, petscmat_pattern]:
+        opaque_pattern = r"\(<class 'pyop3.buffer.OpaqueObject'>, 'OpaqueObject_\d+', \w+\)"
+        for pattern in [array_pattern, petscmat_pattern, opaque_pattern]:
             num_buffers += len(utils.unique(re.findall(pattern, cache_key_str)))
         assert num_buffers == len(self.preprocessed_buffers)
 
@@ -497,13 +498,12 @@ class CompiledCodeExecutor:
 
             # Only replaced buffers need a new view
             new_buffers_for_exec_args = dict(new_buffers)
-            buffer_views = self.kernel_name_to_buffer_info.values()
-            as_callable_arg = self.executable.as_callable_arg
+            exec_argument = self._exec_argument
             exec_arguments = []
-            for i, (buf_view, pointer) in enumerate(zip(buffer_views, self._default_exec_arguments, strict=True)):
+            for (name, buf_view), pointer in zip(self.kernel_name_to_buffer_info.items(), self._default_exec_arguments, strict=True):
                 new_buffer = new_buffers_for_exec_args.pop(buf_view.buffer, None)
                 if new_buffer is not None:
-                    pointer = as_callable_arg(buf_view.record_new(buffer=new_buffer), index=i)
+                    pointer = exec_argument(buf_view.record_new(buffer=new_buffer), name)
                 exec_arguments.append(pointer)
             assert not new_buffers_for_exec_args
 
@@ -631,6 +631,10 @@ class CompiledCodeExecutor:
     def _(self, buffer: pyop3.buffer.PetscMatBuffer) -> str:
         return "", "<PetscMat>"
 
+    @_buffer_str.register
+    def _(self, buffer: pyop3.buffer.OpaqueObject) -> str:
+        return "", "<OpaqueObject>"
+
     @cached_property
     def _default_exec_arguments(self) -> tuple[int]:
         """Pointers to the data of the buffers, in kernel argument order.
@@ -640,9 +644,66 @@ class CompiledCodeExecutor:
 
         """
         return tuple(
-            self.executable.as_callable_arg(buffer_view, index=i)
-            for i, buffer_view in enumerate(self.kernel_name_to_buffer_info.values())
+            self._exec_argument(buffer_view, name)
+            for name, buffer_view in self.kernel_name_to_buffer_info.items()
         )
+
+    @cached_property
+    def _exec_argument(self) -> Callable[[Any, str], Any]:
+        """Return the function from a buffer view and its kernel argument name to the kernel argument."""
+        from pyop3.compile.gem import GemExecutable
+
+        if isinstance(self.executable, GemExecutable):
+            return self.executable.as_callable_arg
+
+        # Wraps the handle to pointer with two arguments so the same can be used for both in 
+        # `default_exec_arguments`
+        return lambda buffer_view, name: self._handle_to_pointer(buffer_view.handle)
+
+    @functools.singledispatchmethod
+    def _handle_to_pointer(self, handle: Any, /) -> int:
+        utils.raise_missing_dispatch_handler(handle)
+
+    # not used because we pass the handle in already
+    # @_as_exec_argument.register
+    # def _(self, opaque: pyop3.expr.OpaqueTerminal):
+    #     return opaque.handle
+
+    @_handle_to_pointer.register
+    def _(self, arr: np.ndarray, /) -> int:
+        return arr.ctypes.data
+
+    try:
+        import cupy as cp
+
+        @_handle_to_pointer.register(cp.ndarray)
+        def _(self, arr: cp.ndarray, /) -> int:
+            # NOTE: This gives a pointer to a GPU memory address.
+            # Loopy cannot work with GPU so this will lead to a segfault.
+            raise MemoryError("Segfault will occur if you pass a CuPy GPU pointer to Loopy/C code")
+    except ImportError:
+        pass
+
+    @_handle_to_pointer.register
+    def _(self, mat: PETSc.Mat, /) -> int:
+        # Sometime the matrix is in an invalid state and we cannot return a handle.
+        # This happens for example when reusing a loop that initially used a
+        # preallocator matrix. Once used the preallocator matrix is no longer in a
+        # valid state. This is generally fine though because when we compute things
+        # we replace this matrix with a fully allocated one. We therefore pass a
+        # None here and check things later.
+        if not mat:
+            assert False, "old code"
+        #     return None
+
+        assert mat.type != PETSc.Mat.Type.PYTHON, \
+            "Python-type mats should be unpacked by now"
+
+        return mat.handle
+
+    @_handle_to_pointer.register
+    def _(self, obj: PETSc.Object, /) -> int:
+        return obj.handle
 
     # NOTE: This is probably very slow to have to do every time - a lot of this can be cached
     # the rest (initial state) can be checked each time
@@ -757,3 +818,10 @@ class CompiledCodeExecutor:
         # TODO: We need all communication to happen before we begin computing, but if
         # we have multiple matrices we can at least overlap their communication.
         return begin_insns+end_insns, (), (), finalizers
+
+    @_buffer_exchanges_by_type.register
+    def _(self, buffer: pyop3.buffer.OpaqueObject, intent):
+        finalizers = []
+        if intent != READ:
+            finalizers.append(buffer.inc_state)
+        return (), (), (), finalizers

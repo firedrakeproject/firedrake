@@ -193,15 +193,12 @@ class MLIRBuilder:
 
     @property
     def argument_devices(self) -> dict[str, Device]:
-        """The device that each function argument must be placed on.
-        
+        """The device that each function argument must be placed on, by kernel argument name.
+
         The default of the function argument is given by `get_current_device`
         (The device as of when code generation takes place).
-        
-        Returns list of devices, order should match the exec arguments 
-
         """
-        return list(self._argument_devices.values())
+        return self._argument_devices
 
     def build(self) -> tuple[ModuleOp, dict[str, IndexedBuffer], str]:
         """Construct the MLIR module, containing the kernel FuncOp, from the Impero tree.

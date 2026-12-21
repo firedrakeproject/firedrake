@@ -18,7 +18,9 @@ from gem.pprint import Context as PPrintContext, to_str as gem_to_str
 
 
 class Node(NodeBase):
-    """Base class of all Impero nodes"""
+    r"""
+    Base class of all Impero nodes.
+    """
 
     __slots__ = ()
 
@@ -34,7 +36,9 @@ class Node(NodeBase):
 
 
 class Terminal(Node, metaclass=ABCMeta):
-    """Abstract class for terminal Impero nodes"""
+    r"""
+    Abstract class for terminal Impero nodes.
+    """
 
     __slots__ = ()
 
@@ -42,11 +46,14 @@ class Terminal(Node, metaclass=ABCMeta):
 
     @abstractmethod
     def loop_shape(self, free_indices):
-        """Gives the loop shape, an ordering of indices for an Impero
+        r"""
+        Give the loop shape, an ordering of indices for an Impero
         terminal.
 
-        :arg free_indices: a callable mapping of GEM expressions to
-                           ordered free indices.
+        Parameters
+        ----------
+        free_indices : collections.abc.Callable
+            A callable mapping of GEM expressions to ordered free indices.
         """
         pass
 

@@ -51,7 +51,7 @@ from pyop3.insn.base import (
     assignment_type_as_intent,
 )
 
-from pyop3.device import get_current_device, offloading
+from pyop3.device import Device, get_current_device, offloading
 
 from pyop3.compile.core import Executable, LoopVisitor, Pyop3Compiler
 from pyop3.compile.mlir import MLIRBuilder
@@ -61,6 +61,7 @@ from pyop3.compile.passes.impero.utils import temporary
 from pyop3.insn.exec import ParsedCompilerParameters
 
 
+@dataclasses.dataclass(frozen=True)
 class GemExecutable(Executable):
 
     instructions: tuple
@@ -145,17 +146,14 @@ class GemExecutable(Executable):
         return module_code, kernel_args, func_name, builder.argument_devices
 
     @cached_property
-    def argument_devices(self) -> idict:
-        """The device that each kernel argument must be placed on, order should match exec arguments """
+    def argument_devices(self) -> dict[str, Device]:
+        """The device that each kernel argument must be placed on, by kernel argument name."""
         return self._mlir_build[3]
 
-    def as_callable_arg(self, buffer_view: Any, /, index: int | None = None) -> int:
-        if index is None:
-            return _as_memref(buffer_view.handle)
-
+    def as_callable_arg(self, buffer_view: Any, name: str, /) -> _MemRef:
         # The handle must be extracted inside the offloading context. This makes
         # sure that the array comes from the device that the argument is placed on.
-        with offloading(self.argument_devices[index]):
+        with offloading(self.argument_devices[name]):
             return _as_memref(buffer_view.handle)
 
 # TODO: use overloadedexpressionevaluator
@@ -279,6 +277,7 @@ class GemCompiler(Pyop3Compiler):
 
     def __init__(self, /, **kwargs):
         super().__init__(**kwargs)
+        self._temporary_shapes = idict()  # GEM temporaries are flat, see Pyop3Compiler
 
         # The indices of the loops over the iteration set of a pyop3 loop
         # Added to identify if an impero.For object is parallel

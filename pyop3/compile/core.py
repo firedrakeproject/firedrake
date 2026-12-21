@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import abc
 import contextlib
-import copy
 import dataclasses
 import functools
 import numbers
@@ -202,10 +201,7 @@ class Executable:
 
     def with_comm(self, comm) -> Self:
         assert self._comm is None
-        # Not dataclasses.replace: subclasses have their own __init__ with extra arguments
-        new = copy.copy(self)
-        object.__setattr__(new, "_comm", comm)
-        return new
+        return dataclasses.replace(self, _comm=comm)
 
     def __call__(self, *args: Any) -> None:
         assert self.comm is not None
@@ -214,11 +210,6 @@ class Executable:
     @property
     @abc.abstractmethod
     def _callable(self):
-        pass
-
-    @staticmethod
-    @abc.abstractmethod
-    def as_callable_arg(buffer_view):
         pass
 
 
@@ -320,7 +311,8 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
             new_paths = paths.copy()
             new_paths[-1] = paths[-1] | {axis.label: component.label}
 
-            if axis_tree.linearize(new_paths[-1], partial=True).size == 0:
+            subtree = axis_tree.subtree(new_paths[-1])
+            if not subtree.is_empty and subtree.size == 0:
                 continue
 
             with self.enter_loop(component.size, iname_replace_maps[-1]) as iname:
@@ -374,7 +366,8 @@ class LoopVisitor(pyop3.visitors.ObjectVisitor):
         for component in axis.components:
             path_ = path | {axis.label: component.label}
 
-            if axis_tree.linearize(path_, partial=True).size == 0:
+            subtree = axis_tree.subtree(path_)
+            if not subtree.is_empty and subtree.size == 0:
                 continue
 
             with self.enter_loop(component.size, iname_map) as iname:
@@ -418,8 +411,6 @@ class Pyop3Compiler(LoopVisitor):
         self._instructions = []
         self._arguments = []
         self._subkernels = []
-        self._last_insn_id = None  # determine dependence
-        self._temporary_shapes = idict()
 
         self._name_generator = utils.UniqueNameGenerator()
 
@@ -449,10 +440,6 @@ class Pyop3Compiler(LoopVisitor):
     @property
     def subkernels(self) -> tuple:
         return tuple(self._subkernels)
-
-    @property
-    def _depends_on(self):
-        return frozenset({self._last_insn_id}) - {None}
 
     def _add_instruction(self, insn):
         self._instructions.append(insn)
@@ -540,7 +527,11 @@ class Pyop3Compiler(LoopVisitor):
 
             # Extract the underlying data as that is what we need to generate code
             handle = buffer_view.handle
-            if isinstance(handle, (np.ndarray, cp.ndarray)):
+            if isinstance(buffer, pyop3.buffer.OpaqueObject):
+                # TODO: abstract away for MLIR
+                name_in_kernel = self.unique_name("opaque")
+                arg = lp.ValueArg(name_in_kernel, dtype=buffer.dtype)
+            elif isinstance(handle, (np.ndarray, cp.ndarray)):
                 if isinstance(handle.dtype, np.dtypes.IntDType):
                     name_in_kernel = self.unique_name("idat")
                 else:
@@ -550,12 +541,13 @@ class Pyop3Compiler(LoopVisitor):
                 # have to make sure that the shapes match
                 shape = self._temporary_shapes.get(buffer, None)  # TODO: should be handle not buffer here?
                 arg = self.arg(name_in_kernel, dtype=handle.dtype, shape=shape)
-            else:
-                assert isinstance(handle, PETSc.Mat)
+            elif isinstance(handle, PETSc.Mat):
                 assert handle.type not in {"nest", "python"}
                 name_in_kernel = self.unique_name("mat")
                 # TODO: Abstract this for `mlir.py`
                 arg = lp.ValueArg(name_in_kernel, dtype=pyop3.dtypes.OpaqueType("Mat"))
+            else:
+                raise TypeError(f"Unsupported kernel argument type: {type(handle).__name__}")
 
             self._arguments.append(arg)
             return self.kernel_names.setdefault(buffer_view, name_in_kernel)

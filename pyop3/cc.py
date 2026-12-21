@@ -65,6 +65,7 @@ from pyop3.cache import (
     memory_cache,
     parallel_cache,
 )
+from pyop3.dtypes import ScalarType
 from pyop3.exceptions import CompilationException
 from pyop3.log import INFO, debug, progress, warning
 
@@ -444,12 +445,13 @@ class LinuxGnuCompiler(Compiler):
         cflags = []
         if (
             not self._debug
-            and Version("15") <= self._version < Version("16")
+            and ScalarType.kind == "c"
+            and Version("15") <= self._version < Version("15.3")
         ):
-            # Use less aggressive optimisations for GCC 15 because -O2 causes
-            # floating point issues with complex interpolation kernels. Earlier
-            # GCC versions are known to work.
-            cflags.append("-O1")
+            # Limit contraction to one expression so that GCC does not mistake
+            # permuted products for the operands of a fused multiply-add.
+            # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=124802
+            cflags.append("-ffp-contract=on")
         return tuple(cflags)
 
 

@@ -40,15 +40,19 @@ def preprocess_gem(expressions, replace_delta=True, remove_componenttensors=True
 
 def compile_gem(assignments, prefix_ordering, remove_zeros=False,
                 emit_return_accumulate=True):
-    """Compiles GEM to Impero.
+    r"""
+    Compile GEM to Impero.
 
-    :arg assignments: list of (return variable, expression DAG root) pairs
-    :arg prefix_ordering: outermost loop indices
-    :arg remove_zeros: remove zero assignment to return variables
-    :arg emit_return_accumulate: emit ReturnAccumulate nodes (see
-         :func:`~.scheduling.emit_operations`)? If False,
-         split into Accumulate/Return pairs. Set to False if the
-         output tensor of kernels is not guaranteed to be zero on entry.
+    Parameters
+    ----------
+    assignments : collections.abc.Iterable[tuple[gem.node.Node, gem.node.Node]]
+        List of (return variable, expression DAG root) pairs.
+    prefix_ordering : collections.abc.Iterable[gem.gem.Index]
+        Outermost loop indices.
+    remove_zeros : bool
+        Remove zero assignment to return variables.
+    emit_return_accumulate : bool
+        Emit ReturnAccumulate nodes (see :func:`~.scheduling.emit_operations`)? If False, split into Accumulate/Return pairs. Set to False if the output tensor of kernels is not guaranteed to be zero on entry.
     """
     # Remove zeros
     if remove_zeros:
@@ -240,8 +244,10 @@ def order_indices(nodes, edges):
 
 
 def make_prefix_ordering(indices, prefix_ordering):
-    """Creates an ordering of ``indices`` which starts with those
-    indices in ``prefix_ordering``."""
+    r"""
+    Create an ordering of ``indices`` which starts with those
+    indices in ``prefix_ordering``.
+    """
     # Need to return deterministically ordered indices
     return tuple(prefix_ordering) + tuple(k for k in indices if k not in prefix_ordering)
 
@@ -257,14 +263,21 @@ def make_index_orderer(index_ordering):
 
 
 def inline_temporaries(expressions, ops):
-    """Inline temporaries which could be inlined without blowing up
+    r"""
+    Inline temporaries which could be inlined without blowing up
     the code.
 
-    :arg expressions: a multi-root GEM expression DAG, used for
-                      reference counting
-    :arg ops: ordered list of Impero terminals
-    :returns: a filtered ``ops``, without the unnecessary
-              :class:`tsfc.impero.Evaluate`
+    Parameters
+    ----------
+    expressions : collections.abc.Iterable[gem.node.Node]
+        A multi-root GEM expression DAG, used for reference counting.
+    ops : list[tsfc.impero.Terminal]
+        Ordered list of Impero terminals.
+
+    Returns
+    -------
+    list[tsfc.impero.Terminal]
+        A filtered ``ops``, without the unnecessary :class:`tsfc.impero.Evaluate`.
     """
     refcount = collect_refcount(expressions)
 
@@ -286,8 +299,10 @@ def inline_temporaries(expressions, ops):
 
 
 def collect_temporaries(tree):
-    """Collects GEM expressions to assign to temporaries from a list
-    of Impero terminals."""
+    r"""
+    Collect GEM expressions to assign to temporaries from a list
+    of Impero terminals.
+    """
     result = []
     for node in traversal((tree,)):
         # IndexSum temporaries should be added either at Initialise or
@@ -301,15 +316,25 @@ def collect_temporaries(tree):
 
 
 def make_loop_tree(ops, get_indices, level=0, parallel_indices=frozenset()):
-    """Creates an Impero AST with loops from a list of operations and
+    r"""
+    Create an Impero AST with loops from a list of operations and
     their respective free indices.
 
-    :arg ops: a list of Impero terminal nodes
-    :arg get_indices: callable mapping from GEM nodes to an ordering
-                      of free indices
-    :arg level: depth of loop nesting
-    :arg parallel_indices: the indices whose loops are marked as parallel
-    :returns: Impero AST with loops, without declarations
+    Parameters
+    ----------
+    ops : list[tsfc.impero.Terminal]
+        A list of Impero terminal nodes.
+    get_indices : collections.abc.Callable
+        Callable mapping from GEM nodes to an ordering of free indices.
+    level : int
+        Depth of loop nesting.
+    parallel_indices : collections.abc.Set[gem.gem.Index]
+        The indices whose loops are marked as parallel.
+
+    Returns
+    -------
+    tsfc.impero.Node
+        Impero AST with loops, without declarations.
     """
     keyfunc = lambda op: op.loop_shape(get_indices)[level:level+1]
     statements = []
@@ -326,13 +351,17 @@ def make_loop_tree(ops, get_indices, level=0, parallel_indices=frozenset()):
 
 
 def place_declarations(tree, temporaries, get_indices):
-    """Determines where and how to declare temporaries for an Impero AST.
+    r"""
+    Determine where and how to declare temporaries for an Impero AST.
 
-    :arg tree: Impero AST to determine the declarations for
-    :arg temporaries: list of GEM expressions which are assigned to
-                      temporaries
-    :arg get_indices: callable mapping from GEM nodes to an ordering
-                      of free indices
+    Parameters
+    ----------
+    tree : tsfc.impero.Node
+        Impero AST to determine the declarations for.
+    temporaries : collections.abc.Iterable[gem.node.Node]
+        List of GEM expressions which are assigned to temporaries.
+    get_indices : collections.abc.Callable
+        Callable mapping from GEM nodes to an ordering of free indices.
     """
     numbering = {t: n for n, t in enumerate(temporaries)}
     assert len(numbering) == len(temporaries)
@@ -349,14 +378,20 @@ def place_declarations(tree, temporaries, get_indices):
 
     @singledispatch
     def recurse(expr, loop_indices):
-        """Visit an Impero AST to collect declarations.
+        r"""
+        Visit an Impero AST to collect declarations.
 
-        :arg expr: Impero tree node
-        :arg loop_indices: loop indices (in order) from the outer
-                           loops surrounding ``expr``
-        :returns: :class:`collections.Counter` with the reference
-                  counts for each temporary in the subtree whose root
-                  is ``expr``
+        Parameters
+        ----------
+        expr : tsfc.impero.Node
+            Impero tree node.
+        loop_indices : tuple[gem.gem.Index, ...]
+            Loop indices (in order) from the outer loops surrounding ``expr``.
+
+        Returns
+        -------
+        collections.Counter
+            :class:`collections.Counter` with the reference counts for each temporary in the subtree whose root is ``expr``.
         """
         raise AssertionError(f"unsupported expression type {type(expr).__name__}")
 
@@ -395,14 +430,21 @@ def place_declarations(tree, temporaries, get_indices):
 
 
 def temp_refcount(temporaries, op):
-    """Collects the number of times temporaries are referenced when
+    r"""
+    Collect the number of times temporaries are referenced when
     generating code for an Impero terminal.
 
-    :arg temporaries: set of temporaries
-    :arg op: Impero terminal
-    :returns: :class:`collections.Counter` object mapping some of
-               elements from ``temporaries`` to the number of times
-               they will referenced from ``op``
+    Parameters
+    ----------
+    temporaries : collections.abc.Iterable[gem.node.Node]
+        Set of temporaries.
+    op : tsfc.impero.Terminal
+        Impero terminal.
+
+    Returns
+    -------
+    collections.Counter
+        :class:`collections.Counter` object mapping some of elements from ``temporaries`` to the number of times they will be referenced from ``op``.
     """
     counter = collections.Counter()
 
