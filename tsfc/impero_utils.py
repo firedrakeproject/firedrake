@@ -315,7 +315,7 @@ def materialise_temporaries(
     """
     visitor = TemporaryMaterialiser(temp_indices, scalar_type)
     new_insn = visitor(insn)
-    unused = set(visitor.temporaries.keys()).difference(visitor.used)
+    unused = set(visitor.temporaries.keys()).difference(visitor.used_temporaries)
     assert not unused, (
         "All temporaries that we create must be used inside another expression, "
         f"found {unused} remaining"
@@ -330,7 +330,7 @@ class TemporaryMaterialiser:
 
         self.name_gen = pytools.UniqueNameGenerator()
         self.temporaries = {}
-        self.used = set()
+        self.used_temporaries = set()
 
     @singledispatchmethod
     def __call__(self, insn, /):
@@ -362,10 +362,21 @@ class TemporaryMaterialiser:
             return imp.Block(assigns)
         else:
             if isinstance(expr, gem.Inverse | gem.Solve):
+                # Impero treats function calls as black boxes with unknown
+                # FLOP counts. Therefore the FLOP count must be passed in to
+                # the constructor explicitly if known.
+                # Since we only know how to compute the FLOP count for some
+                # of the tensors that get passed to gem.Inverse/gem.Solve, we
+                # use a try/except block. This is fine until a user directly
+                # requests the FLOP count for an AST containing such an unknown
+                # node, at which point they will see a useful error message.
+                # TODO: Create and catch a more specific gem.UnknownFlopCountError
+                # or similar.
                 try:
                     flop_count = gem_flops(expr)
                 except (ValueError, TypeError):
                     flop_count = None
+
                 if isinstance(expr, gem.Inverse):
                     return imp.Call("inverse", temp, expr.tensor, flop_count=flop_count)
                 else:
@@ -406,8 +417,8 @@ class TemporaryMaterialiser:
         return imp.Assignment(var, var+expr)
 
     def _replace(self, expr):
-        new_expr, used = gem.replace_node(expr, self.temporaries, return_used=True)
-        self.used.update(used)
+        new_expr, used_temps = gem.replace(expr, self.temporaries, return_used=True)
+        self.used_temporaries.update(used_temps)
         return new_expr
 
     def _make_temp_for_expr(self, /, expr: gem.Node, prefix: str) -> gem.Node:
