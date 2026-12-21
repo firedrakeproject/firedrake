@@ -11,10 +11,13 @@ Scalar wave equation with higher-order mass lumping
 
 This scalar wave equation is widely used in seismology to model seismic waves and is especially popular
 in algorithms for geophysical exploration such as Full Waveform
-Inversion and Reverse Time Migration. This tutorial demonstrates how to
-use the mass-lumped triangular elements from
-:cite:`Chin:1999` and later improved upon in :cite:`Geevers:2018` and :cite:`Mulder:2022` in the
-Firedrake computing environment.
+Inversion and Reverse Time Migration. The `spyro <https://github.com/NDF-Poli-USP/spyro>`__
+project uses Firedrake to solve this equation for full waveform inversion
+:cite:`Roberts:2022`.
+
+We use Firedrake to solve the wave equation with the mass-lumped triangular elements
+introduced in :cite:`Chin:1999` and later improved in :cite:`Geevers:2018`
+and :cite:`Mulder:2022`.
 
 The scalar wave equation is:
 
@@ -28,33 +31,35 @@ The scalar wave equation is:
 
 where :math:`c` is the scalar wave speed and :math:`\rho` is the density (assumed to be 1 for simplicity).
 
-The boundary :math:`\partial \Omega` of the domain :math:`\Omega` is a free surface:
+We model the boundary :math:`\partial \Omega` of the domain :math:`\Omega` as a free surface
+by imposing the homogeneous Neumann boundary condition
 
 .. math::
 
-    c^2 \nabla u \cdot n = 0 \quad \text{on} \ \partial \Omega
+    c^2 \nabla u \cdot \mathbf{n} = 0 \quad \text{on} \ \partial \Omega
 
-where :math:`n` is the outward unit normal. The free surface reflects all waves back into the domain.
+where :math:`\mathbf{n}` is the outward unit normal. The free surface reflects all waves back into the domain.
 
-The weak formulation is finding :math:`u \in V` such that, for all :math:`v \in V`:
+The weak formulation is to find :math:`u \in V` such that, for all :math:`v \in V`:
 
 .. math::
 
     (\rho \partial_{t}^2 u, v) + a(u,v) = \langle f, v \rangle
 
-where :math:`\langle \cdot, \cdot \rangle` denotes the pairing between :math:`V^{*}` and :math:`V`, :math:`(\cdot, \cdot)` denotes the :math:`L^{2}(\Omega)` inner product, and :math:`a(\cdot, \cdot) : H^{1}(\Omega) \times H^{1}(\Omega)\rightarrow \mathbb{R}` is the elliptic operator given by:
+Here :math:`\langle f, v \rangle = f(v)` denotes the action of the source :math:`f` on the test function :math:`v`.
+The notation :math:`(\cdot, \cdot)` denotes the :math:`L^{2}(\Omega)` inner product, and :math:`a(\cdot, \cdot) : H^{1}(\Omega) \times H^{1}(\Omega)\rightarrow \mathbb{R}` is the bilinear form given by:
 
 .. math::
 
-    a(u, v) := \int_{\Omega} c^2 \nabla u \cdot \nabla v  \mathrm d x
+    a(u, v) := \int_{\Omega} c^2 \nabla u \cdot \nabla v \,\mathrm{d}x
 
 The free surface condition is natural in the finite element method: integration by parts gives the term
-:math:`-\int_{\partial \Omega} c^2 \nabla u \cdot n \, v \mathrm d s`, which is zero on :math:`\partial \Omega`.
+:math:`-\int_{\partial \Omega} c^2 \nabla u \cdot \mathbf{n} \, v \,\mathrm{d}s`, which vanishes under the Neumann condition.
 Thus we impose this condition when we leave out the integral over :math:`\partial \Omega`.
 
 We solve the above weak formulation using the finite element method.
 
-In the work of :cite:`Chin:1999`, :cite:`Geevers:2018`, and later :cite:`Mulder:2022`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degrees of freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 6 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the ``"KMV"`` finite element.
+In the work of :cite:`Chin:1999`, :cite:`Geevers:2018`, and later :cite:`Mulder:2022`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degrees of freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 6 on triangles and degree 3 on tetrahedra. They can be selected by choosing the ``"KMV"`` finite element.
 
 We import Firedrake as usual:
 
@@ -62,8 +67,8 @@ We import Firedrake as usual:
 
     from firedrake import *
 
-We use element sizes from :cite:`Roberts:2022` for this frequency, thus we use 9 cells
-along each side:
+To resolve a peak frequency of 6 Hz, we use 9 cells along each side of the unit square,
+following :cite:`Roberts:2022`.
 
 .. code-block:: python
 
@@ -100,7 +105,7 @@ The explicit central scheme that we use below is stable only if the timestep is 
     \Delta t_{\max} = \frac{2}{\sqrt{\mu_{\max}}}
 
 where :math:`\mu_{\max}` is the largest eigenvalue of :math:`M^{-1} K`, :math:`M` is the lumped mass matrix,
-and :math:`K` is the matrix of :math:`a(\cdot, \cdot)`.
+and :math:`K` is the stiffness matrix of :math:`a(\cdot, \cdot)`.
 For this mesh, :math:`\Delta t_{\max} \approx 5.6` ms.
 We round it down to :math:`\Delta t = 5` ms, so that the simulation time :math:`T = 1` second contains a whole number of timesteps:
 
@@ -144,7 +149,7 @@ To discretize :math:`\partial_{t}^2 u` we use a central scheme
 
 .. math::
 
-    \partial_{t}^2 u = \frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}
+    \partial_{t}^2 u \approx \frac{u^{n+1} - 2 u^{n} + u^{n-1}}{\Delta t^2}
 
 We evaluate :math:`a(\cdot, \cdot)` at the known solution :math:`u^{n}`.
 Substituting the above into the variational form leads to
@@ -162,7 +167,8 @@ Using Firedrake, we specify the mass matrix using the special quadrature rule wi
 .. note::
     Mass lumping is a common technique in finite elements to produce a diagonal mass matrix that can be trivially inverted resulting in a very efficient explicit time integration scheme. It's usually done with nodal basis functions and an inexact quadrature rule for the mass matrix. A diagonal matrix is obtained when the integration points coincide with the nodes of the basis function. However, when using elements of :math:`p \ge 2`, this technique does not result in a stable and accurate finite element scheme and new elements must be found such as those detailed in :cite:`Chin:1999`.
 
-The stiffness matrix :math:`a(u,v)` is formed using a standard quadrature rule and is treated explicitly:
+We use a standard quadrature rule for the bilinear form :math:`a` and
+evaluate :math:`a(u^n, v)` explicitly:
 
 .. code-block:: python
 
@@ -172,6 +178,7 @@ The source is a Dirac delta function at the center :math:`x_0` of the unit squar
 
 .. math::
 
+    f(x,t) = \psi(t) \delta(x-x_0), \qquad
     \langle f, v \rangle = \psi(t) v(x_0)
 
 We represent the point :math:`x_0` with a :func:`.VertexOnlyMesh`, and define the source as a linear form on this mesh.
@@ -205,7 +212,7 @@ Now we are ready to start the time-stepping loop:
     while float(t) < T:
         step += 1
 
-        # Call the solver object to do point-wise division to solve the system.
+        # Solve the diagonal system by pointwise division.
 
         solver.solve()
 
@@ -221,9 +228,13 @@ Now we are ready to start the time-stepping loop:
             print(f"Elapsed time is: {float(t)}")
             snapshots.append(u_n.copy(deepcopy=True))
 
-Finally, we plot each snapshot with matplotlib, and save the plots as an animation.
+Finally, we plot each snapshot with Matplotlib and save the plots as an animation.
 
-The KMV degree 4 element includes degree 5 bubble functions, therefore, adequate plotting resolution is essential to represent the solution within each cell. The default in :func:`tricontourf <firedrake.pyplot.tricontourf>` of `num_sample_points=10` is too coarse for this purpose; we use `num_sample_points=64`:
+The degree-4 KMV element includes degree-5 bubble functions, so we need
+enough sample points to resolve the solution within each cell.
+The default value of ``num_sample_points=10`` in
+:func:`tricontourf <firedrake.pyplot.tricontourf>` is too small for this purpose.
+We use ``num_sample_points=64`` instead:
 
 .. code-block:: python
 
