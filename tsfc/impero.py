@@ -298,4 +298,4 @@ class Call(Node):
     def _pretty_string(self, /, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.assignee, ctx)
         rhs = ", ".join(gem_to_str(e, ctx) for e in self.expressions)
-        return f"{' '*indent}{lhs} ← {self.name}({rhs})"
+        return f"{' '*indent}{lhs} <- {self.name}({rhs})"
