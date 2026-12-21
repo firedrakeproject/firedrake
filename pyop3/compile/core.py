@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import abc
+import contextlib
+import dataclasses
 import functools
+import numbers
 from collections.abc import Hashable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 import loopy as lp
-import pymbolic as pym
+import numpy as np
 from immutabledict import immutabledict as idict
+from mpi4py import MPI
+from petsc4py import PETSc
 
 import pyop3.axis_tree
 import pyop3.buffer
@@ -17,28 +23,15 @@ import pyop3.constants
 import pyop3.dtypes
 import pyop3.expr
 from pyop3 import utils
-from pyop3.axis_tree.tree import (
-    UNIT_AXIS_TREE,
-)
-from pyop3.buffer import (
-    PetscMatBuffer,
-)
-from pyop3.compile.loopy import LoopyCodegenContext
-from pyop3.constants import READ, RW
 from pyop3.insn.base import (
     AbstractAssignment,
-    AssignmentType,
     Exscan,
     InstructionList,
     Loop,
-    NonEmptyArrayAssignment,
     NullInstruction,
     StandaloneCalledFunction,
-    assignment_type_as_intent,
 )
 from pyop3.insn.visitors import collect_compiler_options
-
-from .context import CodegenContext
 
 if TYPE_CHECKING:
     from pyop3.insn.exec import ParsedCompilerParameters  # TODO: define in this file
@@ -80,379 +73,38 @@ def _compile_static(op, compiler_parameters: ParsedCompilerParameters) -> tuple:
         cs_expr = (insn,)
 
     if compiler_parameters.backend == "loopy":
-        make_context = LoopyCodegenContext
-    elif compiler_parameters.backend == "mlir":
-        raise NotImplementedError("MLIR code generation is still being implemented.")
+        from pyop3.compile.loopy import LoopyCompiler
 
-    context = make_context(
-        named_terminal_buffer_intents=op.named_terminal_buffer_intents,
-        propagate_negatives=compiler_parameters.propagate_negatives,
-        mask_array_accesses=compiler_parameters.mask_array_accesses,
-    )
-    # NOTE: so I think LoopCollection is a better abstraction here - don't want to be
-    # explicitly dealing with contexts at this point. Can always sniff them out again.
-    # for context, ex in cs_expr:
-    for ex in cs_expr:
-        # add external loop indices as kernel arguments
-        # FIXME: removed because cs_expr needs to sniff the context now
-        loop_indices = {}
-
-        for e in pyop3.collections.as_tuple(ex):  # TODO: get rid of this loop
-            # context manager?
-            context.set_temporary_shapes(_collect_temporary_shapes(e))
-            _compile(e, loop_indices, context)
-
-    translation_unit = context.finalize_kernel(function_name, compiler_parameters, compiler_options)
-
-    # Extra information needed by the code executor
-    kernel_name_to_buffer_view = utils.invert_mapping(context.kernel_names)
-
-    # Replace buffers with their indices, dropping any temporaries. Also
-    # match the calling order for the kernel.
-    kernel_name_to_buffer_info = {}
-    buffer_intents_by_index = {}
-    for kernel_arg in translation_unit.default_entrypoint.args:
-        buf_view = kernel_name_to_buffer_view[kernel_arg.name]
-        buf_index = op.preprocessed_buffers.index(buf_view.buffer)
-
-        kernel_name_to_buffer_info[kernel_arg.name] = (buf_index, buf_view.nest_indices)
-        buffer_intents_by_index[buf_index] = context.buffer_intents[buf_view.buffer]
-
-    return translation_unit, kernel_name_to_buffer_info, buffer_intents_by_index, compiler_options
-
-
-@functools.singledispatch
-def _compile(expr: Any, loop_indices, codegen_context: CodegenContext) -> None:
-    raise TypeError(f"No handler defined for {type(expr).__name__}")
-
-
-@_compile.register(NullInstruction)
-def _(null, *args, **kwargs):
-    pass
-
-
-@_compile.register(InstructionList)
-def _(
-    insn_list,
-    loop_indices,
-    codegen_context
-) -> None:
-    for insn in insn_list:
-        _compile(insn, loop_indices, codegen_context)
-
-
-@_compile.register(Loop)
-def _(
-    loop,
-    loop_indices,
-    codegen_context
-) -> None:
-    _compile_loop(
-        loop,
-        loop.index.iterset,
-        loop_indices,
-        codegen_context,
-    )
-
-
-@_compile.register(StandaloneCalledFunction)
-def _(call, loop_indices, codegen_context):
-    args = [(arg, spec) for arg, spec in zip(call.arguments, call.argspec, strict=True)]
-    codegen_context.add_function_call(call.function.code, args)
-    subkernel = call.function.code.with_entrypoints(frozenset())
-    codegen_context.add_subkernel(subkernel)
-
-
-@_compile.register(NonEmptyArrayAssignment)
-def parse_assignment(assignment: NonEmptyArrayAssignment, loop_indices, codegen_context: CodegenContext):
-    if assignment.is_mat_assignment:
-        _compile_petsc_mat(assignment, loop_indices, codegen_context)
-    else:
-        _compile_array_assignment(
-            assignment,
-            loop_indices,
-            assignment.axis_trees,
-            codegen_context,
+        compiler = LoopyCompiler(
+            named_terminal_buffer_intents=op.named_terminal_buffer_intents,
+            comm=op.comm,
+            propagate_negatives=compiler_parameters.propagate_negatives,
+            mask_array_accesses=compiler_parameters.mask_array_accesses,
         )
+        # NOTE: so I think LoopCollection is a better abstraction here - don't want to be
+        # explicitly dealing with contexts at this point. Can always sniff them out again.
+        # for context, ex in cs_expr:
+        for ex in cs_expr:
+            for e in pyop3.collections.as_tuple(ex):  # TODO: get rid of this loop
+                # context manager?
+                compiler.set_temporary_shapes(_collect_temporary_shapes(e))
+                compiler(e)
 
-
-def _compile_petsc_mat(
-    assignment,
-    loop_indices,
-    codegen_context,
-):
-    if not isinstance(codegen_context, LoopyCodegenContext):
-        raise NotImplementedError("Only supported for Loopy")
-    # We need to know whether the matrix is the assignee or not because we need
-    # to know whether to put MatGetValues or MatSetValues
-    if isinstance(assignment.assignee.buffer_view.buffer, PetscMatBuffer):
-        mat = assignment.assignee
-        expr = assignment.expression
-        setting_mat_values = True
     else:
-        mat = assignment.expression
-        expr = assignment.assignee
-        setting_mat_values = False
-
-    row_axis_tree, column_axis_tree = assignment.axis_trees
-
-    assert isinstance(expr, pyop3.expr.BufferExpression)
-
-    # now emit the right line of code, this should properly be a lp.ScalarCallable
-    # https://petsc.org/release/manualpages/Mat/MatGetValuesLocal/
-    mat_name = codegen_context.add_buffer(mat.buffer_view, assignment_type_as_intent(assignment.assignment_type))
-    array_name = codegen_context.add_buffer(expr.buffer_view, READ)
-
-    rsize = row_axis_tree.size
-    csize = column_axis_tree.size
-
-    # these sizes can be expressions that need evaluating
-    rsize_var = codegen_context.register_extent(
-        rsize,
-        {},
-        loop_indices,
-    )
-
-    csize_var = codegen_context.register_extent(
-        csize,
-        {},
-        loop_indices,
-    )
-
-    # convert the generic expressions to
-    # for example:
-    #
-    #   map0[3*i0 + i1]
-    #   map0[3*i0 + i2 + 3]
-    #
-    # to the shared top-level layout:
-    #
-    #   map0[3*i0]
-    #
-    # which is what Mat{Get,Set}Values() needs.
-    layout_exprs = []
-    for layout in [mat.row_layout, mat.column_layout]:
-        subst_sublayout = layout.layouts[idict()]
-        subst_layout = pyop3.expr.LinearDatBufferExpression(layout.buffer, subst_sublayout)
-        layout_expr = codegen_context.lower_expr(subst_layout, ((),), loop_indices)
-        layout_exprs.append(layout_expr)
-    irow, icol = layout_exprs
-
-    # FIXME:
-    blocked = False
-
-    # hacky
-    myargs = [
-        assignment, mat_name, array_name, rsize_var, csize_var, irow, icol, blocked
-    ]
-    if setting_mat_values:
-        match assignment.assignment_type:
-            case AssignmentType.WRITE:
-                call_str = _petsc_mat_store(*myargs)
-            case AssignmentType.INC:
-                call_str = _petsc_mat_add(*myargs)
-            case _:
-                raise AssertionError
-    else:
-        call_str = _petsc_mat_load(*myargs)
-
-    codegen_context.add_cinstruction(call_str)
-
-
-def _compile_array_assignment(
-        assignment,
-        loop_indices,
-        axis_trees,
-        codegen_context,
-        *,
-        iname_replace_maps=None,
-        axis_tree=None,
-        paths=None
-):
-    if paths is None:
-        paths = []
-    if iname_replace_maps is None:
-        iname_replace_maps = []
-
-    if axis_tree is None:
-        # First time calling this function, fetch from axis_trees
-        axis_tree, *axis_trees = axis_trees
-        paths += [idict()]
-        iname_replace_maps += [idict()]
-
-    assert not axis_tree.is_empty
-    if isinstance(axis_tree, pyop3.axis_tree.AbstractUnitAxisTree):
-        if axis_trees:
-            _compile_array_assignment(
-                assignment,
-                loop_indices,
-                axis_trees,
-                codegen_context,
-                iname_replace_maps=iname_replace_maps,
-                axis_tree=None,
-                paths=paths,
-            )
-        else:
-            codegen_context.add_leaf_assignment(
-                assignment.assignee,
-                assignment.expression,
-                assignment.assignment_type,
-                paths,
-                iname_replace_maps,
-                loop_indices,
-            )
-        return
-
-    axis = axis_tree.node_map[paths[-1]]
-    for component in axis.components:
-        new_paths = paths.copy()
-        new_paths[-1] = paths[-1] | {axis.label: component.label}
-
-        if axis_tree.linearize(new_paths[-1], partial=True).size == 0:
-            continue
-
-        elif component.size != 1:
-            iname = codegen_context.unique_name("i")
-            ext = codegen_context.register_extent(
-                component.size,
-                iname_replace_maps[-1],
-                loop_indices
-            )
-            codegen_context.add_domain(iname, ext)
-            new_maps = iname_replace_maps.copy()
-            new_maps[-1] = iname_replace_maps[-1] | {axis.label: codegen_context.var(iname)}
-            within_inames = {iname}
-        else:
-            new_maps = iname_replace_maps.copy()
-            new_maps[-1] = iname_replace_maps[-1] | {axis.label: 0}
-            within_inames = set()
-
-        with codegen_context.within_inames(within_inames):
-            if axis_tree.node_map[new_paths[-1]]:
-                _compile_array_assignment(
-                    assignment,
-                    loop_indices,
-                    axis_trees,
-                    codegen_context,
-                    iname_replace_maps=new_maps,
-                    axis_tree=axis_tree,
-                    paths=new_paths
-                )
-            elif axis_trees:
-                _compile_array_assignment(
-                    assignment,
-                    loop_indices,
-                    axis_trees,
-                    codegen_context,
-                    iname_replace_maps=new_maps,
-                    axis_tree=None,
-                    paths=new_paths
-                )
-            else:
-                codegen_context.add_leaf_assignment(
-                    assignment.assignee,
-                    assignment.expression,
-                    assignment.assignment_type,
-                    new_paths,
-                    new_maps,
-                    loop_indices
-                )
-
-
-def _compile_loop(
-        loop,
-        axis_tree,
-        loop_indices,
-        codegen_context,
-        *,
-        axis=None,
-        path=None,
-        iname_map=None,
-) -> None:
-    if axis_tree is UNIT_AXIS_TREE:
-        # NOTE: might need an expression here sometimes
-        for statement in loop.statements:
-            _compile(
-                statement,
-                # loop_indices | dict(loop_exprs),
-                loop_indices,
-                codegen_context,
-            )
-        return
-
-    if utils.strictly_all(x is None for x in {axis, path, iname_map}):
-        axis = axis_tree.root
-        path = idict()
-        iname_map = idict()
-
-    for component in axis.components:
-        path_ = path | {axis.label: component.label}
-
-        if axis_tree.linearize(path_, partial=True).size == 0:
-            continue
-        elif component.size != 1:
-            iname = codegen_context.unique_name("i")
-            domain_var = codegen_context.register_extent(
-                component.size,
-                iname_map,
-                loop_indices
-            )
-            codegen_context.add_domain(iname, domain_var)
-            iname_replace_map_ = iname_map | {axis.label: codegen_context.var(iname)}
-            within_inames = frozenset({iname})
-        else:
-            iname_replace_map_ = iname_map | {axis.label: 0}
-            within_inames = set()
-
-        with codegen_context.within_inames(within_inames):
-            if subaxis := axis_tree.node_map[path_]:
-                _compile_loop(
-                    loop,
-                    axis_tree,
-                    loop_indices,
-                    codegen_context,
-                    axis=subaxis,
-                    path=path_,
-                    iname_map=iname_replace_map_
-                )
-            else:
-                loop_indices |= idict({
-                    (loop.index.id, axis_label): iname
-                    for axis_label, iname in iname_replace_map_.items()
-                })
-                for statement in loop.statements:
-                    _compile(
-                        statement,
-                        loop_indices,
-                        codegen_context,
-                    )
-
-
-@_compile.register(Exscan)
-def _(exscan, loop_indices, codegen_context):
-    if not isinstance(codegen_context, LoopyCodegenContext):
-        raise NotImplementedError("Only supported for Loopy")
-
-    if exscan.scan_type != "+":
         raise NotImplementedError
 
-    domain_var = codegen_context.register_extent(
-        exscan.extent,
-        {},
-        loop_indices,
-    )
+    executable, arguments, buffer_intents = compiler.finalize_kernel(function_name, compiler_parameters, compiler_options)
+    del compiler  # the compiler is done, don't touch it again
 
-    iname = codegen_context.unique_name("i")
-    codegen_context.add_domain(iname, domain_var)
+    # Replace buffers with their indices, so the result can be cached to disk
+    kernel_name_to_buffer_info = {}
+    buffer_intents_by_index = {}
+    for kernel_arg_name, buf_view in arguments.items():
+        buf_index = op.preprocessed_buffers.index(buf_view.buffer)
+        kernel_name_to_buffer_info[kernel_arg_name] = (buf_index, buf_view.nest_indices)
+        buffer_intents_by_index[buf_index] = buffer_intents[buf_view.buffer]
 
-    iname_var = codegen_context.var(iname)
-    iname_map = {exscan.scan_axis.label: codegen_context.var(iname)}
-
-    lexpr = codegen_context.lower_expr(exscan.assignee, [iname_map], loop_indices, intent=RW)
-    rexpr = lexpr + codegen_context.lower_expr(exscan.expression, [iname_map], loop_indices)
-
-    lexpr = pym.substitute(lexpr, {iname: iname_var+1})
-    codegen_context.add_assignment(lexpr, rexpr)
+    return executable, kernel_name_to_buffer_info, buffer_intents_by_index
 
 
 # NOTE: Make this overloaded function into class?
@@ -500,22 +152,448 @@ def _(call: StandaloneCalledFunction):
     )
 
 
-def _petsc_mat_load(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatGetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
-    else:
-        return f"MatGetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]));"
+@dataclasses.dataclass(frozen=True)
+class Executable:
+    """A callable function.
+
+    Parameters
+    ----------
+    code:
+        The computation to be performed.
+    comm
+        The communicator.
+
+    Notes
+    -----
+    This class is intentionally distinct from `CompiledCodeExecutor` because
+    the executable may be reused by multiple executors (for instance if the
+    buffers are changed) and we want to reuse the work needed to generate
+    the function pointer.
+
+    """
+    _comm: MPI.Comm
+    extra_compiler_options: pyop3.cc.CompilerOptions = dataclasses.field(
+        default=pyop3.cc.CompilerOptions(), kw_only=True
+    )
+    petsc_events: tuple[str, ...] = dataclasses.field(default=(), kw_only=True)
+
+    # This dance is needed because we want to disk cache this object but also want to attach
+    # collective semantics to it once loaded
+    @property
+    def comm(self) -> MPI.Comm:
+        assert self._comm is not None
+        return self._comm
+
+    def with_comm(self, comm) -> Self:
+        assert self._comm is None
+        return dataclasses.replace(self, _comm=comm)
+
+    def __call__(self, *args: Any) -> None:
+        assert self.comm is not None
+        self._callable(*args)
+
+    @property
+    @abc.abstractmethod
+    def _callable(self):
+        pass
 
 
-def _petsc_mat_store(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
-    else:
-        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), INSERT_VALUES);"
+class LoopVisitor(pyop3.visitors.ObjectVisitor):
+    """Abstract class for visitors that compile pyop3 objects.
+
+    Unlike other visitors, this visitor treats axis trees as a tree
+    of loops and traverses things accordingly.
+
+    """
+
+    def __init__(self):
+        self.loop_indices = {}
+        super().__init__()
+
+    @contextlib.contextmanager
+    def active_loop_indices(self, extra):
+        prev = self.loop_indices.copy()
+        self.loop_indices |= extra
+        yield
+        self.loop_indices = prev
+
+    @contextlib.contextmanager
+    def enter_loop(self, *args, **kwargs):
+        yield
+
+    @functools.singledispatchmethod
+    def process(self, obj: Any, /):
+        utils.raise_missing_dispatch_handler(obj)
+
+    # {{{ pyop3.insn
+
+    @process.register
+    def _(self, null: pyop3.insn.NullInstruction, /, *args, **kwargs):
+        pass
+
+    @process.register
+    def _(self, insn_list: pyop3.insn.InstructionList) -> None:
+        for insn in insn_list:
+            self(insn)
+
+    @process.register
+    def _(self, loop: pyop3.insn.Loop) -> None:
+        self._compile_loop(loop, loop.index.iterset)
+
+    @process.register
+    def parse_assignment(self, assignment: pyop3.insn.NonEmptyArrayAssignment):
+        if any(isinstance(arg, pyop3.expr.MatPetscMatBufferExpression) for arg in assignment.arguments):
+            self._compile_petsc_mat(assignment)
+        else:
+            self._compile_array_assignment(
+                assignment,
+                assignment.axis_trees,
+            )
+
+    def _compile_array_assignment(
+            self,
+            assignment,
+            axis_trees,
+            *,
+            iname_replace_maps=None,
+            # TODO document these under "Other Parameters"
+            axis_tree=None,
+            paths=None
+    ):
+        if paths is None:
+            paths = []
+        if iname_replace_maps is None:
+            iname_replace_maps = []
+
+        if axis_tree is None:
+            # First time calling this function, fetch from axis_trees
+            axis_tree, *axis_trees = axis_trees
+            paths += [idict()]
+            iname_replace_maps += [idict()]
+
+        assert not axis_tree.is_empty
+        if isinstance(axis_tree, pyop3.axis_tree.AbstractUnitAxisTree):
+            if axis_trees:
+                self._compile_array_assignment(
+                    assignment,
+                    axis_trees,
+                    iname_replace_maps=iname_replace_maps,
+                    axis_tree=None,
+                    paths=paths,
+                )
+            else:
+                self.add_leaf_assignment(
+                    assignment.assignee,
+                    assignment.expression,
+                    assignment.assignment_type,
+                    paths,
+                    iname_replace_maps,
+                )
+            return
+
+        axis = axis_tree.node_map[paths[-1]]
+        for component in axis.components:
+            new_paths = paths.copy()
+            new_paths[-1] = paths[-1] | {axis.label: component.label}
+
+            subtree = axis_tree.subtree(new_paths[-1])
+            if not subtree.is_empty and subtree.size == 0:
+                continue
+
+            with self.enter_loop(component.size, iname_replace_maps[-1]) as iname:
+                new_maps = iname_replace_maps.copy()
+                new_maps[-1] = iname_replace_maps[-1] | {axis.label: iname}
+
+                if axis_tree.node_map[new_paths[-1]]:
+                    self._compile_array_assignment(
+                        assignment,
+                        axis_trees,
+                        iname_replace_maps=new_maps,
+                        axis_tree=axis_tree,
+                        paths=new_paths
+                    )
+                elif axis_trees:
+                    self._compile_array_assignment(
+                        assignment,
+                        axis_trees,
+                        iname_replace_maps=new_maps,
+                        axis_tree=None,
+                        paths=new_paths
+                    )
+                else:
+                    self.add_leaf_assignment(
+                        assignment.assignee,
+                        assignment.expression,
+                        assignment.assignment_type,
+                        new_paths,
+                        new_maps,
+                    )
+
+    def _compile_loop(
+        self,
+        loop,
+        axis_tree,
+        *,
+        axis=None,
+        path=None,
+        iname_map=None,
+    ) -> None:
+        if axis_tree is pyop3.axis_tree.UNIT_AXIS_TREE:
+            for statement in loop.statements:
+                self(statement)
+            return
+
+        if utils.strictly_all(x is None for x in {axis, path, iname_map}):
+            axis = axis_tree.root
+            path = idict()
+            iname_map = idict()
+
+        for component in axis.components:
+            path_ = path | {axis.label: component.label}
+
+            subtree = axis_tree.subtree(path_)
+            if not subtree.is_empty and subtree.size == 0:
+                continue
+
+            with self.enter_loop(component.size, iname_map) as iname:
+                iname_replace_map_ = iname_map | {axis.label: iname}
+
+                if subaxis := axis_tree.node_map[path_]:
+                    self._compile_loop(
+                        loop,
+                        axis_tree,
+                        axis=subaxis,
+                        path=path_,
+                        iname_map=iname_replace_map_
+                    )
+                else:
+                    with self.active_loop_indices({
+                        (loop.index.id, axis_label): iname
+                        for axis_label, iname in iname_replace_map_.items()
+                    }):
+                        for statement in loop.statements:
+                            self(statement)
 
 
-def _petsc_mat_add(assignment, mat_name, array_name, nrow, ncol, irow, icol, blocked):
-    if blocked:
-        return f"MatSetValuesBlockedLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"
-    else:
-        return f"MatSetValuesLocal({mat_name}, {nrow}, &({irow}), {ncol}, &({icol}), &({array_name}[0]), ADD_VALUES);"
+class Pyop3Compiler(LoopVisitor):
+    """Abstract class that visits pyop3 objects and lowers them to another IR."""
+
+    def __init__(
+        self,
+        *,
+        named_terminal_buffer_intents,
+        comm: MPI.Comm,
+        propagate_negatives: bool,
+        mask_array_accesses: bool,
+    ) -> None:
+        # buffer (from original inputs) -> intent
+        self.named_terminal_buffer_intents = named_terminal_buffer_intents
+        self.comm = comm
+        self.propagate_negatives = propagate_negatives
+        self.mask_array_accesses = mask_array_accesses
+
+        self._domains = []
+        self._instructions = []
+        self._arguments = []
+        self._subkernels = []
+
+        self._name_generator = utils.UniqueNameGenerator()
+
+        # buffer view -> name in kernel
+        self.kernel_names = {}
+
+        # buffer -> intent
+        self.buffer_intents = {}
+
+        # assignee name -> indirection expression
+        self._assignees = {}
+
+        super().__init__()
+
+    @property
+    def domains(self) -> tuple:
+        return tuple(self._domains)
+
+    @property
+    def instructions(self) -> tuple:
+        return tuple(self._instructions)
+
+    @property
+    def arguments(self) -> tuple:
+        return tuple(sorted(self._arguments, key=lambda arg: getattr(arg, 'name', '')))
+
+    @property
+    def subkernels(self) -> tuple:
+        return tuple(self._subkernels)
+
+    def _add_instruction(self, insn):
+        self._instructions.append(insn)
+
+    # {{{ abstract methods
+
+    @abc.abstractmethod
+    def var(self, iname: str, *args):
+        """
+        Implementation to represent symbolic variable for respective IR
+        """
+
+    @abc.abstractmethod
+    def add_domain(self, iname: str, *args) -> None:
+        pass
+
+    @abc.abstractmethod
+    def add_assignment(self, assignee, expression, prefix: str = "insn") -> None:
+        pass
+
+    def add_buffer(
+        self,
+        buffer_view: pyop3.buffer.IndexedBuffer,
+        intent: pyop3.constants.Intent | None = None,
+    ) -> str:
+        # TODO: This should check to make sure that we do not encounter any
+        # loop-carried dependencies. For that to work we need to track the intent and
+        # the indirection expression. Something like:
+        #
+        #   for i
+        #     dat1[i] = ???
+        #     dat2[i] = dat1[map1[i]]
+        #
+        # is illegal, but
+        #
+        #   for i
+        #     dat1[2*i] = ???
+        #     dat2[i] = dat1[2*i]
+        #
+        # is not.
+
+        buffer = buffer_view.buffer
+        if isinstance(buffer, pyop3.buffer.NullBuffer):
+            assert not buffer_view.nest_indices
+            # Note that intent is not important for temporaries
+            try:
+                return self.kernel_names[buffer_view]
+            except KeyError:
+                shape = self._temporary_shapes.get(buffer, (buffer.size,))
+                assert isinstance(shape, tuple) and all(isinstance(s, numbers.Integral) for s in shape)
+                name_in_kernel = self.add_temporary("t", buffer.dtype, shape=shape)
+                return self.kernel_names.setdefault(buffer_view, name_in_kernel)
+
+        else:
+            if intent is None:
+                raise ValueError("Global data must declare intent")
+
+            if buffer in self.named_terminal_buffer_intents:
+                self.buffer_intents[buffer] = self.named_terminal_buffer_intents[buffer]
+            else:
+                assert intent == pyop3.constants.READ
+                self.buffer_intents[buffer] = intent
+
+            # Inject constant buffer data into the generated code if sufficiently small
+            # TODO: Enable this in an earlier pass (insert literals) (but have to make absolutely sure
+            # that it is correctly included in the cache key).
+            # if isinstance(handle, pyop3.buffer.ArrayBuffer):
+            #     that it is correctly included in the cache key).
+            #     Inject constant buffer data into the generated code if sufficiently small
+            #     if (
+            #         buffer.rank_equal
+            #         and isinstance(buffer.size, numbers.Integral)
+            #         and buffer.size < CONFIG.max_static_array_size
+            #     ):
+            #         return self.add_temporary(
+            #             "t",
+            #             buffer.dtype,
+            #             initializer=buffer.data_ro,
+            #             shape=buffer.data_ro.shape,
+            #             read_only=True,
+            #         )
+
+            if buffer_view in self.kernel_names:
+                return self.kernel_names[buffer_view]
+
+            # Extract the underlying data as that is what we need to generate code
+            handle = buffer_view.handle
+            if isinstance(buffer, pyop3.buffer.OpaqueObject):
+                # TODO: abstract away for MLIR
+                name_in_kernel = self.unique_name("opaque")
+                arg = lp.ValueArg(name_in_kernel, dtype=buffer.dtype)
+            elif isinstance(handle, np.ndarray):
+                if isinstance(handle.dtype, np.dtypes.IntDType):
+                    name_in_kernel = self.unique_name("idat")
+                else:
+                    name_in_kernel = self.unique_name("dat")
+
+                # If the buffer is being passed straight through to a function then we
+                # have to make sure that the shapes match
+                shape = self._temporary_shapes.get(buffer, None)  # TODO: should be handle not buffer here?
+                arg = self.arg(name_in_kernel, dtype=handle.dtype, shape=shape)
+            elif isinstance(handle, PETSc.Mat):
+                assert handle.type not in {"nest", "python"}
+                name_in_kernel = self.unique_name("mat")
+                # TODO: Abstract this for `mlir.py`
+                arg = lp.ValueArg(name_in_kernel, dtype=pyop3.dtypes.OpaqueType("Mat"))
+            else:
+                raise TypeError(f"Unsupported kernel argument type: {type(handle).__name__}")
+
+            self._arguments.append(arg)
+            return self.kernel_names.setdefault(buffer_view, name_in_kernel)
+
+    # FIXME, bad API but it is context-dependent
+    def set_temporary_shapes(self, shapes):
+        self._temporary_shapes = shapes
+
+    @abc.abstractmethod
+    def lower_expr(self, expr, iname_maps,
+                   intent: pyop3.constants.Intent | None = None, paths=None):
+        """
+        Lower a PyOP3 expression to the target's IR representation.
+
+        Returns:
+            - pymbolic for Loopy
+            - xDSL for MLIR
+        """
+
+    @abc.abstractmethod
+    def lower_buffer_access(
+        self,
+        buffer: pyop3.buffer.IndexedBuffer,
+        layouts,
+        iname_maps,
+        *,
+        intent,
+    ):
+        """
+        Determine indexing and lower buffer expression to respective IR
+        """
+
+    @abc.abstractmethod
+    def add_leaf_assignment(
+        self,
+        assignee,
+        expression,
+        assignment_type,
+        paths,
+        iname_maps,
+    ):
+        pass
+
+    # }}}
+
+    def add_subkernel(self, subkernel):
+        self._subkernels.append(subkernel)
+
+    def unique_name(self, prefix: str) -> str:
+        return self._name_generator(prefix)
+
+    def __str__(self) -> str:
+        '''
+            Display key properties of CodegenContext
+        '''
+        ctx = f"Domain: {self.domains!s}\n\n"
+        ctx += f"Instructions: {self.instructions!s}\n\n"
+        ctx += f"Arguments: {self.arguments!s}\n\n"
+        ctx += f"Subkernels: {self.subkernels!s}\n\n"
+        return ctx
+
+    @abc.abstractmethod
+    def finalize_kernel(self):
+        pass
