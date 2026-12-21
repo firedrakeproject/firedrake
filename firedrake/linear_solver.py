@@ -1,3 +1,5 @@
+from pyadjoint.tape import annotate_tape
+
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
 from firedrake.petsc import PETSc
@@ -92,6 +94,10 @@ class LinearSolver(LinearVariationalSolver):
             raise ValueError(f"x must be a Function in {self.x.function_space()}.")
         if b.function_space() != self.b.function_space():
             raise ValueError(f"b must be a Cofunction in {self.b.function_space()}.")
+
+        if annotate_tape():
+            raise NotImplementedError("Cannot annotate a solve with an assembled matrix. "
+                                      "Use solve(a == L, x, bcs=bcs) instead.")
 
         self.x.assign(x)
         self.b.assign(b)
