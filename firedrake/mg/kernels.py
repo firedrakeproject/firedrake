@@ -689,6 +689,7 @@ def dg_injection_kernel(Vf, Vc, ncell):
     expressions = impero_utils.preprocess_gem(expressions, **spectral.finalise_options)
     assignments = list(zip(return_variables, expressions))
     impero_c = impero_utils.compile_gem(assignments, quadrature_indices + argument_multiindex,
+                                        ScalarType,
                                         remove_zeros=True)
 
     index_names = []
