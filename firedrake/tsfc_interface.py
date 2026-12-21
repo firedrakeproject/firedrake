@@ -215,7 +215,7 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
         the TSFC kernel information for one form component.
 
     Notes
-    ----
+    -----
     ``needs_orientations`` indicates whether the form requires cell
     orientation information (for correctly pulling back to reference
     elements on embedded manifolds).

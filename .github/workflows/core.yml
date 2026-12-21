@@ -556,9 +556,11 @@ jobs:
       - name: Setup flake8 annotations
         uses: rbialon/flake8-annotations@v1
       - name: Install linting packages
-        run: pip install flake8 pylint cython-lint
+        run: pip install flake8 pylint cython-lint numpydoc
       - name: Lint codebase
         run: make lint GITHUB_ACTIONS_FORMATTING=1
+      - name: Lint docstrings
+        run: make doclint
 
   typecheck:
     name: Run type checks

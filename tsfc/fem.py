@@ -4,7 +4,7 @@ geometric quantities into GEM expressions."""
 import collections
 import itertools
 from itertools import chain
-from functools import cached_property, singledispatch
+from functools import cached_property, singledispatch, singledispatchmethod, partial
 
 import finat
 import gem
@@ -31,19 +31,18 @@ from ufl.classes import (Argument, CellCoordinate, CellEdgeVectors,
                          ReferenceCellEdgeVectors, ReferenceCellVolume,
                          ReferenceFacetVolume, ReferenceNormal,
                          SpatialCoordinate)
-from ufl.corealg.map_dag import map_expr_dag, map_expr_dags
-from ufl.corealg.multifunction import MultiFunction
+from ufl.corealg.dag_traverser import DAGTraverser
 from ufl.domain import extract_unique_domain, join_domains
 from ufl.algorithms import extract_arguments
 
-from tsfc import ufl2gem
 from tsfc.kernel_interface import ProxyKernelInterface
 from tsfc.kernel_interface import common
 from tsfc.modified_terminals import (analyse_modified_terminal,
                                      ModifiedTerminal,
-                                     construct_modified_terminal)
+                                     construct_modified_terminal,
+                                     is_modified_terminal)
 from tsfc.parameters import is_complex
-from tsfc.ufl_utils import (ModifiedTerminalMixin, PickRestriction,
+from tsfc.ufl_utils import (PickRestriction,
                             TSFCConstantMixin, entity_avg, one_times,
                             preprocess_expression, simplify_abs)
 
@@ -96,15 +95,18 @@ class ContextBase(ProxyKernelInterface):
         return is_complex(self.scalar_type)
 
     def entity_selector(self, callback, domain, restriction):
-        """Selects code for the correct entity at run-time.  Callback
+        r"""
+        Select code for the correct entity at run-time.  Callback
         generates code for a specified entity.
 
         This function passes ``callback`` the entity number.
 
-        :arg callback: A function to be called with an entity number
-                       that generates code for that entity.
-        :arg restriction: Restriction of the modified terminal, used
-                          for entity selection.
+        Parameters
+        ----------
+        callback : collections.abc.Callable
+            A function to be called with an entity number that generates code for that entity.
+        restriction : str | None
+            Restriction of the modified terminal, used for entity selection.
         """
         if len(self.entity_ids(domain)) == 1:
             return callback(self.entity_ids(domain)[0])
@@ -119,10 +121,15 @@ class ContextBase(ProxyKernelInterface):
         return {}
 
     def dual_evaluation_config(self, domain, restriction):
-        """Kernel config for dual-evaluating a nested Interpolate at ``domain``.
+        r"""
+        Configure the kernel for dual-evaluating a nested Interpolate at ``domain``.
 
-        :arg domain: the domain the nested Interpolate is evaluated on.
-        :arg restriction: restriction of the modified terminal wrapping it.
+        Parameters
+        ----------
+        domain : ufl.domain.Mesh | None
+            The domain the nested Interpolate is evaluated on.
+        restriction : str | None
+            Restriction of the modified terminal wrapping it.
         """
         return dict(
             interface=CellVolumeKernelInterface(self, domain, restriction),
@@ -196,14 +203,18 @@ class CellVolumeKernelInterface(CellKernelInterface):
 
 
 class CoordinateMapping(PhysicalGeometry):
-    """Callback class that provides physical geometry to FInAT elements.
+    r"""
+    Callback class that provides physical geometry to FInAT elements.
 
     Required for elements whose basis transformation requires physical
     geometry such as Argyris and Hermite.
 
-    :arg mt: The modified terminal whose element will be tabulated.
-    :arg interface: The interface carrying information (generally a
-        :class:`PointSetContext`).
+    Parameters
+    ----------
+    mt : tsfc.modified_terminals.ModifiedTerminal
+        The modified terminal whose element will be tabulated.
+    interface : tsfc.fem.PointSetContext
+        The interface carrying information (generally a :class:`PointSetContext`).
     """
     def __init__(self, mt, interface):
         super().__init__()
@@ -211,11 +222,20 @@ class CoordinateMapping(PhysicalGeometry):
         self.interface = interface
 
     def preprocess(self, expr, context):
-        """Preprocess a UFL expression for translation.
+        r"""
+        Preprocess a UFL expression for translation.
 
-        :arg expr: A UFL expression
-        :arg context: The translation context.
-        :returns: A new UFL expression
+        Parameters
+        ----------
+        expr : ufl.core.expr.Expr
+            A UFL expression.
+        context : tsfc.fem.ContextBase
+            The translation context.
+
+        Returns
+        -------
+        ufl.core.expr.Expr
+            A new UFL expression.
         """
         domain = extract_unique_domain(self.mt.terminal)
         ifacet = self.interface.domain_integral_type_map[domain].startswith("interior_facet")
@@ -246,7 +266,7 @@ class CoordinateMapping(PhysicalGeometry):
             config.update(interface=interface)
         context = PointSetContext(**config)
         expr = self.preprocess(expr, context)
-        return map_expr_dag(context.translator, expr)
+        return context.translator(expr)
 
     def cell_size(self):
         return self.interface.cell_size(extract_unique_domain(self.mt.terminal), self.mt.restriction)
@@ -322,7 +342,9 @@ class CoordinateMapping(PhysicalGeometry):
         return self.translate_point_expression(expr)
 
     def physical_points(self, point_set, entity=None):
-        """Converts point_set from reference to physical space"""
+        r"""
+        Converts point_set from reference to physical space.
+        """
         expr = SpatialCoordinate(extract_unique_domain(self.mt.terminal))
         point_shape, = point_set.expression.shape
         if entity is not None:
@@ -342,7 +364,7 @@ class CoordinateMapping(PhysicalGeometry):
         config.update(use_canonical_quadrature_point_ordering=False)  # quad point ordering not relevant.
         context = PointSetContext(**config)
         expr = self.preprocess(expr, context)
-        mapped = map_expr_dag(context.translator, expr)
+        mapped = context.translator(expr)
         indices = tuple(gem.Index() for _ in mapped.shape)
         return gem.ComponentTensor(gem.Indexed(mapped, indices), point_set.indices + indices)
 
@@ -523,25 +545,166 @@ class GemPointContext(ContextBase):
                                               CoordinateMapping(mt, self))
 
 
-class Translator(MultiFunction, ModifiedTerminalMixin, ufl2gem.Mixin):
-    """Multifunction for translating UFL -> GEM.  Incorporates ufl2gem.Mixin, and
-    dispatches on terminal type when reaching modified terminals."""
+def _apply_componentwise(operation, *operands):
+    """Apply the scalar operation componentwise to the operands."""
+    indices = gem.indices(len(operands[0].shape))
+    components = (gem.Indexed(operand, indices) for operand in operands)
+    return gem.ComponentTensor(operation(*components), indices)
+
+
+class Translator(DAGTraverser):
+    """Translate UFL expressions into GEM."""
 
     def __init__(self, context):
-        # MultiFunction.__init__ does not call further __init__
-        # methods, but ufl2gem.Mixin must be initialised.
-        # (ModifiedTerminalMixin requires no initialisation.)
-        MultiFunction.__init__(self)
-        ufl2gem.Mixin.__init__(self)
-
-        # Need context during translation!
+        super().__init__()
         self.context = context
+        self.index_map = collections.defaultdict(gem.Index)
 
-    # We just use the provided quadrature rule to
-    # perform the integration.
-    # Can't put these in the ufl2gem mixin, since they (unlike
-    # everything else) want access to the translation context.
-    def cell_avg(self, o):
+    @singledispatchmethod
+    def process(self, o: ufl.classes.Expr):
+        """Translate a UFL expression into GEM."""
+        return super().process(o)
+
+    @process.register(ufl.classes.ScalarValue)
+    def _(self, o):
+        return gem.Literal(o.value())
+
+    @process.register(ufl.classes.Identity)
+    def _(self, o):
+        return gem.Identity(o._dim)
+
+    @process.register(ufl.classes.Zero)
+    def _(self, o):
+        return gem.Zero(o.ufl_shape)
+
+    @process.register(ufl.classes.Sum)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return _apply_componentwise(gem.Sum, *ops)
+
+    @process.register(ufl.classes.Product)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        assert o.ufl_shape == ()
+        return gem.Product(*ops)
+
+    @process.register(ufl.classes.Division)
+    @DAGTraverser.postorder
+    def _(self, o, numerator, denominator):
+        return gem.Division(numerator, denominator)
+
+    @process.register(ufl.classes.Real)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "real"), expr)
+
+    @process.register(ufl.classes.Imag)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "imag"), expr)
+
+    @process.register(ufl.classes.Conj)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "conj"), expr)
+
+    @process.register(ufl.classes.Abs)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return _apply_componentwise(partial(gem.MathFunction, "abs"), expr)
+
+    @process.register(ufl.classes.Power)
+    @DAGTraverser.postorder
+    def _(self, o, base, exponent):
+        return gem.Power(base, exponent)
+
+    @process.register(ufl.classes.MathFunction)
+    @process.register(ufl.classes.BesselFunction)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.MathFunction(o._name, *ops)
+
+    @process.register(ufl.classes.Atan2)
+    @DAGTraverser.postorder
+    def _(self, o, y, x):
+        return gem.MathFunction("atan2", y, x)
+
+    @process.register(ufl.classes.MinValue)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.MinValue(*ops)
+
+    @process.register(ufl.classes.MaxValue)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.MaxValue(*ops)
+
+    @process.register(ufl.classes.BinaryCondition)
+    @DAGTraverser.postorder
+    def _(self, o, left, right):
+        return gem.Comparison(o._name, left, right)
+
+    @process.register(ufl.classes.NotCondition)
+    @DAGTraverser.postorder
+    def _(self, o, expr):
+        return gem.LogicalNot(expr)
+
+    @process.register(ufl.classes.AndCondition)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.LogicalAnd(*ops)
+
+    @process.register(ufl.classes.OrCondition)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.LogicalOr(*ops)
+
+    @process.register(ufl.classes.Conditional)
+    @DAGTraverser.postorder
+    def _(self, o, condition, then, else_):
+        assert condition.shape == ()
+        return _apply_componentwise(partial(gem.Conditional, condition), then, else_)
+
+    @process.register(ufl.classes.MultiIndex)
+    def _(self, o):
+        indices = []
+        for i in o:
+            if isinstance(i, ufl.classes.FixedIndex):
+                indices.append(int(i))
+            elif isinstance(i, ufl.classes.Index):
+                indices.append(self.index_map[i.count()])
+        return tuple(indices)
+
+    @process.register(ufl.classes.Indexed)
+    @DAGTraverser.postorder
+    def _(self, o, aggregate, index):
+        return gem.Indexed(aggregate, index)
+
+    @process.register(ufl.classes.ListTensor)
+    @DAGTraverser.postorder
+    def _(self, o, *ops):
+        return gem.ListTensor(ops)
+
+    @process.register(ufl.classes.ComponentTensor)
+    @DAGTraverser.postorder
+    def _(self, o, expression, index):
+        return gem.ComponentTensor(expression, index)
+
+    @process.register(ufl.classes.IndexSum)
+    @DAGTraverser.postorder
+    def _(self, o, summand, indices):
+        # ufl.IndexSum technically has a MultiIndex, but it must have
+        # exactly one index in it.
+        index, = indices
+        return _apply_componentwise(partial(gem.IndexSum, multiindex=(index,)), summand)
+
+    @process.register(ufl.classes.Variable)
+    def _(self, o):
+        expression, _ = o.ufl_operands
+        return self(expression)
+
+    @process.register(ufl.classes.CellAvg)
+    def _(self, o):
         domain = extract_unique_domain(o)
         integral_type = self.context.domain_integral_type_map[domain]
         if integral_type != "cell":
@@ -560,7 +723,8 @@ class Translator(MultiFunction, ModifiedTerminalMixin, ufl2gem.Mixin):
         expr, = compile_ufl(integrand, PointSetContext(**config), point_sum=True)
         return expr
 
-    def facet_avg(self, o):
+    @process.register(ufl.classes.FacetAvg)
+    def _(self, o):
         domain = extract_unique_domain(o)
         integral_type = self.context.domain_integral_type_map[domain]
         if integral_type == "cell":
@@ -577,21 +741,35 @@ class Translator(MultiFunction, ModifiedTerminalMixin, ufl2gem.Mixin):
         expr, = compile_ufl(integrand, PointSetContext(**config), point_sum=True)
         return expr
 
-    def modified_terminal(self, o):
-        """Overrides the modified terminal handler from
-        :class:`tsfc.ufl_utils.ModifiedTerminalMixin`."""
+    @process.register(ufl.classes.Terminal)
+    @process.register(ufl.Interpolate)
+    @process.register(ufl.classes.Restricted)
+    @process.register(ufl.classes.ReferenceGrad)
+    @process.register(ufl.classes.ReferenceValue)
+    def _(self, o):
+        assert is_modified_terminal(o)
         mt = analyse_modified_terminal(o)
         return translate(mt.terminal, mt, self.context)
 
 
 @singledispatch
 def translate(terminal, mt, ctx):
-    """Translates modified terminals into GEM.
+    r"""
+    Translate modified terminals into GEM.
 
-    :arg terminal: terminal, for dispatching
-    :arg mt: analysed modified terminal
-    :arg ctx: translator context
-    :returns: GEM translation of the modified terminal
+    Parameters
+    ----------
+    terminal : ufl.core.expr.Expr
+        Terminal, for dispatching.
+    mt : tsfc.modified_terminals.ModifiedTerminal
+        Analysed modified terminal.
+    ctx : object
+        Translator context.
+
+    Returns
+    -------
+    gem.node.Node
+        GEM translation of the modified terminal.
     """
     raise AssertionError(f"Cannot handle terminal type: {type(terminal)}")
 
@@ -991,14 +1169,18 @@ def _make_quad_multiindex_permuted(domain, mt, ctx):
 
 
 def compile_ufl(expression, context, point_sum=False):
-    """Translate a UFL expression to GEM.
+    r"""
+    Translate a UFL expression to GEM.
 
-    :arg expression: The UFL expression to compile.
-    :arg context: translation context - either a :class:`GemPointContext`
-        or :class:`PointSetContext`
-    :arg point_sum: If ``true``, return a `gem.IndexSum` of the final
-        gem expression along the ``context.point_indices`` (if present).
-   """
+    Parameters
+    ----------
+    expression : ufl.core.expr.Expr
+        The UFL expression to compile.
+    context : tsfc.fem.ContextBase
+        Translation context - either a :class:`GemPointContext` or :class:`PointSetContext`.
+    point_sum : bool
+        If ``true``, return a `gem.IndexSum` of the final gem expression along the ``context.point_indices`` (if present).
+    """
 
     # Abs-simplification
     expression = simplify_abs(expression, context.complex_mode)
@@ -1006,9 +1188,9 @@ def compile_ufl(expression, context, point_sum=False):
     domains = [extract_unique_domain(argument) for argument in arguments]
     integral_types = [context.domain_integral_type_map[domain] for domain in domains]
     rs_tuples = [("+", "-") if integral_type.startswith("interior_facet") else (None, ) for integral_type in integral_types]
-    expressions = [map_expr_dag(PickRestriction(*rs), expression) for rs in itertools.product(*rs_tuples)]
+    expressions = [PickRestriction(*rs)(expression) for rs in itertools.product(*rs_tuples)]
     # Translate UFL to GEM, lowering finite element specific nodes
-    result = map_expr_dags(context.translator, expressions)
+    result = [context.translator(expr) for expr in expressions]
     if point_sum:
         result = [gem.index_sum(expr, context.point_indices) for expr in result]
     return factorise_list_tensors(constant_fold_zero(result))
