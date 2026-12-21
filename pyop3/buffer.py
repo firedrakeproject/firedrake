@@ -267,10 +267,10 @@ class ArrayBuffer(AbstractArrayBuffer, ConcreteBuffer):
     _rank_equal: bool
     _ordered: bool
 
-    def collect_buffers(self, visitor):
+    def collect_buffers(self, visitor: Any) -> OrderedFrozenSet:
         return OrderedFrozenSet([self])
 
-    def get_disk_cache_key(self, visitor) -> Hashable:
+    def get_disk_cache_key(self, visitor: Any) -> Hashable:
         return (
             type(self),
             self.dtype,
@@ -1016,6 +1016,99 @@ class PetscMatAxisSpec(pyop3.obj.Object):
 
 
 @pyop3.record.record()
+class OpaqueObject(ConcreteBuffer):
+    """A buffer that passes an opaque object directly to a local kernel.
+
+    Parameters
+    ----------
+    obj : Any
+        The object that the local kernel receives.
+    dtype : pyop3.dtypes.OpaqueType
+        The opaque C type of the object.
+    comm : mpi4py.MPI.Comm
+        The communicator on which the object is used.
+    name, prefix : str | None
+        The name for this buffer, or a prefix from which a name can be generated.
+
+    Notes
+    -----
+    The buffer keeps the object alive and supplies its C pointer to generated
+    code. Its state counts modifications that are reported through the buffer.
+    Changes made directly to the object are not tracked.
+    """
+
+    obj: Any
+    _name: str
+    _dtype: pyop3.dtypes.OpaqueType
+    _comm: MPI.Comm
+    _state: int
+
+    def collect_buffers(self, visitor: Any) -> OrderedFrozenSet:
+        return OrderedFrozenSet([self])
+
+    def get_disk_cache_key(self, visitor: Any) -> Hashable:
+        return (type(self), visitor.renamer.add_obj(self), self._dtype)
+
+    get_instruction_executor_cache_key = get_disk_cache_key
+
+    def __init__(
+        self,
+        obj: Any,
+        dtype: pyop3.dtypes.OpaqueType,
+        *,
+        comm: MPI.Comm,
+        name: str | None = None,
+        prefix: str | None = None,
+    ) -> None:
+        name = utils.maybe_generate_name(name, prefix, self.DEFAULT_PREFIX)
+
+        self.obj = obj
+        self._name = name
+        self._dtype = dtype
+        self._comm = comm
+        self._state = 0
+
+    name: ClassVar[property] = pyop3.record.attr("_name")
+    dtype: ClassVar[property] = pyop3.record.attr("_dtype")
+
+    @property
+    def comm(self) -> MPI.Comm:
+        return self._comm
+
+    @property
+    def constant(self) -> bool:
+        return False
+
+    @property
+    def state(self) -> int:
+        return self._state
+
+    def inc_state(self) -> None:
+        """Increment the counter that tracks modifications to the object."""
+        self._state += 1
+
+    def duplicate(
+        self,
+        *,
+        copy: bool = False,
+        constant: bool | None = None,
+    ) -> OpaqueObject:
+        raise TypeError("Opaque objects cannot be duplicated")
+
+    def zero(self) -> None:
+        raise TypeError("Opaque objects cannot be zeroed")
+
+    def nest_shape(
+        self,
+        nest_indices: Iterable[tuple[int, ...], ...] = (),
+    ) -> tuple[int, ...] | None:
+        assert not nest_indices
+        return None
+
+    DEFAULT_PREFIX = "opaque"
+
+
+@pyop3.record.record()
 class PetscMatBuffer(ConcreteBuffer):
     """A buffer whose underlying data structure is a PETSc Mat.
 
@@ -1141,7 +1234,19 @@ class PetscMatBuffer(ConcreteBuffer):
             return PETSc.Mat().createNest(submats, comm=comm)
         else:
             assert isinstance(mat_spec, MonolithicPetscMatBufferSpec)
-            return cls._make_non_nested_petsc_mat(mat_spec, comm=comm, preallocator=preallocator)
+            if mat_spec.mat_type == PETSc.Mat.Type.IS:
+                # A MATIS wraps a sequential local matrix, in the same way that a
+                # MATNEST wraps its submatrices. PETSc creates the local matrix when
+                # we set the local-to-global maps. The MATIS inserts all values into
+                # the local matrix. Thus the local matrix must be the preallocator.
+                mat = cls._make_non_nested_petsc_mat(mat_spec, comm=comm, preallocator=False)
+                if preallocator:
+                    local_mat = mat.getISLocalMat()
+                    local_mat.setType(PETSc.Mat.Type.PREALLOCATOR)
+                    local_mat.setUp()
+                return mat
+            else:
+                return cls._make_non_nested_petsc_mat(mat_spec, comm=comm, preallocator=preallocator)
 
     @classmethod
     def _make_non_nested_petsc_mat(cls, mat_spec: MonolithicPetscMatBufferSpec, *, comm, preallocator: bool):
@@ -1339,12 +1444,59 @@ class PetscMatBuffer(ConcreteBuffer):
                 subpreallocator = preallocator.getNestSubMatrix(i, j)
                 submat = template.getNestSubMatrix(i, j)
                 self._preallocate(subpreallocator, submat)
+        elif template.type == PETSc.Mat.Type.IS:
+            # We preallocate the local matrix of the MATIS in the same way as
+            # the submatrices of a MATNEST.
+            local_mat = template.getISLocalMat()
+            self._preallocate(preallocator.getISLocalMat(), local_mat)
+
+            # PETSc assumes that a rank contributes to every degree of freedom
+            # in its local-to-global maps. Mask out the ghosts that the loops on
+            # this rank do not use.
+            indptr, indices = local_mat.getRowIJ()
+            nonzeros_per_row = np.diff(indptr)
+            used_rows = np.flatnonzero(nonzeros_per_row)
+
+            # Local-to-global maps have one global index per block, so we can
+            # only mask whole blocks. Keep a block if any of its degrees of
+            # freedom is used.
+            row_lgmap, column_lgmap = template.getLGMap()
+            used_row_blocks = used_rows // row_lgmap.getBlockSize()
+            used_column_blocks = indices // column_lgmap.getBlockSize()
+            template.setLGMap(
+                mask_unused_blocks(row_lgmap, used_row_blocks),
+                mask_unused_blocks(column_lgmap, used_column_blocks),
+            )
+
+            # Changing the maps resets the local matrix, so insert the pattern again
+            template.setValuesLocalCSR(indptr, indices, np.zeros(indices.size, dtype=ScalarType))
+            template.assemble()
         elif template.type == PETSc.Mat.Type.PYTHON:
             pass
         else:
             if preallocator.type != PETSc.Mat.Type.PREALLOCATOR:
                 raise TypeError("Can only materialize preallocator mats")
             preallocator.preallocatorPreallocate(template)
+
+
+def mask_unused_blocks(lgmap: PETSc.LGMap, used_blocks: np.ndarray) -> PETSc.LGMap:
+    """Return a copy of a local-to-global map with -1 at the unused blocks.
+
+    Parameters
+    ----------
+    lgmap : petsc4py.PETSc.LGMap
+        The local-to-global map.
+    used_blocks : numpy.ndarray
+        The local indices of the blocks to keep, possibly with repetitions.
+
+    Returns
+    -------
+    petsc4py.PETSc.LGMap
+        The masked local-to-global map.
+    """
+    indices = np.full_like(lgmap.block_indices, -1)
+    indices[used_blocks] = lgmap.block_indices[used_blocks]
+    return PETSc.LGMap().create(indices, bsize=lgmap.getBlockSize(), comm=lgmap.comm)
 
 
 def duplicate_mat(mat: PETSc.Mat, copy: bool = False) -> PETSc.Mat:
@@ -1606,6 +1758,12 @@ def _(mat_buf: PetscMatBuffer, nest_indices):
 
 
 @_denest.register
+def _(obj_buf: OpaqueObject, nest_indices):
+    assert not nest_indices
+    return obj_buf.obj
+
+
+@_denest.register
 def _(array_buf: ArrayBuffer, nest_indices):
     assert not nest_indices
     return array_buf._current_device_array
@@ -1622,6 +1780,11 @@ def _(mat: PETSc.Mat, /):
         return mat.getPythonContext().buffer._current_device_array
     else:
         return mat
+
+
+@_extract_handle.register
+def _(obj: PETSc.Object, /):
+    return obj
 
 
 @_extract_handle.register
