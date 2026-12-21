@@ -272,8 +272,6 @@ def statement_block(tree, ctx):
 
 @statement.register(imp.For)
 def statement_for(tree, ctx):
-    if repr(tree.index) == "Index(262)":
-        breakpoint()
     extent = tree.index.extent
     assert extent
     idx = ctx.name_gen(ctx.index_names[tree.index])

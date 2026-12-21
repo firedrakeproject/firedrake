@@ -135,16 +135,12 @@ def handle(ops, push, decref, node):
         pass
     elif isinstance(node, gem.Index):
         pass
-    elif isinstance(node, gem.Indexed):
-        for child in itertools.chain(node.children, node.indirect_children):
+    elif isinstance(node, gem.Indexed | gem.MultiIndex):
+        for child in node.children:
             decref(child)
-        for i in node.multiindex:
-            decref(i)
     elif isinstance(node, gem.IndexSum):
         ops.append(impero.Noop(node))
         push(impero.Accumulate(node))
-        for i in node.multiindex:
-            decref(i)
     elif isinstance(node, gem.Node):
         ops.append(impero.Evaluate(node))
         for child in node.children:
@@ -156,17 +152,15 @@ def handle(ops, push, decref, node):
     elif isinstance(node, impero.Accumulate):
         ops.append(node)
         push(impero.Initialise(node.indexsum))
-        decref(node.indexsum.summand)
-        for i in node.indexsum.multiindex:
-            decref(i)
+        for child in node.indexsum.children:
+            decref(child)
     elif isinstance(node, impero.Return):
         ops.append(node)
         decref(node.expression)
     elif isinstance(node, impero.ReturnAccumulate):
         ops.append(node)
-        decref(node.indexsum.summand)
-        for i in node.indexsum.multiindex:
-            decref(i)
+        for child in node.indexsum.children:
+            decref(child)
     else:
         raise AssertionError("no handler for node type %s" % type(node))
 
@@ -191,6 +185,7 @@ def emit_operations(assignments, get_indices, emit_return_accumulate=True):
         List of Impero terminals correctly ordered to evaluate the assignments.
     """
     # Prepare reference counts
+    # refcount = collect_refcount(list(itertools.chain(*assignments)))
     refcount = collect_refcount([e for v, e in assignments])
 
     # Stage return operations

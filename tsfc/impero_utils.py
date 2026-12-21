@@ -100,9 +100,6 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
 
     tree = materialise_temporaries(tree, indices, scalar_type)
 
-    print(tree)
-    breakpoint()
-
     return tree
 
 
@@ -392,8 +389,6 @@ class TemporaryMaterialiser:
                     insn = imp.For(idx, imp.Block([insn]))
                 return insn
             else:
-                if temp.name == "eval":
-                    breakpoint()
                 return imp.Assignment(temp, expr)
 
     @__call__.register
