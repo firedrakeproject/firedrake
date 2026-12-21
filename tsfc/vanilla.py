@@ -36,7 +36,7 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
     return [index_sum(e, quadrature_multiindex) for e in expressions]
 
 
-def flatten(var_reps, index_cache):
+def flatten(var_reps, index_cache, return_increments=True):
     r"""
     Flatten mode-specific intermediate representation to a series of
     assignments.
@@ -47,6 +47,9 @@ def flatten(var_reps, index_cache):
         Series of (return variable, [integral representation]) pairs.
     index_cache : dict
         Cache :class:`dict` for :func:`gem.unconcatenate.unconcatenate`.
+    return_increments : bool
+        Whether the kernel will increment the return variables, rather than
+        assign to them.
 
     Returns
     -------
