@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import collections
 import contextlib
 import functools
 import numbers
@@ -18,20 +17,14 @@ from pyop3.compile.passes.impero.utils import is_temporary
 
 from gem import gem
 from tsfc import impero as imp
-from tsfc.impero_utils import gem_nodes, terminals
 from gem.node import pre_traversal
 
-from xdsl.dialects import arith, func, gpu, memref, scf, tensor
-from xdsl.dialects.bufferization import MaterializeInDestinationOp, ToTensorOp
+from xdsl.dialects import arith, func, gpu, memref, scf
 from xdsl.dialects import math as xmath
-from xdsl.dialects.linalg.attrs import IteratorTypeAttr
-from xdsl.dialects.linalg.ops import GenericOp, IndexOp, YieldOp
 from xdsl.builder import Builder, InsertPoint
 from xdsl.ir import SSAValue, Block, Region, Operation
-from xdsl.ir.affine import AffineExpr, AffineMap
 
 from xdsl.dialects.builtin import (
-    AffineMapAttr,
     DenseIntOrFPElementsAttr,
     DYNAMIC_INDEX,
     IntegerType,
@@ -42,7 +35,6 @@ from xdsl.dialects.builtin import (
     MemRefType,
     ModuleOp,
     NoneAttr,
-    StridedLayoutAttr,
     StringAttr,
     TensorType,
     UnitAttr,
@@ -72,93 +64,6 @@ def is_float(t) -> bool:
 # NOTE: Do I want this function? It feels wrong grouping these types
 def is_intlike(t) -> bool:
     return t == INDEX_TYPE or isinstance(t, IntegerType)
-
-
-def _perfect_nest(tree: imp.Node) -> tuple[list[gem.Index], list[imp.Node]]:
-    """Return the indices of the loops that `tree` opens one inside the other, and the statements of their bodies in program order.
-
-    Evaluations are skipped, so a loop whose only other statement is a loop is part of the nest.
-    """
-    loops, statements = [], [tree]
-    while len(nest := [s for s in statements if not isinstance(s, imp.Evaluate)]) == 1 and isinstance(nest[0], imp.For):
-        loops.append(nest[0].index)
-        i = statements.index(nest[0])
-        statements[i:i + 1] = nest[0].statement.children
-    return loops, statements
-
-
-def _static_extent(index: gem.Index) -> int | None:
-    """Return the extent of `index` if it is known at compile time, either an integer or a scalar GEM constant."""
-    extent = index.extent
-    if isinstance(extent, gem.Constant) and not extent.shape:
-        return int(extent.value)
-    return extent if isinstance(extent, numbers.Integral) else None
-
-
-@functools.singledispatch
-def _affine(expr, loops: list[gem.Index]) -> dict | None:
-    """Return the integer expression `expr` as a map from terms to coefficients, or None if it is not affine in the loops.
-
-    A term is 1 (the constant), an index, or a GEM node that does not depend on the loops.
-    """
-    return None if set(expr.free_indices) & set(loops) else {expr: 1}
-
-
-@_affine.register
-def _(expr: numbers.Integral, loops):
-    return {1: int(expr)}
-
-
-@_affine.register
-def _(expr: gem.Constant, loops):
-    return {1: int(expr.value)}
-
-
-@_affine.register
-def _(expr: gem.Index, loops):
-    return {expr: 1}
-
-
-@_affine.register
-def _(expr: gem.VariableIndex, loops):
-    return _affine(expr.expression, loops)
-
-
-@_affine.register
-def _(expr: gem.Sum, loops):
-    a, b = (_affine(c, loops) for c in expr.children)
-    if a is None or b is None:
-        return None
-    return {t: a.get(t, 0) + b.get(t, 0) for t in a | b}
-
-
-@_affine.register
-def _(expr: gem.Product, loops):
-    """A product is affine if one factor is a constant."""
-    a, b = (_affine(c, loops) for c in expr.children)
-    if a is None or b is None:
-        return None
-    if a.keys() <= {1}:
-        a, b = b, a
-    if b.keys() <= {1}:
-        return {t: c * b[1] for t, c in a.items()}
-    return _affine.dispatch(gem.Node)(expr, loops)
-
-
-def _strides(indexed: gem.Indexed, loops: list[gem.Index]) -> dict[gem.Index, int] | None:
-    """Return the nonzero stride of each loop index in the flat address of `indexed`, in the order of the loops.
-
-    Return None if the address is not affine in the loops.
-    """
-    aggregate = indexed.children[0]
-    if not isinstance(aggregate, (gem.Variable, gem.Literal)):
-        return None
-    address = collections.Counter()
-    for index, stride in zip(indexed.multiindex, utils.row_major_strides(aggregate.shape)):
-        if (terms := _affine(index, loops)) is None:
-            return None
-        address.update({t: c * stride for t, c in terms.items()})
-    return {i: address[i] for i in loops if address[i]}
 
 
 class SymbolTable:
@@ -260,10 +165,6 @@ class MLIRBuilder:
 
         # Constant attribute -> SSAValue of its arith.constant in the function body
         self._constants: dict[FloatAttr | IntegerAttr, SSAValue] = {}
-
-        # In the body of a linalg.generic: the current value of each assignee, and the tensor of each buffer that the body gathers from
-        self._outputs: dict[gem.Indexed, SSAValue] | None = None
-        self._tensors: dict[SSAValue, SSAValue] = {}
 
         self.symbol_table = SymbolTable()
 
@@ -573,13 +474,11 @@ class MLIRBuilder:
         index_ssa = self.get_index_ssa(index)
         return self.buffer_for(variable), [index_ssa]
 
-    def _load(self, aggregate, multiindex) -> SSAValue:
-        """Load aggregate[multiindex] from the row-major buffer of `aggregate`."""
+    def _load(self, aggregate, multiindex, strides=(1,)) -> SSAValue:
         buf = self.buffer_for(aggregate)
-        index = self.linearise_index(multiindex, utils.row_major_strides(aggregate.shape))
-        if buf in self._tensors:
-            return self.insert(tensor.ExtractOp(self._tensors[buf], [index], buf.type.element_type))
-        return self.insert(memref.LoadOp.get(buf, [index]))
+        return self.insert(
+            memref.LoadOp.get(buf, [self.linearise_index(multiindex, strides)])
+        )
 
     @functools.singledispatchmethod
     def index_into(self, aggregate, multiindex) -> SSAValue:
@@ -598,6 +497,9 @@ class MLIRBuilder:
         return self.insert(arith.SelectOp(eq, self._const(1, t), self._const(0, t)))
 
     @index_into.register(gem.Literal)
+    def _(self, aggregate, multiindex) -> SSAValue:
+        return self._load(aggregate, multiindex, utils.row_major_strides(aggregate.shape))
+
     @index_into.register(gem.Variable)
     def _(self, aggregate, multiindex) -> SSAValue:
         return self._load(aggregate, multiindex)
@@ -629,25 +531,19 @@ class MLIRBuilder:
     @_process.register(imp.For)
     def process_for(self, tree):
         assert tree.index.extent
-        with self._enter_loop(tree) as body:
-            self.process(body)
 
-    def _enter_loop(self, tree: imp.For) -> contextlib.AbstractContextManager:
-        """Return the context of the MLIR loop of `tree`: `scf.parallel`, `linalg.generic` or `scf.for`.
-
-        The context yields the body to generate in the loop. A generic spans the loops of a
-        perfect nest, so its body is that of the whole nest.
-
-        Only the outermost parallel loop is mapped to `scf.parallel`. A parallel loop
-        inside it, for example the loop over the layers of an extruded mesh, runs
-        sequentially in each iteration.
-        """
+        # Only the outermost parallel loop is mapped to `scf.parallel`. A parallel loop
+        # inside it, for example the loop over the layers of an extruded mesh, runs
+        # sequentially in each iteration.
         if tree.is_parallel and not self._in_item_loop:
-            return self.enter_parallel(tree)
-        if self._is_generic(tree):
-            return self.enter_generic(tree)
+            with self.enter_parallel(tree.index):
+                self.process(tree.children[0])
 
-        return self.enter_for(tree)
+        else:
+            accumulators = self.find_accumulators(tree.children[0])
+
+            with self.enter_for(tree.index, accumulators=accumulators):
+                self.process(tree.children[0])
 
     @_process.register(imp.ItemBatch)
     def process_item_batch(self, batch):
@@ -693,54 +589,6 @@ class MLIRBuilder:
         if missing := [s for s in outside if s not in self.symbol_table]:
             raise ValueError(f"IndexSums {missing!r} are accumulated outside the loop that initialises them")
         return outside
-
-    def _is_generic(self, tree: imp.For) -> bool:
-        """Whether the perfect loop nest of `tree` can be generated as a `linalg.generic`.
-
-        The loops of the nest must have static extents. The innermost body must assign, and it is
-        the only part of the nest that can assign. It can assign only to temporaries, at addresses
-        that are affine in the loops. Every assignee must depend on the same loops: these are the
-        parallel loops, and the other loops are reductions.
-        The nest must carry no accumulator.
-        """
-        loops, statements = _perfect_nest(tree)
-        assignees = [s.assignee for s in statements if isinstance(s, imp.Assignment)]
-        # The loops that each assignee depends on, or None if its address is not affine in them
-        parallel = {None if s is None else tuple(s) for s in (_strides(a, loops) for a in assignees)}
-        return (
-            len(parallel) == 1 and None not in parallel
-            and None not in map(_static_extent, loops)
-            and all(is_temporary(a.children[0]) for a in assignees)
-            and sum(isinstance(t, imp.Assignment) for _, t in terminals(tree)) == len(assignees)
-            and not self.find_accumulators(tree.children[0])
-        )
-
-    def _view(self, indexed: gem.Indexed, loops: list[gem.Index]) -> tuple[SSAValue, AffineMapAttr]:
-        """Return a strided memref view of the buffer that `indexed` addresses over the loops, and its indexing map.
-
-        The view has one dimension for each loop that the address of `indexed` depends on.
-        Its offset is the address of `indexed` where every loop index is 0.
-        """
-        aggregate = indexed.children[0]
-        buf = self.buffer_for(aggregate)
-
-        self.symbol_table.push()
-        for index in loops:
-            self.symbol_table.define(index, self._const(0, INDEX_TYPE))
-        offset = self.linearise_index(indexed.multiindex, utils.row_major_strides(aggregate.shape))
-        self.symbol_table.pop()
-
-        strides = _strides(indexed, loops)
-        sizes, view_strides = list(map(_static_extent, strides)), list(strides.values())
-        layout = StridedLayoutAttr(view_strides, offset=None)
-        view_type = MemRefType(buf.type.element_type, sizes, layout, buf.type.memory_space)
-        view = self.insert(memref.ReinterpretCastOp.from_dynamic(buf, [offset], sizes, view_strides, view_type))
-        indexing = AffineMap(len(loops), 0, tuple(AffineExpr.dimension(loops.index(i)) for i in strides))
-        return view, AffineMapAttr(indexing)
-
-    def _to_tensor(self, buf: SSAValue, writable: bool = False) -> SSAValue:
-        """Return the tensor of the memref `buf`. A writable tensor is updated in place by bufferization."""
-        return self.insert(ToTensorOp(buf, restrict=True, writable=writable))
 
     @_process.register(imp.Evaluate)
     def process_evaluate(self, leaf):
@@ -797,16 +645,6 @@ class MLIRBuilder:
             raise NotImplementedError(
                 f"Assignment to {type(assignee).__name__} is not supported, expected gem.Indexed"
             )
-
-        if self._outputs is not None:
-            current = self._outputs[assignee]
-            value = self.process(leaf.expression)
-            if value.type != current.type:
-                raise TypeError(f"Buffer and expression types do not match: {current.type}, {value.type}")
-            if leaf.mode == "inc":
-                value = self._binary(current, value, arith.AddfOp, arith.AddiOp)
-            self.symbol_table.define(assignee, value)
-            return
 
         buf, idx = self._address(assignee)
         value = self.process(leaf.expression)
@@ -996,21 +834,27 @@ class MLIRBuilder:
 
     # TODO: Can we move this to ImplicitBuilder?
     @contextlib.contextmanager
-    def enter_for(self, tree: imp.For):
-        """Open an `scf.for` loop over the index of `tree`, and yield its body.
+    def enter_for(self, index, accumulators=()):
+        """Open an `scf.for` loop over index
 
-        The IndexSums that the body accumulates, see `find_accumulators`, are carried
-        through the loop as iter_args. Inside the loop they are bound to the block
-        arguments, and after the loop they are rebound to the loop results.
+        :arg index: numbers.Integral or gem.Index, denoting extent of domain
+        :arg accumulators: keys in the symbol table (e.g. gem.IndexSum) whose values are
+            carried through the loop as iter_args. 
+
+        Inside the loop they are bound to the block arguments 
+        After the loop they are rebound to the loop results
+
+        This is how to sum in MLIR...
         """
-        index = tree.index
-        accumulators = self.find_accumulators(tree.children[0])
+        assert isinstance(index, (numbers.Integral, gem.Index))
+
+        extent = index if isinstance(index, numbers.Integral) else index.extent
 
         # Loop bounds must be read on host and used for setting GPU grid bounds
-        self.declare_runtime_expr_on_host(index.extent)
+        self.declare_runtime_expr_on_host(extent)
 
         lb = self._const(0, INDEX_TYPE)
-        ub = self.get_index_ssa(index.extent)
+        ub = self.get_index_ssa(extent)
         step = self._const(1, INDEX_TYPE)
 
         init = [self.symbol_table[key] for key in accumulators]
@@ -1026,7 +870,7 @@ class MLIRBuilder:
             for key, arg in zip(accumulators, body.args[1:]):
                 self.symbol_table.define(key, arg)
             
-            yield tree.children[0]
+            yield
             self.insert(scf.YieldOp(*(self.symbol_table[key] for key in accumulators)))
 
         # Include the summed arguments into the scope upon exit  
@@ -1034,9 +878,8 @@ class MLIRBuilder:
             self.symbol_table.update(key, result)
 
     @contextlib.contextmanager
-    def enter_parallel(self, tree: imp.For):
-        """Open an `scf.parallel` loop over the index of `tree`, and yield its body. The extent is read on the host to size the GPU grid."""
-        index = tree.index
+    def enter_parallel(self, index: gem.Index):
+        """Open an `scf.parallel` loop over `index`, whose extent is read on the host to size the GPU grid."""
         self.declare_runtime_expr_on_host(index.extent)
 
         lb = self._const(0, INDEX_TYPE)
@@ -1048,53 +891,8 @@ class MLIRBuilder:
 
         with self._item_loop(body):
             self.symbol_table.define(index, body.args[0])
-            yield tree.children[0]
+            yield
             self.insert(scf.ReduceOp())
-
-    @contextlib.contextmanager
-    def enter_generic(self, tree: imp.For):
-        """Open a `linalg.generic` on tensors over the perfect loop nest of `tree`, see `_is_generic`, and yield the body of the nest.
-
-        Each assignment of the body yields its value to a tensor of a strided view of its temporary.
-        The reads at affine addresses of the loops are inputs, read through views, and the body
-        extracts the other reads from whole buffers.
-        """
-        loops, statements = _perfect_nest(tree)
-        assignees = [s.assignee for s in statements if isinstance(s, imp.Assignment)]
-        indexed = [n for n in gem_nodes(tree) if isinstance(n, gem.Indexed) and n not in assignees]
-        inputs = [
-            n for n in indexed
-            if _strides(n, loops) and all(i in loops or i in self.symbol_table for i in n.free_indices)
-        ]
-        gathered = dict.fromkeys(
-            n.children[0] for n in indexed
-            if n not in inputs and isinstance(n.children[0], (gem.Variable, gem.Literal))
-        )
-
-        operands = [*inputs, *assignees]
-        views, maps = zip(*(self._view(n, loops) for n in operands))
-        tensors = [self._to_tensor(view, writable=n in assignees) for n, view in zip(operands, views)]
-        ins, outs = tensors[:len(inputs)], tensors[len(inputs):]
-        self._tensors = {buf: self._to_tensor(buf) for buf in map(self.buffer_for, gathered)}
-
-        parallel = _strides(assignees[0], loops)
-        iterators = [IteratorTypeAttr.parallel() if i in parallel else IteratorTypeAttr.reduction() for i in loops]
-        body = Block(arg_types=[t.type.element_type for t in tensors])
-        generic = GenericOp(ins, outs, Region(body), list(maps), iterators, [t.type for t in outs])
-        self.insert(generic)
-
-        with self._scope(body):
-            for dim, index in enumerate(loops):
-                self.symbol_table.define(index, self.insert(IndexOp(dim)))
-            for node, arg in zip(inputs, body.args):
-                self.symbol_table.define(node, arg)
-            self._outputs = dict(zip(assignees, body.args[len(inputs):]))
-            yield imp.Block(statements)
-            self.insert(YieldOp(*(self.symbol_table[a] for a in assignees)))
-        self._outputs, self._tensors = None, {}
-
-        for view, result in zip(views[len(inputs):], generic.results):
-            self.insert(MaterializeInDestinationOp(operands=[result, view], properties={"restrict": UnitAttr(), "writable": UnitAttr()}, result_types=[[]]))
 
     @contextlib.contextmanager
     def _if(self, condition: SSAValue):
