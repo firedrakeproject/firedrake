@@ -169,6 +169,9 @@ runs:
           --extra-index-url https://download.pytorch.org/whl/cpu \
           "./firedrake-repo[${{ inputs.deps }}]"
 
+        : # DROP BEFORE MERGE
+        pip install -v --ignore-installed --no-deps \
+          git+https://github.com/firedrakeproject/fiat.git@pbrubeck/merge-release
         firedrake-clean
         pip list
 
