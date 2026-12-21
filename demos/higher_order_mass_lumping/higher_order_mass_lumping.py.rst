@@ -5,7 +5,7 @@ Introduction
 ************
 
 In this demo, we solve the scalar wave equation with a fully explicit, higher-order
-(up to degree 5) mass lumping technique for triangular and tetrahedral meshes.
+(up to degree 6 on triangles and degree 4 on tetrahedra) mass lumping technique.
 This scalar wave equation is widely used in seismology to model seismic waves and is especially popular
 in algorithms for geophysical exploration such as Full Waveform
 Inversion and Reverse Time Migration. This tutorial demonstrates how to
@@ -44,7 +44,7 @@ where :math:`<\cdot, \cdot>` denotes the pairing between :math:`H^{-1}(\Omega)` 
 
 We solve the above weak formulation using the finite element method.
 
-In the work of :cite:`Chin:1999` and later :cite:`Geevers:2018`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degree-of-freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 5 on triangular, and degree 3 on tetrahedral meshes. They can be selected by choosing the "KMV" finite element.
+In the work of :cite:`Chin:1999` and later :cite:`Geevers:2018`, several triangular and tetrahedral elements were discovered that could produce convergent and stable mass lumping for :math:`p \ge 2`. These elements have enriched function spaces in the interior of the element that lead to more degree-of-freedom per element than the standard Lagrange element. However, this additional computational cost is offset by the fact that these elements produce diagonal matrices that are comparatively quick to solve, which improve simulation throughput especially at scale. Firedrake supports (through FInAT) these elements up to degree 6 on triangular, and degree 4 on tetrahedral meshes. They can be selected by choosing the "KMV" finite element.
 
 In addition to importing firedrake as usual, we will need to construct the correct quadrature rules for the mass-lumping by hand. FInAT is responsible for providing these quadrature rules, so we import it here too.
 
@@ -75,7 +75,7 @@ We choose a degree 2 `KMV` continuous function space, set it up and then create 
     u_nm1 = Function(V)  # timestep n-1
 
 .. note::
-    The user can select orders up to p=5 for triangles and up to p=3 for tetrahedra.
+    The user can select orders up to p=6 for triangles and up to p=4 for tetrahedra.
 
 We create an output file to hold the simulation results:
 
