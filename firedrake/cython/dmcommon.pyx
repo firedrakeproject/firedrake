@@ -495,17 +495,34 @@ def count_labelled_points(PETSc.DM dm, name,
 
 # TODO: don't pass the mesh, it screws with the abstraction
 def local_facet_number(mesh, facet_type):
+    """Return the local number of each facet in each supporting cell.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.MeshTopology
+        The mesh topology.
+    facet_type : str
+        ``"exterior"`` or ``"interior"`` for a non-extruded mesh, or
+        ``"exterior_vert"`` or ``"interior_vert"`` for an extruded mesh.
+
+    Returns
+    -------
+    numpy.ndarray
+        One row per facet of the specified type, with one column for exterior
+        facets or two for interior facets. Columns follow DMPlex support
+        order. Only entries for cells on this rank are defined.
+    """
     cdef:
         const PetscInt *cells=NULL
         PetscInt ncells_per_facet, nfacets_in_closure
-        PetscInt nfacets, ncells,
-        PetscInt facet, facet_renum, cell, cell_renum
-        PetscInt ci
+        PetscInt nfacets, ncells
+        PetscInt facet, facet_renum, specific_facet_renum, cell, cell_renum
+        PetscInt fi, ci, closure_fi
         PETSc.DM plex
-        np.ndarray facets
-        PETSc.Section cell_numbering
-        PETSc.Section facet_numbering
-        np.ndarray closure_facets
+        PETSc.Section cell_numbering, facet_numbering, specific_numbering
+        const PetscInt[:] facets
+        const PetscInt[:, :] closure_facets
+        unsigned int[:, ::1] facet_number_view
 
     plex = mesh.topology_dm
     cell_numbering = mesh._dm_to_entity_numbering_sec(stratum=mesh.dimension)
@@ -537,21 +554,23 @@ def local_facet_number(mesh, facet_type):
         specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_vert")
 
     nfacets_in_closure = closure_facets.shape[1]
-    nfacets = len(facets)
+    nfacets = facets.shape[0]
     facet_number = np.empty((nfacets, ncells_per_facet), dtype=np.uintc)
-    for facet in facets:
-        facet_renum = facet_numbering.getOffset(facet)
-        specific_facet_renum = specific_numbering.getOffset(facet)
+    facet_number_view = facet_number
+    for fi in range(nfacets):
+        facet = facets[fi]
+        CHKERR(PetscSectionGetOffset(facet_numbering.sec, facet, &facet_renum))
+        CHKERR(PetscSectionGetOffset(specific_numbering.sec, facet, &specific_facet_renum))
 
         CHKERR(DMPlexGetSupport(plex.dm, facet, &cells))
         CHKERR(DMPlexGetSupportSize(plex.dm, facet, &ncells))
 
         for ci in range(ncells):
             cell = cells[ci]
-            cell_renum = cell_numbering.getOffset(cell)
+            CHKERR(PetscSectionGetOffset(cell_numbering.sec, cell, &cell_renum))
             for closure_fi in range(nfacets_in_closure):
                 if closure_facets[cell_renum, closure_fi] == facet_renum:
-                    facet_number[specific_facet_renum, ci] = closure_fi
+                    facet_number_view[specific_facet_renum, ci] = closure_fi
                     break
 
     return facet_number
