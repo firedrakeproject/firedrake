@@ -34,7 +34,7 @@ class OrderedDefaultDict(collections.OrderedDict):
         return val
 
 
-class ReferenceStager(object):
+class ReferenceStager:
     r"""
     Provides staging for nodes in reference counted expression
     DAGs.  A callback function is called once the reference count is
@@ -67,7 +67,7 @@ class ReferenceStager(object):
         return not any(self.waiting.values())
 
 
-class Queue(object):
+class Queue:
     r"""
     Special queue for operation scheduling.  GEM / Impero nodes are
     inserted when they are ready to be scheduled, i.e. any operation
@@ -126,16 +126,17 @@ def handle(ops, push, decref, node):
     r"""
     Helper function for scheduling.
     """
+    # GEM
     if isinstance(node, gem.Variable):
         # Declared in the kernel header
         pass
     elif isinstance(node, gem.Constant):
         # Constant literals are always inlined to avoid redundant assignments
         pass
-    elif isinstance(node, gem.Zero):  # should rarely happen
-        assert not node.shape
-    elif isinstance(node, (gem.Indexed, gem.FlexiblyIndexed)):
-        for child in itertools.chain(node.children, node.indirect_children):
+    elif isinstance(node, gem.Index):
+        pass
+    elif isinstance(node, gem.Indexed | gem.MultiIndex):
+        for child in node.children:
             decref(child)
     elif isinstance(node, gem.IndexSum):
         ops.append(impero.Noop(node))
@@ -144,18 +145,22 @@ def handle(ops, push, decref, node):
         ops.append(impero.Evaluate(node))
         for child in node.children:
             decref(child)
+
+    # Impero
     elif isinstance(node, impero.Initialise):
         ops.append(node)
     elif isinstance(node, impero.Accumulate):
         ops.append(node)
         push(impero.Initialise(node.indexsum))
-        decref(node.indexsum.children[0])
+        for child in node.indexsum.children:
+            decref(child)
     elif isinstance(node, impero.Return):
         ops.append(node)
         decref(node.expression)
     elif isinstance(node, impero.ReturnAccumulate):
         ops.append(node)
-        decref(node.indexsum.children[0])
+        for child in node.indexsum.children:
+            decref(child)
     else:
         raise AssertionError("no handler for node type %s" % type(node))
 
@@ -180,6 +185,7 @@ def emit_operations(assignments, get_indices, emit_return_accumulate=True):
         List of Impero terminals correctly ordered to evaluate the assignments.
     """
     # Prepare reference counts
+    # refcount = collect_refcount(list(itertools.chain(*assignments)))
     refcount = collect_refcount([e for v, e in assignments])
 
     # Stage return operations
