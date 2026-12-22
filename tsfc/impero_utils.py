@@ -229,7 +229,7 @@ def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
     stored = (i for tensor in tensors for i in tensor.multiindex if isinstance(i, gem.JaggedIndex))
     arguments = tuple(dict.fromkeys(chain(outputs, stored)))
     modes = tuple(i for i in arguments if isinstance(i, gem.JaggedIndex))
-    if modes and any(i.extent > 1 for i in quadrature_indices):
+    if modes and any(i.extent != 1 for i in quadrature_indices):
         # Put the lattice indices outside the quadrature loops so that
         # each inner loop reads a contiguous row of the basis table.
         sums = gem.extract_type(expressions, gem.IndexSum)
