@@ -15,7 +15,8 @@ from firedrake.slate.slac.tsfc_driver import compile_terminal_form
 
 from tsfc import kernel_args
 from finat.element_factory import create_element
-from tsfc.loopy import create_domains, assign_dtypes
+from tsfc.loopy import create_domains
+from tsfc.impero_utils import assign_dtypes
 
 from pytools import UniqueNameGenerator
 

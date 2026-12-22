@@ -231,7 +231,7 @@ def gem_to_loopy(gem_expr, var2terminal, scalar_type):
     assignments = list(zip(ret_vars, preprocessed_gem_expr))
 
     # Part A: slate to impero_c
-    impero_c = impero_utils.compile_gem(assignments, (), remove_zeros=False)
+    impero_c = impero_utils.compile_gem(assignments, (), scalar_type, remove_zeros=False)
 
     # Part B: impero_c to loopy
     output_arg = OutputKernelArg(output_loopy_arg)
