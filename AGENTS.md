@@ -90,7 +90,7 @@ every line of a pull request, so each change should be easy to follow and easy t
 ## Pull Request Expectations
 
 1. Read the full diff and check it against this file.
-2. Run `make srclint`.
+2. Run `make srclint`, `make typecheck` and `make doclint`.
 3. Run the test file for the changed module, at each process count that it uses.
 4. Before you report a test failure, record the branch and commit of every editable component. A
    failure that also happens without your change can come from a component on the wrong branch.
@@ -104,7 +104,9 @@ every line of a pull request, so each change should be easy to follow and easy t
 
 ### Environment Setup
 
-* Install UFL, FIAT and loopy in editable mode. TSFC and pyop3 are part of this repository.
+* Install UFL, FIAT and loopy in editable mode. TSFC and pyop3 are part of this repository. For UFL
+  and FIAT, add `--config-settings editable_mode=compat` to `pip install`, or `make typecheck`
+  cannot find their types.
 * Build PETSc in place.
 * After you change PETSc, run `make` in `$PETSC_DIR` and then reinstall petsc4py, not in editable
   mode: `pip install --no-build-isolation --no-deps --no-cache-dir $PETSC_DIR/src/binding/petsc4py`.
