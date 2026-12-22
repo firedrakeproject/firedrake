@@ -260,7 +260,7 @@ def create_domains(indices: Iterable[tuple[str, int]],
     """
     if index_parents is None:
         index_parents = {}
-    domains = []
+    domains: list[isl.Set | isl.BasicSet] = []
     for idx, extent in indices:
         parents = index_parents.get(idx, ())
         inames = isl.make_zero_and_vars([idx], parents)
