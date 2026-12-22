@@ -662,6 +662,57 @@ def test_linear_problem_interpolate_rhs(use_solver, rg):
 
 
 @pytest.mark.skipcomplex
+@pytest.mark.parametrize("use_solver", (False, True))
+def test_linear_solve_with_solution_in_form(use_solver, rg):
+    mesh = UnitIntervalMesh(8)
+    V = FunctionSpace(mesh, "CG", 1)
+    m = Function(V).assign(0.5)
+    u = Function(V).assign(m)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    a = (1 + u**2)*w*v*dx
+    L = u*v*dx
+    solver = LinearVariationalSolver(LinearVariationalProblem(a, L, u))
+    for _ in range(2):
+        if use_solver:
+            solver.solve()
+        else:
+            solve(a == L, u)
+    rf = ReducedFunctional(assemble(u**2*dx), Control(m))
+    rates = taylor_to_dict(rf, m, rg.uniform(V))
+    assert min(rates["R0"]["Rate"]) > 0.9
+    assert min(rates["R1"]["Rate"]) > 1.9
+    assert min(rates["R2"]["Rate"]) > 2.9
+
+
+@pytest.mark.skipcomplex
+def test_linear_solve_with_solution_in_form_and_bcs_raises():
+    V = FunctionSpace(UnitIntervalMesh(1), "CG", 1)
+    u = Function(V)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    with pytest.raises(NotImplementedError):
+        solve(inner(w, v)*dx == inner(u, v)*dx, u, bcs=DirichletBC(V, 1, "on_boundary"))
+
+
+@pytest.mark.skipcomplex
+def test_replay_linear_solve_from_old_solution():
+    mesh = UnitIntervalMesh(8)
+    V = FunctionSpace(mesh, "CG", 1)
+    x, = SpatialCoordinate(mesh)
+    m = Function(V).interpolate(x)
+    u = Function(V).assign(m)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    # One iteration does not converge, so the result depends on the initial guess.
+    solve(w*v*dx == u/2*v*dx, u, solver_parameters={
+        "ksp_type": "richardson", "pc_type": "jacobi", "ksp_max_it": 1, "ksp_convergence_test": "skip"})
+    J = assemble(u**2*dx)
+    rf = ReducedFunctional(J, Control(m))
+    assert np.isclose(rf(m), J, rtol=1e-12)
+
+
+@pytest.mark.skipcomplex
 def test_two_nonlinear_solves():
     # regression test for firedrake issue #1841
     mesh = UnitSquareMesh(1, 1)
