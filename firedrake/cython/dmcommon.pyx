@@ -576,39 +576,23 @@ def local_facet_number(mesh, facet_type):
     return facet_number
 
 
-cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
-                                        PetscInt p,
+cdef inline PetscInt _reorder_plex_cone(PetscDMPolytopeType ct,
                                         const PetscInt *plex_cone_old,
                                         PetscInt *plex_cone_new):
-    """Reorder DMPlex cones for tensor product cells of intervals.
+    """Reorder a DMPlex cone for comparison with the corresponding FIAT cone.
 
     Parameters
     ----------
-    dm : petsc4py.PETSc.DM
-        The DMPlex object.
-    p : int
-        The plex point.
+    ct : ``PetscDMPolytopeType``
+        The polytope type of the DMPlex point.
     plex_cone_old : ``const PetscInt *``
         The original DMPlex cone.
     plex_cone_new : ``PetscInt *``
         The reordered cone (output).
-
-    Notes
-    -----
-    This function defines fixed rules to reorder DMPlex cones that facilitates
-    comparison with the associated FIAT cones.
-    The reordered DMPlex cones are later used to construct cell_closure and to
-    compute orientations.
     """
-    if dm.getCellType(p) == PETSc.DM.PolytopeType.POINT:
+    if ct == DM_POLYTOPE_POINT:
         raise RuntimeError("POINT has no cone")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.SEGMENT:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.TRIANGLE:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.TETRAHEDRON:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.QUADRILATERAL:
+    elif ct == DM_POLYTOPE_QUADRILATERAL:
         # UFCQuadrilateral:       +---3---+
         #                         |       |
         #                         0       1
@@ -624,7 +608,7 @@ cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
         plex_cone_new[1] = plex_cone_old[2]
         plex_cone_new[2] = plex_cone_old[1]
         plex_cone_new[3] = plex_cone_old[3]
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.HEXAHEDRON:
+    elif ct == DM_POLYTOPE_HEXAHEDRON:
         # UFCHexahedron:            +-------+     +-------+
         #                          /.       |    /   5   /|
         #                         + .   3   |   +-------+ |
@@ -647,7 +631,7 @@ cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
         plex_cone_new[4] = plex_cone_old[0]
         plex_cone_new[5] = plex_cone_old[1]
     else:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
+        raise NotImplementedError(f"Not implemented for {ct}")
 
 
 @cython.boundscheck(False)
@@ -1571,12 +1555,12 @@ cdef inline PetscInt _compute_orientation(PETSc.DM dm,
     elif ct == DM_POLYTOPE_QUADRILATERAL:
         # UFCQuadrilateral
         dim = 2
-        _reorder_plex_cone(dm, p, cone, plex_cone)
+        _reorder_plex_cone(ct, cone, plex_cone)
         return _compute_orientation_interval_tensor_product(fiat_cone, plex_cone, plex_cone_copy, dim)
     elif ct == DM_POLYTOPE_HEXAHEDRON:
         # UFCHexahedron
         dim = 3
-        _reorder_plex_cone(dm, p, cone, plex_cone)
+        _reorder_plex_cone(ct, cone, plex_cone)
         return _compute_orientation_interval_tensor_product(fiat_cone, plex_cone, plex_cone_copy, dim)
     else:
         raise ValueError(f"Unknown cell type: {ct}")
