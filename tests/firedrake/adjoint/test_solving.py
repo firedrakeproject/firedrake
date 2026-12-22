@@ -686,6 +686,16 @@ def test_linear_solve_with_solution_in_form(use_solver, rg):
 
 
 @pytest.mark.skipcomplex
+def test_linear_solve_with_solution_in_form_and_bcs_raises():
+    V = FunctionSpace(UnitIntervalMesh(1), "CG", 1)
+    u = Function(V)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    with pytest.raises(NotImplementedError):
+        solve(inner(w, v)*dx == inner(u, v)*dx, u, bcs=DirichletBC(V, 1, "on_boundary"))
+
+
+@pytest.mark.skipcomplex
 def test_replay_linear_solve_from_old_solution():
     mesh = UnitIntervalMesh(8)
     V = FunctionSpace(mesh, "CG", 1)

@@ -191,6 +191,10 @@ class NonlinearVariationalSolverMixin:
         if isinstance(problem, LinearVariationalProblem) and not problem.restrict:
             L = problem.L
             if func in chain(problem.J.coefficients(), L.coefficients() if L != 0 else ()):
+                if self._ctx.pre_apply_bcs and next(problem.dirichlet_bcs(), None) is not None:
+                    # The solver applies the bcs to u before the solve, and the tape does not record this.
+                    raise NotImplementedError("Cannot annotate a linear solve with a DirichletBC if a or L contains "
+                                              "the solution. Use a copy of the solution in a and L.")
                 unew = Function(func.function_space())
                 Fnew = action(Jnew, unew)
                 if L != 0:

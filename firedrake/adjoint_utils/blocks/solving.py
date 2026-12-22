@@ -82,6 +82,7 @@ class CachedSolverBlock(Block):
         # 2. For the adjoint, TLM, and Hessian, the unknown Function
         # should use the computed value so that the linearised
         # Jacobian is correct.
+        # If a or L contains u, that u is in replaced_deps and keeps the incoming value.
         u = self.forward_cache.solver._problem.u
         if use_output:
             u.assign(self.get_outputs()[0].saved_output)
