@@ -56,6 +56,7 @@ from mpi4py import MPI
 from packaging.version import InvalidVersion, Version
 from petsc4py import PETSc
 
+import pyop3.cache
 import pyop3.config
 from pyop3 import mpi, utils
 from pyop3.cache import (
@@ -79,11 +80,17 @@ def _check_hashes(x, y, datatype):
 
 _check_op = mpi.MPI.Op.Create(_check_hashes, commute=True)
 _compiler = None
+
 # Directory must be unique per VENV for multiple installs
 # _and_ per user for shared machines
 _EXE_HASH = md5(sys.executable.encode()).hexdigest()[-6:]
+_SCRATCH_DIR = Path(gettempdir()).joinpath(f"pyop3-scratch-uid{os.getuid()}").joinpath(_EXE_HASH)
+"""'Scratch' directory used when compiling code."""
 
-MEM_TMP_DIR = Path(gettempdir()).joinpath(f"pyop3-tempcache-uid{os.getuid()}").joinpath(_EXE_HASH)
+# Make sure that we always clean this up when we call clear_disk_caches. It
+# isn't strictly a disk cache but there is no reason a user would want it to
+# persist.
+pyop3.cache._disk_cache_dirs.add(_SCRATCH_DIR)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -644,7 +651,7 @@ def make_so(compiler, code, extension, comm):
 
     def compile_single_rank():
         # Adding random 2-digit hexnum avoids using excessive filesystem inodes
-        tempdir = MEM_TMP_DIR.joinpath(f"{randint(0, 255):02x}")
+        tempdir = _SCRATCH_DIR.joinpath(f"{randint(0, 255):02x}")
         tempdir.mkdir(parents=True, exist_ok=True)
         # This path + filename should be unique
         descriptor, filename = mkstemp(suffix=f".{extension}", dir=tempdir, text=True)
@@ -728,36 +735,3 @@ def add_profiling_events(dll, events):
         # link all ids in DLL to the events generated here in python
         for e in list(filter(lambda e: e is not None, events)):
             ctypes.c_int.in_dll(dll, 'ID_'+e).value = PETSc.Log.Event(e).id
-
-
-def clear_compiler_disk_cache(prompt=False):
-    """Clear the PyOP2 compiler disk cache.
-
-    :arg prompt: if ``True`` prompt before removing any files
-    """
-    cachedirs = [pyop3.config.cache_dir, MEM_TMP_DIR]
-
-    for directory in cachedirs:
-        if not os.path.exists(directory):
-            print("Cache directory could not be found")
-            continue
-        if len(os.listdir(directory)) == 0:
-            print("No cached libraries to remove")
-            continue
-
-        remove = True
-        if prompt:
-            user = input(f"Remove cached libraries from {directory}? [Y/n]: ")
-
-            while user.lower() not in ['', 'y', 'n']:
-                print("Please answer y or n.")
-                user = input(f"Remove cached libraries from {directory}? [Y/n]: ")
-
-            if user.lower() == 'n':
-                remove = False
-
-        if remove:
-            print(f"Removing cached libraries from {directory}")
-            shutil.rmtree(directory, ignore_errors=True)
-        else:
-            print("Not removing cached libraries")
