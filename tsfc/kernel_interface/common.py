@@ -392,9 +392,13 @@ class KernelBuilderMixin:
         assignments = list(zip(return_variables, expressions))
         index_ordering = get_index_ordering(ctx['quadrature_indices'], return_variables)
         try:
-            impero_c = impero_utils.compile_gem(assignments, index_ordering,
-                                                remove_zeros=return_increments,
-                                                emit_return_accumulate=return_increments)
+            impero_c = impero_utils.compile_gem(
+                assignments,
+                index_ordering,
+                self.scalar_type,
+                remove_zeros=return_increments,
+                emit_return_accumulate=return_increments,
+            )
         except impero_utils.NoopError:
             impero_c = None
         return impero_c, oriented, needs_cell_sizes, tabulations, active_variables
