@@ -6,64 +6,21 @@ What this module does is independent of the generated code target.
 """
 
 import collections
-from collections.abc import Iterable, Sequence
-from functools import singledispatch
+from collections.abc import Iterable, Mapping, Sequence
+from functools import singledispatch, singledispatchmethod
 from itertools import chain, groupby
 from math import prod
-from typing import NamedTuple
 
-from gem import gem, optimise
-from gem.jagged import compact_index_layout
-from gem.node import collect_refcount, post_traversal, traversal, traversal_children
+import numpy as np
+import numpy.typing as npt
+import pytools
+
+import gem
+from gem.flop_count import flops as gem_flops
+from gem.jagged import compact_index_layout, simplex_lattice_ranks
+from gem.node import Memoizer, collect_refcount, post_traversal, traversal, traversal_children
 
 from tsfc import impero as imp, scheduling
-
-
-class ImperoC(NamedTuple):
-    r"""
-    An Impero loop tree and the storage for its temporaries.
-
-    Attributes
-    ----------
-    tree : tsfc.impero.Block
-        The outermost block of the loop tree.
-    temporaries : list[gem.gem.Node]
-        The expressions to store, in order of evaluation.
-    indices : dict[gem.gem.Node, tuple[gem.gem.Index, ...]]
-        The loop indices that distinguish the stored values of each expression.
-    """
-
-    tree: imp.Block
-    temporaries: list[gem.Node]
-    indices: dict[gem.Node, tuple[gem.Index, ...]]
-
-    def temporary_layout(self, temporary: gem.Node) -> tuple[tuple[int, ...], tuple]:
-        r"""
-        Return the shape and indices for a temporary.
-
-        Parameters
-        ----------
-        temporary : gem.gem.Node
-            The expression to store.
-
-        Returns
-        -------
-        tuple[int, ...]
-            The shape of the array, including the value shape of the expression.
-        tuple
-            The loop indices for each axis before the value axes. A tuple of
-            indices selects one entry on a compact simplex lattice.
-        """
-        shape, indices = compact_index_layout(self.indices[temporary])
-        return shape + temporary.shape, indices
-
-    @property
-    def storage_cost(self) -> int:
-        r"""
-        The number of scalar entries in writable temporaries.
-        """
-        return sum(prod(self.temporary_layout(t)[0]) for t in self.temporaries
-                   if not isinstance(t, gem.Constant))
 
 
 class NoopError(Exception):
@@ -74,13 +31,13 @@ class NoopError(Exception):
 def preprocess_gem(expressions, replace_delta=True, remove_componenttensors=True):
     """Lower GEM nodes that cannot be translated to C directly."""
     if remove_componenttensors:
-        expressions = optimise.remove_componenttensors(expressions)
+        expressions = gem.optimise.remove_componenttensors(expressions)
     if replace_delta:
-        expressions = optimise.replace_delta(expressions)
+        expressions = gem.optimise.replace_delta(expressions)
     return expressions
 
 
-def compile_gem(assignments, prefix_ordering, remove_zeros=False,
+def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
                 emit_return_accumulate=True):
     r"""
     Compile GEM to Impero.
@@ -91,12 +48,18 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
         List of (return variable, expression DAG root) pairs.
     prefix_ordering : collections.abc.Iterable[gem.gem.Index]
         Outermost loop indices.
+    scalar_type : :data:`numpy.typing.DTypeLike`
+        The scalar type. Used in cases where the type is not yet known.
     remove_zeros : bool
         Remove zero assignment to return variables.
     emit_return_accumulate : bool
         Emit ReturnAccumulate nodes (see :func:`~.scheduling.emit_operations`)? If False, split into Accumulate/Return pairs. Set to False if the output tensor of kernels is not guaranteed to be zero on entry.
+
+    Returns
+    -------
+    tsfc.impero.Node
+        The Impero operations.
     """
-    # Remove zeros
     if remove_zeros:
         def nonzero(assignment):
             variable, expression = assignment
@@ -174,18 +137,19 @@ def compile_gem(assignments, prefix_ordering, remove_zeros=False,
     # Build Impero AST
     tree = make_loop_tree(ops, get_loop_indices)
 
-    # Collect temporaries
+    # Collect temporary indices
     temporaries = collect_temporaries(tree)
-
-    # Determine declarations
     indices = place_declarations(tree, temporaries, get_indices)
+    assert indices.keys() == set(temporaries)
 
-    # Prepare ImperoC (Impero AST + other data for code generation)
-    return ImperoC(tree, temporaries, indices)
+    tree = materialise_temporaries(tree, indices, scalar_type)
+
+    return tree
 
 
 def compile_integrals(assignments: Sequence[tuple[gem.Node, gem.Node]],
-                      quadrature_indices: Sequence[gem.Index], return_increments: bool) -> ImperoC:
+                      quadrature_indices: Sequence[gem.Index], scalar_type: npt.DTypeLike,
+                      return_increments: bool) -> imp.Node:
     r"""
     Compile the integrals with the loop order that uses the least storage.
 
@@ -195,21 +159,48 @@ def compile_integrals(assignments: Sequence[tuple[gem.Node, gem.Node]],
         The output variables and their integrands.
     quadrature_indices : collections.abc.Sequence[gem.gem.Index]
         The indices of the quadrature points.
+    scalar_type : :data:`numpy.typing.DTypeLike`
+        The scalar type. Used in cases where the type is not yet known.
     return_increments : bool
         Whether the kernel will add to the output.
 
     Returns
     -------
-    tsfc.impero_utils.ImperoC
-        The loop tree and its temporaries.
+    tsfc.impero.Node
+        The Impero operations.
     """
     orders = index_orderings(assignments, quadrature_indices)
-    candidates = (compile_gem(assignments, order, remove_zeros=return_increments,
+    candidates = (compile_gem(assignments, order, scalar_type, remove_zeros=return_increments,
                               emit_return_accumulate=return_increments)
                   for order in orders)
     if len(orders) == 1:
         return next(candidates)
-    return min(candidates, key=lambda program: program.storage_cost)
+    return min(candidates, key=storage_cost)
+
+
+def storage_cost(tree: imp.Node) -> int:
+    r"""
+    Count the scalar entries in the temporaries of an Impero AST.
+
+    Parameters
+    ----------
+    tree : tsfc.impero.Node
+        The Impero AST.
+
+    Returns
+    -------
+    int
+        The number of scalar entries in writable temporaries.
+    """
+    assignees = []
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (imp.Assignment, imp.Call)):
+            assignees.append(node.assignee)
+        elif isinstance(node, (imp.Block, imp.For)):
+            pending.extend(node.children)
+    return sum(prod(temp.shape) for temp in gem.extract_type(assignees, gem.Temporary))
 
 
 def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
@@ -516,6 +507,213 @@ def place_declarations(tree, temporaries, get_indices):
     return indices
 
 
+def materialise_temporaries(
+    insn: imp.Node,
+    temp_indices: Mapping,
+    scalar_type: npt.DTypeLike,
+) -> imp.Node:
+    """Replace tricky Impero nodes with assignments.
+
+    This function traverses the Impero and replaces nodes that are difficult
+    to generate code for (e.g. :class:`tsfc.impero.Evaluate`) and replaces
+    them with :class:`tsfc.impero.Assignment`. GEM temporaries are spawned
+    to make everything work.
+
+    Parameters
+    ----------
+    insn : tsfc.impero.Node
+        The input Impero AST.
+    temp_indices : Mapping
+        Mapping between GEM expressions and the loops that they exist inside.
+    scalar_type : :data:`numpy.typing.DTypeLike`
+        The scalar type.
+
+    Returns
+    -------
+    tsfc.impero.Node
+        The processed Impero AST.
+
+    """
+    visitor = TemporaryMaterialiser(temp_indices, scalar_type)
+    new_insn = visitor(insn)
+    unused = set(visitor.temporaries.keys()).difference(visitor.used_temporaries)
+    assert not unused, (
+        "All temporaries that we create must be used inside another expression, "
+        f"found {unused} remaining"
+    )
+    return new_insn
+
+
+class TemporaryMaterialiser:
+    def __init__(self, temp_indices, scalar_type):
+        self.temp_indices = temp_indices
+        self.scalar_type = scalar_type
+
+        self.name_gen = pytools.UniqueNameGenerator()
+        self.temporaries = {}
+        self.used_temporaries = set()
+        self.active_indices = []
+
+    @singledispatchmethod
+    def __call__(self, insn, /):
+        raise TypeError(f"Do not know what to do for {type(insn).__name__}")
+
+    @__call__.register
+    def _(self, block: imp.Block, /) -> imp.Block:
+        return block.reconstruct((self(c) for c in block.children))
+
+    @__call__.register
+    def _(self, for_: imp.For, /) -> imp.For:
+        self.active_indices.append(for_.index)
+        statement = self(for_.statement)
+        self.active_indices.pop()
+        return for_.reconstruct(statement)
+
+    @__call__.register
+    def _(self, evaluate: imp.Evaluate, /) -> imp.Node:
+        orig_expr = evaluate.expression
+        if (isinstance(orig_expr, gem.ComponentTensor)
+                and not set(self.active_indices).isdisjoint(orig_expr.multiindex)):
+            # A temporary in the body can be local to an enclosing loop over
+            # the axes of this tensor. Replace only the body, because it might
+            # no longer depend on these axes.
+            body = self._replace(orig_expr.expression)
+            temp = self._make_temp_for_expr(orig_expr, "eval")
+            return self._assign_entries(temp, orig_expr.multiindex, body)
+
+        expr = self._replace(orig_expr)
+        if isinstance(expr, gem.Temporary):
+            # RHS is already a temporary. No value in emitting the redundant
+            # assignment temp2 <- temp1.
+            return imp.Block([])
+
+        temp = self._make_temp_for_expr(orig_expr, "eval")
+        if isinstance(expr, gem.ListTensor):
+            assigns = []
+            for ii, subexpr in np.ndenumerate(expr.array):
+                assign = imp.Assignment(self._entry(temp, ii), subexpr)
+                assigns.append(assign)
+            return imp.Block(assigns)
+        else:
+            if isinstance(expr, gem.Inverse | gem.Solve):
+                # Impero treats function calls as black boxes with unknown
+                # FLOP counts. Therefore the FLOP count must be passed in to
+                # the constructor explicitly if known.
+                # Since we only know how to compute the FLOP count for some
+                # of the tensors that get passed to gem.Inverse/gem.Solve, we
+                # use a try/except block. This is fine until a user directly
+                # requests the FLOP count for an AST containing such an unknown
+                # node, at which point they will see a useful error message.
+                # TODO: Create and catch a more specific gem.UnknownFlopCountError
+                # or similar.
+                try:
+                    flop_count = gem_flops(expr)
+                except (ValueError, TypeError):
+                    flop_count = None
+
+                if isinstance(expr, gem.Inverse):
+                    return imp.Call("inverse", temp, expr.tensor, flop_count=flop_count)
+                else:
+                    return imp.Call("solve", temp, expr.A, expr.B, flop_count=flop_count)
+            elif isinstance(expr, gem.ComponentTensor):
+                return self._assign_entries(temp, expr.multiindex, expr.expression)
+            else:
+                return imp.Assignment(temp, expr)
+
+    @__call__.register
+    def _(self, init: imp.Initialise, /) -> imp.Assignment:
+        temp = self._make_temp_for_expr(init.indexsum, "acc")
+        return imp.Assignment(temp, gem.Literal(0))
+
+    @__call__.register
+    def _(self, ret: imp.Return, /) -> imp.Return:
+        assert ret.variable not in self.temporaries, \
+            "Cannot replace LHS with a temporary"
+        var = self._replace(ret.variable)
+        expr = self._replace(ret.expression)
+        return type(ret)(var, expr)
+
+    @__call__.register
+    def _(self, acc: imp.Accumulate, /) -> imp.Assignment:
+        rhs = self._replace(acc.indexsum.summand)
+        lhs = self.temporaries[acc.indexsum]
+        return imp.Assignment(lhs, lhs+rhs)
+
+    @__call__.register
+    def _(self, acc: imp.ReturnAccumulate, /) -> imp.Assignment:
+        assert acc.variable not in self.temporaries, \
+            "Cannot replace LHS with a temporary"
+        var = self._replace(acc.variable)
+        expr = self._replace(acc.indexsum.summand)
+        return imp.Assignment(var, var+expr)
+
+    def _assign_entries(self, temp, multiindex, body):
+        """Assign each entry of a tensor, with loops over the axes that no enclosing loop runs over."""
+        insn = imp.Assignment(self._entry(temp, multiindex), body)
+        for idx in reversed(multiindex):
+            if idx not in self.active_indices:
+                insn = imp.For(idx, imp.Block([insn]))
+        return insn
+
+    def _replace(self, expr):
+        new_expr, used_temps = gem.replace(expr, self.temporaries, return_used=True)
+        self.used_temporaries.update(used_temps)
+        # Read the remaining tensors, which are views of temporaries, in place.
+        new_expr, = gem.optimise.remove_componenttensors([new_expr])
+        return new_expr
+
+    def _entry(self, temp, multiindex):
+        """Select one entry of a temporary."""
+        entry, = gem.optimise.remove_componenttensors([gem.Indexed(temp, multiindex)])
+        return entry
+
+    def _make_temp_for_expr(self, /, expr: gem.Node, prefix: str) -> gem.Node:
+        (_, dtype), = assign_dtypes([expr], self.scalar_type)
+        loop_idxs = self.temp_indices[expr]
+        shape, layout = compact_index_layout(loop_idxs)
+        temp = gem.Temporary(self.name_gen(prefix),
+                             shape=shape + expr.shape,
+                             dtype=dtype)
+        indexed_temp = index_compact_storage(temp, layout)
+        self.temporaries[expr] = indexed_temp
+        return indexed_temp
+
+
+def index_compact_storage(temp: gem.Temporary, layout: tuple) -> gem.Node:
+    r"""
+    Index the leading axes of a temporary with loop indices.
+
+    Parameters
+    ----------
+    temp : gem.gem.Temporary
+        The temporary to index.
+    layout : tuple
+        The loop index for each leading axis. A tuple of indices selects one
+        entry on a compact simplex lattice, see
+        :func:`gem.jagged.compact_index_layout`.
+
+    Returns
+    -------
+    gem.gem.Node
+        The entries of the temporary at one point of the loops.
+    """
+    if all(isinstance(item, gem.Index) for item in layout):
+        return gem.partial_indexed(temp, layout)
+
+    value_indices = tuple(gem.Index(extent=extent) for extent in temp.shape[len(layout):])
+    dim2idxs = []
+    for item in (*layout, *value_indices):
+        if isinstance(item, gem.Index):
+            dim2idxs.append((0, ((item, 1),)))
+        else:
+            # Look up the rank of the first point of each row. The last
+            # index then selects consecutive entries.
+            *prefix, last = item
+            offsets = gem.Literal(simplex_lattice_ranks(item)[..., 0], dtype=gem.uint_type)
+            dim2idxs.append((gem.Indexed(offsets, tuple(prefix)), ((last, 1),)))
+    return gem.ComponentTensor(gem.FlexiblyIndexed(temp, tuple(dim2idxs)), value_indices)
+
+
 def temp_refcount(temporaries, op):
     r"""
     Collect the number of times temporaries are referenced when
@@ -568,6 +766,93 @@ def temp_refcount(temporaries, op):
     elif isinstance(op, imp.Noop):
         pass
     else:
-        raise AssertionError("unhandled operation: %s" % type(op))
+        raise AssertionError(f"unhandled operation: {type(op).__name__}")
 
     return counter
+
+
+@singledispatch
+def _assign_dtype(expression, self):
+    return set.union(*map(self, expression.children))
+
+
+@_assign_dtype.register(gem.Terminal)
+def _assign_dtype_terminal(expression, self):
+    return {expression.dtype or self.scalar_type}
+
+
+@_assign_dtype.register(gem.Variable)
+def _assign_dtype_variable(expression, self):
+    return {expression.dtype or self.scalar_type}
+
+
+@_assign_dtype.register(gem.Zero)
+@_assign_dtype.register(gem.Identity)
+@_assign_dtype.register(gem.Delta)
+def _assign_dtype_real(expression, self):
+    return {expression.dtype or self.real_type}
+
+
+@_assign_dtype.register(gem.Literal)
+def _assign_dtype_identity(expression, self):
+    return {expression.array.dtype}
+
+
+@_assign_dtype.register(gem.Power)
+def _assign_dtype_power(expression, self):
+    # Conservative
+    return {expression.dtype or self.scalar_type}
+
+
+@_assign_dtype.register(gem.MathFunction)
+def _assign_dtype_mathfunction(expression, self):
+    if expression.name in {"abs", "real", "imag"}:
+        return {expression.dtype or self.real_type}
+    elif expression.name == "sqrt":
+        return {expression.dtype or self.scalar_type}
+    else:
+        return set.union(*map(self, expression.children))
+
+
+@_assign_dtype.register(gem.MinValue)
+@_assign_dtype.register(gem.MaxValue)
+def _assign_dtype_minmax(expression, self):
+    # UFL did correctness checking
+    return {expression.dtype or self.real_type}
+
+
+@_assign_dtype.register(gem.Conditional)
+def _assign_dtype_conditional(expression, self):
+    return set.union(*map(self, expression.children[1:]))
+
+
+@_assign_dtype.register(gem.Comparison)
+@_assign_dtype.register(gem.LogicalNot)
+@_assign_dtype.register(gem.LogicalAnd)
+@_assign_dtype.register(gem.LogicalOr)
+def _assign_dtype_logical(expression, self):
+    return {expression.dtype or np.int8}
+
+
+def assign_dtypes(expressions, scalar_type):
+    """
+    Assign numpy data types to expressions.
+
+    Used for declaring temporaries when converting from Impero to lower level code.
+
+    Parameters
+    ----------
+    expressions : collections.abc.Iterable[gem.node.Node]
+        List of GEM expressions.
+    scalar_type : :data:`numpy.typing.DTypeLike`
+        Default scalar type.
+
+    Returns
+    -------
+    list[tuple[gem.node.Node, numpy.dtype]]
+        List of tuples (expression, dtype).
+    """
+    mapper = Memoizer(_assign_dtype)
+    mapper.scalar_type = scalar_type
+    mapper.real_type = np.finfo(scalar_type).dtype
+    return [(e, np.result_type(*mapper(e))) for e in expressions]

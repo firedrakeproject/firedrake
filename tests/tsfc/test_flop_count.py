@@ -20,7 +20,7 @@ def expression(request):
         Ci = C[i]
         expr, = preprocess_gem([expr])
         assignments = [(Ci, expr)]
-        expr = compile_gem(assignments, (i,))
+        expr = compile_gem(assignments, (i,), float)
         # C += a*2 + 3/b
         expected = 1 + 3
     elif request.param == "expr2":
@@ -31,7 +31,7 @@ def expression(request):
         Ci = C[i]
         expr, = preprocess_gem([expr])
         assignments = [(Ci, expr)]
-        expr = compile_gem(assignments, (i,))
+        expr = compile_gem(assignments, (i,), float)
         # C += max(1, 2) >= min(3, 1)
         expected = 1 + 3
     elif request.param == "expr3":
@@ -41,7 +41,7 @@ def expression(request):
         Cij = C[i, j]
         expr, = preprocess_gem([expr[i, j]])
         assignments = [(Cij, expr)]
-        expr = compile_gem(assignments, (i, j))
+        expr = compile_gem(assignments, (i, j), float)
         # C += solve(Id(3x3), Id(3x3)^{-1})
         expected = 9 + 18 + 54 + 54
     elif request.param == "expr4":
@@ -54,7 +54,7 @@ def expression(request):
         expr = Cjk
         expr, = preprocess_gem([expr])
         assignments = [(gem.Variable("C", (15, 8))[j, k], expr)]
-        expr = compile_gem(assignments, (j, k))
+        expr = compile_gem(assignments, (j, k), float)
         # Cjk += \sum_i Aij * Bki
         expected = 2 * 10 * 8 * 15
     elif request.param == "expr5":
@@ -68,7 +68,7 @@ def expression(request):
         i, = gem.indices(1)
         expr, = preprocess_gem([expr])
         assignments = [(C[i], expr)]
-        expr = compile_gem(assignments, (i,))
+        expr = compile_gem(assignments, (i,), float)
         # C += A[k] * B[k], where k = n // 2 % 2 is integer arithmetic
         expected = 1 + 1
 

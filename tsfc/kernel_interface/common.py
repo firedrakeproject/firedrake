@@ -389,7 +389,7 @@ class KernelBuilderMixin:
         # Construct ImperoC
         assignments = list(zip(return_variables, expressions))
         try:
-            impero_c = impero_utils.compile_integrals(assignments, ctx['quadrature_indices'], return_increments)
+            impero_c = impero_utils.compile_integrals(assignments, ctx['quadrature_indices'], self.scalar_type, return_increments)
         except impero_utils.NoopError:
             impero_c = None
         return impero_c, oriented, needs_cell_sizes, tabulations, active_variables

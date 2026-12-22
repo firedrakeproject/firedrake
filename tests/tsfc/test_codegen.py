@@ -21,15 +21,14 @@ def test_loop_fusion():
     e2 = make_expression(i, i)
 
     def gencode(expr):
-        impero_c = impero_utils.compile_gem([(Ri, expr)], (i, j))
-        return impero_c.tree
+        return impero_utils.compile_gem([(Ri, expr)], (i, j), float)
 
     assert len(gencode(e1).children) == len(gencode(e2).children)
 
 
 def evaluate_kernel(output, expression, ordering):
     assignments = [(output, expression)]
-    program = impero_utils.compile_gem(assignments, ordering)
+    program = impero_utils.compile_gem(assignments, ordering, numpy.float64)
     result = output.aggregate
     arg = lp.GlobalArg(result.name, dtype=numpy.float64, shape=result.shape)
     kernel, _ = loopy.generate(program, [arg], numpy.float64)
@@ -134,9 +133,3 @@ def test_componenttensor_on_simplex_lattice():
     expected = values.sum(axis=-1).transpose(2, 0, 1)[rows]
     a, b = numpy.indices((3, 3))
     assert numpy.array_equal(output, expected * (a + b < 3))
-
-
-if __name__ == "__main__":
-    import os
-    import sys
-    pytest.main(args=[os.path.abspath(__file__)] + sys.argv[1:])
