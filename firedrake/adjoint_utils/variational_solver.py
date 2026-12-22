@@ -207,13 +207,7 @@ class NonlinearVariationalSolverMixin:
             bcs_fwd = bcs_new
 
         # get all the unique meshes for domains on the form
-        meshes = set()
-        try:
-            for mesh in extract_domains(F):
-                meshes.add(mesh)
-        except AttributeError:
-            pass
-        meshes = list(meshes)
+        meshes = list(extract_domains(F))
 
         # This NLVS will be used to recompute the solve.
         nlvp = NonlinearVariationalProblem(
