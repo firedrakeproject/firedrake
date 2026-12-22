@@ -12,9 +12,7 @@ import pyop3 as op3
 from pyop3.mpi import collective
 from firedrake.petsc import PETSc
 from firedrake.utils import ScalarType
-from ufl.classes import all_ufl_classes, ufl_classes, terminal_classes
-from ufl.core.ufl_type import UFLType
-from ufl.corealg.multifunction import MultiFunction
+from ufl.core.ufl_type import ufl_type
 from ufl.formatting.ufl2unicode import (
     Expression2UnicodeHandler, UC, subscript_number, colorama,
 )
@@ -64,6 +62,7 @@ def _create_const(value):
     return dat, rank, shape
 
 
+@ufl_type(handler_name="firedrake_constant")
 class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin, Counted):
     """A parameter.
 
@@ -84,8 +83,6 @@ class Constant(ufl.constantvalue.ConstantValue, ConstantMixin, TSFCConstantMixin
     count : int | None
         Internal identifier.
     """
-    _ufl_typecode_ = UFLType._ufl_num_typecodes_
-    _ufl_handler_name_ = "firedrake_constant"
 
     @collective
     @ConstantMixin._ad_annotate_init
@@ -207,19 +204,3 @@ def _unicode_format_firedrake_constant(self, o):
 
 # This monkey patches ufl2unicode support for Firedrake constants
 Expression2UnicodeHandler.process.register(Constant, _unicode_format_firedrake_constant)
-
-# This is internally done in UFL by the ufl_type decorator, but we cannot
-# do the same here, because we want to use the class name Constant
-UFLType._ufl_num_typecodes_ += 1
-UFLType._ufl_all_classes_.append(Constant)
-UFLType._ufl_all_handler_names_.add('firedrake_constant')
-UFLType._ufl_obj_init_counts_.append(0)
-UFLType._ufl_obj_del_counts_.append(0)
-
-# And doing the above does not append to these magic UFL variables...
-all_ufl_classes.add(Constant)
-ufl_classes.add(Constant)
-terminal_classes.add(Constant)
-
-# These caches need rebuilding for the new type to be registered
-MultiFunction._handlers_cache = {}
