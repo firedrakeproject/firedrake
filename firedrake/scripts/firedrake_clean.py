@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
 import os
 import shutil
+
+# must be above the other imports
 from firedrake.configuration import setup_cache_dirs
-from pyop3.cc import clear_compiler_disk_cache as pyop3_clear_cache
-from firedrake.tsfc_interface import clear_cache as tsfc_clear_cache
-import platformdirs
+
+from pyop3.cache import clear_disk_caches as clear_pyop3_disk_caches
 
 
 def main():
-    print("Setup cache directories")
     setup_cache_dirs()
 
-    print(f"Removing cached TSFC kernels from {os.environ.get('FIREDRAKE_TSFC_KERNEL_CACHE_DIR', '???')}")
-    tsfc_clear_cache()
+    print("Removing cached results")
+    clear_pyop3_disk_caches()
 
-    print(f"Removing cached pyop3 code from {os.environ.get('PYOP3_CACHE_DIR', '???')}")
-    pyop3_clear_cache()
-
-    pytools_cache = platformdirs.user_cache_dir("pytools", "pytools")
+    pytools_cache = os.path.join(os.environ["XDG_CACHE_HOME"], "pytools")
     print(f"Removing cached pytools files from {pytools_cache}")
     if os.path.exists(pytools_cache):
         shutil.rmtree(pytools_cache, ignore_errors=True)

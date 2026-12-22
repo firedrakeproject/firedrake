@@ -69,7 +69,7 @@ Issues = "https://github.com/firedrakeproject/firedrake/issues/new/choose"
 [project.scripts]
 firedrake-clean = "firedrake.scripts.firedrake_clean:main"
 firedrake-preprocess-bibtex = "firedrake.scripts.firedrake_preprocess_bibtex:main"
-pyop2-clean = "pyop2.compilation:clear_compiler_disk_cache"
+pyop3-clean = "pyop3.cache:clear_disk_caches"
 
 [project.optional-dependencies]
 check = [

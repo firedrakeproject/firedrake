@@ -18,6 +18,6 @@ def setup_cache_dirs():
     if "FIREDRAKE_TSFC_KERNEL_CACHE_DIR" not in os.environ:
         os.environ["FIREDRAKE_TSFC_KERNEL_CACHE_DIR"] = str(root.joinpath("tsfc"))
     # loopy's persistent caches go through pytools, which only listens to
-    # XDG_CACHE_HOME (or platformdirs' default) for its cache location.
+    # XDG_CACHE_HOME for its cache location.
     if "XDG_CACHE_HOME" not in os.environ:
         os.environ["XDG_CACHE_HOME"] = str(root)
