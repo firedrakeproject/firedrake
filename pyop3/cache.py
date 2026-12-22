@@ -1007,9 +1007,6 @@ def clear_disk_caches(prompt: bool = False) -> None:
         if not os.path.exists(directory):
             print(f"Cache directory {directory} could not be found")
             continue
-        if len(os.listdir(directory)) == 0:
-            print(f"{directory} is empty, no cached results to remove")
-            continue
 
         remove = True
         if prompt:

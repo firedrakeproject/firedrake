@@ -56,6 +56,7 @@ from mpi4py import MPI
 from packaging.version import InvalidVersion, Version
 from petsc4py import PETSc
 
+import pyop3.cache
 import pyop3.config
 from pyop3 import mpi, utils
 from pyop3.cache import (
@@ -79,11 +80,17 @@ def _check_hashes(x, y, datatype):
 
 _check_op = mpi.MPI.Op.Create(_check_hashes, commute=True)
 _compiler = None
+
 # Directory must be unique per VENV for multiple installs
 # _and_ per user for shared machines
 _EXE_HASH = md5(sys.executable.encode()).hexdigest()[-6:]
+_SCRATCH_DIR = Path(gettempdir()).joinpath(f"pyop3-scratch-uid{os.getuid()}").joinpath(_EXE_HASH)
+"""'Scratch' directory used when compiling code."""
 
-MEM_TMP_DIR = Path(gettempdir()).joinpath(f"pyop3-scratch-uid{os.getuid()}").joinpath(_EXE_HASH)
+# Make sure that we always clean this up when we call clear_disk_caches. It
+# isn't strictly a disk cache but there is no reason a user would want it to
+# persist.
+pyop3.cache._disk_cache_dirs.add(_SCRATCH_DIR)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -644,7 +651,7 @@ def make_so(compiler, code, extension, comm):
 
     def compile_single_rank():
         # Adding random 2-digit hexnum avoids using excessive filesystem inodes
-        tempdir = MEM_TMP_DIR.joinpath(f"{randint(0, 255):02x}")
+        tempdir = _SCRATCH_DIR.joinpath(f"{randint(0, 255):02x}")
         tempdir.mkdir(parents=True, exist_ok=True)
         # This path + filename should be unique
         descriptor, filename = mkstemp(suffix=f".{extension}", dir=tempdir, text=True)

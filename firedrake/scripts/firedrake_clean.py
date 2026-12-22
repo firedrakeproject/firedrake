@@ -10,8 +10,6 @@ from pyop3.cache import clear_disk_caches as clear_pyop3_disk_caches
 
 def main():
     setup_cache_dirs()
-
-    print("Removing cached results")
     clear_pyop3_disk_caches()
 
     pytools_cache = os.path.join(os.environ["XDG_CACHE_HOME"], "pytools")
