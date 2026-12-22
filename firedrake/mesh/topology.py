@@ -857,38 +857,6 @@ class AbstractMeshTopology(abc.ABC):
         return op3.Dat(axis_tree, data=local_facet_index.flatten())
 
     @cached_property
-    def _exterior_facet_local_numbers_dat(self):
-        return self._local_facet_numbers_dat("exterior")
-
-    @cached_property
-    def _interior_facet_local_numbers_dat(self):
-        return self._local_facet_numbers_dat("interior")
-
-    # FIXME: this is basically the same as the above funcs
-    # TODO: Make a standalone function
-    def _local_facet_numbers_dat(self, facet_type: Literal["exterior"] | Literal["interior"]) -> op3.Dat:
-        if facet_type == "exterior":
-            facet_axes = self.exterior_facets
-            arity = 1
-        else:
-            assert facet_type == "interior"
-            facet_axes = self.interior_facets
-            arity = 2
-
-        local_facet_numbers = dmcommon.local_facet_number(self, facet_type)
-        # owned_local_facet_numbers = local_facet_numbers[:facet_axes.owned.local_size]
-
-        # only ghost facets can have negative entries
-        # utils.debug_assert(lambda: (owned_local_facet_numbers >= 0).all())
-
-        # FIXME: cast dtype, should be avoidable
-        # owned_local_facet_numbers = owned_local_facet_numbers.astype(np.uint32)
-        local_facet_numbers = local_facet_numbers.astype(np.uint32)
-
-        axes = op3.AxisTree.from_iterable([facet_axes.as_axis(), arity])
-        return op3.Dat(axes, data=local_facet_numbers.flatten())
-
-    @cached_property
     def _exterior_facet_local_orientation_dat(self) -> op3.Dat:
         return self._local_facet_orientation_dat("exterior")
 
@@ -899,12 +867,12 @@ class AbstractMeshTopology(abc.ABC):
     # TODO: make a standalone function
     def _local_facet_orientation_dat(self, facet_type: Literal["exterior", "interior"]) -> op3.Dat:
         if facet_type == "exterior":
-            local_facet_numbers_dat = self._exterior_facet_local_numbers_dat
+            local_facet_numbers_dat = self.exterior_facet_local_facet_indices
             arity = 1
             facet_to_cell_map = self._support_dat("exterior_facet", only_owned=False).data_ro
         else:
             assert facet_type == "interior"
-            local_facet_numbers_dat = self._interior_facet_local_numbers_dat
+            local_facet_numbers_dat = self.interior_facet_local_facet_indices
             arity = 2
             facet_to_cell_map = self._support_dat("interior_facet", only_owned=False).data_ro
 
@@ -2386,7 +2354,7 @@ class MeshTopology(AbstractMeshTopology):
             the local number of the facet in each cell, and the orientation of the facet relative to each cell.
         """
         facet_cells = self._support_dat("interior_facet", only_owned=False).data_ro_with_halos
-        facet_numbers = self._interior_facet_local_numbers_dat.data_ro_with_halos
+        facet_numbers = self.interior_facet_local_facet_indices.data_ro_with_halos
         facet_orientations = self._interior_facet_local_orientation_dat.data_ro_with_halos
 
         # Exclude facets at the outer edge of the halo
