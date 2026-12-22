@@ -6,7 +6,7 @@ from gem.gem import Index
 import tsfc.impero as imp
 
 
-def count_flops(impero_c: imp.Node) -> int:
+def count_flops(impero_c: imp.Node) -> int | float:
     """
     Approximate the flops required for a scheduled impero_c tree.
 
@@ -17,7 +17,7 @@ def count_flops(impero_c: imp.Node) -> int:
 
     Returns
     -------
-    int
+    int | float
         Approximate flop count for the tree.
     """
     return statement(impero_c)
