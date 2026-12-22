@@ -130,7 +130,7 @@ def analyse_modified_terminal(expr):
             restriction = t._side
             t, = t.ufl_operands
 
-        elif t._ufl_terminal_modifiers_:
+        elif t._ufl_is_terminal_modifier_:
             raise ValueError(f"Missing handler for terminal modifier type {type(t)}, object is {repr(t)}.")
 
         else:

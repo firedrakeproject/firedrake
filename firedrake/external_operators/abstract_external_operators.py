@@ -1,5 +1,4 @@
 import petsctools
-from ufl.core.ufl_type import UFLType
 from ufl.core.external_operator import ExternalOperator
 from ufl.argument import BaseArgument
 
@@ -11,17 +10,13 @@ from firedrake.matrix import MatrixBase
 from firedrake import functionspaceimpl
 
 
-class AssemblyRegisterMetaClass(UFLType):
+class AssemblyRegisterMetaClass(type):
     """Metaclass registering assembly methods specified by external operator subclasses.
 
     This metaclass is used to register assembly methods specified by subclasses of :class:`.AbstractExternalOperator`.
     For any new external operator subclass, :class:`AssemblyRegisterMetaClass` will collect all assembly methods specified by the
     subclass and construct a registry to map from assembly identifiers, specified via the `assemble_method` decorator
     to the corresponding assembly methods, and attach that registry to the subclass.
-
-    Notes
-    -----
-    This metaclass subclasses `UFLType` to avoid metaclass conflict for :class:`.AbstractExternalOperator`.
     """
     def __init__(cls, name, bases, attrs):
         cls._assembly_registry = {}
