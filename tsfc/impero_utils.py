@@ -495,6 +495,11 @@ def _assign_dtype(expression, self):
     return set.union(*map(self, expression.children))
 
 
+@_assign_dtype.register
+def _(ii: gem.MultiIndex, self, /):
+    return {gem.uint_type}
+
+
 @_assign_dtype.register(gem.Terminal)
 def _assign_dtype_terminal(expression, self):
     return {expression.dtype or self.scalar_type}
