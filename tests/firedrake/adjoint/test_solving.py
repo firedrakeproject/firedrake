@@ -44,6 +44,37 @@ def test_linear_problem(rg):
 
 
 @pytest.mark.skipcomplex
+def test_assembled_problem(rg):
+    assert len(get_working_tape()._blocks) == 0
+    mesh = IntervalMesh(10, 0, 1)
+    V = FunctionSpace(mesh, "Lagrange", 1)
+    R = FunctionSpace(mesh, "R", 0)
+    f = Function(V).assign(1.)
+
+    u = TrialFunction(V)
+    u_ = Function(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, Function(R, val=1), "on_boundary")
+
+    def J(f):
+        a = inner(grad(u), grad(v))*dx
+        L = f*v*dx
+
+        A = assemble(a, bcs=bc)
+        b = assemble(L)
+
+        solve(A, u_, b)
+        return assemble(u_**2*dx)
+
+    # this tests a bug in recompute() if bcs= keyword argument is provided in solve
+    J0 = J(f)
+    rf = ReducedFunctional(J0, Control(f))
+    assert_approx_equal(rf(f), J0)
+    assert rf.tape.recompute_count == 1
+    _test_adjoint(J, f, rg)
+
+
+@pytest.mark.skipcomplex
 def test_singular_linear_problem(rg):
     """This tests whether nullspace and solver_parameters are passed on in adjoint solves"""
     mesh = UnitSquareMesh(10, 10)
@@ -244,6 +275,28 @@ def test_nonlinear_problem(pre_apply_bcs, rg):
         return assemble(u**2*dx)
 
     _test_adjoint(J, f, rg)
+
+
+class AppctxMassPC(AuxiliaryOperatorPC):
+    def form(self, pc, test, trial):
+        return self.get_appctx(pc)["scale"]*inner(test, trial)*dx, None
+
+
+@pytest.mark.skipcomplex
+def test_tlm_with_appctx_preconditioner(rg):
+    mesh = UnitIntervalMesh(8)
+    V = FunctionSpace(mesh, "CG", 1)
+    f = Function(V).assign(1.0)
+    u = Function(V)
+    w = TrialFunction(V)
+    v = TestFunction(V)
+    problem = LinearVariationalProblem((inner(grad(w), grad(v)) + w*v)*dx, f*v*dx, u)
+    parameters = {"ksp_type": "cg", "ksp_rtol": 1e-12, "pc_type": "python",
+                  "pc_python_type": __name__ + ".AppctxMassPC", "aux_pc_type": "lu"}
+    LinearVariationalSolver(problem, solver_parameters=parameters, appctx={"scale": 2.0}).solve()
+    rf = ReducedFunctional(assemble(u**2*dx), Control(f))
+    h = rg.uniform(V)
+    assert taylor_test(rf, f, h, dJdm=rf.tlm(h)) > 1.9
 
 
 @pytest.mark.skipcomplex
