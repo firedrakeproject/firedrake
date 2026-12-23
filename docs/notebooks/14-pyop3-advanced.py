@@ -27,7 +27,7 @@ import pyop3 as op3
 # # Part I: Interacting with finite element data
 
 # %% [markdown]
-# Given `pyop3`'s flexibility in storing data with complex structure, a mixed finite-element function space makes a natural example to demonstrate its use. We use the standard Taylor-Hood space on a simple mesh made of two triangles.
+# Given `pyop3`'s flexibility in storing data with complex structure, a mixed finite-element function space with vector and scalar components makes a natural example to demonstrate its use. We use the standard Taylor-Hood space on a simple mesh made of two triangles.
 
 # %%
 mesh = UnitSquareMesh(1, 1)
@@ -41,25 +41,25 @@ W = V*Q
 # <div style="display: flex; justify-content: center; gap: 2em;">
 #     <figure style="text-align: center;">
 #       <img src="image/vector-P2-triangle.png" alt="Vector P2 element" style="width: 300px;"/>
-#       <figcaption>CG2 space (V)</figcaption>
+#       <figcaption>Vector CG2 space (V)</figcaption>
 #     </figure>
 #     <figure style="text-align: center;">
 #       <img src="image/scalar-P1-triangle.png" alt="P1 element" style="width: 300px;"/>
-#       <figcaption>CG1 space (Q)</figcaption>
+#       <figcaption>Scalar CG1 space (Q)</figcaption>
 #     </figure>
 #   </div>
 #
 # *Images from [DefElement](https://defelement.org)*
 #
-# These images show where the DoFs of each subspace are located on a cell. Note, however, that the numbering of these DoFs is arbitrary and does not correspond to Firedrake's own internal ordering.
+# These images show which topological entities the DoFs of each subspace are associated with. The CG2 space, for example, stores two DoFs per edge and per vertex, and none inside the cell. Note, however, that the numbering of these DoFs is arbitrary and does not correspond to Firedrake's own internal ordering.
 
 # %% [markdown]
 # ### Exercises
 
 # %% [markdown]
-# Recall that a continuous degree-2 Lagrange space (CG2/P2) stores one DoF per vertex and one DoF per edge, and since `V` is vector-valued, each of these DoFs holds two values.
-#
 # How many values does the buffer of a `Function` in `W` contain? Check your answer with `W.dim()`. Does the answer add up to the individual sizes of `V` and `Q`?
+
+# %%
 
 # %% [markdown]
 # ## Inspecting the data layout of a mixed space
@@ -91,15 +91,15 @@ print(W.axes.root)
 print(type(W.axes.root))
 
 # %% [markdown]
-# One level down, each subspace component has a single sub-axis, referring to the mesh dimension. This axis runs over the points of the mesh on which this function space is defined, which makes sense given that finite-element data fundamentally lives on mesh entities. Its components group the points by topological dimension: `2` refers to the group of cells, `0` to the group of vertices and `1` to the group of edges. Each component is further split into two regions: the points owned by this process and the ghost points that are copies of points owned by other processes. Note that the sizes of the owned and ghost regions are not fixed numbers but symbolic expressions. This is important in parallel where the number of cells is not constant between ranks.
+# One level down, each subspace component has a single sub-axis, referring to the mesh dimension. This axis runs over the points of the mesh on which this function space is defined, which makes sense given that finite-element data fundamentally lives on mesh entities. Its components group the points by topological dimension: `2` refers to the group of cells, `0` to the group of vertices and `1` to the group of edges. Each component is further split into two regions: the points owned by this process and the ghost points that are copies of points owned by other processes. Note that the sizes of the owned and ghost regions are not fixed numbers but symbolic expressions. This is important in parallel where the number of entities is not constant between ranks.
 
 # %%
 # For example, let us print the mesh axis under subspace V
 mesh_axis = W.axes["functionspace0"].root
 for component in mesh_axis.components:
+    print(f"component: {component.label}")
     for region in component.regions:
-        print(f"component: {component.label}\n"
-              f"    region: {region.label}\n"
+        print(f"    region: {region.label}\n"
               f"        size ({region.size}): {region.size.value}"
         )
 
@@ -124,12 +124,13 @@ for component in mesh_axis.components:
 # %% [markdown]
 # ### Exercises
 #
-# In the nodal view, `array_494` and `array_503` give the number of owned nodes in V and Q
-# respectively. Can you predict their values?
+# What do you think the sizes of the owned and ghost regions are under the node axis in `V` and `Q`?
 #
 # Hint: 
-# 1. The ghost regions are irrelevant when running in serial and their size is 0.
-# 2. The number of the nodes under V and Q should add up to `W.dim()`.
+# 1. The ghost regions are irrelevant when running in serial.
+# 2. The total number of nodes should add up to `W.dim()`.
+
+# %%
 
 # %% [markdown]
 # ## Reading a mixed `Function`'s data
@@ -144,9 +145,6 @@ u.interpolate(as_vector([x, 10*y]))
 p.interpolate(x + y)
 
 # %% [markdown]
-# To address single entries in an axis, `pyop3` uses a `ScalarIndex` which selects a single value from one component of a named axis. It's effectively the same as an integer index in `numpy` except that it also states with axis and component it applies to. This is important for multi-component axes due to ambiguity.
-
-# %% [markdown]
 # ###  Reading data with the plex axis tree
 
 # %% [markdown]
@@ -157,7 +155,10 @@ subdat_V = w.dat["functionspace0"] # access u
 subdat_Q = w.dat["functionspace1"] # access p
 
 # %% [markdown]
-# Say we now would like to fetch the value stored at the third vertex i.e., at index position 2 in the vertex component of the mesh sub-axis.
+# To address single entries in an axis, `pyop3` uses a `ScalarIndex` which selects a single value from one component of a named axis. It's effectively the same as an integer index in `numpy` except that it also states with axis and component it applies to. Adding labels to the scalar index is important to resolve ambiguity within multi-component axes.
+
+# %% [markdown]
+# Say we would like to fetch the value of a function in our mixed space stored at the third vertex i.e., at index position 2 in the vertex component of the mesh sub-axis.
 
 # %%
 # First, create an index into the corresponding entry
@@ -167,11 +168,44 @@ vert_2 = op3.ScalarIndex("mesh_0", 0, 2)
 print(subdat_V[vert_2].data_ro)
 
 # %% [markdown]
-# If we instead want to fetch the values stored at all vertices, then we need to use a slice instead of a single index to refer to the vertex range.
+# If we instead want to fetch the values stored at all vertices, then we need to use a slice instead of a single index to refer to the vertex range. 
+#
+# `pyop3` selects entries along a named axis with a `Slice`. For each component within that axis that we wish to keep, we use one of two component slices:
+# - `AffineSliceComponent` keeps a regular range of entries, given by `start`, `stop` and `step` just as in a Python slice. By default, it keeps the whole component.
+# - `SubsetSliceComponent` keeps the entries at an explicit array of positions, like fancy indexing in `numpy`.
+#
+# We demonstrate all these with examples below.
 
 # %%
+# Create full slice over the range of vertices
 all_verts = op3.Slice("mesh_0", [op3.AffineSliceComponent(0)])
 print(subdat_V[all_verts].data_ro)
+
+# %%
+# Create a full slice over the range of vertices and edges
+all_verts_and_edges = op3.Slice("mesh_0", [op3.AffineSliceComponent(0), op3.AffineSliceComponent(1)])
+print(subdat_V[all_verts_and_edges].data_ro)
+
+# %%
+# Create a partial slice over some vertices
+some_verts = op3.Slice("mesh_0", [op3.SubsetSliceComponent(0, np.array([0, 2]))])
+print(subdat_V[some_verts].data_ro)
+
+# %% [markdown]
+# When nesting indices, these are specified axis-by-axis. For this particular axis tree of `V`, this means first specifying the index over the mesh axis, then over the DoFs axis and finally over the dimension axis within each DoF.
+
+# %%
+# This gives the y component of every DoF value
+# stored at every vertex
+print(subdat_V[all_verts, :, 1::2].data_ro)
+
+# %%
+# We can express the same selection of the y-component
+# using `AffineSliceComponent` on the DoF sub-axis
+y_only = op3.Slice("dim0", [op3.AffineSliceComponent(None, 1, None,2)])
+print(subdat_V[all_verts, :, y_only].data_ro)
+
+# %%
 
 # %% [markdown]
 # ### Exercises
@@ -197,11 +231,13 @@ print(subdat_V[node_5].data_ro)
 #
 # In the P1 space, every node sits on a vertex and on this mesh, the node numbering happens to match the vertex numbering. Check this by fetching the values of `p` at each vertex through the plex axis tree and at each node through the nodal axis tree. Do you get the same results? Can you think of a reason for why this wouldn't hold for the P2 space?
 
+# %%
+
 # %% [markdown]
 # ## Writing into a mixed `Function`'s data
 
 # %% [markdown]
-# Writing to specific entries in a `Dat` involves two steps: first selecting which entries we would like to write into, just as we did for reading, then applying one of the write operations covered in the [first notebook](13-pyop3-basics.ipynb).
+# Writing to specific entries in a `Dat` involves two steps: first selecting which entries we would like to write into, just as we did for reading, then applying one of the write operations covered in the first notebook.
 
 # %% [markdown]
 # Suppose we wish to write into the value of `w` stored at the second component of the third vertex. Since we have already defined an index for that vertex, all that's left to do is to define an index for its component.
@@ -319,7 +355,7 @@ f.dat.data_ro
 # Let's now try to understand the result we get from running this loop. Looping over the cells of the interval mesh, each cell adds 1 to the entry stored at both of its vertices. Given that the two interior vertices belong to two cells, they are incremented twice, so they store 2. The exterior vertices are only touched by one cell and so store 1.
 
 # %% [markdown]
-# In the loop above, we index `f`'s `Dat` explicitly which is essentially `pyop3`-level operation. At this level, `pyop3` knows nothing about meshes or finite elements, so it cannot work out which DoFs a cell needs. We have to supply this information ourselves by indexing with the closure map. On the other hand, Firedrake has this context and can build the indexing automatically for us. First, it calls `mesh.iter("cell")` to create a loop index that knows it iterates of the cells of `mesh`. Then it calls `pack(f, c)` which combines that information with the function space of `f` to build the right map. More generally, Firedrake relies on the same `pack` operation internally to prepare the arguments of every kernel it generates.
+# In the loop above, we index `f`'s `Dat` explicitly which is essentially `pyop3`-level operation. At this level, `pyop3` knows nothing about meshes or finite elements, so it cannot work out which DoFs a cell needs. We have to supply this information ourselves by indexing with the closure map. On the other hand, Firedrake has this context and can build the indexing automatically for us. First, it calls `mesh.iter("cell")` to create a loop index that knows it iterates over the cells of `mesh`. Then it calls `pack(f, c)` which combines that information with the function space of `f` to build the right map. More generally, Firedrake relies on the same `pack` operation internally to prepare the arguments of every kernel it generates.
 
 # %%
 f.zero() # set the values of f back to zero
@@ -347,7 +383,7 @@ print(pack(f, c).axes)
 # %% [markdown]
 # ### Exercises
 #
-# Print `g.dat[mesh.closure(c)].axes` and `pack(g, c).axes` for a function in CG2, and explain the difference you see.
+# Print `g.dat[mesh.closure(c)].axes` or `pack(g, c).axes` for a function in CG2, and explain the difference you see.
 
 # %%
 
@@ -410,7 +446,7 @@ print(w.dat[mesh.closure(mesh.support(facet))].axes)
 # This essentially shows 2 cells in the support of an interior facet, each with a closure of: 2 vertices (storing 0 DoFs) and 1 cell (storing 1 DoF). The fact that the result is an axis forest with two identical axis trees is a parallel artefact and can be disregarded.
 
 # %% [markdown]
-# Re-expressing this loop using the `pack` operation avoids the need to compose the closure and support maps by hand.
+# Re-expressing this loop using `mesh.iter` and `pack` avoids the need to compose the closure and support maps by hand.
 
 # %%
 w.dat.zero(eager=True)
@@ -435,4 +471,6 @@ print(pack(w, facet).axes)
 # %% [markdown]
 # ### Exercises
 #
-# Write a similar loop that increments `w`, this time iterating over the exterior facets of the mesh. As before, reset the values with `w.dat.zero(eager=True)` before running the loop. What do you expect the values of `w` to be? Run the loop and explain how the results differ from those obtained with the facet-interior loop.
+# Write a similar loop that increments `w`, this time iterating over the exterior facets of the mesh. As before, reset the values with `w.zero()` before running the loop. What do you expect the values of `w` to be? Run the loop and explain how the results differ from those obtained with the facet-interior loop.
+
+# %%
