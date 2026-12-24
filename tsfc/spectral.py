@@ -1,7 +1,7 @@
 from collections import OrderedDict, defaultdict, namedtuple
 from collections.abc import Iterable, Iterator
 from functools import partial
-from itertools import chain, zip_longest
+from itertools import chain, combinations, zip_longest
 
 from gem.gem import (Constant, Delta, FlexiblyIndexed, Index, Indexed, IndexSum,
                      JaggedIndex, Node, Sum, extract_type, index_sum, one)
@@ -26,12 +26,12 @@ Integral = namedtuple('Integral', ['expression',
 
 def Integrals(expressions, quadrature_multiindex, argument_multiindices, parameters):
     r"""
-    Construct an integral for each weighted integrand.
+    Sum each weighted integrand over the quadrature points.
 
     Parameters
     ----------
     expressions : collections.abc.Iterable[gem.node.Node]
-        The GEM expressions for the integrands multiplied by the quadrature weights.
+        The weighted integrands.
     quadrature_multiindex : tuple[gem.gem.Index, ...]
         The indices of the quadrature points.
     argument_multiindices : tuple[tuple[gem.gem.Index, ...], ...]
@@ -42,7 +42,7 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
     Returns
     -------
     list
-        The integral representations in input order.
+        One ``Integral`` per integrand, in input order.
     """
     # Rewrite: a / b => a * (1 / b)
     expressions = replace_division(expressions)
@@ -58,9 +58,9 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
             return index.extent <= max_extent
 
         # Contract cellwise factors before unrolling their component indices.
-        # For example, let K be the inverse Jacobian. In (K^T u) . (K^T v),
-        # form K K^T once per cell if this costs less than applying K^T
-        # twice at each quadrature point.
+        # Let K be the inverse Jacobian, u a coefficient and v a test function.
+        # In (K^T u) . (K^T v), form K K^T once per cell if this costs less
+        # than applying K^T twice at each quadrature point.
         points = frozenset(quadrature_multiindex)
 
         def stop(node: Node) -> bool:
@@ -80,9 +80,13 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
                     return make_product(factors, indices)
             return node
 
-        planned = list(map(Memoizer(factorise), expressions))
-        if planned != expressions and estimate_cost(planned) < estimate_cost(expressions):
-            expressions = planned
+        # Defer contraction if two arguments have indices of equal
+        # extent. COFFEE can then check whether they share a map.
+        extents = [{i.extent for i in arg} for arg in argument_multiindices]
+        if all(a.isdisjoint(b) for a, b in combinations(extents, 2)):
+            planned = list(map(Memoizer(factorise), expressions))
+            if planned != expressions and estimate_cost(planned) < estimate_cost(expressions):
+                expressions = planned
         expressions = unroll_indexsum(expressions, predicate=predicate)
 
     expressions = [index_sum(e, quadrature_multiindex) for e in expressions]
@@ -224,12 +228,11 @@ def split_assignments(pairs: list[tuple[Node, Node]], index_cache: dict,
 
 def factorise_lattice_monomials(monomial_sum: MonomialSum, argument_indices: tuple[Index, ...]) -> Node:
     r"""
-    Sum-factorise each term and collect factors common to several terms.
+    Sum-factorise the monomials and factor out common reductions.
 
-    Keep each one-dimensional sum intact so that COFFEE can factor it
-    out of several terms. For example, the last axis of the Laplacian
-    with an integrated Legendre basis has four products of interval
-    tables. Each argument contributes either a value or a derivative.
+    For example, on the last axis of an integrated Legendre expansion,
+    each argument of the Laplacian contributes a value or a derivative.
+    This gives four possible products of interval basis functions.
 
     Parameters
     ----------
@@ -255,7 +258,7 @@ def factorise_lattice_monomials(monomial_sum: MonomialSum, argument_indices: tup
         outer = tuple(a for a in factors if summed.isdisjoint(a.free_indices))
         inner = [a for a in factors if a not in outer]
         expression = contraction(make_product([*inner, term.rest], term.sum_indices))
-        # Keep each reduction as one factor, so that equal reductions match.
+        # Treat each IndexSum as an atomic factor for COFFEE.
         _, factors = traverse_product(expression, stop_at=lambda node: isinstance(node, IndexSum))
         atomics = [f for f in factors if f.free_indices]
         rest = make_product([f for f in factors if not f.free_indices])
