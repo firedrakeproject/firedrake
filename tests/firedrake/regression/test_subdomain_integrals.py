@@ -85,11 +85,11 @@ def test_named_subdomain_selects_all_marked_cells_once():
     V = FunctionSpace(mesh, "DG", 0)
     left = Function(V).interpolate(conditional(x < 0.5, 1, 0))
     middle = Function(V).interpolate(conditional(abs(x - 0.5) < 0.25, 1, 0))
-    mesh.mark_entities(left, 7, label_name="region")
+    mesh.mark_entities(left, 1, label_name="region")
     volume = 1 * dx("region", domain=mesh)
     assert assemble(volume) == pytest.approx(0.5)
 
-    mesh.mark_entities(middle, 11, label_name="region")
+    mesh.mark_entities(middle, 2, label_name="region")
     assert assemble(volume) == pytest.approx(0.75)
 
 

@@ -1017,11 +1017,12 @@ class AbstractMeshTopology(abc.ABC):
         integral_type : str
             The type of the integral (should be a valid UFL measure).
         subdomain_id : str | int | tuple[int | str, ...]
-            The subdomain of the mesh to iterate over.
-            Supply an integer marker, a PETSc label name, a tuple of markers
-            and names, or the special subdomains ``"everywhere"`` or ``"otherwise"``.
-            A name selects all points of the integration region that have
-            any value in that label.
+            The subdomain IDs of the entities to iterate over.
+            An integer ID refers to the entities that are marked with that
+            integer. A string ID is the name of a mesh label, and refers to
+            the entities that have any value in that label. The special
+            string ``"everywhere"`` refers to all entities, and
+            ``"otherwise"`` is described below.
         all_integer_subdomain_ids : dict[str, collections.abc.Iterable[int]] | None
             Information to interpret the
             ``"otherwise"`` subdomain.  ``"otherwise"`` means all
@@ -1203,6 +1204,7 @@ class AbstractMeshTopology(abc.ABC):
             integral_type,
             utils.readonly(dm_idxs),
             include_ghosts=include_ghosts,
+            label_version=self._label_version,
         )
 
     def closure(self, index, **kwargs) -> op3.CalledMap:
@@ -2527,7 +2529,30 @@ class MeshTopology(AbstractMeshTopology):
         """Get partitioner actually used for (re)distributing underlying plex over comm."""
         return plex.getPartitioner()
 
-    def mark_entities(self, tf, label_value, label_name=None):
+    def mark_entities(
+        self,
+        tf: CoordinatelessFunction,
+        label_value: int,
+        label_name: str | None = None,
+    ) -> None:
+        """Mark selected entities in a label of this mesh topology.
+
+        Parameters
+        ----------
+        tf : firedrake.function.CoordinatelessFunction
+            The indicator function, which is 1 on the selected entities.
+        label_value : int
+            The value to give to the selected entities. The entities that had
+            this value before the call will lose it.
+        label_name : str | None
+            The name of the label. The default is ``"Cell Sets"`` for cells
+            and ``"Face Sets"`` for facets.
+
+        See Also
+        --------
+        firedrake.mesh.geometry.MeshGeometry.mark_entities
+
+        """
         import firedrake.function as function
 
         if not isinstance(label_value, numbers.Integral):
@@ -2834,6 +2859,9 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
         The DM indices represented by the iteration.
     include_ghosts : bool
         Is the iteration also over ghost points?
+    label_version : int | None
+        The version of the mesh labels that were used to select the entities,
+        or `None` if the entities do not depend on the mesh labels.
 
     """
 
@@ -2844,12 +2872,22 @@ class MeshLoopIndex(op3.LoopContextFreeLoopIndex):
         integral_type: str,
         dm_indices: np.ndarray | None,
         include_ghosts: bool,
+        label_version: int | None = None,
     ) -> None:
         object.__setattr__(self, "mesh", mesh)
         object.__setattr__(self, "integral_type", integral_type)
         object.__setattr__(self, "dm_indices", dm_indices)
         object.__setattr__(self, "include_ghosts", include_ghosts)
+        object.__setattr__(self, "label_version", label_version)
         super().__init__(iterset)
+
+    @property
+    def is_valid(self) -> bool:
+        """Return whether the mesh labels are unchanged since the entities were selected.
+
+        A loop over an invalid index can miss entities that were marked later.
+        """
+        return self.label_version is None or self.label_version == self.mesh._label_version
 
     def __str__(self) -> str:
         # TODO: doesn't show plex_indices

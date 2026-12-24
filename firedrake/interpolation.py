@@ -60,10 +60,13 @@ class InterpolateOptions:
     Parameters
     ----------
     subdomain_id : int | str | tuple[int | str, ...]
-        Select target cells by integer marker or PETSc label name.
-        A name selects all cells that have a value in the label.
-        The special names ``"everywhere"`` and ``"otherwise"`` select all cells.
-        The default is ``"everywhere"``, which selects all target cells.
+        The subdomain IDs of the target cells over which to interpolate.
+        An integer ID refers to the cells that are marked with that integer.
+        A string ID is the name of a mesh label, and refers to all cells
+        that have any value in that label. The default is ``"everywhere"``,
+        which refers to all target cells. The ID ``"otherwise"`` also refers
+        to all target cells, because an interpolation has no other
+        subdomains to exclude.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
     access : pyop3.constants.Intent | None

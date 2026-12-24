@@ -162,15 +162,19 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     subdim : int | None
         Topological dimension of the submesh.
         Defaults to ``mesh.topological_dimension``.
-    subdomain_id : int | str | collections.abc.Sequence | None
-        Select a value in ``label_name`` or all points of dimension ``subdim``
-        in a named PETSc label.
+    subdomain_id : int | str | collections.abc.Sequence[int | str] | None
+        The subdomain IDs of the entities of dimension ``subdim`` that the
+        submesh will contain. An integer ID refers to the entities that have
+        that value in the label ``label_name``. A string ID is the name of a
+        label, for example the name of a Gmsh physical group, and refers to
+        the entities that have any value in that label. The string
+        ``"on_boundary"`` refers to all exterior facets.
         If multiple subdomain IDs are provided, their union is taken.
         If `None` the submesh will cover the entire domain,
         this is useful to obtain a codim-1 submesh over all facets or
         a submesh over a different communicator.
     label_name : str | None
-        Name of the label for integer subdomain ids.
+        Name of the label that contains the integer subdomain IDs.
         Defaults to ``'Cell Sets'`` or ``'Face Sets'`` depending on ``subdim``.
     name : str |  None
         Name of the submesh.

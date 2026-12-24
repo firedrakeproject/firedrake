@@ -80,7 +80,7 @@ def test_interpolate_on_named_cells():
     x, = SpatialCoordinate(mesh)
     V = FunctionSpace(mesh, "DG", 0)
     left = Function(V).interpolate(conditional(x < 0.5, 1, 0))
-    mesh.mark_entities(left, 7, label_name="left")
+    mesh.mark_entities(left, 1, label_name="left")
 
     result = Function(V).interpolate(Constant(1), subdomain_id="left")
     parallel_assert(np.allclose(result.dat.data_ro, left.dat.data_ro))

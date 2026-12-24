@@ -943,14 +943,9 @@ class ParloopFormAssembler(FormAssembler):
         self._needs_zeroing = needs_zeroing
         self._pyop3_compiler_parameters = pyop3_compiler_parameters or {}
         self._access = access
-        self._mesh_topologies = get_mesh_topologies(form)
+        self._parloops = {}
 
-    @op3.cache.cached_property_until(lambda self: tuple(mesh._label_version for mesh in self._mesh_topologies))
-    def _parloops(self) -> dict:
-        """Cache loops until a label changes the points over which they iterate."""
-        return {}
-
-    @with_heavy_caches(lambda self, *a, **kw: self._mesh_topologies)
+    @with_heavy_caches(lambda self, *a, **kw: get_mesh_topologies(self._form))
     def assemble(self, tensor=None, current_state=None):
         """Assemble the form.
 
@@ -1059,9 +1054,9 @@ class ParloopFormAssembler(FormAssembler):
         # example, a subfunction of a mixed function needs different loops from
         # a standalone function on the same space.
         key = self._as_pyop3_type(tensor).axis_trees
-        cache = self._parloops
-        parloops_ = cache.get(key)
-        if parloops_ is None:
+        loop_indices, parloops_ = self._parloops.get(key, ((), None))
+        if parloops_ is None or not all(index.is_valid for index in loop_indices):
+            loop_indices = []
             parloops_ = []
             for local_kernel, subdomain_id in self.local_kernels:
                 # TODO: Move this about
@@ -1076,13 +1071,14 @@ class ParloopFormAssembler(FormAssembler):
                     self.all_integer_subdomain_ids[local_kernel.indices][local_kernel.kinfo.domain_number],
                     diagonal=self.diagonal,
                 )
+                loop_indices.append(parloop_builder.iterset)
                 parloops_.append((
                     parloop_builder.build(),
                     parloop_builder.collect_lgmaps(tensor, local_kernel.indices),
                     parloop_builder.setup_callables,
                     subtensor.name,
                 ))
-            cache[key] = parloops_
+            self._parloops[key] = (loop_indices, parloops_)
 
         return parloops_
 
@@ -1385,8 +1381,10 @@ def _sparsity_cache_key(test, trial, mat_spec, maps_and_regions):
     if isinstance(mat_spec, op3.NestedPetscMatInitBufferSpec):
         # The blocks of a nested spec are stored in an array that cannot be hashed
         mat_spec = tuple(map(tuple, mat_spec.submat_specs))
-    label_versions = tuple(mesh.topology._label_version for (mesh, _, _), _ in maps_and_regions)
-    return (test.function_space(), trial.function_space(), mat_spec, maps_and_regions, label_versions)
+    # Include the loop indices because mesh.iter returns a new one if the mesh labels change
+    loop_indices = tuple(mesh.iter(integral_type, subdomain_id)
+                         for (mesh, integral_type, subdomain_id), _ in maps_and_regions)
+    return (test.function_space(), trial.function_space(), mat_spec, maps_and_regions, loop_indices)
 
 
 class ExplicitMatrixAssembler(ParloopFormAssembler):
@@ -1797,7 +1795,7 @@ class ParloopBuilder:
 
     def build(self) -> op3.Loop:
         """Construct the parloop."""
-        p = self._iterset
+        p = self.iterset
         packed_args = []
         for tsfc_arg in self._kinfo.arguments:
             packed_arg = self._as_parloop_arg(tsfc_arg, p)
@@ -1896,7 +1894,8 @@ class ParloopBuilder:
         return self._mesh.topology
 
     @cached_property
-    def _iterset(self):
+    def iterset(self) -> MeshLoopIndex:
+        """Return the loop index over the entities of the integral."""
         try:
             subdomain_data = self._form.subdomain_data()[self._mesh][self._integral_type]
         except KeyError:
@@ -2005,7 +2004,7 @@ class ParloopBuilder:
     def _as_parloop_arg_exterior_facet(self, _, index):
         mesh = next(self._active_exterior_facets)
         if mesh is not self._mesh:
-            index, integral_type = mesh.trans_mesh_entity_map(self._iterset)
+            index, integral_type = mesh.trans_mesh_entity_map(self.iterset)
             assert integral_type == "exterior_facet"
         return mesh.exterior_facet_local_facet_indices[index]
 
@@ -2013,7 +2012,7 @@ class ParloopBuilder:
     def _as_parloop_arg_interior_facet(self, _, index):
         mesh = next(self._active_interior_facets)
         if mesh is not self._mesh:
-            index, integral_type = mesh.trans_mesh_entity_map(self._iterset)
+            index, integral_type = mesh.trans_mesh_entity_map(self.iterset)
             assert integral_type == "interior_facet"
         return mesh.interior_facet_local_facet_indices[index]
 
@@ -2035,7 +2034,7 @@ class ParloopBuilder:
     def _(self, _, index):
         mesh = next(self._active_orientations_cell)
         if mesh is not self._mesh:
-            index, integral_type = mesh.trans_mesh_entity_map(self._iterset)
+            index, integral_type = mesh.trans_mesh_entity_map(self.iterset)
             assert integral_type == "cell"
         return mesh.local_cell_orientation_dat[index]
 
@@ -2043,7 +2042,7 @@ class ParloopBuilder:
     def _(self, _, index):
         mesh = next(self._active_orientations_exterior_facet)
         if mesh is not self._mesh:
-            index, integral_type = mesh.topology.trans_mesh_entity_map(self._iterset)
+            index, integral_type = mesh.topology.trans_mesh_entity_map(self.iterset)
             assert integral_type == "exterior_facet"
         return mesh._exterior_facet_local_orientation_dat[index]
 
@@ -2051,7 +2050,7 @@ class ParloopBuilder:
     def _(self, _, index):
         mesh = next(self._active_orientations_interior_facet)
         if mesh is not self._mesh:
-            index, integral_type = mesh.topology.trans_mesh_entity_map(self._iterset)
+            index, integral_type = mesh.topology.trans_mesh_entity_map(self.iterset)
             assert integral_type == "interior_facet"
         return mesh._interior_facet_local_orientation_dat[index]
 
