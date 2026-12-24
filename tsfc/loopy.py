@@ -13,6 +13,7 @@ import islpy as isl
 import loopy as lp
 
 import pymbolic.primitives as p
+from pymbolic.typing import Expression
 from loopy.symbolic import SubArrayRef
 
 from pytools import UniqueNameGenerator
@@ -503,22 +504,38 @@ def _expression_conditional(expr, ctx):
 
 
 @_expression.register(gem.Constant)
-def _expression_scalar(expr, ctx):
+def _expression_scalar(expr: gem.Constant, ctx: LoopyContext, order: str = "C") -> Expression:
+    """Translate a GEM constant into a pymbolic expression.
+
+    Parameters
+    ----------
+    expr : gem.gem.Constant
+        The constant to translate.
+    ctx : tsfc.loopy.LoopyContext
+        The code generation context.
+    order : str
+        Storage order for a new constant array. Use ``"C"`` for row-major
+        order (last axis contiguous) or ``"F"`` for column-major order
+        (first axis contiguous).
+
+    Returns
+    -------
+    :data:`pymbolic.typing.Expression`
+        The scalar value or a variable that refers to the constant array.
+        A scalar NaN is represented by the variable ``NAN``.
+    """
     if expr.shape:
-        try:
-            temp = ctx.temporaries[expr]
-        except KeyError:
-            name = ctx.name_gen("const")
-            temp = lp.TemporaryVariable(
-                name,
+        if expr not in ctx.temporaries:
+            ctx.temporaries[expr] = lp.TemporaryVariable(
+                ctx.name_gen("const"),
                 shape=expr.shape,
                 dtype=expr.dtype,
                 initializer=expr.array,
+                order=order,
                 address_space=lp.AddressSpace.LOCAL,
                 read_only=True,
             )
-            ctx.temporaries[expr] = temp
-        return p.Variable(temp.name)
+        return p.Variable(ctx.temporaries[expr].name)
 
     else:
         v = expr.value
@@ -538,7 +555,15 @@ def _expression_variable(expr, ctx):
 @_expression.register(gem.Indexed)
 def _expression_indexed(expr, ctx):
     rank = ctx.fetch_multiindex(expr.multiindex)
-    var = expression(expr.children[0], ctx)
+    if isinstance(expr.aggregate, gem.Constant):
+        # Choose the layout on first use. For B[i, q] with i innermost,
+        # store columns contiguously.
+        inner = next(reversed(ctx.active_indices), None)
+        column_major = (len(rank) == 2 and expr.multiindex[0] is inner
+                        and isinstance(expr.multiindex[1], gem.Index))
+        var = _expression_scalar(expr.aggregate, ctx, "F" if column_major else "C")
+        return p.Subscript(var, rank)
+    var = expression(expr.aggregate, ctx)
     if isinstance(var, p.Subscript):
         rank = var.index + rank
         var = var.aggregate
