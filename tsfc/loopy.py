@@ -287,8 +287,8 @@ def create_domains(indices: Iterable[tuple[str, int]],
 
     Returns
     -------
-    list[islpy.Set | islpy.BasicSet]
-        Iteration domains for Loopy.
+    list
+        The ISL sets that define the iteration domains for Loopy.
     """
     if index_parents is None:
         index_parents = {}

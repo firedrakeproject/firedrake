@@ -683,11 +683,11 @@ def index_compact_storage(temp: gem.Temporary, layout: tuple) -> gem.Node:
 
     Parameters
     ----------
-    temp : gem.gem.Temporary
-        The temporary to index.
+    temp : gem.gem.Node
+        The GEM temporary to index.
     layout : tuple
         The loop index for each leading axis. A tuple of indices identifies
-        one point on a simplex lattice. See :func:`gem.jagged.compact_index_layout`.
+        one point on a simplex lattice.
 
     Returns
     -------
