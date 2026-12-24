@@ -24,30 +24,29 @@ Integral = namedtuple('Integral', ['expression',
 
 def Integrals(expressions, quadrature_multiindex, argument_multiindices, parameters):
     r"""
-    Construct an integral representation for each GEM integrand
-    expression.
+    Construct an integral for each weighted integrand.
 
     Parameters
     ----------
     expressions : collections.abc.Iterable[gem.gem.Node]
-        Integrand multiplied with quadrature weight; multi-root GEM expression DAG.
+        The GEM expressions for the integrands multiplied by the quadrature weights.
     quadrature_multiindex : tuple[gem.gem.Index, ...]
-        Quadrature multiindex (tuple).
+        The indices of the quadrature points.
     argument_multiindices : tuple[tuple[gem.gem.Index, ...], ...]
-        Tuple of argument multiindices, one multiindex for each argument.
+        One tuple of indices per form argument.
     parameters : dict
-        Parameters dictionary.
+        The compiler parameters.
 
     Returns
     -------
     list
-        List of integral representations.
+        The integral representations in input order.
     """
     # Rewrite: a / b => a * (1 / b)
     expressions = replace_division(expressions)
 
-    # Cancel indirect Deltas before preserving argument linear maps.
-    # This turns sparse basis-column selection into ordinary indexed access.
+    # Resolve indirect lookups before factorisation can hide the
+    # Kronecker deltas inside a linear map.
     expressions = [cancel_indirect_deltas(e) for e in expressions]
 
     # Unroll
@@ -124,13 +123,11 @@ def _factorise(pairs: list[tuple[Node, Node]], quadrature_indices: Iterable[Inde
 
     plan = []
     for variable, monomial_sum in delta_simplified.items():
-        # Collect sum indices applicable to the current MonomialSum
         sum_indices = set(chain.from_iterable(m.sum_indices for m in monomial_sum))
-        # Put them in a deterministic order, quadrature indices first
+        # Keep the quadrature indices first to make the loop order reproducible.
         sum_indices = ([i for i in quadrature_indices if i in sum_indices]
                        + sorted(sum_indices.difference(quadrature_indices),
                                 key=lambda index: index.count))
-        # Apply sum factorisation combined with COFFEE technology
         expression = sum_factorise(variable, sum_indices, monomial_sum)
         plan.append((variable, expression))
     return tuple(plan)

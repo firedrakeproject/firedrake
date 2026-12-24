@@ -64,8 +64,8 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
             return not isinstance(expression, gem.Zero)
         assignments = list(filter(nonzero, assignments))
 
-    # Include both sides of each assignment. An output can have indirect
-    # indices or loops over which the right-hand side is constant.
+    # An index can occur only on the left, for example when the kernel
+    # writes a constant to each entry of an array.
     expressions = list(chain.from_iterable(assignments))
 
     # Collect indices in a deterministic order
@@ -86,12 +86,10 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         r"""
         Return the indices of the loops that evaluate an expression.
 
-        For a ``ComponentTensor``, also return the indices that it binds,
-        unless an output uses them. The loop tree then holds the loops over
-        those indices, and several tensors can share these loops and the
-        scalar work in them. If an output used the same indices, the loops
-        of the output would fuse with the loops of the tensor, and the output
-        would read the tensor before all of its entries are set.
+        Include the indices that a ``ComponentTensor`` binds so that several
+        tensors can share a loop. If an output uses a bound index, keep the
+        loops separate. For example, in ``A[i, j] = T[j]``, the loop that fills
+        ``T[i]`` must finish before the first row of ``A`` can read all of ``T``.
 
         Parameters
         ----------
@@ -388,9 +386,8 @@ class TemporaryMaterialiser:
         orig_expr = evaluate.expression
         if (isinstance(orig_expr, gem.ComponentTensor)
                 and not set(self.active_indices).isdisjoint(orig_expr.multiindex)):
-            # A temporary in the body can be local to an enclosing loop over
-            # the axes of this tensor. Replace only the body, because it might
-            # no longer depend on these axes.
+            # A temporary local to an enclosing loop can omit the loop index.
+            # Keep the original tensor indices when replacing its body.
             body = self._replace(orig_expr.expression)
             temp = self._make_temp_for_expr(orig_expr, "eval")
             return self._assign_entries(temp, orig_expr.multiindex, body)
@@ -462,7 +459,7 @@ class TemporaryMaterialiser:
         return imp.Assignment(var, var+expr)
 
     def _assign_entries(self, temp, multiindex, body):
-        """Assign each entry of a tensor, with loops over the axes that no enclosing loop runs over."""
+        """Loop over the tensor axes that the enclosing loops do not cover."""
         insn = imp.Assignment(temp[multiindex], body)
         for idx in reversed(multiindex):
             if idx not in self.active_indices:

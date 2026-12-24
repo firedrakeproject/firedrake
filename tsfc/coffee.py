@@ -37,14 +37,14 @@ def monomial_sum_to_expression(monomial_sum: Iterable[Monomial]) -> Node:
     gem.node.Node
         The sum of the factorised products.
     """
-    # Cancel argument Deltas after factorisation, when the coefficient
-    # can depend on argument indices.
+    # A coefficient can depend on argument indices after factorisation.
+    # Cancel any Kronecker deltas that now select a single entry.
     groups = {}
     for sum_indices, atomics, rest in monomial_sum:
         indices, factors = delta_elimination(sum_indices, (*atomics, rest))
         if len(indices) < len(sum_indices):
             factors = remove_componenttensors(factors)
-        # Group by the remaining indices in the order of the first product.
+        # Preserve the order in which the groups first occur.
         _, products = groups.setdefault(frozenset(indices), (tuple(indices), []))
         products.append(make_product(factors))
     return make_sum(IndexSum(make_sum(products), indices)
@@ -245,11 +245,11 @@ def factorise_atomics(monomials, optimal_atomics, linear_indices):
 
 def share_linear_maps(monomial_sum: MonomialSum, linear_indices: Iterable[Index]) -> MonomialSum:
     r"""
-    Tabulate equivalent linear maps of different arguments once.
+    Tabulate a linear map once for all arguments that share it.
 
-    Replace each argument index with a common index of the same extent.
-    For example, the test and trial gradients then have the same expression
-    and can read different entries of the same table.
+    Give argument indices of equal extent a common name when comparing
+    maps. For example, the test and trial gradients can then use different
+    entries of the same table.
 
     Parameters
     ----------
