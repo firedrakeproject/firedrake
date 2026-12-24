@@ -198,8 +198,8 @@ def _push_diag_vectors(expr, self, diag):
 
 @_push_diag.register(DiagonalTensor)
 def _push_diag_diag(expr, self, diag):
-    """DiagonalTensors are either pushed down or ignored when wrapped into another DiagonalTensor."""
-    return self(*expr.children, not diag)
+    """Push the DiagonalTensor into its operand. The diagonal of a diagonal matrix is the same matrix."""
+    return self(*expr.children, True)
 
 
 def push_mul(tensor, options):
