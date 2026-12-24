@@ -156,13 +156,22 @@ def test_tolerance():
     assert mesh.tolerance == old_tol
     # Outside mesh, but within tolerance
     assert np.allclose([-0.1, 0.4], f._at((-0.1, 0.4), tolerance=0.2))
-    # tolerance of mesh is changed
-    assert mesh.tolerance == 0.2
+    # tolerance of mesh is not changed
+    assert mesh.tolerance == old_tol
     # works if mesh tolerance is changed
     mesh.tolerance = 1e-11
     with pytest.raises(PointNotInDomainError):
         f._at((-0.1, 0.4))
     assert np.allclose([-1e-12, 0.4], f._at((-1e-12, 0.4)))
+
+
+def test_mixed_function_uses_tolerance():
+    mesh = UnitSquareMesh(1, 1)
+    V = FunctionSpace(mesh, "CG", 1)
+    Z = V * V
+    z = Function(Z)
+    with pytest.raises(PointNotInDomainError):
+        z.at([1.1, 0.5], tolerance=0.01)
 
 
 @pytest.fixture(scope="module")
@@ -295,10 +304,13 @@ def test_point_evaluator_tolerance():
     # Outside mesh, but within tolerance
     ev = PointEvaluator(mesh, [[-0.1, 0.4]], tolerance=0.2)
     assert np.allclose([-0.1, 0.4], ev.evaluate(f))
-    # tolerance of mesh is changed
-    assert mesh.tolerance == 0.2
-    # works if mesh tolerance is changed
+    # tolerance of mesh is not changed
+    assert mesh.tolerance == old_tol
+    # an explicit tolerance still applies if the mesh tolerance is changed
     mesh.tolerance = 1e-11
+    assert np.allclose([-0.1, 0.4], ev.evaluate(f))
+    # the mesh tolerance applies if no tolerance is given
+    ev = PointEvaluator(mesh, [[-0.1, 0.4]])
     with pytest.raises(VertexOnlyMeshMissingPointsError):
         ev.evaluate(f)
     ev = PointEvaluator(mesh, [[-1e-12, 0.4]])

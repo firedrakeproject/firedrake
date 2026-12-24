@@ -276,6 +276,18 @@ def test_streamplot_line_collection_kwargs():
 
 
 @pytest.mark.skipplot
+def test_streamplot_stays_inside_domain():
+    mesh = UnitTriangleMesh()
+    V = VectorFunctionSpace(mesh, "CG", 1)
+    function = Function(V).interpolate(Constant((1, 1)))
+
+    lines = streamplot(function, resolution=1/10, min_length=1/10, seed=0)
+    points = np.concatenate(lines.get_segments())
+    assert np.all(points > -1e-8)
+    assert np.all(points.sum(axis=1) < 1 + 1e-8)
+
+
+@pytest.mark.skipplot
 def test_plotting_vector_field():
     mesh = UnitSquareMesh(10, 10)
     V = VectorFunctionSpace(mesh, "CG", 1)
