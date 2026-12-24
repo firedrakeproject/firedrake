@@ -152,19 +152,19 @@ def make_index_orderer(index_ordering):
 
 def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> list[imp.Terminal]:
     r"""
-    Inline scalar expressions that are used once and views of sums.
+    Inline single-use scalar expressions and tensor views of sums.
 
     Parameters
     ----------
     expressions : list[gem.gem.Node]
         The expressions to evaluate.
     ops : list[tsfc.impero.Terminal]
-        Ordered list of Impero terminals.
+        The Impero instructions in execution order.
 
     Returns
     -------
     list[tsfc.impero.Terminal]
-        A filtered ``ops``, without the unnecessary :class:`tsfc.impero.Evaluate`.
+        The instructions that remain after inlining.
     """
     refcount = collect_refcount(expressions)
 
@@ -185,9 +185,8 @@ def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> 
                 candidates.remove(child)
 
     if views:
-        # A component tensor of a sum can use the storage of the sum.
-        # Follow each read through the inlined expressions to find the
-        # loops in which it takes place.
+        # A tensor view can reuse the storage of a sum. Trace each read
+        # through inlined expressions to find which loops enclose it.
         loops = collections.defaultdict(set)
         stored = set()
         for op in ops:
@@ -206,8 +205,7 @@ def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> 
         for node in reversed(list(post_traversal(expressions))):
             for child in traversal_children(node):
                 if child in views:
-                    # In a loop over i, the sum for T[i] cannot supply
-                    # T[j] or the whole tensor T.
+                    # The scalar sum for row i cannot supply row j or the entire tensor.
                     if not isinstance(node, gem.Indexed):
                         views.remove(child)
                     elif node.multiindex != child.multiindex and not loops[node].isdisjoint(child.multiindex):
@@ -503,7 +501,7 @@ class TemporaryMaterialiser:
     def _replace(self, expr):
         new_expr, used_temps = gem.replace(expr, self.temporaries, return_used=True)
         self.used_temporaries.update(used_temps)
-        # Read the remaining tensors, which are views of temporaries, in place.
+        # Read each view directly from the underlying temporary.
         new_expr, = gem.optimise.remove_componenttensors([new_expr])
         return new_expr
 
