@@ -637,7 +637,7 @@ class TemporaryMaterialiser:
     def _(self, acc: imp.Accumulate, /) -> imp.Assignment:
         rhs = self._replace(acc.indexsum.summand)
         lhs = self.temporaries[acc.indexsum]
-        return imp.Assignment(lhs, lhs+rhs)
+        return imp.Assignment(lhs, lhs+rhs, acc.indexsum.multiindex)
 
     @__call__.register
     def _(self, acc: imp.ReturnAccumulate, /) -> imp.Assignment:

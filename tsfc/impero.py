@@ -225,26 +225,19 @@ class Assignment(Node):
     expression : gem.gem.Node
         The GEM expression that is getting assigned to ``assignee``. For
         increment assigns this may contain ``assignee``.
+    reduction_indices : tuple[gem.gem.Index, ...]
+        The indices over which this assignment accumulates a temporary.
 
     """
-    __slots__ = ("assignee", "expression")
+    __slots__ = ("assignee", "expression", "reduction_indices")
+    __front__ = __slots__
+    children = ()
 
-    def __init__(self, /, assignee: gem.Node, expression: gem.Node) -> None:
+    def __init__(self, /, assignee: gem.Node, expression: gem.Node,
+                 reduction_indices: tuple[gem.Index, ...] = ()) -> None:
         self.assignee = assignee
         self.expression = gem.as_gem(expression)
-
-    def __eq__(self, other) -> bool:
-        return type(other) == type(self) and other._key == self._key
-
-    def __hash__(self, /) -> int:
-        return hash(self._key)
-
-    @property
-    def _key(self, /):
-        return (type(self), self.assignee, self.expression)
-
-    def __repr__(self, /) -> str:
-        return f"{type(self).__name__}({self.assignee!r}, {self.expression!r})"
+        self.reduction_indices = reduction_indices
 
     def _pretty_string(self, /, *, indent: int, ctx: PPrintContext) -> str:
         lhs = gem_to_str(self.assignee, ctx)

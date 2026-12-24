@@ -100,8 +100,9 @@ def test_collapsed_quadrature_matrix(simplex_space, integrand):
 
 
 @pytest.mark.parametrize("make_space", [FunctionSpace, VectorFunctionSpace])
-def test_collapsed_helmholtz_action(simplex_mesh, make_space):
-    V = make_space(simplex_mesh, "CG", 3, variant="integral")
+@pytest.mark.parametrize("degree", [2, 3])
+def test_collapsed_helmholtz_action(simplex_mesh, make_space, degree):
+    V = make_space(simplex_mesh, "CG", degree, variant="integral")
     u = TrialFunction(V)
     v = TestFunction(V)
     pcg = PCG64(seed=0)
@@ -109,7 +110,7 @@ def test_collapsed_helmholtz_action(simplex_mesh, make_space):
     w = rng.uniform(V, 0, 1)
     integrand = inner(u, v) + inner(grad(u), grad(v))
 
-    A = assemble(integrand * dx(scheme="canonical"))
+    A = assemble(integrand * dx(scheme="canonical"), form_compiler_parameters={"mode": "vanilla"})
     form = action(integrand * dx(scheme="collapsed"), w)
     b = assemble(form)
     expected = A.M.values @ w.dat.data_ro.ravel()

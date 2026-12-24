@@ -15,7 +15,8 @@ import islpy as isl
 import loopy as lp
 
 import pymbolic.primitives as p
-from loopy.symbolic import SubArrayRef
+from pymbolic.mapper.substitutor import make_subst_func
+from loopy.symbolic import ArrayAccessFinder, SubArrayRef, SubstitutionMapper, get_dependencies
 
 from pytools import UniqueNameGenerator
 
@@ -24,6 +25,13 @@ from tsfc.parameters import is_complex
 
 from contextlib import contextmanager
 from tsfc.parameters import target
+
+
+# Limit the number of instructions that Loopy emits for one unrolled block.
+MAX_UNROLLED_INSTRUCTIONS = 2048
+
+# Estimate the number of doubles in one vector for the GNU C target.
+VECTOR_WIDTH = 4
 
 
 def profile_insns(kernel_name, instructions, log=False):
@@ -231,12 +239,35 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
 
     # Keep GCC from unrolling short loops that it can vectorize after
     # Loopy unrolls the reduction.
-    tags = [(name, "unr_hint.1") for name in ctx.vector_inames - ctx.reduction_inames.keys()]
+    tags = [(name, "unr_hint.1") for name in ctx.vector_inames - ctx.reduction_inames.keys()
+            if ctx.index_extent[name] >= VECTOR_WIDTH]
+    unrolled = set()
     for name, outer in ctx.reduction_inames.items():
-        if name in ctx.index_parents:
-            tags.append((outer, lp.UnrollByLengthTag(name)))
-        else:
+        parents = ctx.index_parents.get(name, ())
+        # Count the updates for each possible length and the other
+        # instructions that each case copies. Do not nest specialisations.
+        block = outer if parents else name
+        loops = [insn.within_inames for insn in instructions if block in insn.within_inames]
+        if not unrolled.isdisjoint(loops):
+            continue
+        n = ctx.index_extent[name]
+        updates = n * (n + 1) // 2 if parents else n
+        size = sum(updates if name in loop else n + 1 for loop in loops)
+        if size > MAX_UNROLLED_INSTRUCTIONS:
+            continue
+        unrolled.update(loops)
+        if not parents:
             tags.append((name, "unr"))
+            continue
+        tags.append((outer, lp.UnrollByLengthTag(name)))
+        # Remove the length tests if each parent iteration selects one
+        # distinct length and unrolling would duplicate no other work.
+        if len(parents) == 1:
+            parent, = parents
+            if (parent not in ctx.index_parents and parent not in ctx.vector_inames
+                    and ctx.index_extent[parent] == ctx.index_extent[name]
+                    and all(outer in insn.within_inames for insn in instructions if parent in insn.within_inames)):
+                tags.append((parent, "unr"))
     return lp.tag_inames(knl, tags), event_name
 
 
@@ -302,7 +333,21 @@ def statement_block(tree, ctx):
 
 
 @statement.register(imp.For)
-def statement_for(tree, ctx):
+def statement_for(tree: imp.For, ctx: LoopyContext) -> list[lp.InstructionBase]:
+    """Lower a loop and its body to Loopy instructions.
+
+    Parameters
+    ----------
+    tree : tsfc.impero.For
+        The loop to translate.
+    ctx : tsfc.loopy.LoopyContext
+        The code generation context.
+
+    Returns
+    -------
+    list[loopy.InstructionBase]
+        The instructions in the loop.
+    """
     extent = tree.index.extent
     assert extent
     idx = ctx.name_gen(ctx.index_names[tree.index])
@@ -313,7 +358,119 @@ def statement_for(tree, ctx):
     if parents and all(parent in ctx.active_indices for parent in parents):
         ctx.index_parents[idx] = tuple(ctx.active_indices[parent].name for parent in parents)
     with active_indices({tree.index: p.Variable(idx)}, ctx) as ctx_active:
-        return statement(tree.children[0], ctx_active)
+        body = statement(tree.statement, ctx_active)
+
+    if idx in ctx.vector_inames:
+        # Replace a two-lane tail and a scalar tail by one full vector.
+        # Keep the original bound on every reduction over these entries.
+        if (extent + 1) % VECTOR_WIDTH == 0 and ctx.scalar_type == numpy.float64:
+            pad_loop(idx, body, ctx)
+        return body
+
+    # Join a rectangular pair when the two loops traverse contiguous
+    # rows. The joined loop has at most one incomplete vector at the end.
+    if parents or not body or len(tree.statement.children) != 1:
+        return body
+    child, = tree.statement.children
+    if not isinstance(child, imp.For) or child.index.parents:
+        return body
+    inner = body[0].within_inames - ctx.active_inames() - {idx}
+    if len(inner) != 1 or not inner.issubset(ctx.vector_inames):
+        return body
+    column, = inner
+    pair = {idx, column}
+    if (ctx.index_extent[column] != child.index.extent or not pair.isdisjoint(ctx.reduction_inames)
+            or not pair.isdisjoint(ctx.reduction_inames.values())
+            or any(pair.intersection(deps) for deps in ctx.index_parents.values())):
+        return body
+
+    axes = (p.Variable(idx), p.Variable(column))
+    reads = ArrayAccessFinder()
+    for insn in body:
+        if (not isinstance(insn, lp.Assignment) or not isinstance(insn.assignee, p.Subscript)
+                or insn.assignee.index_tuple[-2:] != axes):
+            return body
+        for access in reads(insn.expression) | {insn.assignee}:
+            if pair.isdisjoint(get_dependencies(access)):
+                continue
+            if access.index_tuple[-2:] != axes or not pair.isdisjoint(get_dependencies(access.index_tuple[:-2])):
+                return body
+
+    # Keep the inner name and its tags. Loopy simplifies the two
+    # subscripts to the joined index when it flattens each array.
+    ctx.loop_priorities = {tuple(i for i in order if i != idx) for order in ctx.loop_priorities}
+    n = ctx.index_extent[column]
+    ctx.index_extent[column] *= ctx.index_extent.pop(idx)
+    q = p.Variable(column)
+    subst = SubstitutionMapper(make_subst_func({idx: q // n, column: q % n}))
+    return [insn.with_transformed_expressions(subst).copy(within_inames=insn.within_inames - {idx})
+            for insn in body]
+
+
+def pad_loop(name: str, body: list[lp.InstructionBase], ctx: LoopyContext) -> None:
+    """Extend a loop by one entry when it only writes to local storage.
+
+    Duplicate the last column of each constant table so that the extra
+    iteration has the same inputs as the last one. Only read an extra
+    entry of a writable temporary if its producer also filled that entry.
+
+    Parameters
+    ----------
+    name : str
+        The loop variable.
+    body : list[loopy.InstructionBase]
+        The instructions in the loop.
+    ctx : tsfc.loopy.LoopyContext
+        The code generation context.
+    """
+    if (name in ctx.reduction_inames or name in ctx.index_parents
+            or any(name in parents for parents in ctx.index_parents.values())):
+        return
+    extent = ctx.index_extent[name]
+    arrays = {t.name: expr for expr, t in ctx.temporaries.items()}
+    column = p.Variable(name)
+    reads = ArrayAccessFinder()
+    written = set()
+    pad = set()
+    for insn in body:
+        if not isinstance(insn, lp.Assignment):
+            return
+        target, = insn.assignee_var_names()
+        if target not in arrays:
+            return
+        if isinstance(insn.assignee, p.Subscript):
+            if insn.assignee.index_tuple[-1] != column:
+                return
+        elif target not in written and target in insn.read_dependency_names():
+            return
+
+        inputs = reads(insn.expression)
+        for access in inputs | reads(insn.assignee):
+            if name not in get_dependencies(access):
+                continue
+            source = access.aggregate.name
+            indices = access.index_tuple
+            if (source not in arrays or indices[-1] != column
+                    or name in get_dependencies(indices[:-1])):
+                return
+            expr = arrays[source]
+            if expr.shape[-1] != extent:
+                return
+            temp = ctx.temporaries[expr]
+            if temp.shape == expr.shape:
+                if access in inputs and not temp.read_only and source not in written:
+                    return
+                pad.add(expr)
+        written.add(target)
+
+    for expr in pad:
+        temp = ctx.temporaries[expr]
+        shape = (*temp.shape[:-1], extent + 1)
+        data = temp.initializer
+        if data is not None:
+            data = numpy.pad(data, [(0, 0)] * (data.ndim - 1) + [(0, 1)], mode="edge")
+        ctx.temporaries[expr] = temp.copy(shape=shape, initializer=data, dim_tags=None)
+    ctx.index_extent[name] += 1
 
 
 @statement.register(imp.Initialise)
@@ -368,22 +525,17 @@ def tag_reduction(assignment: imp.Assignment, ctx: LoopyContext) -> None:
     ctx : tsfc.loopy.LoopyContext
         Code generation context.
     """
-    assignee, rhs = assignment.assignee, assignment.expression
-    if not any(isinstance(i, gem.JaggedIndex) for i in ctx.active_indices):
+    if not assignment.reduction_indices or not any(isinstance(i, gem.JaggedIndex) for i in ctx.active_indices):
         return
     *outer, inner = ctx.active_indices
-    variable = assignee.children[0] if assignee.children else assignee
-    if (not isinstance(variable, gem.Temporary) or inner in assignee.free_indices
-            or not (isinstance(rhs, gem.Sum) and assignee in rhs.children)):
-        # The innermost loop does not accumulate into a temporary.
+    if inner not in assignment.reduction_indices:
         return
     # Select the length once, just inside the last loop that determines it.
     depth = max((k + 1 for k, i in enumerate(outer) if i in inner.parents), default=0)
     inames = [i.name for i in ctx.active_indices.values()]
     ctx.reduction_inames[inames[-1]] = inames[depth]
-    # Keep the adjacent loop for vectorisation if it has a fixed bound
-    # and can fill a vector of four doubles.
-    if outer and outer[-1].extent >= 4 and not set(outer[-1].parents).intersection(outer):
+    # Keep the adjacent loop for vectorisation when its bound is fixed.
+    if outer and outer[-1] not in assignment.reduction_indices and not set(outer[-1].parents).intersection(outer):
         ctx.vector_inames.add(inames[-2])
 
 
@@ -596,6 +748,11 @@ def _expression_variable(expr, ctx):
 @_expression.register(gem.Indexed)
 def _expression_indexed(expr, ctx):
     rank = ctx.fetch_multiindex(expr.multiindex)
+    # Widen the row index before multiplying by the stride. GCC can then
+    # vectorize across the row without accounting for unsigned 32-bit wraparound.
+    if (isinstance(expr.aggregate, gem.Constant) and isinstance(expr.multiindex[0], gem.VariableIndex)
+            and isinstance(rank[-1], p.Variable) and rank[-1].name in ctx.vector_inames):
+        rank = (lp.TypeCast(numpy.intp, rank[0]), *rank[1:])
     var = expression(expr.children[0], ctx)
     if isinstance(var, p.Subscript):
         rank = var.index + rank
