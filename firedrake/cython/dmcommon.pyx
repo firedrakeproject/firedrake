@@ -1704,7 +1704,7 @@ cpdef PETSc.IS get_label_points(PETSc.DM dm, str name):
 
     CHKERR(DMGetLabel(dm.dm, name.encode(), &label))
     if label == NULL:
-        raise ValueError(f"Subdomain {name!r} not found in the mesh labels")
+        raise ValueError(f"Subdomain {name!r} not found in the mesh")
     CHKERR(DMLabelGetValueIS(label, &values.iset))
     CHKERR(ISGetLocalSize(values.iset, &n))
     CHKERR(ISGetIndices(values.iset, &ids))
@@ -1725,15 +1725,22 @@ cpdef PETSc.IS get_label_points(PETSc.DM dm, str name):
     return points
 
 
-def get_boundary_set_points(dm: PETSc.DM, boundary_set: Iterable, extruded: bool) -> PETSc.IS:
+def get_boundary_set_points(
+    dm: PETSc.DM,
+    boundary_set: Iterable[int | str | tuple[int | str, ...]],
+    extruded: bool,
+) -> PETSc.IS:
     """Return the points in the closure of the selected facets.
 
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
         The mesh that contains the facets.
-    boundary_set : collections.abc.Iterable
-        The facet markers and label names.
+    boundary_set : collections.abc.Iterable[int | str | tuple[int | str, ...]]
+        The facets to select. An integer refers to the facets marked with that
+        integer. A mesh subdomain name, given as a string, refers to the facets
+        with any value in the label of that name. A tuple refers to the union of
+        its entries.
     extruded : bool
         Whether the mesh is extruded.
 
@@ -1887,8 +1894,8 @@ def facet_closure_nodes(V, sub_domain):
     ----------
     V : firedrake.functionspaceimpl.WithGeometry
         The function space.
-    sub_domain : tuple[int, ...] | str
-        A tuple of mesh markers selecting the facets, or
+    sub_domain : tuple[int | str, ...] | str
+        A tuple of mesh markers or mesh subdomain names selecting the facets, or
         the magic string "on_boundary" indicating the entire boundary.
 
     Returns
@@ -4005,7 +4012,10 @@ def submesh_create(PETSc.DM dm,
     label_name : str | None
         Name of the label, or `None` to select every cell.
     subdomain_id : int | str | tuple[int | str, ...] | None
-        Values in the label or names of labels.
+        The points to include in the submesh. An integer refers to the points
+        with that value in the label ``label_name``. A mesh subdomain name,
+        given as a string, refers to the points with any value in the label of
+        that name. A tuple refers to the union of its entries.
     ignore_label_halo : bool
         If labeled points in the halo are ignored.
     comm : mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None

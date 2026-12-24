@@ -524,17 +524,19 @@ an iterable of literal constants:
 
    bc = DirichletBC(V, (1.0, 2.0), 1)
 
-A string subdomain id selects all points of the requested dimension
-that have a value in the PETSc label with that name. For example, if
-the label ``"region"`` marks cells and facets, ``dx("region")`` selects
-the marked cells and ``ds("region")`` selects the marked exterior facets.
-Each point contributes once even if it has several label values.
+A subdomain id can be an integer or a string. An integer refers to the
+cells or facets marked with that integer. A mesh subdomain name, given
+as a string, refers to the cells or facets in that subdomain. For
+example, if both cells and facets were marked as ``"region"``, the cells
+can be selected with ``dx("region")`` and the exterior facets with
+``ds("region")``. Each cell or facet will be counted once, even if it
+was marked with several integers.
 
-:func:`~.Mesh` preserves the labels for Gmsh physical groups, Exodus
-side sets and Netgen regions. To add points to a label, pass
-``cell_subdomain_names`` or ``facet_subdomain_names`` to :func:`~.Mesh`
-or to a utility mesh. Each argument maps a label name to one integer
-marker or a sequence of markers:
+Names from the mesh reader can be used as mesh subdomain names. To add
+other names, pass ``cell_subdomain_names`` or ``facet_subdomain_names``
+to :func:`~.Mesh` or to a utility mesh. Each argument must be a map from
+a mesh subdomain name to an integer marker or a sequence of integer
+markers:
 
 .. literalinclude:: ../../tests/firedrake/regression/test_bcs.py
    :language: python3
@@ -542,7 +544,7 @@ marker or a sequence of markers:
    :start-after: [test_dirichletbc_facet_subdomain_names 1]
    :end-before: [test_dirichletbc_facet_subdomain_names 2]
 
-You can then use a name instead of the subdomain ids:
+You can then use the name instead of the integer markers:
 
 .. literalinclude:: ../../tests/firedrake/regression/test_bcs.py
    :language: python3
@@ -550,7 +552,7 @@ You can then use a name instead of the subdomain ids:
    :start-after: [test_dirichletbc_facet_subdomain_names 3]
    :end-before: [test_dirichletbc_facet_subdomain_names 4]
 
-The names are also accepted by integration measures, for example
+Mesh subdomain names can also be used in integration measures, for example
 ``ds("vertical")``.
 
 Strong boundary conditions are applied in the solve by passing a list

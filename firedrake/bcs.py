@@ -40,9 +40,14 @@ class BCBase:
         The :class:`.FunctionSpace` on which the boundary condition
         should be applied.
     sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
-        The integer markers or PETSc label names that select
-        the facets on which to apply the boundary condition. Each name
-        selects all facets that have a value in that label.
+        The facets on which to apply the boundary condition. An integer refers
+        to the facets marked with that integer. A mesh subdomain name, given as
+        a string, refers to the facets in that subdomain. Names from the mesh
+        reader can be used as mesh subdomain names. An iterable refers to the
+        union of its entries. A tuple of integers can be used as an entry to
+        select only the nodes shared by the facets marked with each integer.
+        For example, ``[1, 3]`` refers to two sides of a square, and
+        ``[(1, 3)]`` refers to the corner between them.
         The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on
@@ -162,7 +167,7 @@ class BCBase:
         #
         #     (A, B, C)
         #
-        # where each entry is an integer id, a tuple, or a string. For instance
+        # where each entry is an integer, a string, or a tuple of integers. For instance
         # 'A' may be
         #
         #     (1, 2, 3)
@@ -310,9 +315,14 @@ class DirichletBC(BCBase, DirichletBCMixin):
         ``V`` or a UFL expression that can be interpolated or projected into
         ``V``. Numeric literals and sequences are converted to UFL expressions.
     sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
-        The integer markers or PETSc label names that select
-        the facets on which to apply the boundary condition. Each name
-        selects all facets that have a value in that label.
+        The facets on which to apply the boundary condition. An integer refers
+        to the facets marked with that integer. A mesh subdomain name, given as
+        a string, refers to the facets in that subdomain. Names from the mesh
+        reader can be used as mesh subdomain names. An iterable refers to the
+        union of its entries. A tuple of integers can be used as an entry to
+        select only the nodes shared by the facets marked with each integer.
+        For example, ``[1, 3]`` refers to two sides of a square, and
+        ``[(1, 3)]`` refers to the corner between them.
         The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on

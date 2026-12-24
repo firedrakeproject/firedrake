@@ -164,12 +164,12 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
         Defaults to ``mesh.topological_dimension``.
     subdomain_id : int | str | collections.abc.Sequence[int | str] | None
         The subdomain IDs of the entities of dimension ``subdim`` that the
-        submesh will contain. An integer ID refers to the entities that have
-        that value in the label ``label_name``. A string ID is the name of a
-        label, for example the name of a Gmsh physical group, and refers to
-        the entities that have any value in that label. The string
-        ``"on_boundary"`` refers to all exterior facets.
-        If multiple subdomain IDs are provided, their union is taken.
+        submesh will contain. An integer refers to the entities marked with
+        that integer in the label ``label_name``. A mesh subdomain name, given
+        as a string, refers to the entities in that subdomain. Names from the
+        mesh reader can be used as mesh subdomain names. The string
+        ``"on_boundary"`` refers to all exterior facets. A sequence refers to
+        the union of its entries.
         If `None` the submesh will cover the entire domain,
         this is useful to obtain a codim-1 submesh over all facets or
         a submesh over a different communicator.

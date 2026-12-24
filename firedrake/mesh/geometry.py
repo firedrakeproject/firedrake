@@ -778,8 +778,8 @@ values from f.)"""
             this value before the call will lose it.
         label_name : str | None
             The name of the label. The default is ``"Cell Sets"`` for cells
-            and ``"Face Sets"`` for facets. The name can be used as a
-            subdomain ID that refers to the entities with any value in the
+            and ``"Face Sets"`` for facets. This string can be used as a
+            mesh subdomain name to select the entities with any value in the
             label.
 
         Notes
@@ -1241,14 +1241,15 @@ def Mesh(
         ``{"quad": False, "transform": None, "purify_to_tets": False}``
         is used.
     cell_subdomain_names : collections.abc.Mapping[str, int | collections.abc.Sequence[int]] | None
-        A map from a name to the cell subdomain id, or ids, that the name
-        will refer to. For example, ``{"fluid": 1, "solid": [2, 3]}`` lets
-        ``dx("solid")`` integrate over the cells with subdomain id 2 or 3.
+        A map from a mesh subdomain name to the integer cell subdomain id, or
+        the sequence of ids, to include in that subdomain. For example, with
+        ``{"fluid": 1, "solid": [2, 3]}``, the cells with subdomain id 2 or 3
+        can be selected with ``dx("solid")``.
     facet_subdomain_names : collections.abc.Mapping[str, int | collections.abc.Sequence[int]] | None
-        A map from a name to the facet subdomain id, or ids, that the name
-        will refer to. For example, ``{"walls": [1, 2]}`` lets
-        ``DirichletBC(V, 0, "walls")`` apply on the facets with subdomain id
-        1 or 2.
+        A map from a mesh subdomain name to the integer facet subdomain id, or
+        the sequence of ids, to include in that subdomain. For example, with
+        ``{"walls": [1, 2]}``, the facets with subdomain id 1 or 2 can be
+        selected with ``DirichletBC(V, 0, "walls")``.
     submesh_parent : firedrake.mesh.geometry.MeshGeometry | None
         The mesh that this mesh is a submesh of. :func:`.Submesh` sets it.
 
@@ -1271,19 +1272,20 @@ def Mesh(
       (Can only load HDF5 files created by
       :meth:`~.CheckpointFile.save_mesh` method.)
 
-    A string subdomain id selects all points of the requested dimension
-    in the PETSc label with that name. This includes labels that PETSc
-    reads from Gmsh physical groups, Netgen regions and Exodus side sets.
-    Use ``cell_subdomain_names`` and ``facet_subdomain_names`` to add
-    points to new or existing labels. Firedrake reserves the names
-    ``exterior_facets``, ``interior_facets`` and ``firedrake_is_ghost``
-    for its own labels.
+    A subdomain id can be an integer or a string. An integer refers to the
+    cells or facets marked with that integer. A mesh subdomain name, given as a
+    string, refers to the cells or facets in that subdomain. Names from the
+    mesh reader can be used as mesh subdomain names. Use
+    ``cell_subdomain_names`` and ``facet_subdomain_names`` to add cells and
+    facets to new or existing mesh subdomains. The names ``exterior_facets``,
+    ``interior_facets`` and ``firedrake_is_ghost`` cannot be used, because they
+    were reserved for internal use.
 
-    When ``meshfile`` is a coordinate field, the mesh shares the mesh
-    topology of the coordinate field. If ``meshfile`` is the coordinate
-    field of an existing mesh, :func:`.Mesh` returns that mesh. Subdomain
-    names are stored on the mesh topology, thus the names also apply to
-    the meshes that share it.
+    If ``meshfile`` is a coordinate field, its mesh topology will be shared
+    with the new mesh. If it is the coordinate field of an existing mesh,
+    that mesh will be returned. The mesh subdomain names will be stored on
+    the mesh topology, so they can also be used on every mesh that was
+    created from it.
 
     .. note::
 
@@ -1316,9 +1318,9 @@ def Mesh(
             )
             for name, ids in names.items():
                 if not isinstance(name, str):
-                    raise TypeError(f"Expected a string subdomain name, got {name!r}")
+                    raise TypeError(f"Expected a string as the mesh subdomain name, got {name!r}")
                 if name in MeshTopology._reserved_labels:
-                    raise ValueError(f"Label name {name} is reserved")
+                    raise ValueError(f"Mesh subdomain name {name!r} is reserved")
                 dm.createLabel(name)
                 label = dm.getLabel(name)
                 mesh.topology._label_version += 1
@@ -1379,7 +1381,7 @@ def Mesh(
         reserved = MeshTopology._facet_and_ghost_labels
         with temp_internal_comm(comm) as icomm:
             if icomm.allreduce(any(plex.hasLabel(name) for name in reserved), op=MPI.LOR):
-                raise ValueError(f"Mesh contains a label with one of the reserved names {sorted(reserved)}")
+                raise ValueError(f"Mesh contains one of the reserved subdomain names {sorted(reserved)}")
 
     # Create mesh topology
     topology = MeshTopology(plex, name=plex.getName(), reorder=reorder,

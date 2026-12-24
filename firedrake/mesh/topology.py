@@ -1018,11 +1018,12 @@ class AbstractMeshTopology(abc.ABC):
             The type of the integral (should be a valid UFL measure).
         subdomain_id : str | int | tuple[int | str, ...]
             The subdomain IDs of the entities to iterate over.
-            An integer ID refers to the entities that are marked with that
-            integer. A string ID is the name of a mesh label, and refers to
-            the entities that have any value in that label. The special
-            string ``"everywhere"`` refers to all entities, and
-            ``"otherwise"`` is described below.
+            An integer refers to the entities marked with that integer. A mesh
+            subdomain name, given as a string, refers to the entities in that
+            subdomain. Names from the mesh reader can be used as mesh subdomain
+            names. A tuple refers to the union of its entries. The string
+            ``"everywhere"`` refers to all entities. See
+            ``all_integer_subdomain_ids`` for ``"otherwise"``.
         all_integer_subdomain_ids : dict[str, collections.abc.Iterable[int]] | None
             Information to interpret the
             ``"otherwise"`` subdomain.  ``"otherwise"`` means all

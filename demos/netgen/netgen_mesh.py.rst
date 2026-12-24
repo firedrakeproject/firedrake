@@ -124,7 +124,7 @@ In code this becomes:
    a = inner(grad(u), grad(v))*dx
    L = inner(f, v) * dx
 
-Now we are ready to assemble the stiffness matrix for the problem. Since we want to enforce Dirichlet boundary conditions we construct a ``DirichletBC`` object with the same string labels from the Netgen mesh. Here we specify homogenous boundary conditions on boundary elements labeled as ``"line"`` or ``"curve"``:
+Now we are ready to assemble the stiffness matrix for the problem. Since we want to enforce Dirichlet boundary conditions we construct a ``DirichletBC`` object with the mesh subdomain names from Netgen. Homogeneous boundary conditions will be applied on the boundary elements labeled as ``"line"`` or ``"curve"``:
 
 .. code-block:: python
 

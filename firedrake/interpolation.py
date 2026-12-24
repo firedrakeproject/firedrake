@@ -61,12 +61,13 @@ class InterpolateOptions:
     ----------
     subdomain_id : int | str | tuple[int | str, ...]
         The subdomain IDs of the target cells over which to interpolate.
-        An integer ID refers to the cells that are marked with that integer.
-        A string ID is the name of a mesh label, and refers to all cells
-        that have any value in that label. The default is ``"everywhere"``,
-        which refers to all target cells. The ID ``"otherwise"`` also refers
-        to all target cells, because an interpolation has no other
-        subdomains to exclude.
+        An integer refers to the cells marked with that integer. A mesh
+        subdomain name, given as a string, refers to the cells in that
+        subdomain. Names from the mesh reader can be used as mesh subdomain
+        names. A tuple refers to the union of its entries. The default
+        ``"everywhere"`` refers to all target cells. ``"otherwise"`` also
+        refers to all target cells, because no other subdomains can be excluded
+        from an interpolation.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
     access : pyop3.constants.Intent | None
