@@ -3,11 +3,14 @@ Using nonlinear fieldsplit in Firedrake
 
 Contributed by `Pablo Brubeck <mailto:brubeck@protonmail.com>`_.
 
-In this demo we show how to use PETSc's ``SNESFIELDSPLIT`` in Firedrake,
-both as a nonlinear solver and as a nonlinear preconditioner.
+In this demo we show how to use PETSc's
+`SNESFIELDSPLIT <https://petsc.org/release/manualpages/SNES/SNESFIELDSPLIT/>`__
+in Firedrake, both as a nonlinear solver and as a nonlinear preconditioner.
 
 When solving a mixed problem with Newton's method, we can use
-``PCFIELDSPLIT`` to precondition the linear system at each Newton step.
+`PCFIELDSPLIT <https://petsc.org/release/manualpages/PC/PCFIELDSPLIT/>`__
+to :ref:`precondition the linear system <mixed-preconditioning>` at each
+Newton step.
 With ``SNESFIELDSPLIT`` we split the nonlinear equations themselves.
 Each split solves for one field or group of fields while holding the
 others fixed. We write a single variational form on a mixed function
@@ -77,20 +80,25 @@ change sharply. The small positive constant :math:`\eta` keeps the diffusion
 coefficient positive even at an edge. The last term favours :math:`w=1`
 away from edges. The coefficient :math:`\beta` sets the cost of creating
 edges and :math:`\varepsilon` sets the width of the transition.
+We use a :class:`.Constant` for each parameter so that we can change
+its value without rebuilding the form.
 
 We put :math:`w` first in the mixed space so that the first solve
 detects edges in the original photograph. We differentiate the energy
-to obtain both equations and use natural boundary conditions. We
-pass the energy to SNES as the objective so that the line search
-and the trust region can use it to assess trial steps.
+to obtain both equations and use natural boundary conditions. We pass
+the energy as the objective to :class:`.NonlinearVariationalProblem`
+so that the SNES line search and trust region can use it to assess
+trial steps.
 
 .. code-block:: python
 
    Z = V * V
    z = Function(Z)
    w, u = split(z)
-   alpha, beta = 1.0, 0.01
-   eps, eta = 0.5, 1.0e-5
+   alpha = Constant(1.0)
+   beta = Constant(0.01)
+   eps = Constant(0.5)
+   eta = Constant(1.0e-5)
    E = ((u - g)**2 + alpha*(w**2 + eta)*inner(grad(u), grad(u))
         + beta*(eps*inner(grad(w), grad(w)) + (1 - w)**2/(4*eps)))*dx
    F = derivative(E, z)
@@ -121,9 +129,11 @@ not guarantee a global minimum. Bourdin :cite:`Bourdin:1999` describes
 the same alternating minimisation with the image updated first.
 
 A multiplicative fieldsplit implements this nonlinear block Gauss--Seidel
-sweep. PETSc takes one split per field in order. The prefix
-``fieldsplit_`` sets options for both splits. Here ``ksponly`` takes
-one linear solve per field, using conjugate gradients with Jacobi
+sweep. PETSc takes one split per field in order. We use a
+:ref:`nested options block <nested_options_blocks>` to apply the prefix
+``fieldsplit_`` to the options for both splits. Here
+`ksponly <https://petsc.org/release/manualpages/SNES/SNESKSPONLY/>`__
+performs one linear solve per field, using conjugate gradients with Jacobi
 preconditioning. To change the linear solver for :math:`u` alone,
 use the prefix ``fieldsplit_1_``.
 
@@ -221,7 +231,9 @@ Nonlinear preconditioning
 -------------------------
 
 We can accelerate Gauss--Seidel by using the result of one sweep as
-a candidate for Anderson acceleration :cite:`brune2015composing`.
+a candidate for
+`Anderson acceleration <https://petsc.org/release/manualpages/SNES/SNESANDERSON/>`__
+:cite:`brune2015composing`.
 Anderson acceleration combines information from previous sweeps.
 The options under ``npc`` configure the nonlinear preconditioner.
 We skip its convergence test so that it performs exactly one sweep.
