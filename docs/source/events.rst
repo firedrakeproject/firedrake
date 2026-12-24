@@ -193,11 +193,8 @@ see :doc:`the workshop page <firedrake_17>`.
 Firedrake tutorial at CNRS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The Firedrake team presented a Firedrake tutorial at CNRS in
-Paris. See `this web page
-<https://calcul.math.cnrs.fr/spip.php?article274>`_.  The tutorial
-materials are accessible as part of the :doc:`firedrake documentation
-<documentation>`.
+The Firedrake team gave a tutorial at CNRS in Paris. The tutorial
+materials are available in the :doc:`Firedrake documentation <documentation>`.
 
 FEniCS '15
 ~~~~~~~~~~
