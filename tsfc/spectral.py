@@ -24,12 +24,12 @@ Integral = namedtuple('Integral', ['expression',
 
 def Integrals(expressions, quadrature_multiindex, argument_multiindices, parameters):
     r"""
-    Construct an integral for each weighted integrand.
+    Sum each weighted integrand over the quadrature points.
 
     Parameters
     ----------
     expressions : collections.abc.Iterable[gem.gem.Node]
-        The GEM expressions for the integrands multiplied by the quadrature weights.
+        The weighted integrands.
     quadrature_multiindex : tuple[gem.gem.Index, ...]
         The indices of the quadrature points.
     argument_multiindices : tuple[tuple[gem.gem.Index, ...], ...]
@@ -40,7 +40,7 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
     Returns
     -------
     list
-        The integral representations in input order.
+        One ``Integral`` per integrand, in input order.
     """
     # Rewrite: a / b => a * (1 / b)
     expressions = replace_division(expressions)

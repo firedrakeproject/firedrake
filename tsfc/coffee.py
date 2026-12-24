@@ -11,11 +11,11 @@ import logging
 
 import numpy
 
-from gem.gem import ComponentTensor, Index, Indexed, IndexSum, Node, one
-from gem.node import MemoizerArg
+from gem.gem import ComponentTensor, Index, Indexed, IndexSum, Node, Product, Sum, one
+from gem.node import Memoizer, MemoizerArg
 from gem.cost import has_arithmetic
 from gem.optimise import (delta_elimination, filtered_replace_indices, make_product,
-                          make_sum, remove_componenttensors, traverse_sum)
+                          make_sum, remove_componenttensors)
 from gem.refactorise import Monomial, MonomialSum
 from gem.utils import groupby
 
@@ -245,16 +245,21 @@ def factorise_atomics(monomials, optimal_atomics, linear_indices):
 
 def share_linear_maps(monomial_sum: MonomialSum, linear_indices: Iterable[Index]) -> MonomialSum:
     r"""
-    Tabulate a linear map once for all arguments that share it.
+    Share linear maps between form arguments.
 
-    Give argument indices of equal extent a common name when comparing
-    maps. For example, the test and trial gradients can then use different
-    entries of the same table.
+    Rename argument indices of equal extent to a common index before
+    comparing factors. For example, the test and trial gradients can
+    then use entries ``G[i]`` and ``G[j]`` of the same ``ComponentTensor``.
+
+    Compare summands and factors up to permutation, retaining their
+    multiplicities. Expand each distinct sum that depends on the
+    argument index at most once per map. This can miss a match, but
+    each expansion adds only one term.
 
     Parameters
     ----------
     monomial_sum : gem.refactorise.MonomialSum
-        The sum of products to factorise.
+        The sum of monomials to transform.
     linear_indices : collections.abc.Iterable[gem.gem.Index]
         The argument indices.
 
@@ -263,8 +268,17 @@ def share_linear_maps(monomial_sum: MonomialSum, linear_indices: Iterable[Index]
     gem.refactorise.MonomialSum
         The sum with each shared map indexed by its original argument.
     """
+    def count_factors(node: Node, self: Memoizer) -> Counter[Node]:
+        if isinstance(node, Product):
+            a, b = node.children
+            return self(a) + self(b)
+        return Counter((node,))
+
     linear_indices = tuple(linear_indices)
     canonical = {i.extent: Index(extent=i.extent) for i in linear_indices}
+    if len(canonical) == len(linear_indices):
+        return monomial_sum
+    product = Memoizer(count_factors)
     arguments = frozenset(linear_indices)
     replacer = MemoizerArg(filtered_replace_indices)
     groups = {}
@@ -276,8 +290,23 @@ def share_linear_maps(monomial_sum: MonomialSum, linear_indices: Iterable[Index]
             index, = involved
             common = canonical[index.extent]
             normal = replacer(atomic, ((index, common),))
-            # Ignore the order of the summands, but count repeated terms.
-            terms = Counter(traverse_sum(normal))
+            # Distribute products for comparison only. For example, if B is
+            # symmetric, the entries (i, j) and (j, i) of J B J^T have the
+            # same terms even though the inner sums differ.
+            terms = Counter()
+            expanded = set()
+            pending = [(normal, Counter())]
+            while pending:
+                term, outer = pending.pop()
+                factors = outer + product(term)
+                for factor in factors:
+                    if isinstance(factor, Sum) and common in factor.free_indices and factor not in expanded:
+                        expanded.add(factor)
+                        factors[factor] -= 1
+                        pending.extend((child, factors) for child in factor.children)
+                        break
+                else:
+                    terms[frozenset(factors.items())] += 1
             key = common, frozenset(terms.items())
             _, occurrences = groups.setdefault(key, (normal, []))
             occurrences.append((atomic, index))
