@@ -505,7 +505,7 @@ class PointSetContext(ContextBase):
     @cached_property
     def derivative_orders(self) -> dict[tuple[AbstractFunctionSpace, str | None], int]:
         r"""
-        The highest derivative order for each restricted function space.
+        The highest derivative order requested for each space and facet restriction.
         """
         return {}
 
@@ -1202,8 +1202,9 @@ def compile_ufl(expression, context, point_sum=False):
     domains = [extract_unique_domain(argument) for argument in arguments]
     integral_types = [context.domain_integral_type_map[domain] for domain in domains]
     rs_tuples = [("+", "-") if integral_type.startswith("interior_facet") else (None, ) for integral_type in integral_types]
-    # In an action, contract the values and derivatives with the same
-    # basis indices. FInAT includes the values in the derivative tables.
+    # For forms of arity zero or one, request the highest derivative
+    # order for each space and restriction. FInAT can then use the
+    # same basis indices for values and derivatives.
     orders = None
     if isinstance(context, PointSetContext) and len(context.argument_multiindices) <= 1:
         orders = context.derivative_orders

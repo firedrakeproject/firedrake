@@ -64,7 +64,7 @@ class LoopyContext:
         self.gem_to_pymbolic = {}  # gem node -> pymbolic variable
         self.name_gen = name_generator
         self.target = target
-        self.reduction_inames = {}  # reduction -> first loop that shares its length
+        self.reduction_inames = {}  # reduction -> loop at which its length is known
         self.vector_inames = set()
         self.loop_priorities = set()  # used to avoid disadvantageous loop interchanges
         self.temporaries = {}  # mapping from gem expr to loopy temporary variable
@@ -275,15 +275,15 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
 def create_domains(indices: Iterable[tuple[str, int]],
                    index_parents: dict[str, tuple[str, ...]] | None = None) -> list[isl.Set | isl.BasicSet]:
     r"""
-    Create ISL domains for independent and dependent indices.
+    Construct the ISL iteration domain for each loop index.
 
     Parameters
     ----------
     indices : collections.abc.Iterable
         Each index name paired with its static extent.
     index_parents : dict | None
-        The parents of each jagged index, by name. Their sum reduces the
-        upper bound of that index.
+        Parent inames for each jagged index. For example, an index
+        ``j`` with extent ``n`` and parent ``i`` runs over ``0 <= j < n - i``.
 
     Returns
     -------
@@ -409,11 +409,11 @@ def statement_for(tree: imp.For, ctx: LoopyContext) -> list[lp.InstructionBase]:
 
 
 def pad_loop(name: str, body: list[lp.InstructionBase], ctx: LoopyContext) -> None:
-    """Pad the last vector by one entry if all writes are local and all reads are valid.
+    """Extend the loop by one iteration to fill the last vector.
 
-    Each constant table supplies its last column twice. A writable
-    temporary can supply the extra entry only if the loop that fills
-    the temporary also writes that entry.
+    All writes must be to temporaries. Duplicate the last column of
+    each constant array indexed by the loop. Only read an extra entry
+    of a writable temporary if an earlier instruction fills it.
 
     Parameters
     ----------

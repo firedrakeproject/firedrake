@@ -258,7 +258,7 @@ def preprocess_expression(expression, complex_mode=False,
 
 class PickRestriction(DAGTraverser):
     r"""
-    A traversal of a UFL expression that selects terms by argument restriction.
+    Replace arguments with zero if their facet restriction does not match.
 
     Parameters
     ----------
@@ -267,13 +267,8 @@ class PickRestriction(DAGTraverser):
     trial : str | None
         The restriction on the trial function.
     derivative_orders : dict | None
-        The highest derivative order for each function space and restriction.
-        The traversal records each order when it visits a modified terminal.
-
-    Notes
-    -----
-    Keep the terms with the requested restrictions and replace the others
-    with :class:`ufl.classes.Zero`.
+        A dictionary in which to record the highest derivative order
+        for each function space and facet restriction.
     """
 
     def __init__(self, test: str | None = None, trial: str | None = None, *,

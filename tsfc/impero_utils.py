@@ -100,9 +100,9 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         expr : gem.gem.Node
             The expression to evaluate.
         reduction : tuple[gem.gem.Index, ...]
-            The indices of the sum. On a lattice, inner reduction loops let the
-            code generator unroll short sums. Each child loop must still run
-            inside the loop that determines its bound.
+            The indices to sum over. On a lattice, put reductions
+            innermost where the bounds permit, so that Loopy can
+            unroll short sums.
 
         Returns
         -------
@@ -148,7 +148,10 @@ def compile_integrals(assignments: Sequence[tuple[gem.Node, gem.Node]],
                       quadrature_indices: Sequence[gem.Index], scalar_type: npt.DTypeLike,
                       return_increments: bool) -> imp.Node:
     r"""
-    Compile the integrals with the loop order that uses the least storage.
+    Compile the integrals to Impero.
+
+    Of the loop orders from :func:`index_orderings`, choose the one
+    that needs the least temporary storage.
 
     Parameters
     ----------
@@ -187,7 +190,7 @@ def storage_cost(tree: imp.Node) -> int:
     Returns
     -------
     int
-        The number of scalar entries in writable temporaries.
+        The sum of the sizes of the distinct writable temporaries.
     """
     assignees = []
     pending = [tree]
@@ -215,7 +218,8 @@ def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
     Returns
     -------
     tuple[tuple[gem.gem.Index, ...], ...]
-        The candidate loop orders, with the preferred order first in a tie.
+        The candidate loop orders. In a tie, :func:`compile_integrals`
+        takes the first.
     """
     quadrature_indices = tuple(dict.fromkeys(quadrature_indices))
     expressions = [expr for _, expr in assignments]
@@ -262,7 +266,7 @@ def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
 def make_prefix_ordering(indices: Iterable[gem.Index],
                          prefix_ordering: Iterable[gem.Index]) -> tuple[gem.Index, ...]:
     r"""
-    Order the indices so that each loop encloses its dependent loops.
+    Place each parent index before the indices whose bounds depend on it.
 
     Parameters
     ----------
