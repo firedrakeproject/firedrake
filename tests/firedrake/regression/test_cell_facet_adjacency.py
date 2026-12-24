@@ -70,7 +70,7 @@ def test_cell_facet_neighbours_match_interior_facets(mesh):
 
     # Consider only the interior facets that this rank owns
     facet_cells = topology._support_dat("interior_facet", only_owned=True).data_ro
-    local_facets = topology._interior_facet_local_numbers_dat.data_ro
+    local_facets = topology.interior_facet_local_facet_indices.data_ro
 
     # Check that the neighbouring cell is attached to the right facet
     for (c0, c1), (lf0, lf1) in zip(facet_cells, local_facets):
