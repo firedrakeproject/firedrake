@@ -5,7 +5,7 @@ from itertools import chain, zip_longest
 
 from gem.gem import (Constant, Delta, FlexiblyIndexed, Index, Indexed, IndexSum,
                      JaggedIndex, Node, Sum, extract_type, index_sum, one)
-from gem.node import Memoizer, MemoizerArg
+from gem.node import Memoizer, MemoizerArg, reuse_if_untouched
 from gem.cost import estimate_cost
 from gem.optimise import (cancel_indirect_deltas, contraction, filtered_replace_indices,
                           has_linear_maps, tabulate_indirect_contractions)
@@ -55,8 +55,35 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
     # Unroll
     max_extent = parameters["unroll_indexsum"]
     if max_extent:
-        def predicate(index):
+        def predicate(index: Index) -> bool:
             return index.extent <= max_extent
+
+        # Contract cellwise factors before unrolling their component indices.
+        # For example, let K be the inverse Jacobian. In (K^T u) . (K^T v),
+        # form K K^T once per cell if this costs less than applying K^T
+        # twice at each quadrature point.
+        points = frozenset(quadrature_multiindex)
+
+        def stop(node: Node) -> bool:
+            if points.isdisjoint(node.free_indices):
+                return True
+            return isinstance(node, IndexSum) and any(
+                isinstance(i, JaggedIndex) or not predicate(i) for i in node.multiindex)
+
+        def factorise(node: Node, self: Memoizer) -> Node:
+            node = reuse_if_untouched(node, self)
+            if isinstance(node, IndexSum) and not stop(node):
+                indices, factors = traverse_product(node, stop_at=stop)
+                # Only reorder nested sums if a component index can be
+                # contracted without any of the point-dependent factors.
+                varying = {i for f in factors if not points.isdisjoint(f.free_indices) for i in f.free_indices}
+                if len(indices) > len(node.multiindex) and set(node.multiindex) - varying:
+                    return make_product(factors, indices)
+            return node
+
+        planned = list(map(Memoizer(factorise), expressions))
+        if planned != expressions and estimate_cost(planned) < estimate_cost(expressions):
+            expressions = planned
         expressions = unroll_indexsum(expressions, predicate=predicate)
 
     expressions = [index_sum(e, quadrature_multiindex) for e in expressions]
