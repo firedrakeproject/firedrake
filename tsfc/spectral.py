@@ -348,7 +348,11 @@ def classify(argument_indices: set[Index] | frozenset[Index], expression: Node, 
     indices = argument_indices.intersection(expression.free_indices)
     if not indices:
         return OTHER
-    if len(indices) == 1 and isinstance(expression, (Delta, FlexiblyIndexed, Indexed)) and not delta_inside(expression):
+    # A diagonal entry can compare two indirect indices, each of which
+    # depends on several loop indices. The Delta is still a single factor.
+    if isinstance(expression, Delta):
+        return ATOMIC
+    if len(indices) == 1 and isinstance(expression, (FlexiblyIndexed, Indexed)) and not delta_inside(expression):
         return ATOMIC
     if (isinstance(expression, Indexed) and isinstance(expression.children[0], Constant)
             and any(index.parents for index in indices)):

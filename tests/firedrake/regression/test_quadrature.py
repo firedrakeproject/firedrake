@@ -99,6 +99,16 @@ def test_collapsed_quadrature_matrix(simplex_space, integrand):
     np.testing.assert_allclose(result.M.values, expected.M.values, rtol=1e-12, atol=1e-12)
 
 
+def test_collapsed_mass_diagonal(simplex_space):
+    u = TrialFunction(simplex_space)
+    v = TestFunction(simplex_space)
+    a = inner(u, v)
+
+    matrix = assemble(a * dx(scheme="canonical"))
+    diagonal = assemble(a * dx(scheme="collapsed"), diagonal=True)
+    np.testing.assert_allclose(diagonal.dat.data_ro, matrix.M.values.diagonal(), rtol=1e-12, atol=1e-12)
+
+
 @pytest.mark.parametrize("make_space", [FunctionSpace, VectorFunctionSpace])
 @pytest.mark.parametrize("degree", [2, 3])
 def test_collapsed_helmholtz_action(simplex_mesh, make_space, degree):
