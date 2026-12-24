@@ -1,293 +1,323 @@
-Nonlinear fieldsplit for coupled reaction-diffusion equations
-==============================================================
+Using nonlinear fieldsplit in Firedrake
+=======================================
 
-Contributed by Robert C. Kirby
-and `Josh Hope-Collins <https://profiles.imperial.ac.uk/joshua.hope-collins13>`_.
+Contributed by `Pablo Brubeck <mailto:brubeck@protonmail.com>`_.
 
-The linear ``fieldsplit`` preconditioner divides a system into blocks
-and combines the updates from the block solves. Its nonlinear analogue,
-the PETSc SNES type ``fieldsplit``, solves the equations for one field or
-group of fields while holding the other fields fixed.
+In this demo we show how to use PETSc's ``SNESFIELDSPLIT`` in Firedrake,
+both as a nonlinear solver and as a nonlinear preconditioner.
 
-In a nonlinear block Jacobi sweep, all splits start from the same
-solution. The updates are applied together at the end of the sweep.
-In a nonlinear block Gauss-Seidel sweep, each update is applied
-immediately, so the next split uses the latest values of the fields
-updated by the preceding splits.
+When solving a mixed problem with Newton's method, we can use
+``PCFIELDSPLIT`` to precondition the linear system at each Newton step.
+With ``SNESFIELDSPLIT`` we split the nonlinear equations themselves.
+Each split solves for one field or group of fields while holding the
+others fixed. We write a single variational form on a mixed function
+space. Firedrake assembles the residual and Jacobian for each split,
+so we can specify the entire iteration through solver parameters.
 
-This demo shows how to use ``fieldsplit`` as a solver by itself
-and as a nonlinear preconditioner for an accelerated nonlinear solver.
-For a review of these methods, see :cite:`brune2015composing`. The
-demo on :doc:`nonlinear preconditioning for the Allen-Cahn equation
-<nonlinear_pc_allen_cahn.py>` gives an introduction to
-nonlinear preconditioning.
+We illustrate this with the Ambrosio--Tortorelli model for image
+segmentation :cite:`Ambrosio:1990`. The two unknowns are the intensity
+of a smoothed image and a field that identifies its edges. The coupled
+problem is nonlinear, but fixing either field gives a symmetric
+positive definite linear system for the other. We first solve these
+systems alternately using nonlinear block Gauss--Seidel. We then use
+one sweep to precondition Anderson acceleration and compare both
+methods with Newton's method.
 
-The problem
------------
+Image segmentation
+------------------
 
-We solve two coupled semilinear diffusion-reaction equations on the
-unit square :math:`\Omega`,
+Download :download:`david_talking.jpg <../images/david_talking.jpg>`
+and put it in the directory where you run the script. The photograph
+shows David Ham presenting Firedrake. We use Pillow to sample the
+intensity on a grid with one pixel per vertex. Zero is black and one
+is white.
+
+.. code-block:: python
+
+   from firedrake import *
+   import matplotlib.pyplot as plt
+   import numpy as np
+   from PIL import Image
+
+   nx, ny = 192, 128
+   with Image.open("david_talking.jpg") as photo:
+       pixels = np.asarray(photo.convert("L").resize((nx + 1, ny + 1))) / 255
+
+We measure distances in pixels. On this mesh the coordinates and the
+continuous piecewise linear functions have the same vertex ordering.
+We use the coordinates to find the pixel at each vertex, since Firedrake
+can reorder the vertices. The first row of the image is at the top of
+the mesh.
+
+.. code-block:: python
+
+   mesh = RectangleMesh(nx, ny, nx, ny)
+   V = FunctionSpace(mesh, "CG", 1)
+   g = Function(V)
+   i, j = np.rint(mesh.coordinates.dat.data_ro).astype(int).T
+   g.dat.data[:] = pixels[ny - j, i]
+
+The energy
+----------
+
+Let :math:`g` be the input intensity, :math:`u` the restored intensity
+and :math:`w` the edge indicator. We seek a local minimum of
 
 .. math::
 
-   -\Delta u_1 + u_1^3 + \beta u_1 u_2^2 &= f_1, \\
-   -\Delta u_2 + u_2^3 + \beta u_1^2 u_2 &= f_2,
+   E(w, u) = \int_\Omega (u-g)^2
+     + \alpha (w^2 + \eta) |\nabla u|^2
+     + \beta \left(\varepsilon |\nabla w|^2
+                  + \frac{(1-w)^2}{4\varepsilon}\right) \,\mathrm{d}x.
 
-with :math:`u_1 = u_2 = 0` on :math:`\partial\Omega`. The parameter
-:math:`\beta \geq 0` sets how strongly the equations are coupled. When
-:math:`\beta = 0` the equations are independent.
+The first term keeps :math:`u` close to the photograph. The parameter
+:math:`\alpha` sets the strength of the smoothing penalty. Where
+:math:`w` is close to zero, the penalty is small and :math:`u` can
+change sharply. The small positive constant :math:`\eta` keeps the diffusion
+coefficient positive even at an edge. The last term favours :math:`w=1`
+away from edges. The coefficient :math:`\beta` sets the cost of creating
+edges and :math:`\varepsilon` sets the width of the transition.
 
-These equations are the Euler-Lagrange equations of the energy
+We put :math:`w` first in the mixed space so that the first solve
+detects edges in the original photograph. We differentiate the energy
+to obtain both equations and use natural boundary conditions. We
+pass the energy to SNES as the objective so that the line search
+and the trust region can use it to assess trial steps.
+
+.. code-block:: python
+
+   Z = V * V
+   z = Function(Z)
+   w, u = split(z)
+   alpha, beta = 1.0, 0.01
+   eps, eta = 0.5, 1.0e-5
+   E = ((u - g)**2 + alpha*(w**2 + eta)*inner(grad(u), grad(u))
+        + beta*(eps*inner(grad(w), grad(w)) + (1 - w)**2/(4*eps)))*dx
+   F = derivative(E, z)
+   problem = NonlinearVariationalProblem(F, z, objective=E)
+
+Alternating minimisation
+------------------------
+
+At fixed :math:`u`, the equation for :math:`w` is
 
 .. math::
 
-   E(u_1, u_2) = \int_\Omega \frac{1}{2}|\nabla u_1|^2
-   + \frac{1}{2}|\nabla u_2|^2
-   + \frac{1}{4}u_1^4 + \frac{1}{4}u_2^4
-   + \frac{\beta}{2}u_1^2 u_2^2
-   - f_1 u_1 - f_2 u_2 \, \mathrm{d}x.
+   -\beta\varepsilon\Delta w
+   + \left(\frac{\beta}{4\varepsilon} + \alpha |\nabla u|^2\right)w
+   = \frac{\beta}{4\varepsilon}.
 
-The Hessian of the reaction part of the integrand has the determinant
+The extra reaction term drives :math:`w` towards zero where the
+intensity changes rapidly. With this updated :math:`w`, we solve
 
 .. math::
 
-   3\beta(u_1^4 + u_2^4) + (9 - 3\beta^2)u_1^2 u_2^2.
+   u - \alpha\nabla\cdot\left((w^2+\eta)\nabla u\right) = g.
 
-For :math:`0 \leq \beta \leq 3`, this determinant and both diagonal
-entries of the Hessian are nonnegative. The reaction energy is therefore
-convex. The gradient terms make the total energy strictly convex under
-the Dirichlet boundary conditions, so the problem has a unique solution.
+Each equation has a symmetric positive definite matrix. An exact
+solve minimises the energy in that field, so a sweep cannot increase
+the energy. The energy is not jointly convex, so this argument does
+not guarantee a global minimum. Bourdin :cite:`Bourdin:1999` describes
+the same alternating minimisation with the image updated first.
 
-A nonlinear block Gauss-Seidel sweep minimizes :math:`E` first with
-respect to :math:`u_1` at fixed :math:`u_2`, then with respect to
-:math:`u_2` at the updated value of :math:`u_1`. Neither step can
-increase the energy. Each subproblem is a strictly monotone semilinear
-equation, for which Newton's method works well.
-
-We first import Firedrake and make the mesh and the mixed function
-space.
-
-.. code-block:: python
-
-  from firedrake import *
-
-  mesh = UnitSquareMesh(32, 32)
-  V = FunctionSpace(mesh, "CG", 1)
-  W = V * V
-
-We use the strongest coupling for which the energy is convex, and two
-forcing terms with different shapes so that the solution is not
-symmetric in :math:`u_1` and :math:`u_2`.
+A multiplicative fieldsplit implements this nonlinear block Gauss--Seidel
+sweep. PETSc takes one split per field in order. The prefix
+``fieldsplit_`` sets options for both splits. Here ``ksponly`` takes
+one linear solve per field, using conjugate gradients with Jacobi
+preconditioning. To change the linear solver for :math:`u` alone,
+use the prefix ``fieldsplit_1_``.
 
 .. code-block:: python
 
-  x, y = SpatialCoordinate(mesh)
-  beta = Constant(3)
-  f1 = Constant(200)
-  f2 = 800*x*sin(pi*x)*sin(pi*y)
+   gauss_seidel = {
+       "snes_type": "fieldsplit",
+       "snes_fieldsplit_type": "multiplicative",
+       "fieldsplit": {
+           "snes_type": "ksponly",
+           "ksp_type": "cg",
+           "ksp_rtol": 1.0e-10,
+           "pc_type": "jacobi",
+       },
+   }
 
-The residual is the weak form of the two equations, and there is a
-homogeneous Dirichlet condition on each field. We put the code that
-makes the solver into a function because we will use several different
-sets of solver parameters.
+For nonlinear block Jacobi, change ``multiplicative`` to ``additive``
+and increase ``snes_max_it`` to 100 in the options below.
+Both solves will then use the fields from the start of the sweep.
+In particular, the first smoothing step will ignore the edges that
+the first solve detects. For the reverse Gauss--Seidel order, set
+``snes_fieldsplit_0_fields`` to ``"1"`` and ``snes_fieldsplit_1_fields``
+to ``"0"``.
 
-.. code-block:: python
-
-  w = Function(W)
-  u1, u2 = split(w)
-  v1, v2 = TestFunctions(W)
-
-  F = (inner(grad(u1), grad(v1))*dx
-       + inner(u1**3 + beta*u1*u2**2 - f1, v1)*dx
-       + inner(grad(u2), grad(v2))*dx
-       + inner(u2**3 + beta*u1**2*u2 - f2, v2)*dx)
-
-  bcs = [DirichletBC(W.sub(i), 0, "on_boundary") for i in range(2)]
-
-  problem = NonlinearVariationalProblem(F, w, bcs)
-
-
-  def solve_with(parameters, monitor=None):
-      w.zero()
-      solver = NonlinearVariationalSolver(
-          problem, solver_parameters=parameters)
-      if monitor is not None:
-          solver.snes.setMonitor(monitor)
-      solver.solve()
-      return solver.snes.getIterationNumber()
-
-For reference, Newton's method on the coupled system converges in a few
-iterations.
+We use the same problem and initial guess :math:`(w,u)=(1,g)` for all
+five solvers. We test convergence with the Euclidean norm of the
+coupled residual relative to its initial value. To compare methods
+that stop before they reach the tolerance, we specify which stopping
+reasons to accept when we call the solver.
 
 .. code-block:: python
 
-  newton = {
-      "snes_type": "newtonls",
-      "snes_rtol": 1e-8,
-      "mat_type": "aij",
-      "ksp_type": "preonly",
-      "pc_type": "lu",
-  }
+   rtol = 1.0e-8
 
-  print(f"Newton: {solve_with(newton)} iterations")
 
-Nonlinear Gauss-Seidel
-----------------------
+   def solve_with(problem: NonlinearVariationalProblem, parameters: dict,
+                  *, allowed_reasons: tuple = ()) -> np.ndarray:
+       """Return the relative residual norms, including the initial value.
 
-To use nonlinear block Gauss-Seidel, we set the SNES type to
-``fieldsplit`` and choose the ``multiplicative`` fieldsplit type. By default there is one
-split for each field of the mixed space, and the splits are solved in
-field order. The ``-snes_fieldsplit_%d_fields`` options change how the
-fields are grouped into splits and the order of the splits, in the
-same way as for the linear ``fieldsplit`` preconditioner.
+       Parameters
+       ----------
+       problem
+           The coupled problem.
+       parameters
+           The options for the nonlinear solver.
+       allowed_reasons
+           The SNES divergence reasons for which to retain the history.
+       """
+       problem.u.sub(0).assign(1)
+       problem.u.sub(1).assign(g)
+       options = {"snes_rtol": rtol, "snes_stol": 0.0, "snes_max_it": 50, **parameters}
+       solver = NonlinearVariationalSolver(problem, solver_parameters=options)
+       snes = solver.snes
+       snes.setConvergenceHistory()
+       try:
+           solver.solve()
+       except ConvergenceError:
+           if snes.getConvergedReason() not in allowed_reasons:
+               raise
+       print(snes.getType(), snes.getConvergedReason().name, f"energy {assemble(problem.E):.6f}")
+       norms, _ = snes.getConvergenceHistory()
+       return norms / norms[0]
 
-Each split has its own PETSc SNES. Options with the prefix
-``fieldsplit_`` apply to all splits. Here, both splits use Newton's
-method with a direct linear solver. To override a default for split
-``i``, use the prefix ``fieldsplit_i_``. For example,
-``"fieldsplit_1": {"snes_rtol": 1e-10}`` changes the relative tolerance
-only for the second split.
 
-.. code-block:: python
+   gs = solve_with(problem, gauss_seidel)
 
-  def fieldsplit(fieldsplit_type):
-      return {
-          "snes_type": "fieldsplit",
-          "snes_fieldsplit_type": fieldsplit_type,
-          "fieldsplit": newton,
-      }
-
-  ngs = {
-      **fieldsplit("multiplicative"),
-      "snes_rtol": 1e-8,
-      "snes_max_it": 100,
-  }
-
-To see that each sweep decreases the energy, we add a monitor to the
-outer SNES. The monitor evaluates the energy at the current solution.
+We put the nodal values back in pixel order to display the two fields
+alongside the input. Dark pixels in the last panel mark edges.
 
 .. code-block:: python
 
-  w_k = Function(W)
-  u1_k, u2_k = split(w_k)
-  energy = (0.5*inner(grad(u1_k), grad(u1_k))
-            + 0.5*inner(grad(u2_k), grad(u2_k))
-            + 0.25*u1_k**4 + 0.25*u2_k**4
-            + 0.5*beta*u1_k**2*u2_k**2
-            - f1*u1_k - f2*u2_k)*dx
+   edges = np.empty_like(pixels)
+   restored = np.empty_like(pixels)
+   edges[ny - j, i] = z.sub(0).dat.data_ro
+   restored[ny - j, i] = z.sub(1).dat.data_ro
 
+   fig, axes = plt.subplots(1, 3, figsize=(12, 3.1), layout="constrained")
+   for ax, data, title in zip(axes, (pixels, restored, edges),
+                              ("Photograph", "Restored intensity $u$", "Edge indicator $w$")):
+       ax.imshow(data, cmap="gray", vmin=0, vmax=1)
+       ax.set_title(title)
+       ax.set_axis_off()
+   fig.savefig("fieldsplit_segmentation.png", dpi=160, bbox_inches="tight")
 
-  def energy_monitor(snes, its, fnorm):
-      with w_k.dat.vec_wo as wvec:
-          snes.getSolution().copy(wvec)
-      print(f"  {its:2d}  residual {fnorm:.3e}  energy {assemble(energy):.8e}")
+.. image:: fieldsplit_segmentation.png
+   :align: center
+   :width: 100%
+   :alt: David Ham presenting Firedrake, the smoothed photograph and the edge indicator.
 
-
-  print("Nonlinear Gauss-Seidel:")
-  its = solve_with(ngs, monitor=energy_monitor)
-  print(f"Nonlinear Gauss-Seidel: {its} iterations")
-
-The residual decreases linearly, and the energy decreases at every
-sweep, as the convexity argument predicts.
-
-.. code-block:: console
-
-    Nonlinear Gauss-Seidel:
-       0  residual 8.981e+00  energy 0.00000000e+00
-       1  residual 2.890e+00  energy -6.45687623e+02
-       2  residual 1.633e+00  energy -7.03207311e+02
-       3  residual 8.559e-01  energy -7.21415730e+02
-       4  residual 3.852e-01  energy -7.26118950e+02
-       5  residual 1.625e-01  energy -7.27067166e+02
-       ...
-      20  residual 2.561e-07  energy -7.27273908e+02
-      21  residual 1.050e-07  energy -7.27273908e+02
-      22  residual 4.304e-08  energy -7.27273908e+02
-    Nonlinear Gauss-Seidel: 22 iterations
-
-Nonlinear Jacobi
-----------------
-
-The ``additive`` fieldsplit type gives nonlinear block Jacobi. Every
-split is solved with the other fields at their values from the
-previous iteration, so the splits are independent of each other.
-This lets the splits be solved at the same time, but each sweep uses
-less up-to-date information.
-
-.. code-block:: python
-
-  jacobi = {
-      **fieldsplit("additive"),
-      "snes_rtol": 1e-8,
-      "snes_max_it": 100,
-  }
-
-  print(f"Nonlinear Jacobi: {solve_with(jacobi)} iterations")
-
-As in the linear case, Jacobi needs about twice as many iterations as
-Gauss-Seidel. The energy argument does not apply to Jacobi, because a
-Jacobi sweep changes both fields at the same time.
+The outline of the pointing hand remains sharp, while much of the
+projected text fades. The edge indicator also picks out the watch
+and the conference badge.
 
 Nonlinear preconditioning
 -------------------------
 
-As :math:`\beta` increases, the fields are more strongly coupled and
-nonlinear Gauss-Seidel needs more sweeps. We can accelerate it by
-using one sweep as a nonlinear preconditioner for an outer method such
-as Anderson acceleration or nonlinear GMRES. The parameters for the
-nonlinear preconditioner have the prefix ``npc_``. We set
-``snes_max_it`` to 1 and skip the convergence test, so that the
-preconditioner does exactly one sweep each time it is applied.
+We can accelerate Gauss--Seidel by using the result of one sweep as
+a candidate for Anderson acceleration :cite:`brune2015composing`.
+Anderson acceleration combines information from previous sweeps.
+The options under ``npc`` configure the nonlinear preconditioner.
+We skip its convergence test so that it performs exactly one sweep.
+The outer solver still tests the coupled residual.
 
 .. code-block:: python
 
-  one_sweep = {
-      **fieldsplit("multiplicative"),
-      "snes_max_it": 1,
-      "snes_convergence_test": "skip",
-  }
+   one_sweep = {
+       **gauss_seidel,
+       "snes_max_it": 1,
+       "snes_convergence_test": "skip",
+   }
+   anderson = solve_with(problem, {"snes_type": "anderson", "npc": one_sweep})
 
-  anderson = {
-      "snes_type": "anderson",
-      "snes_rtol": 1e-8,
-      "snes_max_it": 100,
-      "npc": one_sweep,
-  }
+To try nonlinear GMRES with the same preconditioner, replace
+``anderson`` with ``ngmres``. See also the
+:doc:`Allen--Cahn demo <nonlinear_pc_allen_cahn.py>` for an introduction
+to nonlinear preconditioning.
 
-  ngmres = {
-      "snes_type": "ngmres",
-      "snes_rtol": 1e-8,
-      "snes_max_it": 100,
-      "npc": one_sweep,
-  }
+Comparison with Newton's method
+-------------------------------
 
-  print(f"Anderson + Gauss-Seidel: {solve_with(anderson)} iterations")
-  print(f"NGMRES + Gauss-Seidel: {solve_with(ngmres)} iterations")
+The mixed derivative of :math:`w^2|\nabla u|^2` couples the two fields.
+The full Hessian can be indefinite even though both diagonal blocks
+are positive definite. We first solve the coupled Newton equations by
+LU factorisation. Both the backtracking line search and the trust-region
+method use :math:`E` to decide whether to accept a step. If the Hessian
+is indefinite, the Newton direction need not decrease :math:`E`, so
+backtracking can fail.
 
-The iteration counts are:
+.. code-block:: python
 
-.. code-block:: console
+   lu = {
+       "mat_type": "aij",
+       "ksp_type": "preonly",
+       "pc_type": "lu",
+       "pc_factor_mat_solver_type": "mumps",
+   }
+   backtracking = {**lu, "snes_type": "newtonls", "snes_linesearch_type": "bt"}
+   trust_lu = {**lu, "snes_type": "newtontr"}
+   Reason = PETSc.SNES.ConvergedReason
+   newton = solve_with(problem, backtracking,
+                       allowed_reasons=(Reason.DIVERGED_LINE_SEARCH, Reason.DIVERGED_MAX_IT))
+   trust_region = solve_with(problem, trust_lu, allowed_reasons=(Reason.DIVERGED_MAX_IT,))
 
-    Newton: 8 iterations
-    Nonlinear Gauss-Seidel: 22 iterations
-    Nonlinear Jacobi: 44 iterations
-    Anderson + Gauss-Seidel: 10 iterations
-    NGMRES + Gauss-Seidel: 13 iterations
+A trust region also lets us use negative curvature. The Steihaug--Toint
+method truncates conjugate gradients when it encounters negative
+curvature or reaches the boundary of the trust region.
 
-Both accelerated methods require fewer sweeps than nonlinear
-Gauss-Seidel alone. For this small problem, Newton's method on the
-coupled system takes the fewest iterations.
+.. code-block:: python
 
-Field splitting is particularly useful when the coupled system is
-difficult to solve and an efficient solver is available for each
-field. Each split has its own PETSc SNES, so a split with several
-fields can itself use ``fieldsplit``.
+   truncated = solve_with(problem, {
+       "snes_type": "newtontr",
+       "ksp_type": "stcg",
+       "ksp_rtol": 1.0e-8,
+       "pc_type": "jacobi",
+   })
 
-Try changing ``beta`` to see how the coupling strength changes the
-iteration counts. With ``beta = 0`` the equations are independent, and
-one sweep of either fieldsplit method gives the solution.
+We plot the residual after each outer iteration. Each Gauss--Seidel
+sweep costs two scalar linear solves. Each Newton step works with
+the coupled system, so iteration counts alone do not measure runtime.
 
-This demo can be found as a script in
+.. code-block:: python
+
+   fig, ax = plt.subplots(figsize=(8, 4), layout="constrained")
+   for name, history in [
+       ("Newton (backtracking)", newton),
+       ("Trust region (LU)", trust_region),
+       ("Trust region (truncated CG)", truncated),
+       ("Gauss–Seidel", gs),
+       ("Anderson with Gauss–Seidel", anderson),
+   ]:
+       print(f"{name}: {len(history) - 1} iterations, relative residual {history[-1]:.2e}")
+       ax.semilogy(history, label=name, linewidth=2)
+   ax.axhline(rtol, color="0.4", linestyle=":")
+   ax.set(xlabel="Outer iteration", ylabel="Relative residual norm")
+   ax.legend()
+   fig.savefig("fieldsplit_convergence.png", dpi=160)
+
+.. image:: fieldsplit_convergence.png
+   :align: center
+   :width: 90%
+   :alt: Relative residual norms for the two fieldsplit methods and three Newton solvers.
+
+The first Gauss--Seidel sweep reduces the residual by more than two
+orders of magnitude. On this image, Gauss--Seidel takes 33 sweeps
+and Anderson acceleration reduces this to 15. The Newton line search
+fails after 13 iterations. Trust-region Newton reaches the limit of
+50 steps with LU and converges in 20 steps with truncated conjugate
+gradients. The three methods that converge give the same energy
+to six decimal places, :math:`E = 20.585490`.
+
+Try doubling :math:`\beta`. Which details of the photograph disappear
+from the edge indicator as edges become more expensive?
+
+A Python script version of this demo is available as
 :demo:`nonlinear_fieldsplit.py <nonlinear_fieldsplit.py>`.
 
 .. rubric:: References
