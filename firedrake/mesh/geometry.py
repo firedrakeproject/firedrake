@@ -774,12 +774,20 @@ values from f.)"""
             Can use "Q" (degree 2) functions for 3D hex meshes until
             we support "HDiv Trace" elements on hex.
         label_value : int
-            The value used in the label.
+            The value to give to the selected entities. The entities that had
+            this value before the call will lose it.
         label_name : str | None
-            The name of the label to store entity selections.
+            The name of the label. The default is ``"Cell Sets"`` for cells
+            and ``"Face Sets"`` for facets. The name can be used as a
+            subdomain ID that refers to the entities with any value in the
+            label.
 
         Notes
         -----
+        This method changes the labels of this mesh. To keep this mesh
+        unchanged and mark the entities of a new mesh, use
+        :func:`~firedrake.mesh.submesh.RelabeledMesh`.
+
         All entities must live on the same topological dimension. Currently,
         one can only mark cell or facet entities.
         """
@@ -1333,7 +1341,7 @@ def Mesh(
                                    distribution_parameters=distribution_parameters)
         return add_subdomain_names(mesh)
     if isinstance(meshfile, (function.Function, function.CoordinatelessFunction)):
-        mesh = make_mesh_from_coordinates(meshfile.topological, name, tolerance=tolerance)
+        mesh = make_mesh_from_coordinates(meshfile.topological, name)
         return add_subdomain_names(mesh)
 
     from_netgen = netgen and isinstance(meshfile, netgen.libngpy._meshing.Mesh)
