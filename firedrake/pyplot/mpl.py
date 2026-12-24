@@ -789,7 +789,8 @@ class Streamplotter(object):
 
     def add_streamline(self, point):
         # If the point isn't inside the domain, bail out
-        outside = extract_unique_domain(self.function).locate_cell(point) is None
+        mesh = extract_unique_domain(self.function)
+        outside = mesh.locate_cell(point, tolerance=self.loc_tolerance) is None
         too_close = self._approx_distance_to_streamlines(point) < self.resolution
         if outside or too_close:
             return
