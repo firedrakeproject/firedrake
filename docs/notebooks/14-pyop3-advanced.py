@@ -177,7 +177,7 @@ print(subdat_V[vert_2].data_ro)
 # We demonstrate all these with examples below.
 
 # %%
-# Create full slice over the range of vertices
+# Create a full slice over the range of vertices
 all_verts = op3.Slice("mesh_0", [op3.AffineSliceComponent(0)])
 print(subdat_V[all_verts].data_ro)
 
@@ -187,7 +187,7 @@ all_verts_and_edges = op3.Slice("mesh_0", [op3.AffineSliceComponent(0), op3.Affi
 print(subdat_V[all_verts_and_edges].data_ro)
 
 # %%
-# Create a partial slice over some vertices
+# Create a partial slice over a subset of vertices
 some_verts = op3.Slice("mesh_0", [op3.SubsetSliceComponent(0, np.array([0, 2]))])
 print(subdat_V[some_verts].data_ro)
 
@@ -356,14 +356,22 @@ f.dat.data_ro
 
 # %% [markdown]
 # In the loop above, we index `f`'s `Dat` explicitly which is essentially `pyop3`-level operation. At this level, `pyop3` knows nothing about meshes or finite elements, so it cannot work out which DoFs a cell needs. We have to supply this information ourselves by indexing with the closure map. On the other hand, Firedrake has this context and can build the indexing automatically for us. First, it calls `mesh.iter("cell")` to create a loop index that knows it iterates over the cells of `mesh`. Then it calls `pack(f, c)` which combines that information with the function space of `f` to build the right map. More generally, Firedrake relies on the same `pack` operation internally to prepare the arguments of every kernel it generates.
+#
+# Before running the same loop again using Firedrake's notation, we zero out the values of the `Function` `f` as it holds the output of the previous loop at this point. This can be done by calling `zero()` on the `Function` directly or on its underlying `Dat`.
 
 # %%
-f.zero() # set the values of f back to zero
+# Set the values of f back to zero
+f.zero()
+
+# Or equivalently
+f.dat.zero(eager=True)
+
 op3.loop(
     c := mesh.iter("cell"),
     pack(f, c).iassign(1),
     eager=True
 )
+# We get the same results as before
 f.dat.data_ro
 
 # %% [markdown]
@@ -449,7 +457,7 @@ print(w.dat[mesh.closure(mesh.support(facet))].axes)
 # Re-expressing this loop using `mesh.iter` and `pack` avoids the need to compose the closure and support maps by hand.
 
 # %%
-w.dat.zero(eager=True)
+w.zero()
 
 op3.loop(
     facet := mesh.iter("interior_facet"),
