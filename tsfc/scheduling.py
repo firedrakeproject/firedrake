@@ -181,8 +181,7 @@ def emit_operations(assignments, get_indices, emit_return_accumulate=True):
     list[tsfc.impero.Terminal]
         List of Impero terminals correctly ordered to evaluate the assignments.
     """
-    # Include the return variables so that we also schedule the expressions
-    # that compute their indirect indices.
+    # An indirect output index needs its own computation in the schedule.
     refcount = collect_refcount([node for pair in assignments for node in pair])
 
     # Stage return operations

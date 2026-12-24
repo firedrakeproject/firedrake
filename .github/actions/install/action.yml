@@ -169,11 +169,8 @@ runs:
           --extra-index-url https://download.pytorch.org/whl/cpu \
           "./firedrake-repo[${{ inputs.deps }}]"
 
-        : # DROP BEFORE MERGE: the changes here need the FInAT and GEM changes
-        : # in the FIAT stack firedrakeproject/fiat#282 -> #284 -> #281 ->
-        : # #286 -> #262, whose head carries all five.  This has to land
-        : # before anything imports Firedrake, firedrake-clean below included.
-        : # The TSFC changes also need the Loopy branch until its PR merges.
+        : # DROP BEFORE MERGE. Install the companion FIAT and Loopy branches before
+        : # firedrake-clean imports TSFC through Firedrake.
         pip install --no-deps --force-reinstall --ignore-installed \
           git+https://github.com/firedrakeproject/fiat.git@pbrubeck/simplex-sum-factor \
           git+https://github.com/pbrubeck/loopy.git@pbrubeck/specialize-iname-length

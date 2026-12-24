@@ -9,7 +9,7 @@ import tsfc.impero as imp
 
 def count_flops(impero_c: imp.Node) -> int | float:
     """
-    Approximate the flops required for a scheduled impero_c tree.
+    Estimate the number of floating-point operations in an Impero tree.
 
     Parameters
     ----------
@@ -19,7 +19,7 @@ def count_flops(impero_c: imp.Node) -> int | float:
     Returns
     -------
     int | float
-        Approximate flop count for the tree.
+        The estimated operation count.
     """
     return statement(impero_c)
 

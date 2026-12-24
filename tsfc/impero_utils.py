@@ -66,8 +66,8 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
             return not isinstance(expression, gem.Zero)
         assignments = list(filter(nonzero, assignments))
 
-    # Include both sides of each assignment. An output can have indirect
-    # indices or loops over which the right-hand side is constant.
+    # An index can occur only on the left, for example when the kernel
+    # writes a constant to each entry of an array.
     expressions = list(chain.from_iterable(assignments))
 
     # Collect indices in a deterministic order
@@ -90,12 +90,10 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         r"""
         Return the indices of the loops that evaluate an expression.
 
-        For a ``ComponentTensor``, also return the indices that it binds,
-        unless an output uses them. The loop tree then holds the loops over
-        those indices, and several tensors can share these loops and the
-        scalar work in them. If an output used the same indices, the loops
-        of the output would fuse with the loops of the tensor, and the output
-        would read the tensor before all of its entries are set.
+        Include the indices that a ``ComponentTensor`` binds so that several
+        tensors can share a loop. If an output uses a bound index, keep the
+        loops separate. For example, in ``A[i, j] = T[j]``, the loop that fills
+        ``T[i]`` must finish before the first row of ``A`` can read all of ``T``.
 
         Parameters
         ----------
@@ -306,19 +304,19 @@ def make_index_orderer(index_ordering):
 
 def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> list[imp.Terminal]:
     r"""
-    Inline scalar expressions that are used once and views of sums.
+    Inline single-use scalar expressions and tensor views of sums.
 
     Parameters
     ----------
     expressions : list[gem.gem.Node]
         The expressions to evaluate.
     ops : list[tsfc.impero.Terminal]
-        Ordered list of Impero terminals.
+        The Impero instructions in execution order.
 
     Returns
     -------
     list[tsfc.impero.Terminal]
-        A filtered ``ops``, without the unnecessary :class:`tsfc.impero.Evaluate`.
+        The instructions that remain after inlining.
     """
     refcount = collect_refcount(expressions)
 
@@ -339,9 +337,8 @@ def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> 
                 candidates.remove(child)
 
     if views:
-        # A component tensor of a sum can use the storage of the sum.
-        # Follow each read through the inlined expressions to find the
-        # loops in which it takes place.
+        # A tensor view can reuse the storage of a sum. Trace each read
+        # through inlined expressions to find which loops enclose it.
         loops = collections.defaultdict(set)
         stored = set()
         for op in ops:
@@ -360,8 +357,7 @@ def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> 
         for node in reversed(list(post_traversal(expressions))):
             for child in traversal_children(node):
                 if child in views:
-                    # In a loop over i, the sum for T[i] cannot supply
-                    # T[j] or the whole tensor T.
+                    # The scalar sum for row i cannot supply row j or the entire tensor.
                     if not isinstance(node, gem.Indexed):
                         views.remove(child)
                     elif node.multiindex != child.multiindex and not loops[node].isdisjoint(child.multiindex):
@@ -574,9 +570,8 @@ class TemporaryMaterialiser:
         orig_expr = evaluate.expression
         if (isinstance(orig_expr, gem.ComponentTensor)
                 and not set(self.active_indices).isdisjoint(orig_expr.multiindex)):
-            # A temporary in the body can be local to an enclosing loop over
-            # the axes of this tensor. Replace only the body, because it might
-            # no longer depend on these axes.
+            # A temporary local to an enclosing loop can omit the loop index.
+            # Keep the original tensor indices when replacing its body.
             body = self._replace(orig_expr.expression)
             temp = self._make_temp_for_expr(orig_expr, "eval")
             return self._assign_entries(temp, orig_expr.multiindex, body)
@@ -648,7 +643,7 @@ class TemporaryMaterialiser:
         return imp.Assignment(var, var+expr)
 
     def _assign_entries(self, temp, multiindex, body):
-        """Assign each entry of a tensor, with loops over the axes that no enclosing loop runs over."""
+        """Loop over the tensor axes that the enclosing loops do not cover."""
         insn = imp.Assignment(self._entry(temp, multiindex), body)
         for idx in reversed(multiindex):
             if idx not in self.active_indices:
@@ -658,7 +653,7 @@ class TemporaryMaterialiser:
     def _replace(self, expr):
         new_expr, used_temps = gem.replace(expr, self.temporaries, return_used=True)
         self.used_temporaries.update(used_temps)
-        # Read the remaining tensors, which are views of temporaries, in place.
+        # Read each view directly from the underlying temporary.
         new_expr, = gem.optimise.remove_componenttensors([new_expr])
         return new_expr
 
