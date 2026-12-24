@@ -6,6 +6,7 @@ from pyop3.mpi import COMM_WORLD
 
 import firedrake
 from firedrake import function
+from firedrake.formmanipulation import subspace
 from firedrake.logging import warning
 from firedrake.matrix import MatrixBase
 from firedrake.petsc import PETSc
@@ -127,7 +128,7 @@ class VectorSpaceBasis:
         return new_basis
 
     def split(self, fields: tuple[int, ...]) -> VectorSpaceBasis:
-        """Split off the basis for the selected fields.
+        """Return the basis for the selected fields.
 
         Parameters
         ----------
@@ -137,7 +138,7 @@ class VectorSpaceBasis:
         Returns
         -------
         VectorSpaceBasis
-            This basis, which has no separate component bases to select.
+            The original basis.
         """
         return self
 
@@ -330,23 +331,20 @@ class MixedVectorSpaceBasis:
         return MixedVectorSpaceBasis(function_space, bases)
 
     def split(self, fields: tuple[int, ...]) -> VectorSpaceBasis | MixedVectorSpaceBasis | None:
-        """Split off the basis for the selected fields.
+        """Return the basis for the selected fields.
 
         Parameters
         ----------
         fields
-            The indices of the fields in the original mixed space, in the
-            order that they must appear in the result.
+            The field indices in the original mixed space, ordered as in the split.
 
         Returns
         -------
         VectorSpaceBasis | MixedVectorSpaceBasis | None
-            For a single field, return its basis, or ``None`` if it has no
-            basis. For multiple fields, return a mixed basis with placeholders
-            indexed in the selected space. Reuse the component bases.
+            The basis of a single field, or ``None`` if that field has no basis.
+            For several fields, a mixed basis with the original component
+            bases and placeholders indexed by their positions in the split.
         """
-        from firedrake.formmanipulation import subspace
-
         bases = [self._bases[i] for i in fields]
         if len(fields) == 1:
             basis, = bases

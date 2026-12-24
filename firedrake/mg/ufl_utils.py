@@ -313,17 +313,17 @@ def _transfer_coefficients(fine: PETSc.DM, restriction: PETSc.Mat, rscale: PETSc
 
 
 def add_coarsen_hook(dm: PETSc.DM) -> None:
-    """Update the coefficients on coarse levels each time PETSc restricts a DM.
+    """Register a hook to update the coarse coefficients during restriction.
 
     Parameters
     ----------
     dm
-        The DM that a solver coarsens. This may differ from the DM of its
-        function space, for example in a field split.
+        The DM coarsened by the solver. A split can use a different DM
+        from the one cached by its function space.
     """
-    # The hook is persistent and cumulative, but also problem-independent.
-    # Therefore, we are only adding it once.
     if not dm.getAttr("_coarsen_hook"):
+        # The hook is persistent and cumulative, but also problem-independent.
+        # Therefore, we are only adding it once.
         dm.addCoarsenHook(lambda fine, coarse: add_coarsen_hook(coarse), _transfer_coefficients)
         dm.setAttr("_coarsen_hook", True)
 

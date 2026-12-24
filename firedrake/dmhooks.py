@@ -126,7 +126,7 @@ def _attach_function_space(dm: PETSc.DM, V: "firedrake.functionspaceimpl.WithGeo
     dm
         The shell DM to configure.
     V
-        The function space that supplies the mesh layout.
+        The function space used to determine the mesh layout.
 
     Returns
     -------
@@ -143,23 +143,24 @@ def _attach_function_space(dm: PETSc.DM, V: "firedrake.functionspaceimpl.WithGeo
         section = V.section
     _, level = get_level(V.mesh())
     attach_hooks(dm, level=level, sf=sf, section=section)
+    # Remember the function space so we can get from DM back to FunctionSpace.
     set_function_space(dm, V)
     return dm
 
 
 def _create_dm(V: "firedrake.functionspaceimpl.WithGeometry") -> PETSc.DM:
-    """Create a DM for one split equation.
+    """Create a separate DM for a solver on the given function space.
 
     Parameters
     ----------
     V
-        The function space of the split.
+        The function space of the solution.
 
     Returns
     -------
     petsc4py.PETSc.DM
-        A shell DM with its own SNES callbacks, even when another
-        equation uses the same function space.
+        A new shell DM with the same layout as ``V.dm``. The solver can
+        register callbacks without changing those on ``V.dm``.
     """
     dm = PETSc.DMShell().create(comm=V.comm)
     dm.setGlobalVector(V.template_vec)
@@ -438,7 +439,7 @@ def create_field_decomposition(dm, *args, **kwargs):
         add_hook(parent, setup=partial(push_parent, d, parent), teardown=partial(pop_parent, d, parent),
                  call_setup=True)
     if ctx is not None:
-        # A single field is the whole problem, so its DM takes the full context.
+        # Reuse the full context when the split contains the only field.
         ctxs = ctx.split([(i,) for i in range(len(W))]) if len(W) > 1 else [ctx]
         for d, c in zip(dms, ctxs):
             add_hook(parent, setup=partial(push_appctx, d, c), teardown=partial(pop_appctx, d, c),
@@ -522,20 +523,18 @@ def set_ksp_operators(dm: PETSc.DM) -> None:
 
 
 def set_snes_callbacks(dm: PETSc.DM) -> None:
-    """Register callbacks that evaluate the equations of the application context.
+    """Register the SNES callbacks for the residual, Jacobian and optional objective.
 
     Parameters
     ----------
     dm
-        The DM that receives the callbacks of
-        :class:`~firedrake.solving_utils._SNESContext`.
+        The DM used by the nonlinear solver.
 
     Notes
     -----
-    The callbacks look up the application context of the SNES's DM when
-    they are called, so a DM shared between solvers can keep them. The
-    Jacobian matrices of an SNES without its own come from the operator
-    creation callback of the DM.
+    At each evaluation, the callbacks retrieve the active application
+    context from the DM used by the SNES. If the SNES has no Jacobian
+    matrices, PETSc obtains them from :func:`create_matrices`.
     """
     ctx = get_appctx(dm)
     dm.setSNESFunction(firedrake.solving_utils._SNESContext.form_function)

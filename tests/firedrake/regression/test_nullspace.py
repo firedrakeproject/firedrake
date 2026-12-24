@@ -157,24 +157,31 @@ def test_nullspace_preassembled(V):
 def mixed_nullspace():
     mesh = UnitIntervalMesh(2)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V * V
+    Q = FunctionSpace(mesh, "DG", 0)
+    T = FunctionSpace(mesh, "CG", 2)
+    W = V * Q * T
     basis = VectorSpaceBasis(constant=True, comm=mesh.comm)
     return MixedVectorSpaceBasis(W, [W.sub(0), W.sub(1), basis])
 
 
-@pytest.mark.parametrize("fields", [(0,), (2,), (1, 0), (2, 0), (1, 2), (2, 1, 0)])
-def test_mixed_nullspace_split(mixed_nullspace, fields):
-    W = mixed_nullspace._function_space
-    basis = mixed_nullspace.split(fields)
+def test_nullspace_split_single_field(mixed_nullspace):
+    assert mixed_nullspace.split((2,)) is tuple(mixed_nullspace)[2]
 
-    if len(fields) == 1:
-        assert basis is (mixed_nullspace._bases[2] if fields == (2,) else None)
-    else:
-        assert isinstance(basis, MixedVectorSpaceBasis)
-        V = MixedFunctionSpace([W.sub(i) for i in fields], _labels=[W._labels[i] for i in fields])
-        assert basis._function_space == V
-        assert tuple(basis) == tuple(mixed_nullspace._bases[2] if i == 2 else V.sub(k)
-                                     for k, i in enumerate(fields))
+
+def test_nullspace_split_empty_field(mixed_nullspace):
+    assert mixed_nullspace.split((0,)) is None
+
+
+@pytest.mark.parametrize("fields", [(1, 0), (2, 0), (1, 2), (2, 1, 0)])
+def test_mixed_nullspace_split(mixed_nullspace, fields):
+    components = tuple(mixed_nullspace)
+    basis = mixed_nullspace.split(fields)
+    for i, (field, component) in enumerate(zip(fields, basis, strict=True)):
+        if field == 2:
+            assert component is components[field]
+        else:
+            assert component.index == i
+            assert component.collapse() == components[field].collapse()
 
 
 def test_nullspace_mixed():

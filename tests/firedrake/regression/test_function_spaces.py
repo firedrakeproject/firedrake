@@ -1,6 +1,7 @@
 import pytest
 from firedrake import *
 from firedrake.bcs import restricted_function_space
+from firedrake.formmanipulation import subspace
 from firedrake.functionspace import DualSpace
 from ufl.duals import is_dual, is_primal
 
@@ -88,8 +89,6 @@ def test_mixed_function_space_split(fs):
 
 
 def test_mixed_function_space_labels(fs):
-    from firedrake.formmanipulation import subspace
-
     W = fs * fs
     first = subspace(W, (0, 1))
     second = subspace(W, (2, 3))
