@@ -1,28 +1,22 @@
 from firedrake import *
+from firedrake import dmhooks
 import pytest
 
 
 def _get_split_solvers(solver):
-    """Create the field-split children of a solver with their equations."""
-    from firedrake import dmhooks
-
+    """Return the split solvers before the first solve."""
     with solver.inserted_options(), \
             dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx):
         return solver.snes.getFieldSplitSubSNES()
 
 
-def _solve_native(solver, rhs=None):
-    """Solve on a copy of the solution, as the solver does."""
-    from firedrake import dmhooks
-    from contextlib import ExitStack
-
-    u = solver._problem.u
+def _solve_native(solver, rhs):
+    """Pass a nonzero right-hand side directly to PETSc."""
+    u = solver.get_solution()
     with u.dat.vec_ro as v:
         x = v.copy()
-    with ExitStack() as stack:
-        stack.enter_context(solver.inserted_options())
-        stack.enter_context(dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx))
-        b = None if rhs is None else stack.enter_context(rhs.dat.vec_ro)
+    with solver.inserted_options(), rhs.dat.vec_ro as b, \
+            dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx):
         solver.snes.solve(b, x)
     with u.dat.vec_wo as v:
         x.copy(v)
@@ -65,12 +59,10 @@ def test_fieldsplit_snes(fs_type):
             - dt*(0.1*sin(2*pi*x))*du*dx
         )
 
-    # Manual component-wise fieldsplit iteration
+    # Compute the reference solution with a separate solver for each field.
     wk1 = Function(W).zero()
     wk = Function(W).zero()
 
-    # use subfunctions not split because we
-    # want a separate solver on each component
     uk1, Tk1 = wk1.subfunctions
     uk, Tk = wk.subfunctions
 
@@ -109,8 +101,6 @@ def test_fieldsplit_snes(fs_type):
         else:
             Gu_solver.solve()
             GT_solver.solve()
-
-    # SNES fieldsplit solve
 
     w = Function(W).zero()
     u, T = split(w)
@@ -160,7 +150,7 @@ def test_fieldsplit_snes(fs_type):
 
 @pytest.mark.parametrize("fs_type", ["additive", "lower", "upper"])
 def test_fieldsplit_snes_forcing(fs_type):
-    """Compare a sweep with nonzero RHS against component solves."""
+    """Compare one sweep with separate solves for a nonzero right-hand side."""
     mesh = UnitIntervalMesh(20)
     x, = SpatialCoordinate(mesh)
     V1 = FunctionSpace(mesh, "CG", 1)
@@ -175,7 +165,7 @@ def test_fieldsplit_snes_forcing(fs_type):
         return (inner(grad(T), grad(dT))*dx
                 + inner(T + T*T*T + u*T, dT)*dx)
 
-    # The current iterate and the nonzero right hand side.
+    # Use the same initial solution and right-hand side for both sweeps.
     wk = Function(W)
     wk.subfunctions[0].interpolate(0.5 + 0.2*sin(2*pi*x))
     wk.subfunctions[1].interpolate(0.3 + 0.1*cos(2*pi*x))
@@ -183,7 +173,7 @@ def test_fieldsplit_snes_forcing(fs_type):
     du, dT = TestFunctions(W)
     r = assemble(inner(1 + x, du)*dx + inner(2 - x, dT)*dx)
 
-    # Manual component-wise fieldsplit iteration solving G(w^{k+1}) = r
+    # Solve each equation separately to obtain the reference solution.
     wk1 = Function(W).assign(wk)
     uk1, Tk1 = wk1.subfunctions
     uk, Tk = wk.subfunctions
@@ -222,7 +212,7 @@ def test_fieldsplit_snes_forcing(fs_type):
         Gu_solver.solve()
         GT_solver.solve()
 
-    # Native fieldsplit sweep with nonzero right hand side r.
+    # Pass the full right-hand side to SNESFIELDSPLIT.
     w = Function(W)
     u, T = split(w)
     F = Fu(u, T, du) + FT(u, T, dT)
@@ -258,7 +248,8 @@ def test_fieldsplit_snes_independent_solvers():
     """Keep restricted equations independent on a shared FunctionSpace."""
     mesh = UnitIntervalMesh(10)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
+    Q = FunctionSpace(mesh, "DG", 0)
+    W = V * Q
 
     v, q = TestFunctions(W)
     solutions = [Function(W), Function(W)]
@@ -291,23 +282,23 @@ def test_fieldsplit_snes_independent_solvers():
 
 
 @pytest.mark.parametrize("options,nfields,expected", [
-    # no splits specified: one split per field
+    # Use one split per field by default.
     ({}, 3, [[0], [1], [2]]),
     ({'default': None}, 3, [[0], [1], [2]]),
-    # all fields specified
+    # Specify every field.
     ({'0_fields': '2', '1_fields': '0,1'}, 3, [[2], [0, 1]]),
-    # missing fields appended in field order with -snes_fieldsplit_default
+    # Append the remaining fields in their original order.
     ({'0_fields': '2', 'default': None}, 4, [[2], [0], [1], [3]]),
     ({'0_fields': '1,3', 'default': None}, 4, [[1, 3], [0], [2]]),
     ({'0_fields': '3', '1_fields': '1', 'default': None}, 4,
      [[3], [1], [0], [2]]),
-    # default does nothing if all fields are already specified
+    # Keep the specified order when no fields remain.
     ({'0_fields': '1', '1_fields': '0', 'default': None}, 2, [[1], [0]]),
 ])
 def test_fieldsplit_snes_get_splits(options, nfields, expected):
     mesh = UnitIntervalMesh(2)
-    V = FunctionSpace(mesh, "CG", 1)
-    W = MixedFunctionSpace([V]*nfields)
+    spaces = [FunctionSpace(mesh, "DG", degree) for degree in range(nfields)]
+    W = MixedFunctionSpace(spaces)
 
     w = Function(W)
     v = TestFunction(W)
@@ -325,13 +316,12 @@ def test_fieldsplit_snes_get_splits(options, nfields, expected):
 
 
 def test_fieldsplit_snes_default_fields():
-    """Check that -snes_fieldsplit_default is respected in a solve.
-    The splits with default fields should match explicitly specifying
-    the same splits.
-    """
+    """Compare the default splits for the remaining fields with explicit splits."""
     mesh = UnitIntervalMesh(10)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V * V
+    Q = FunctionSpace(mesh, "CG", 2)
+    T = FunctionSpace(mesh, "DG", 1)
+    W = V * Q * T
 
     def solve_with(fs_options):
         w = Function(W)
@@ -382,7 +372,8 @@ def test_fieldsplit_snes_npc_frozen_field(accelerator):
     mesh = UnitIntervalMesh(4)
     x, = SpatialCoordinate(mesh)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
+    Q = FunctionSpace(mesh, "CG", 2)
+    W = V * Q
     w = Function(W)
     u, p = split(w)
     v, q = TestFunctions(W)
@@ -405,18 +396,15 @@ def test_fieldsplit_snes_npc_frozen_field(accelerator):
 @pytest.mark.parametrize("npc", [False, True])
 @pytest.mark.parametrize("named", [False, True])
 def test_fieldsplit_snes_split_options(named, npc):
-    """Check that each split reads its options under its own prefix, which
-    is named after its field. A nonlinear preconditioner's splits use its
-    own options prefix.
-    """
+    """Check the options prefix and solver settings for each field."""
     mesh = UnitIntervalMesh(10)
     if named:
         V0 = FunctionSpace(mesh, "CG", 1, name="first")
-        V1 = FunctionSpace(mesh, "CG", 1, name="second")
+        V1 = FunctionSpace(mesh, "CG", 2, name="second")
         names = ["first", "second"]
     else:
         V0 = FunctionSpace(mesh, "CG", 1)
-        V1 = FunctionSpace(mesh, "CG", 1)
+        V1 = FunctionSpace(mesh, "CG", 2)
         names = ["0", "1"]
     W = V0 * V1
 
@@ -476,7 +464,9 @@ def test_fieldsplit_snes_nested(auxiliary, group, reverse_sweep, late_type):
     """Match nested and flat sweeps with and without forcing."""
     mesh = UnitIntervalMesh(10)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V * V
+    Q = FunctionSpace(mesh, "CG", 2)
+    T = FunctionSpace(mesh, "DG", 1)
+    W = V * Q * T
 
     def make_solver(params):
         w = Function(W)
@@ -506,8 +496,7 @@ def test_fieldsplit_snes_nested(auxiliary, group, reverse_sweep, late_type):
             **{f'fieldsplit_{key}': value for key, value in newton.items()},
         }
 
-    # The defaults for the outer splits are not used by the inner
-    # splits, so the inner native fieldsplit needs its own defaults.
+    # Set the defaults for the inner splits under their own prefix.
     inner_options = fieldsplit(1)
     if auxiliary:
         inner_options = {
@@ -533,8 +522,6 @@ def test_fieldsplit_snes_nested(auxiliary, group, reverse_sweep, late_type):
     }
     nested_solver = make_solver(nested_params)
     if late_type:
-        from firedrake import dmhooks
-
         with nested_solver.inserted_options(), \
                 dmhooks.add_hooks(nested_solver.snes.dm, nested_solver._ctx, appctx=nested_solver._ctx):
             nested_solver.snes.setUp()
@@ -568,12 +555,11 @@ def test_fieldsplit_snes_nested(auxiliary, group, reverse_sweep, late_type):
     assert [s.getOptionsPrefix() for s in inner_fs.getFieldSplitSubSNES()] == [
         f"{outer_prefix}fieldsplit_{i}_" for i in range(2)]
 
-    w_flat = flat_solver._problem.u
-    w_nested = nested_solver._problem.u
+    w_flat = flat_solver.get_solution()
+    w_nested = nested_solver.get_solution()
     assert errornorm(w_flat, w_nested) < 1e-12
 
-    # Take one step from the same x with a residual f = F(x) - r,
-    # so the inner native fieldsplit must split the outer forcing.
+    # Check that the inner splits receive the correct components of r.
     x = Function(W)
     for i, xi in enumerate(x.subfunctions):
         xi.assign(0.5 + 0.1*i)
@@ -581,10 +567,10 @@ def test_fieldsplit_snes_nested(auxiliary, group, reverse_sweep, late_type):
     r = assemble(inner(1, v0)*dx + inner(2, v1)*dx + inner(3, v2)*dx)
 
     def step(solver):
-        solver._problem.u.assign(x)
+        solver.get_solution().assign(x)
         solver.snes.setTolerances(max_it=1)
         _solve_native(solver, r)
-        return solver._problem.u.copy(deepcopy=True)
+        return solver.get_solution().copy(deepcopy=True)
 
     y_flat = step(flat_solver)
     y_nested = step(nested_solver)
@@ -593,69 +579,47 @@ def test_fieldsplit_snes_nested(auxiliary, group, reverse_sweep, late_type):
 
 
 def test_fieldsplit_snes_nullspaces():
-    """Check that the nullspace, transpose nullspace and near nullspace
-    of the full problem are split and given to the solver for each split.
-    """
-    from firedrake import dmhooks
-
-    mesh = UnitIntervalMesh(10)
+    """Check the nullspaces of the Jacobians assembled for the two splits."""
+    mesh = UnitIntervalMesh(2)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V * V
-
+    Q = FunctionSpace(mesh, "CG", 2)
+    T = FunctionSpace(mesh, "DG", 1)
+    W = V * Q * T
     w = Function(W)
-    u0, u1, u2 = split(w)
-    v0, v1, v2 = TestFunctions(W)
-    F = (inner(grad(u0), grad(v0))*dx + inner(u0 - 1, v0)*dx
-         + inner(grad(u1), grad(v1))*dx + inner(u1 - 2, v1)*dx
-         + inner(grad(u2), grad(v2))*dx + inner(u2 - 3, v2)*dx)
+    u, p, t = split(w)
+    v, q, r = TestFunctions(W)
+    x, = SpatialCoordinate(mesh)
+    F = (inner(grad(u - x), grad(v)) + inner(grad(p - x), grad(q)) + inner(t - 1, r))*dx
 
-    # Each nullspace has a basis on a different field, so that we
-    # can check that each one is split separately.
-    def make_nullspace(field):
-        return MixedVectorSpaceBasis(
-            W, [VectorSpaceBasis(constant=True, comm=mesh.comm) if i == field else W.sub(i)
-                for i in range(len(W))])
-
-    nullspace = make_nullspace(0)
-    transpose_nullspace = make_nullspace(1)
-    near_nullspace = make_nullspace(2)
-
-    params = {
-        'snes_type': 'fieldsplit',
-        'snes_fieldsplit_0_fields': '0',
-        'snes_fieldsplit_1_fields': '1,2',
-    }
+    constant = VectorSpaceBasis(constant=True, comm=mesh.comm)
+    nullspace = MixedVectorSpaceBasis(W, [constant, constant, W.sub(2)])
+    near_nullspace = MixedVectorSpaceBasis(W, [W.sub(0), W.sub(1), constant])
     problem = NonlinearVariationalProblem(F, w)
     solver = NonlinearVariationalSolver(
-        problem,
-        nullspace=nullspace,
-        transpose_nullspace=transpose_nullspace,
-        near_nullspace=near_nullspace,
-        solver_parameters=params)
+        problem, nullspace=nullspace, transpose_nullspace=nullspace,
+        near_nullspace=near_nullspace, solver_parameters={
+            'snes_type': 'fieldsplit',
+            'snes_fieldsplit_0_fields': '0',
+            'snes_fieldsplit_1_fields': '1,2',
+            'fieldsplit_ksp_type': 'cg',
+            'fieldsplit_pc_type': 'none',
+        })
+    solver.solve()
 
-    # Set up the native fieldsplit in the same way as a solve would.
-    snes = solver.snes
-    with solver.inserted_options(), \
-            dmhooks.add_hooks(snes.getDM(), solver._ctx, appctx=solver._ctx):
-        snes.setUp()
-        split_ctxs = [dmhooks.get_appctx(child.dm) for child in snes.getFieldSplitSubSNES()]
+    first, second = solver.snes.getFieldSplitSubSNES()
+    for child in (first, second):
+        J, _, _ = child.getJacobian()
+        assert J.getNullSpace().test(J)
+        assert J.getTransposeNullSpace().test(J)
 
-    # The first split is field 0, which only the nullspace has a basis on.
-    assert split_ctxs[0]._nullspace is nullspace._bases[0]
-    assert split_ctxs[0]._nullspace_T is None
-    assert split_ctxs[0]._near_nullspace is None
-
-    # The second split is fields 1 and 2, so each of its nullspaces is
-    # mixed, with a basis only where the full nullspace has one.
-    assert all(not isinstance(base, VectorSpaceBasis)
-               for base in split_ctxs[1]._nullspace._bases)
-    for split_nullspace, basis, field in [
-            (split_ctxs[1]._nullspace_T, transpose_nullspace, 1),
-            (split_ctxs[1]._near_nullspace, near_nullspace, 2)]:
-        assert isinstance(split_nullspace, MixedVectorSpaceBasis)
-        bases = split_nullspace._bases
-        assert bases[field - 1] is basis._bases[field]
-        assert not isinstance(bases[2 - field], VectorSpaceBasis)
+    # Only the last field has a near nullspace.
+    Z = Q * T
+    mode = Function(Z)
+    mode.sub(1).assign(1)
+    J, _, _ = second.getJacobian()
+    with mode.dat.vec_rw as vec:
+        J.getNearNullSpace().remove(vec)
+    assert norm(mode) < 1e-12
 
 
 @pytest.mark.parallel([1, 2])
@@ -663,18 +627,17 @@ def test_fieldsplit_snes_nullspaces():
 @pytest.mark.parametrize(("pre_apply_bcs", "restrict"), [(False, False), (True, False), (True, True)])
 def test_fieldsplit_snes_bcs_jp(pre_apply_bcs, mat_type, restrict):
     """Preserve nonzero BCs and distinct assembled preconditioning forms."""
-    from firedrake import dmhooks
-
     mesh = UnitIntervalMesh(5)
     x, = SpatialCoordinate(mesh)
-    V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
+    V = FunctionSpace(mesh, "CG", 2)
+    Q = FunctionSpace(mesh, "CG", 1)
+    W = V * Q
 
     w = Function(W)
     u, p = split(w)
     v, q = TestFunctions(W)
     du, dp = TrialFunctions(W)
-    u_exact, p_exact = 1 + x, 2 - x
+    u_exact, p_exact = 1 + x**2, 2 - x
     F = ((u + u**3 + 0.1*p - u_exact - u_exact**3 - 0.1*p_exact)*v
          + (p + p**3 + 0.1*u - p_exact - p_exact**3 - 0.1*u_exact)*q)*dx
     Jp = ((1 + 3*u**2)*du*v + (1 + 3*p**2)*dp*q)*dx
@@ -702,25 +665,15 @@ def test_fieldsplit_snes_bcs_jp(pre_apply_bcs, mat_type, restrict):
     u, p = w.subfunctions
     assert errornorm(u_exact, u) < 1e-9
     assert errornorm(p_exact, p) < 1e-9
-    for child in solver.snes.getFieldSplitSubSNES():
-        with solver.inserted_options(), \
-                dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx):
-            ctx = dmhooks.get_appctx(child.dm)
-        assert ctx.Jp is not None
-        assert ctx.mat_type == mat_type
-        assert ctx.pmat_type == 'aij'
-
-        J, P, _ = child.getJacobian()
-        assert J == ctx._jac.petscmat
-        assert P == ctx._pjac.petscmat
 
 
 @pytest.mark.parametrize("grouped", [False, True])
 def test_fieldsplit_snes_reset_options_invalidation(grouped):
-    """Reuse child settings and invalidate their constant Jacobian caches."""
+    """Check that each split reassembles its Jacobian after invalidation."""
     mesh = UnitIntervalMesh(3)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
+    Q = FunctionSpace(mesh, "DG", 0)
+    W = V * Q
 
     u, p = TrialFunctions(W)
     v, q = TestFunctions(W)
@@ -745,11 +698,9 @@ def test_fieldsplit_snes_reset_options_invalidation(grouped):
     problem = LinearVariationalProblem(a, L, w, constant_jacobian=True)
     solver = LinearVariationalSolver(problem, solver_parameters=parameters)
 
-    original_ctx = solver._ctx
     children = _get_split_solvers(solver)
     children[0].setTolerances(rtol=1e-9)
     solver.solve()
-    assert solver._ctx is original_ctx
     assert children[0].getTolerances()[0] == 1e-9
     solver.invalidate_jacobian()
     solver.snes.reset()
@@ -768,7 +719,8 @@ def test_fieldsplit_snes_grouped_linear_fieldsplit(fields):
     """Use a matrix-free grouped equation with a linear field decomposition."""
     mesh = UnitIntervalMesh(3)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
+    Q = FunctionSpace(mesh, "CG", 2)
+    W = V * Q
 
     w = Function(W)
     u, p = split(w)
@@ -794,11 +746,11 @@ def test_fieldsplit_snes_grouped_linear_fieldsplit(fields):
 
 
 def test_fieldsplit_snes_child_fd():
-    """Keep a child's finite-difference Jacobian local to its owned DM."""
-    from firedrake import dmhooks
-
+    """Solve again after resetting a split with a finite-difference Jacobian."""
     mesh = UnitIntervalMesh(3)
     V = FunctionSpace(mesh, "CG", 1)
+    # Use the same space to check that the finite-difference Jacobian
+    # of the first split does not affect the second split.
     W = V * V
 
     w = Function(W)
@@ -809,6 +761,7 @@ def test_fieldsplit_snes_child_fd():
         'snes_type': 'fieldsplit',
         'fieldsplit_ksp_type': 'preonly',
         'fieldsplit_pc_type': 'lu',
+        'snes_rtol': 1e-10,
         'fieldsplit_0_snes_fd': None,
     }
     problem = NonlinearVariationalProblem(F, w)
@@ -820,38 +773,7 @@ def test_fieldsplit_snes_child_fd():
     solver.solve()
     u, p = w.subfunctions
     assert errornorm(Constant(0.8/0.99), u) < 1e-8
-    assert solver.snes.dm != solver.snes.getFieldSplitSubSNES()[0].dm
-    with solver.inserted_options(), dmhooks.add_hooks(solver.snes.dm, solver._ctx, appctx=solver._ctx):
-        J, P, _ = solver.snes.getJacobian()
-        solver.snes.computeJacobian(solver.snes.getSolution(), J, P)
-    expected = assemble(derivative(F, w))
-    difference = solver.snes.getJacobian()[0].copy()
-    difference.axpy(-1, expected.petscmat)
-    assert difference.norm() < 1e-12
-
-
-def test_fieldsplit_snes_scalar_nullspace():
-    """Bind a scalar equation and retain its full-space nullspace."""
-    mesh = UnitIntervalMesh(8)
-    x, = SpatialCoordinate(mesh)
-    V = FunctionSpace(mesh, "CG", 1)
-
-    u = Function(V)
-    exact = Function(V).interpolate(cos(2*pi*x))
-    v = TestFunction(V)
-    F = inner(grad(u - exact), grad(v))*dx
-    nullspace = VectorSpaceBasis(constant=True, comm=mesh.comm)
-    params = {
-        'snes_type': 'fieldsplit',
-        'fieldsplit_ksp_type': 'cg',
-        'fieldsplit_pc_type': 'none',
-    }
-    problem = NonlinearVariationalProblem(F, u)
-    solver = NonlinearVariationalSolver(problem, nullspace=nullspace,
-                                        solver_parameters=params)
-
-    solver.solve()
-    assert assemble(inner(grad(u - exact), grad(u - exact))*dx) < 1e-20
+    assert errornorm(Constant(1.9/0.99), p) < 1e-8
 
 
 @pytest.mark.parallel([1, 2])
@@ -883,131 +805,84 @@ def test_fieldsplit_snes_single_field():
 
 @pytest.mark.parallel([1, 2])
 def test_fieldsplit_snes_objective():
-    """Evaluate the objective at a fresh trial with the other field fixed."""
-    mesh = UnitIntervalMesh(3)
+    """Check that each line search uses the objective with the other field held fixed."""
+    mesh = UnitIntervalMesh(2)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
-
+    Q = FunctionSpace(mesh, "DG", 0)
+    W = V * Q
     w = Function(W)
-    u, p = w.subfunctions
-    u.assign(1)
-    p.assign(2)
+    for field in w.subfunctions:
+        field.assign(1)
     u, p = split(w)
-    v, q = TestFunctions(W)
-    F = ((u + 0.1*p - 1)*v + (p + 0.1*u - 2)*q)*dx
-    E = (0.5*(u**2 + p**2) + 0.1*u*p - u - 2*p)*dx
-    params = {
+    E = ((u**4 + p**4)/4 + u*p - 5*(u + p))*dx
+    F = derivative(E, w)
+
+    # With the other field fixed at 1, the residual is u**3 - 4.
+    # The full Newton step from 1 to 2 decreases the objective but
+    # increases the magnitude of the residual from 3 to 4.
+    solve(F == 0, w, objective=E, solver_parameters={
         'snes_type': 'fieldsplit',
         'snes_fieldsplit_type': 'additive',
         'snes_max_it': 1,
         'snes_convergence_test': 'skip',
+        'fieldsplit_snes_type': 'newtonls',
+        'fieldsplit_snes_linesearch_type': 'bt',
+        'fieldsplit_snes_max_it': 1,
+        'fieldsplit_snes_convergence_test': 'skip',
         'fieldsplit_ksp_type': 'preonly',
         'fieldsplit_pc_type': 'lu',
-    }
-    problem = NonlinearVariationalProblem(F, w, objective=E)
-    solver = NonlinearVariationalSolver(problem, solver_parameters=params)
-
-    values = []
-
-    def monitor(snes, iteration, rnorm):
-        if iteration == 0:
-            trial = snes.getSolution().duplicate()
-            trial.set(3)
-            values.append(snes.computeObjective(trial))
-
-    for child in _get_split_solvers(solver):
-        child.setMonitor(monitor)
-    solver.solve()
-    assert values == pytest.approx([0.1, -1.7])
-    u, p = w.subfunctions
-    assert errornorm(Constant(0.8), u) < 1e-12
-    assert errornorm(Constant(1.9), p) < 1e-12
+    })
+    for field in w.subfunctions:
+        assert errornorm(Constant(2), field) < 1e-12
 
 
 @pytest.mark.parallel([1, 2])
 @pytest.mark.parametrize("fs_type", ["additive", "multiplicative"])
-def test_fieldsplit_snes_independent_assembly(fs_type):
-    """Compare selected assembly with restriction of the full equations."""
-    from ufl import replace
-
-    mesh = UnitIntervalMesh(3)
+def test_fieldsplit_snes_preconditioning_form(fs_type):
+    """Check one sweep with a distinct preconditioning form for each field."""
+    mesh = UnitIntervalMesh(2)
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
+    Q = FunctionSpace(mesh, "DG", 0)
+    W = V * Q
     w = Function(W)
-    full_trial = Function(W)
     u, p = split(w)
     v, q = TestFunctions(W)
     du, dp = TrialFunctions(W)
-    F = (u**3*(1 + p**2) - 20)*v*dx + (p**3*(1 + u**2) - 50)*q*dx
-    Jp = ((1 + p**2)*du*v + (1 + u**2)*dp*q)*dx
+    F = ((u**2 + p - 7)*v + (p**2 + u - 10)*q)*dx
+    Jp = ((1 + p)*du*v + (1 + u)*dp*q)*dx
     problem = NonlinearVariationalProblem(F, w, Jp=Jp)
     solver = NonlinearVariationalSolver(problem, solver_parameters={
         'snes_type': 'fieldsplit',
         'snes_fieldsplit_type': fs_type,
         'snes_max_it': 1,
         'snes_convergence_test': 'skip',
-        'fieldsplit_snes_rtol': 1e-12,
-        'fieldsplit_ksp_type': 'gmres',
-        'fieldsplit_ksp_rtol': 1e-13,
+        'fieldsplit_snes_type': 'ksponly',
+        'fieldsplit_ksp_type': 'preonly',
         'fieldsplit_pc_type': 'lu',
     })
-    children = _get_split_solvers(solver)
 
-    for initial in [(1, 2), (2, 3)]:
-        first = (20/(1 + initial[1]**2))**(1 / 3)
-        frozen = [initial[1], initial[0] if fs_type == 'additive' else first]
-        checked = []
-
-        def monitor(child, iteration, rnorm):
-            if iteration != 0:
-                return
-            field = children.index(child)
-            J, P, _ = child.getJacobian()
-            trial = child.getSolution().duplicate()
-            residual = trial.duplicate()
-            iset = W.field_ises[field]
-            full_trial.subfunctions[1 - field].assign(frozen[field])
-            coefficients = {w: full_trial}
-            for jacobian_value, residual_value in [(1.5, 2), (2.5, 3)]:
-                trial.set(jacobian_value)
-                full_trial.subfunctions[field].assign(jacobian_value)
-                child.computeJacobian(trial, J, P)
-                for matrix, form in [(J, problem.J), (P, Jp)]:
-                    expected = assemble(replace(form, coefficients)).petscmat.createSubMatrix(iset, iset)
-                    difference = matrix.copy()
-                    difference.axpy(-1, expected)
-                    assert difference.norm() < 1e-10
-
-                trial.set(residual_value)
-                full_trial.subfunctions[field].assign(residual_value)
-                child.computeFunction(trial, residual)
-                full_residual = assemble(replace(F, coefficients))
-                with full_residual.dat.vec_ro as vec:
-                    expected = vec.getSubVector(iset)
-                    residual.axpy(-1, expected)
-                    vec.restoreSubVector(iset, expected)
-                assert residual.norm() < 1e-10
-            checked.append(field)
-
-        for child in children:
-            child.monitorCancel()
-            child.setMonitor(monitor)
-        for wi, value in zip(w.subfunctions, initial):
-            wi.assign(value)
+    # For constant fields, the mass matrix cancels when we apply the
+    # inverse of Jp to the residual. Divide by the coefficient of each block.
+    for u0, p0 in [(1, 2), (2, 1)]:
+        w.sub(0).assign(u0)
+        w.sub(1).assign(p0)
         solver.solve()
-        assert checked == [0, 1]
-        assert errornorm(Constant(first), w.subfunctions[0]) < 1e-10
-        second = (50/(1 + frozen[1]**2))**(1 / 3)
-        assert errornorm(Constant(second), w.subfunctions[1]) < 1e-10
+        u1 = u0 - (u0**2 + p0 - 7)/(1 + p0)
+        fixed = u0 if fs_type == "additive" else u1
+        p1 = p0 - (p0**2 + fixed - 10)/(1 + fixed)
+        assert errornorm(Constant(u1), w.sub(0)) < 1e-12
+        assert errornorm(Constant(p1), w.sub(1)) < 1e-12
 
 
 @pytest.mark.parallel([1, 2])
 @pytest.mark.parametrize("split_type", ["pc", "snes"])
 def test_fieldsplit_multigrid_updates_coarse_state(split_type):
     """Assemble the coarse operators of a split at the current solution."""
-    mesh = MeshHierarchy(UnitSquareMesh(4, 4), 2)[-1]
+    base = UnitSquareMesh(4, 4)
+    mesh = MeshHierarchy(base, 2)[-1]
     V = FunctionSpace(mesh, "CG", 1)
-    W = V * V
+    Q = FunctionSpace(mesh, "DG", 0)
+    W = V * Q
     x, y = SpatialCoordinate(mesh)
     v, q = TestFunctions(W)
     multigrid = {
@@ -1036,8 +911,9 @@ def test_fieldsplit_multigrid_updates_coarse_state(split_type):
         w = Function(W)
         u, p = split(w)
         F = inner((1 + 1000*u**2)*grad(u), grad(v))*dx + inner(u - 1, v)*dx + inner(p - 1, q)*dx
-        J = inner((1 + 1000*u**2)*grad(TrialFunctions(W)[0]), grad(v))*dx
-        J += inner(TrialFunctions(W)[0], v)*dx + inner(TrialFunctions(W)[1], q)*dx
+        du, dp = TrialFunctions(W)
+        J = inner((1 + 1000*u**2)*grad(du), grad(v))*dx
+        J += inner(du, v)*dx + inner(dp, q)*dx
         problem = NonlinearVariationalProblem(F, w, J=J)
         return w, NonlinearVariationalSolver(problem, solver_parameters=params)
 

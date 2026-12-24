@@ -4,16 +4,16 @@ Nonlinear fieldsplit for coupled reaction-diffusion equations
 Contributed by Robert C. Kirby
 and `Josh Hope-Collins <https://profiles.imperial.ac.uk/joshua.hope-collins13>`_.
 
-For a linear system with several fields, the ``fieldsplit``
-preconditioner solves with one block of the matrix at a time and
-combines the results. The nonlinear analogue does the same thing with
-the nonlinear equations themselves: it solves the equations for each
-field (or group of fields) in turn, with the other fields held fixed,
-and then combines the updates. The sweep can apply the updates all at
-once (a nonlinear block Jacobi iteration) or one after another, so that
-each split sees the latest values of the fields that came before it (a
-nonlinear block Gauss-Seidel iteration). Firedrake provides this as the
-PETSc SNES type ``fieldsplit``.
+The linear ``fieldsplit`` preconditioner divides a system into blocks
+and combines the updates from the block solves. Its nonlinear analogue,
+the PETSc SNES type ``fieldsplit``, solves the equations for one field or
+group of fields while holding the other fields fixed.
+
+In a nonlinear block Jacobi sweep, all splits start from the same
+solution. The updates are applied together at the end of the sweep.
+In a nonlinear block Gauss-Seidel sweep, each update is applied
+immediately, so the next split uses the latest values of the fields
+updated by the preceding splits.
 
 This demo shows how to use ``fieldsplit`` as a solver by itself
 and as a nonlinear preconditioner for an accelerated nonlinear solver.
@@ -53,17 +53,16 @@ The Hessian of the reaction part of the integrand has the determinant
 
    3\beta(u_1^4 + u_2^4) + (9 - 3\beta^2)u_1^2 u_2^2.
 
-This determinant is not negative for any :math:`u_1, u_2` when
-:math:`0 \leq \beta \leq 3`, so the energy is strictly convex and the
-problem has a unique solution. Strict convexity also tells us what a
-nonlinear block Gauss-Seidel iteration does for this problem. When
-:math:`u_2` is held fixed, the first equation is the condition for
-:math:`u_1` to minimize :math:`E` over all choices of :math:`u_1`. A
-Gauss-Seidel sweep is then a block coordinate descent method: it
-minimizes the energy first in :math:`u_1` and then in :math:`u_2`. Each
-of these minimizations can only decrease the energy, so the energy
-decreases at every sweep. Each subproblem is a strictly monotone
-semilinear equation, for which Newton's method works well.
+For :math:`0 \leq \beta \leq 3`, this determinant and both diagonal
+entries of the Hessian are nonnegative. The reaction energy is therefore
+convex. The gradient terms make the total energy strictly convex under
+the Dirichlet boundary conditions, so the problem has a unique solution.
+
+A nonlinear block Gauss-Seidel sweep minimizes :math:`E` first with
+respect to :math:`u_1` at fixed :math:`u_2`, then with respect to
+:math:`u_2` at the updated value of :math:`u_1`. Neither step can
+increase the energy. Each subproblem is a strictly monotone semilinear
+equation, for which Newton's method works well.
 
 We first import Firedrake and make the mesh and the mixed function
 space.
@@ -142,13 +141,12 @@ field order. The ``-snes_fieldsplit_%d_fields`` options change how the
 fields are grouped into splits and the order of the splits, in the
 same way as for the linear ``fieldsplit`` preconditioner.
 
-Each split is solved with its own PETSc SNES. The
-options for split ``i`` have the prefix ``fieldsplit_i_``. The options
-with the prefix ``fieldsplit_`` are defaults for all of the splits, so
-here every split uses Newton's method with a direct linear solver. An
-option that is given for one split, for example
-``"fieldsplit_1": {"snes_rtol": 1e-10}``, takes priority over the
-default for that split only.
+Each split has its own PETSc SNES. Options with the prefix
+``fieldsplit_`` apply to all splits. Here, both splits use Newton's
+method with a direct linear solver. To override a default for split
+``i``, use the prefix ``fieldsplit_i_``. For example,
+``"fieldsplit_1": {"snes_rtol": 1e-10}`` changes the relative tolerance
+only for the second split.
 
 .. code-block:: python
 
@@ -166,7 +164,7 @@ default for that split only.
   }
 
 To see that each sweep decreases the energy, we add a monitor to the
-outer SNES that evaluates the energy at the current iterate.
+outer SNES. The monitor evaluates the energy at the current solution.
 
 .. code-block:: python
 
@@ -276,16 +274,14 @@ The iteration counts are:
     Anderson + Gauss-Seidel: 10 iterations
     NGMRES + Gauss-Seidel: 13 iterations
 
-Both accelerated methods need fewer than two thirds of the sweeps that
-nonlinear Gauss-Seidel uses alone. Newton's method on the coupled
-system needs fewer iterations still for this small problem. The
-fieldsplit methods are useful when the coupled problem is hard to solve
-but each field is easy to solve by itself, for example because a good
-solver is already available for each separate equation. Because each
-split uses a PETSc SNES, the split solvers
-can use any of the solver options that are available in Firedrake,
-including another ``fieldsplit`` for a split that contains more
-than one field.
+Both accelerated methods require fewer sweeps than nonlinear
+Gauss-Seidel alone. For this small problem, Newton's method on the
+coupled system takes the fewest iterations.
+
+Field splitting is particularly useful when the coupled system is
+difficult to solve and an efficient solver is available for each
+field. Each split has its own PETSc SNES, so a split with several
+fields can itself use ``fieldsplit``.
 
 Try changing ``beta`` to see how the coupling strength changes the
 iteration counts. With ``beta = 0`` the equations are independent, and

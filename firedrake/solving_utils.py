@@ -246,10 +246,10 @@ class _SNESContext:
         self.snes = None
 
         self.fcp = problem.form_compiler_parameters
-        # Function to hold current guess
         self._x = problem.u_restrict
+        """The current solution for the fields updated by this solver."""
         self._full_x = self._x
-        """The solution of the full problem, shared by all splits."""
+        """The current solution for the outermost problem, shared by all splits."""
 
         if appctx is None:
             appctx = {}
@@ -630,8 +630,8 @@ class _SNESContext:
             for i, ui in enumerate(problem.u_restrict.subfunctions):
                 if i in field:
                     # If this is a field we're keeping, get it from
-                    # the new function. Otherwise read it from the
-                    # solution of the parent SNES.
+                    # the new function. Otherwise just point to the
+                    # old data.
                     ui = subsplit[field.index(i)]
                 vec.extend(ui[idx] for idx in numpy.ndindex(ui.ufl_shape))
 
@@ -708,18 +708,18 @@ class _SNESContext:
         return self._splits.setdefault(fields, splits)
 
     def _set_state(self, X: PETSc.Vec) -> None:
-        """Update the coefficients of the full problem and its splits.
+        """Copy the current solution into the function shared by all splits.
 
         Parameters
         ----------
         X
-            The current solution. For a split, the outermost solution,
-            including the fixed fields.
+            The full solution, including the fields held fixed by the split.
 
         Notes
         -----
-        Each split solution is a view of the full solution. Write through
-        the full Dat so that assembly updates the halo of every field.
+        Each split has a view of the fields updated by its solver.
+        Write to the full Dat so that assembly can refresh the halos of
+        the fixed fields as well.
         """
         with self._full_x.dat.vec_wo as x:
             X.copy(x)
@@ -731,10 +731,9 @@ class _SNESContext:
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            The nonlinear solver.
         X : petsc4py.PETSc.Vec
-            The current solution. For a split, the outermost solution,
-            including the fixed fields.
+            The full solution, including the fields held fixed by the split.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -749,17 +748,16 @@ class _SNESContext:
 
     @staticmethod
     def form_function(snes, X, F):
-        r"""Form the residual for this problem
+        r"""Form the residual for this problem.
 
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            The nonlinear solver.
         X : petsc4py.PETSc.Vec
-            The current solution. For a split, the outermost solution,
-            including the fixed fields.
+            The full solution, including the fields held fixed by the split.
         F : petsc4py.PETSc.Vec
-            the residual at X (a Vec)
+            The residual at ``X``.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -794,14 +792,13 @@ class _SNESContext:
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            The nonlinear solver.
         X : petsc4py.PETSc.Vec
-            The current solution. For a split, the outermost solution,
-            including the fixed fields.
+            The full solution, including the fields held fixed by the split.
         J : petsc4py.PETSc.Mat
-            the Jacobian (a Mat)
+            The Jacobian at ``X``.
         P : petsc4py.PETSc.Mat
-            the preconditioner matrix (a Mat)
+            The preconditioning matrix at ``X``.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
