@@ -258,7 +258,7 @@ def preprocess_expression(expression, complex_mode=False,
 
 class PickRestriction(DAGTraverser):
     r"""
-    A UFL traverser that selects terms by their argument restrictions.
+    A traversal of a UFL expression that selects terms by argument restriction.
 
     Parameters
     ----------
@@ -268,8 +268,7 @@ class PickRestriction(DAGTraverser):
         The restriction on the trial function.
     derivative_orders : dict | None
         The highest derivative order for each function space and restriction.
-        If supplied, update this dictionary as the traversal visits each
-        modified terminal.
+        The traversal records each order when it visits a modified terminal.
 
     Notes
     -----

@@ -158,7 +158,7 @@ def test_collapsed_quadrature_weighted_derivative(mode):
     c = Function(V).interpolate(1 + x)
 
     A = assemble(inner(u.dx(0) / c, v) * dx, form_compiler_parameters={"mode": mode})
-    # Use the fact that the derivative of c with respect to x is one.
+    # The derivative of c with respect to x is one.
     expected = assemble(inner(1 / c, v) * dx)
     np.testing.assert_allclose(A.M.values @ c.dat.data_ro, expected.dat.data_ro)
 
@@ -189,8 +189,7 @@ def test_collapsed_quadrature_lowest_degree_mass_matrix(simplex_mesh):
 
 
 def test_collapsed_quadrature_rectangular_matrix():
-    # Add integrals with different schemes in one form, whose trial and test
-    # spaces have different dimensions.
+    # Combine two quadrature rules in a form with a rectangular matrix.
     mesh = UnitTetrahedronMesh()
     V = FunctionSpace(mesh, "Bernstein", 2)
     W = FunctionSpace(mesh, "CG", 3, variant="integral")

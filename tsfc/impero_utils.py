@@ -100,10 +100,9 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         expr : gem.gem.Node
             The expression to evaluate.
         reduction : tuple[gem.gem.Index, ...]
-            The indices over which the expression is accumulated. On a lattice,
-            put these loops inside the others, so that each entry of the result
-            is a short sum that the code generator can unroll. An index whose
-            parent is in the reduction must remain inside the loop of its parent.
+            The indices of the sum. On a lattice, inner reduction loops let the
+            code generator unroll short sums. Each child loop must still run
+            inside the loop that determines its bound.
 
         Returns
         -------
@@ -158,7 +157,7 @@ def compile_integrals(assignments: Sequence[tuple[gem.Node, gem.Node]],
     quadrature_indices : collections.abc.Sequence[gem.gem.Index]
         The indices of the quadrature points.
     scalar_type : :data:`numpy.typing.DTypeLike`
-        The scalar type. Used in cases where the type is not yet known.
+        The default scalar type for expressions of unknown type.
     return_increments : bool
         Whether the kernel will add to the output.
 
@@ -178,7 +177,7 @@ def compile_integrals(assignments: Sequence[tuple[gem.Node, gem.Node]],
 
 def storage_cost(tree: imp.Node) -> int:
     r"""
-    Count the scalar entries in the temporaries of an Impero AST.
+    Count the scalar entries in writable temporaries.
 
     Parameters
     ----------
@@ -216,12 +215,12 @@ def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
     Returns
     -------
     tuple[tuple[gem.gem.Index, ...], ...]
-        The loop orders in order of preference for equal storage.
+        The candidate loop orders, with the preferred order first in a tie.
     """
     quadrature_indices = tuple(dict.fromkeys(quadrature_indices))
     expressions = [expr for _, expr in assignments]
-    # An unrolled scatter stores the lattice in a tensor. Its indices no
-    # longer appear in the output variable.
+    # After an unrolled scatter, the lattice indices can occur only
+    # in the tensor on the right of the assignment.
     outputs = (i for var, _ in assignments for i in var.index_ordering())
     tensors = gem.extract_type(expressions, gem.ComponentTensor)
     stored = (i for tensor in tensors for i in tensor.multiindex if isinstance(i, gem.JaggedIndex))
@@ -236,9 +235,9 @@ def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
         remaining = tuple(i for i in arguments if i not in modes)
         return (lattice + quadrature_indices + remaining,)
 
-    # For T[i, q] = sum_r B[i, r] * f[q, r], the order q, i, r lets
-    # the inner loop accumulate into a scalar. Also try the order of
-    # nested reductions and the original order of the quadrature points.
+    # For T[i, q] = sum_r B[i, r] * f[q, r], the order q, i, r needs
+    # only a scalar accumulator. Compare it with the order of the nested
+    # sums and the original quadrature order.
     quadrature = set(quadrature_indices)
     orderings = {}
     for variable, expression in assignments:
@@ -683,14 +682,13 @@ def index_compact_storage(temp: gem.Temporary, layout: tuple) -> gem.Node:
     temp : gem.gem.Temporary
         The temporary to index.
     layout : tuple
-        The loop index for each leading axis. A tuple of indices selects one
-        entry on a compact simplex lattice, see
-        :func:`gem.jagged.compact_index_layout`.
+        The loop index for each leading axis. A tuple of indices identifies
+        one point on a simplex lattice. See :func:`gem.jagged.compact_index_layout`.
 
     Returns
     -------
     gem.gem.Node
-        The entries of the temporary at one point of the loops.
+        The part of the temporary selected by the current loop indices.
     """
     if all(isinstance(item, gem.Index) for item in layout):
         return gem.partial_indexed(temp, layout)

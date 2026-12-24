@@ -27,10 +27,10 @@ from contextlib import contextmanager
 from tsfc.parameters import target
 
 
-# Limit the number of instructions that Loopy emits for one unrolled block.
+# Upper bound on the estimated instruction count per unrolled block.
 MAX_UNROLLED_INSTRUCTIONS = 2048
 
-# Estimate the number of doubles in one vector for the GNU C target.
+# Assumed number of double-precision values per vector on the GNU C target.
 VECTOR_WIDTH = 4
 
 
@@ -237,15 +237,15 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
         loop_priority=frozenset(ctx.loop_priorities),
     )
 
-    # Keep GCC from unrolling short loops that it can vectorize after
-    # Loopy unrolls the reduction.
+    # Leave the loop around an unrolled reduction available for GCC
+    # to vectorise when it spans at least one vector.
     tags = [(name, "unr_hint.1") for name in ctx.vector_inames - ctx.reduction_inames.keys()
             if ctx.index_extent[name] >= VECTOR_WIDTH]
     unrolled = set()
     for name, outer in ctx.reduction_inames.items():
         parents = ctx.index_parents.get(name, ())
-        # Count the updates for each possible length and the other
-        # instructions that each case copies. Do not nest specialisations.
+        # Each length needs its own copy of the surrounding instructions.
+        # Specialising nested loops would multiply the number of copies.
         block = outer if parents else name
         loops = [insn.within_inames for insn in instructions if block in insn.within_inames]
         if not unrolled.isdisjoint(loops):
@@ -260,8 +260,8 @@ def generate(impero_c, args, scalar_type, kernel_name="loopy_kernel", index_name
             tags.append((name, "unr"))
             continue
         tags.append((outer, lp.UnrollByLengthTag(name)))
-        # Remove the length tests if each parent iteration selects one
-        # distinct length and unrolling would duplicate no other work.
+        # Unrolling the parent can eliminate the length tests when each
+        # iteration selects a distinct length and contains no other work.
         if len(parents) == 1:
             parent, = parents
             if (parent not in ctx.index_parents and parent not in ctx.vector_inames
@@ -279,10 +279,10 @@ def create_domains(indices: Iterable[tuple[str, int]],
     Parameters
     ----------
     indices : collections.abc.Iterable
-        Pairs of an index name and its static extent.
+        Each index name paired with its static extent.
     index_parents : dict | None
-        Map from the name of a jagged index to the names of its parents,
-        whose sum reduces its bound.
+        The parents of each jagged index, by name. Their sum reduces the
+        upper bound of that index.
 
     Returns
     -------
@@ -361,14 +361,14 @@ def statement_for(tree: imp.For, ctx: LoopyContext) -> list[lp.InstructionBase]:
         body = statement(tree.statement, ctx_active)
 
     if idx in ctx.vector_inames:
-        # Replace a two-lane tail and a scalar tail by one full vector.
-        # Keep the original bound on every reduction over these entries.
+        # One extra iteration fills the last vector. Reductions must
+        # still use the original number of entries.
         if (extent + 1) % VECTOR_WIDTH == 0 and ctx.scalar_type == numpy.float64:
             pad_loop(idx, body, ctx)
         return body
 
-    # Join a rectangular pair when the two loops traverse contiguous
-    # rows. The joined loop has at most one incomplete vector at the end.
+    # Joining contiguous rows leaves at most one partial vector
+    # at the end of the entire array.
     if parents or not body or len(tree.statement.children) != 1:
         return body
     child, = tree.statement.children
@@ -396,8 +396,8 @@ def statement_for(tree: imp.For, ctx: LoopyContext) -> list[lp.InstructionBase]:
             if access.index_tuple[-2:] != axes or not pair.isdisjoint(get_dependencies(access.index_tuple[:-2])):
                 return body
 
-    # Keep the inner name and its tags. Loopy simplifies the two
-    # subscripts to the joined index when it flattens each array.
+    # Retain the inner loop name and tags. When Loopy flattens the
+    # array, the two subscripts simplify to the new loop index.
     ctx.loop_priorities = {tuple(i for i in order if i != idx) for order in ctx.loop_priorities}
     n = ctx.index_extent[column]
     ctx.index_extent[column] *= ctx.index_extent.pop(idx)
@@ -408,11 +408,11 @@ def statement_for(tree: imp.For, ctx: LoopyContext) -> list[lp.InstructionBase]:
 
 
 def pad_loop(name: str, body: list[lp.InstructionBase], ctx: LoopyContext) -> None:
-    """Extend a loop by one entry when it only writes to local storage.
+    """Pad the last vector by one entry if all writes are local and all reads are valid.
 
-    Duplicate the last column of each constant table so that the extra
-    iteration has the same inputs as the last one. Only read an extra
-    entry of a writable temporary if its producer also filled that entry.
+    Each constant table supplies its last column twice. A writable
+    temporary can supply the extra entry only if the loop that fills
+    the temporary also writes that entry.
 
     Parameters
     ----------
@@ -748,8 +748,8 @@ def _expression_variable(expr, ctx):
 @_expression.register(gem.Indexed)
 def _expression_indexed(expr, ctx):
     rank = ctx.fetch_multiindex(expr.multiindex)
-    # Widen the row index before multiplying by the stride. GCC can then
-    # vectorize across the row without accounting for unsigned 32-bit wraparound.
+    # Widen the row index before multiplying by the stride so that GCC
+    # can vectorise the row without allowing for unsigned 32-bit overflow.
     if (isinstance(expr.aggregate, gem.Constant) and isinstance(expr.multiindex[0], gem.VariableIndex)
             and isinstance(rank[-1], p.Variable) and rank[-1].name in ctx.vector_inames):
         rank = (lp.TypeCast(numpy.intp, rank[0]), *rank[1:])

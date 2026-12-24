@@ -160,9 +160,8 @@ def _factorise(pairs: list[tuple[Node, Node]], quadrature_indices: Iterable[Inde
                                 key=lambda index: index.count))
         ordering = variable.index_ordering()
         if any(isinstance(index, JaggedIndex) for index in ordering):
-            # When a coefficient couples the axes, contract the first
-            # axis first. This lets the terms share factors on the later
-            # axes before summing over their quadrature points.
+            # When a coefficient couples the axes, start with the first axis
+            # so that terms can share factors on the remaining axes.
             def couples_axes(rest: Node) -> bool:
                 _, factors = traverse_product(rest, stop_at=lambda node: isinstance(node, IndexSum))
                 return any(set(sum_indices).issubset(f.free_indices) for f in factors)
@@ -225,13 +224,12 @@ def split_assignments(pairs: list[tuple[Node, Node]], index_cache: dict,
 
 def factorise_lattice_monomials(monomial_sum: MonomialSum, argument_indices: tuple[Index, ...]) -> Node:
     r"""
-    Sum-factorise each term, then factorise the sum over shared factors.
+    Sum-factorise each term and collect factors common to several terms.
 
-    Keep each one-dimensional reduction intact so that COFFEE can
-    factor it out of all the terms that use it. For example, for the
-    Laplacian with an integrated Legendre basis, the last axis uses
-    four products of interval tables, one for each choice of value
-    or derivative on each argument.
+    Keep each one-dimensional sum intact so that COFFEE can factor it
+    out of several terms. For example, the last axis of the Laplacian
+    with an integrated Legendre basis has four products of interval
+    tables. Each argument contributes either a value or a derivative.
 
     Parameters
     ----------
@@ -321,9 +319,8 @@ def flatten(var_reps, index_cache, return_increments=True):
     return list(zip((variable for variable, _ in plan), expressions))
 
 
-# Delta cancellation removes the Deltas of summed indices, but a sum over a
-# single entry is simplified to an indexing before it can cancel anything.
-# Lower whichever Deltas remain.
+# A sum over a single entry simplifies to an indexed expression
+# before cancellation. Replace any remaining Kronecker deltas.
 finalise_options = dict(remove_componenttensors=False)
 
 

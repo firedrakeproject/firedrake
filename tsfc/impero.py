@@ -216,17 +216,16 @@ class For(Node):
 
 
 class Assignment(Node):
-    """Assignment instruction.
+    """An assignment of a scalar GEM expression.
 
     Parameters
     ----------
     assignee : gem.gem.Node
-        The assignee GEM expression, must have scalar shape.
+        The scalar expression on the left of the assignment.
     expression : gem.gem.Node
-        The GEM expression that is getting assigned to ``assignee``. For
-        increment assigns this may contain ``assignee``.
+        The expression to assign. An increment also reads ``assignee``.
     reduction_indices : tuple[gem.gem.Index, ...]
-        The indices over which this assignment accumulates a temporary.
+        The indices over which the kernel sums contributions to a temporary.
 
     """
     __slots__ = ("assignee", "expression", "reduction_indices")
