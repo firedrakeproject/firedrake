@@ -32,3 +32,4 @@ Manual
    ensemble_parallelism
    zenodo
    optimising
+   complex
