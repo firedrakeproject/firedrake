@@ -133,20 +133,23 @@ sweep. PETSc takes one split per field in order. We use a
 :ref:`nested options block <nested_options_blocks>` to apply the prefix
 ``fieldsplit_`` to the options for both splits. Here
 `ksponly <https://petsc.org/release/manualpages/SNES/SNESKSPONLY/>`__
-performs one linear solve per field, using conjugate gradients with Jacobi
-preconditioning. To change the linear solver for :math:`u` alone,
+performs one linear solve per field. We use conjugate gradients (CG)
+with PETSc's algebraic multigrid preconditioner
+`GAMG <https://petsc.org/release/manualpages/PC/PCGAMG/>`__.
+To change the linear solver for :math:`u` alone,
 use the prefix ``fieldsplit_1_``.
 
 .. code-block:: python
 
+   cg = {"ksp_norm_type": "unpreconditioned", "ksp_rtol": 1.0e-8}
    gauss_seidel = {
        "snes_type": "fieldsplit",
        "snes_fieldsplit_type": "multiplicative",
        "fieldsplit": {
+           **cg,
            "snes_type": "ksponly",
            "ksp_type": "cg",
-           "ksp_rtol": 1.0e-10,
-           "pc_type": "jacobi",
+           "pc_type": "gamg",
        },
    }
 
@@ -283,18 +286,27 @@ A trust region also lets us use negative curvature. The Steihaug--Toint
 method truncates conjugate gradients when it encounters negative
 curvature or reaches the boundary of the trust region.
 
+For a fair comparison with nonlinear Gauss--Seidel, we use the same
+GAMG settings for each field and the same relative tolerance on the
+unpreconditioned residual for both the scalar and coupled CG solves.
+Truncated CG requires a symmetric positive definite preconditioner.
+We therefore use a symmetric multiplicative ``PCFIELDSPLIT`` on the
+positive definite diagonal blocks of the Hessian. Each application
+visits the fields in the order :math:`w, u, w` and uses one GAMG
+V-cycle per visit.
+
 .. code-block:: python
 
    truncated = solve_with(problem, {
+       **cg,
        "snes_type": "newtontr",
        "ksp_type": "stcg",
-       "ksp_rtol": 1.0e-8,
-       "pc_type": "jacobi",
+       "pc_type": "fieldsplit",
+       "pc_fieldsplit_type": "symmetric_multiplicative",
+       "fieldsplit": {"ksp_type": "preonly", "pc_type": "gamg"},
    })
 
-We plot the residual after each outer iteration. Each Gauss--Seidel
-sweep costs two scalar linear solves. Each Newton step works with
-the coupled system, so iteration counts alone do not measure runtime.
+We plot the relative residual norm after each outer iteration.
 
 .. code-block:: python
 
@@ -318,13 +330,56 @@ the coupled system, so iteration counts alone do not measure runtime.
    :width: 90%
    :alt: Relative residual norms for the two fieldsplit methods and three Newton solvers.
 
-The first Gauss--Seidel sweep reduces the residual by more than two
-orders of magnitude. On this image, Gauss--Seidel takes 33 sweeps
-and Anderson acceleration reduces this to 15. The Newton line search
-fails after 13 iterations. Trust-region Newton reaches the limit of
-50 steps with LU and converges in 20 steps with truncated conjugate
-gradients. The three methods that converge give the same energy
-to six decimal places, :math:`E = 20.585490`.
+The table shows how much work the inner solvers did for this image.
+The methods that converge give the same energy to six decimal places,
+:math:`E = 20.585490`.
+
+.. list-table:: Solver outcomes and counts over each run
+   :header-rows: 1
+
+   * - Method
+     - Outcome
+     - Outer iterations
+     - CG iterations
+     - GAMG V-cycles
+   * - Newton (backtracking, LU)
+     - Line search failed
+     - 13
+     - --
+     - --
+   * - Trust region (LU)
+     - Iteration limit
+     - 50
+     - --
+     - --
+   * - Trust region (truncated CG)
+     - Converged
+     - 16
+     - 92 (coupled)
+     - 276
+   * - Gauss--Seidel
+     - Converged
+     - 33
+     - 528 (scalar)
+     - 528
+   * - Anderson with Gauss--Seidel
+     - Converged
+     - 15
+     - 240 (scalar)
+     - 240
+
+The CG iterations solve different problems. Gauss--Seidel uses CG
+on each scalar equation in turn. Newton uses CG on the coupled
+Hessian and can truncate the solve at the trust-region boundary or
+when it detects negative curvature. The last column counts scalar
+V-cycles across both fields. It excludes assembly, multigrid setup
+and the cost of applying the coupled Hessian, so these counts alone
+cannot tell us which method is fastest.
+
+To reproduce the CG counts, add ``"ksp_converged_reason": None`` to
+``cg``. To count V-cycles, add ``"mg_coarse_ksp_converged_reason": None``
+to each block that sets ``"pc_type": "gamg"``. Each V-cycle solves
+one problem on the coarsest grid.
 
 Try doubling :math:`\beta`. Which details of the photograph disappear
 from the edge indicator as edges become more expensive?
