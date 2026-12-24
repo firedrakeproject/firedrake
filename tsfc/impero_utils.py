@@ -185,8 +185,8 @@ def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> 
                 candidates.remove(child)
 
     if views:
-        # A tensor view can reuse the storage of a sum. Trace each read
-        # through inlined expressions to find which loops enclose it.
+        # To reuse the storage of an IndexSum, find the enclosing loops
+        # of each read of its ComponentTensor, including inlined reads.
         loops = collections.defaultdict(set)
         stored = set()
         for op in ops:
@@ -205,7 +205,7 @@ def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> 
         for node in reversed(list(post_traversal(expressions))):
             for child in traversal_children(node):
                 if child in views:
-                    # The scalar sum for row i cannot supply row j or the entire tensor.
+                    # Inside loop i, the accumulator for T[i] cannot supply T[j].
                     if not isinstance(node, gem.Indexed):
                         views.remove(child)
                     elif node.multiindex != child.multiindex and not loops[node].isdisjoint(child.multiindex):
