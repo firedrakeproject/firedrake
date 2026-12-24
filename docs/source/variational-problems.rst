@@ -666,7 +666,7 @@ problems.
 
 .. _icosahedral mesh: https://en.wikipedia.org/wiki/Geodesic_grid
 .. _icosahedron: https://en.wikipedia.org/wiki/Icosahedron
-.. _triangle: http://www.cs.cmu.edu/~quake/triangle.html
+.. _triangle: https://www.cs.cmu.edu/~quake/triangle.html
 .. _Gmsh: https://gmsh.info/
 .. _CGNS: http://cgns.github.io/
 .. _Exodus: https://sandialabs.github.io/seacas-docs/sphinx/html/
