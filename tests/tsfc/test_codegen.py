@@ -1,5 +1,6 @@
 import loopy as lp
 import numpy
+import pytest
 
 import gem
 from gem.gem import Index, Indexed, IndexSum, Product, Variable
@@ -72,3 +73,43 @@ def test_indirect_output_indices():
 
     output = evaluate_kernel(result[row], x[i], (i,))
     assert numpy.array_equal(output[permutation], values)
+
+
+@pytest.fixture
+def row_sums():
+    i, j = gem.indices(2)
+    values = numpy.arange(12, dtype=float).reshape(4, 3)
+    A = gem.Literal(values)
+    total = IndexSum(A[i, j], (j,))
+    table = gem.ComponentTensor(total, (i,))
+    return table, i, values.sum(axis=1)
+
+
+def test_outer_product_of_row_sums(row_sums):
+    table, _, sums = row_sums
+    i, j = gem.indices(2)
+    result = Variable("result", (4, 4))
+
+    output = evaluate_kernel(result[i, j], table[i] * table[j], (i, j))
+    assert numpy.array_equal(output, numpy.outer(sums, sums))
+
+
+def test_row_sums_with_reused_index(row_sums):
+    table, i, sums = row_sums
+    j = Index()
+    weights = numpy.array([2., 3., 4., 5.])
+    w = gem.Literal(weights)
+    result = Variable("result", (4, 4))
+
+    output = evaluate_kernel(result[i, j], w[i] * table[j], (i, j))
+    assert numpy.array_equal(output, numpy.outer(weights, sums))
+
+
+def test_reshaped_row_sums(row_sums):
+    table, _, sums = row_sums
+    i, j = gem.indices(2)
+    reshaped = gem.reshape(table, (2, 2))
+    result = Variable("result", (2, 2))
+
+    output = evaluate_kernel(result[i, j], reshaped[i, j], (i, j))
+    assert numpy.array_equal(output, sums.reshape(2, 2))

@@ -172,7 +172,7 @@ runs:
         : # DROP BEFORE MERGE. Install the companion FIAT branch before
         : # firedrake-clean imports TSFC through Firedrake.
         pip install --no-deps --force-reinstall --ignore-installed \
-          git+https://github.com/firedrakeproject/fiat.git@pbrubeck/zany-matvec
+          git+https://github.com/firedrakeproject/fiat.git@pbrubeck/coffee-scalar-factor
 
         firedrake-clean
         pip list
