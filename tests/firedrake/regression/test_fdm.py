@@ -461,3 +461,24 @@ def test_tabulate_exterior_derivative_incompatible_shape():
     W = FunctionSpace(mesh, "N1curl", 1)
     with pytest.raises(ValueError, match="does not match cell maps"):
         tabulate_exterior_derivative(V, W)
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("degree", (1, 2))
+@pytest.mark.parametrize("source,target,derivative", [("CG", "N1curl", grad), ("N1curl", "RT", curl)])
+def test_tabulate_exterior_derivative_simplex(source, target, derivative, degree):
+    """Compare reference gradients and curls with assembly on sheared tetrahedra."""
+    mesh = UnitCubeMesh(1, 1, 1)
+    x, y, z = SpatialCoordinate(mesh)
+    mesh.coordinates.interpolate(as_vector([2*x + y/3, y/2, z]))
+    V = FunctionSpace(mesh, source, degree)
+    W = FunctionSpace(mesh, target, degree)
+    u = TrialFunction(V)
+    w, v = TrialFunction(W), TestFunction(W)
+
+    D = tabulate_exterior_derivative(V, W)
+    M = assemble(inner(w, v) * dx).petscmat
+    expected = assemble(inner(derivative(u), v) * dx).petscmat
+    actual = M.matMult(D)
+    actual.axpy(-1, expected)
+    assert actual.norm() < 1.e-12 * expected.norm()
