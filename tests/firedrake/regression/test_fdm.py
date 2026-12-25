@@ -466,7 +466,9 @@ def test_tabulate_divergence_simplex(make_mesh, family):
     """Compare the reference divergence with assembly on sheared simplices."""
     mesh = make_mesh()
     transform = numpy.eye(mesh.geometric_dimension)
-    transform[0, 0], transform[0, 1], transform[1, 1] = 2, 1/3, 1/2
+    transform[0, 0] = 2
+    transform[0, 1] = 1/3
+    transform[1, 1] = 1/2
     mesh.coordinates.interpolate(dot(Constant(transform), SpatialCoordinate(mesh)))
     V = FunctionSpace(mesh, family, 1)
     Q = FunctionSpace(mesh, "DG", 0, variant="integral(0)")
