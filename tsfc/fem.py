@@ -33,6 +33,7 @@ from ufl.classes import (Argument, CellCoordinate, CellEdgeVectors,
                          SpatialCoordinate)
 from ufl.corealg.dag_traverser import DAGTraverser
 from ufl.domain import extract_unique_domain, join_domains
+from ufl.functionspace import AbstractFunctionSpace
 from ufl.algorithms import extract_arguments
 
 from tsfc.kernel_interface import ProxyKernelInterface
@@ -501,32 +502,45 @@ class PointSetContext(ContextBase):
     def weight_expr(self):
         return self.quadrature_rule.weight_expression
 
-    @staticmethod
-    def _make_basis_evaluation_key(finat_element, mt, entity_id):
-        ufl_element = mt.terminal.ufl_element()
-        domain, = join_domains([mt.terminal.ufl_function_space().ufl_domain()])
-        coordinate_element = domain.ufl_coordinate_element()
-        # This way of caching is fragile.
-        # Should implement _hash_key_() in ModifiedTerminal and include the entire mt in the key,
-        # or only pass necessary bits in mt to basis_evaluation.
-        return (ufl_element, mt.local_derivatives, entity_id, coordinate_element, mt.restriction, domain._ufl_hash_data_())
+    @cached_property
+    def derivative_orders(self) -> dict[tuple[AbstractFunctionSpace, str | None], int]:
+        r"""
+        The highest derivative order requested for each space and facet restriction.
+        """
+        return {}
 
     @cached_property
     def _basis_evaluation_cache(self):
         return {}
 
-    def basis_evaluation(self, finat_element, mt, entity_id):
-        key = PointSetContext._make_basis_evaluation_key(finat_element, mt, entity_id)
-        try:
-            return self._basis_evaluation_cache[key]
-        except KeyError:
-            val = finat_element.basis_evaluation(
-                mt.local_derivatives,
-                self.point_set,
-                (self.integration_dim, entity_id),
+    def basis_evaluation(self, finat_element: FiniteElementBase, mt: ModifiedTerminal,
+                         entity_id: int) -> dict[tuple[int, ...], gem.Node]:
+        r"""
+        Tabulate the basis and its derivatives on one entity.
+
+        Parameters
+        ----------
+        finat_element : finat.finiteelementbase.FiniteElementBase
+            The element to tabulate.
+        mt : tsfc.modified_terminals.ModifiedTerminal
+            The modified terminal that specifies the derivatives and restriction.
+        entity_id : int
+            The local number of the entity.
+
+        Returns
+        -------
+        dict[tuple[int, ...], gem.gem.Node]
+            The tabulation for each derivative multi-index up to the requested order.
+        """
+        space = mt.terminal.ufl_function_space()
+        order = max(mt.local_derivatives, self.derivative_orders.get((space, mt.restriction), 0))
+        key = (space, mt.restriction, entity_id, order)
+        if key not in self._basis_evaluation_cache:
+            self._basis_evaluation_cache[key] = finat_element.basis_evaluation(
+                order, self.point_set, (self.integration_dim, entity_id),
                 coordinate_mapping=CoordinateMapping(mt, self),
             )
-            return self._basis_evaluation_cache.setdefault(key, val)
+        return self._basis_evaluation_cache[key]
 
 
 class GemPointContext(ContextBase):
@@ -1188,7 +1202,14 @@ def compile_ufl(expression, context, point_sum=False):
     domains = [extract_unique_domain(argument) for argument in arguments]
     integral_types = [context.domain_integral_type_map[domain] for domain in domains]
     rs_tuples = [("+", "-") if integral_type.startswith("interior_facet") else (None, ) for integral_type in integral_types]
-    expressions = [PickRestriction(*rs)(expression) for rs in itertools.product(*rs_tuples)]
+    # For forms of arity zero or one, request the highest derivative
+    # order for each space and restriction. FInAT can then use the
+    # same basis indices for values and derivatives.
+    orders = None
+    if isinstance(context, PointSetContext) and len(context.argument_multiindices) <= 1:
+        orders = context.derivative_orders
+    expressions = [PickRestriction(*rs, derivative_orders=orders)(expression)
+                   for rs in itertools.product(*rs_tuples)]
     # Translate UFL to GEM, lowering finite element specific nodes
     result = [context.translator(expr) for expr in expressions]
     if point_sum:

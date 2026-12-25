@@ -584,10 +584,11 @@ jobs:
           pip install --verbose --no-build-isolation --editable .
           pip install pyrefly
 
-          : # DROP BEFORE MERGE. Install the companion FIAT branch before
+          : # DROP BEFORE MERGE. Install the companion FIAT and Loopy branches before
           : # firedrake-clean imports TSFC through Firedrake.
           pip install --no-deps --force-reinstall --ignore-installed \
-            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/coffee-scalar-factor
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/simplex-sum-factor \
+            git+https://github.com/pbrubeck/loopy.git@pbrubeck/specialize-iname-length
 
           firedrake-clean
           pip list
@@ -628,10 +629,11 @@ jobs:
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
           pip install --verbose --no-build-isolation './firedrake-repo[docs]'
 
-          : # DROP BEFORE MERGE. Install the companion FIAT branch before
+          : # DROP BEFORE MERGE. Install the companion FIAT and Loopy branches before
           : # firedrake-clean imports TSFC through Firedrake.
           pip install --no-deps --force-reinstall --ignore-installed \
-            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/coffee-scalar-factor
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/simplex-sum-factor \
+            git+https://github.com/pbrubeck/loopy.git@pbrubeck/specialize-iname-length
 
           firedrake-clean
           pip list

@@ -1,5 +1,6 @@
 import functools
 
+from gem.cost import domain_size
 from gem.flop_count import expression_flops
 from gem.gem import Index
 
@@ -58,11 +59,8 @@ def statement_block(tree: imp.Block, loops: tuple[Index, ...] = ()) -> int | flo
 
 @statement.register(imp.For)
 def statement_for(tree: imp.For, loops: tuple[Index, ...] = ()) -> int | float:
-    extent = tree.index.extent
-    assert extent is not None
     child, = tree.children
-    flops = statement(child, (*loops, tree.index))
-    return flops * extent
+    return statement(child, (*loops, tree.index))
 
 
 @statement.register(imp.Initialise)
@@ -73,24 +71,25 @@ def statement_initialise(tree: imp.Initialise, loops: tuple[Index, ...] = ()) ->
 @statement.register(imp.Accumulate)
 def statement_accumulate(tree: imp.Accumulate, loops: tuple[Index, ...] = ()) -> int | float:
     flops = expression_flops(tree.indexsum.children[0], active_indices=frozenset(loops))
-    return flops + 1
+    return (flops + 1) * domain_size(loops)
 
 
 @statement.register(imp.Return)
 def statement_return(tree: imp.Return, loops: tuple[Index, ...] = ()) -> int | float:
     flops = expression_flops(tree.expression, active_indices=frozenset(loops))
-    return flops + 1
+    return (flops + 1) * domain_size(loops)
 
 
 @statement.register(imp.ReturnAccumulate)
 def statement_returnaccumulate(tree: imp.ReturnAccumulate, loops: tuple[Index, ...] = ()) -> int | float:
     flops = expression_flops(tree.indexsum.children[0], active_indices=frozenset(loops))
-    return flops + 1
+    return (flops + 1) * domain_size(loops)
 
 
 @statement.register
 def _(assign: imp.Assignment, loops: tuple[Index, ...] = ()) -> int | float:
-    return expression_flops(assign.expression, active_indices=frozenset(loops))
+    flops = expression_flops(assign.expression, active_indices=frozenset(loops))
+    return flops * domain_size(loops)
 
 
 @statement.register
@@ -100,4 +99,4 @@ def _(call: imp.Call, loops: tuple[Index, ...] = ()) -> int | float:
             "The FLOP count of an arbitrary function call is unknown, pass "
             "the count to the call directly"
         )
-    return call.flop_count
+    return call.flop_count * domain_size(loops)

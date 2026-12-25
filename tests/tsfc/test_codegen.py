@@ -113,3 +113,23 @@ def test_reshaped_row_sums(row_sums):
 
     output = evaluate_kernel(result[i, j], reshaped[i, j], (i, j))
     assert numpy.array_equal(output, sums.reshape(2, 2))
+
+
+def test_componenttensor_on_simplex_lattice():
+    # Read a row of the contraction after summing over the last axis.
+    p = gem.JaggedIndex(extent=3)
+    q = gem.JaggedIndex(extent=3, parents=(p,))
+    i, j, k = gem.indices(3)
+    values = numpy.arange(3 * 3 * 2 * 2, dtype=float).reshape(3, 3, 2, 2)
+    rows = numpy.array([1, 0], dtype=gem.uint_type)
+    A = gem.Literal(values)
+    permutation = gem.Literal(rows, dtype=gem.uint_type)
+    total = IndexSum(A[p, q, i, j], (j,))
+    table = gem.ComponentTensor(total, (i,))
+    row = gem.VariableIndex(permutation[k])
+    result = Variable("result", (2, 3, 3))
+
+    output = evaluate_kernel(result[k, p, q], table[row], (k, p, q, i, j))
+    expected = values.sum(axis=-1).transpose(2, 0, 1)[rows]
+    a, b = numpy.indices((3, 3))
+    assert numpy.array_equal(output, expected * (a + b < 3))

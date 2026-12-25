@@ -6,9 +6,10 @@ What this module does is independent of the generated code target.
 """
 
 import collections
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from functools import singledispatch, singledispatchmethod
 from itertools import chain, groupby
+from math import prod
 
 import numpy as np
 import numpy.typing as npt
@@ -16,6 +17,7 @@ import pytools
 
 import gem
 from gem.flop_count import flops as gem_flops
+from gem.jagged import compact_index_layout, simplex_lattice_ranks
 from gem.node import Memoizer, collect_refcount, post_traversal, traversal, traversal_children
 
 from tsfc import impero as imp, scheduling
@@ -82,7 +84,9 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
     get_indices = lambda expr: apply_ordering(expr.free_indices)
     output_indices = {i for variable, _ in assignments for i in variable.free_indices}
 
-    def get_loop_indices(expr: gem.Node) -> tuple[gem.Index, ...]:
+    has_lattice = any(isinstance(i, gem.JaggedIndex) for i in index_ordering)
+
+    def get_loop_indices(expr: gem.Node, reduction: tuple[gem.Index, ...] = ()) -> tuple[gem.Index, ...]:
         r"""
         Return the indices of the loops that evaluate an expression.
 
@@ -95,6 +99,10 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         ----------
         expr : gem.gem.Node
             The expression to evaluate.
+        reduction : tuple[gem.gem.Index, ...]
+            The indices to sum over. On a lattice, put reductions
+            innermost where the bounds permit, so that Loopy can
+            unroll short sums.
 
         Returns
         -------
@@ -105,7 +113,12 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
         if (isinstance(expr, gem.ComponentTensor)
                 and output_indices.isdisjoint(expr.multiindex)):
             indices = (*indices, *expr.multiindex)
-        return apply_ordering(indices)
+        indices = apply_ordering(indices)
+        if has_lattice and reduction:
+            outer = tuple(i for i in indices if i not in reduction)
+            if not any(p in reduction for i in outer for p in i.parents):
+                return outer + apply_ordering(reduction)
+        return indices
 
     # Build operation ordering
     ops = scheduling.emit_operations(
@@ -131,13 +144,155 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
     return tree
 
 
-def make_prefix_ordering(indices, prefix_ordering):
+def compile_integrals(assignments: Sequence[tuple[gem.Node, gem.Node]],
+                      quadrature_indices: Sequence[gem.Index], scalar_type: npt.DTypeLike,
+                      return_increments: bool) -> imp.Node:
     r"""
-    Create an ordering of ``indices`` which starts with those
-    indices in ``prefix_ordering``.
+    Compile the integrals to Impero.
+
+    Of the loop orders from :func:`index_orderings`, choose the one
+    that needs the least temporary storage.
+
+    Parameters
+    ----------
+    assignments : collections.abc.Sequence[tuple[gem.gem.Node, gem.gem.Node]]
+        The output variables and their integrands.
+    quadrature_indices : collections.abc.Sequence[gem.gem.Index]
+        The indices of the quadrature points.
+    scalar_type : :data:`numpy.typing.DTypeLike`
+        The default scalar type for expressions of unknown type.
+    return_increments : bool
+        Whether the kernel will add to the output.
+
+    Returns
+    -------
+    tsfc.impero.Node
+        The Impero operations.
     """
-    # Need to return deterministically ordered indices
-    return tuple(prefix_ordering) + tuple(k for k in indices if k not in prefix_ordering)
+    orders = index_orderings(assignments, quadrature_indices)
+    candidates = (compile_gem(assignments, order, scalar_type, remove_zeros=return_increments,
+                              emit_return_accumulate=return_increments)
+                  for order in orders)
+    if len(orders) == 1:
+        return next(candidates)
+    return min(candidates, key=storage_cost)
+
+
+def storage_cost(tree: imp.Node) -> int:
+    r"""
+    Count the scalar entries in writable temporaries.
+
+    Parameters
+    ----------
+    tree : tsfc.impero.Node
+        The Impero AST.
+
+    Returns
+    -------
+    int
+        The sum of the sizes of the distinct writable temporaries.
+    """
+    assignees = []
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (imp.Assignment, imp.Call)):
+            assignees.append(node.assignee)
+        elif isinstance(node, (imp.Block, imp.For)):
+            pending.extend(node.children)
+    return sum(prod(temp.shape) for temp in gem.extract_type(assignees, gem.Temporary))
+
+
+def index_orderings(assignments: Sequence[tuple[gem.Node, gem.Node]],
+                    quadrature_indices: Sequence[gem.Index]) -> tuple[tuple[gem.Index, ...], ...]:
+    r"""
+    Return candidate loop orders for the integrals.
+
+    Parameters
+    ----------
+    assignments : collections.abc.Sequence[tuple[gem.gem.Node, gem.gem.Node]]
+        The output variables and their integrands.
+    quadrature_indices : collections.abc.Sequence[gem.gem.Index]
+        The indices of the quadrature points.
+
+    Returns
+    -------
+    tuple[tuple[gem.gem.Index, ...], ...]
+        The candidate loop orders. In a tie, :func:`compile_integrals`
+        takes the first.
+    """
+    quadrature_indices = tuple(dict.fromkeys(quadrature_indices))
+    expressions = [expr for _, expr in assignments]
+    # After an unrolled scatter, the lattice indices can occur only
+    # in the tensor on the right of the assignment.
+    outputs = (i for var, _ in assignments for i in var.index_ordering())
+    tensors = gem.extract_type(expressions, gem.ComponentTensor)
+    stored = (i for tensor in tensors for i in tensor.multiindex if isinstance(i, gem.JaggedIndex))
+    arguments = tuple(dict.fromkeys(chain(outputs, stored)))
+    modes = tuple(i for i in arguments if isinstance(i, gem.JaggedIndex))
+    if modes and any(i.extent != 1 for i in quadrature_indices):
+        # Put the lattice indices outside the quadrature loops so that
+        # each inner loop reads a contiguous row of the basis table.
+        sums = gem.extract_type(expressions, gem.IndexSum)
+        summed = (i for node in sums for i in node.multiindex if isinstance(i, gem.JaggedIndex))
+        lattice = tuple(dict.fromkeys(chain(modes, summed)))
+        remaining = tuple(i for i in arguments if i not in modes)
+        return (lattice + quadrature_indices + remaining,)
+
+    # For T[i, q] = sum_r B[i, r] * f[q, r], the order q, i, r needs
+    # only a scalar accumulator. Compare it with the order of the nested
+    # sums and the original quadrature order.
+    quadrature = set(quadrature_indices)
+    orderings = {}
+    for variable, expression in assignments:
+        free = set(variable.free_indices)
+        direct = isinstance(expression, gem.IndexSum) and set(expression.free_indices) == free
+        available = free | quadrature
+        reductions = {}
+        for node in gem.extract_type((expression,), gem.IndexSum):
+            if quadrature.isdisjoint(node.multiindex) or not available.issuperset(node.free_indices):
+                continue
+            reductions.update((i, None) for i in node.multiindex if i in quadrature)
+            if not direct:
+                outer = tuple(i for i in quadrature_indices if i in node.free_indices)
+                inner = tuple(i for i in quadrature_indices if i not in node.free_indices)
+                orderings[outer + arguments + inner] = None
+        if len(reductions) == len(quadrature):
+            orderings[tuple(reductions) + arguments] = None
+    orderings[quadrature_indices + arguments] = None
+    return tuple(orderings)
+
+
+def make_prefix_ordering(indices: Iterable[gem.Index],
+                         prefix_ordering: Iterable[gem.Index]) -> tuple[gem.Index, ...]:
+    r"""
+    Place each parent index before the indices whose bounds depend on it.
+
+    Parameters
+    ----------
+    indices : collections.abc.Iterable[gem.gem.Index]
+        The indices in the expressions.
+    prefix_ordering : collections.abc.Iterable[gem.gem.Index]
+        The preferred order of the outer loops.
+
+    Returns
+    -------
+    tuple[gem.gem.Index, ...]
+        The loop indices, outermost first.
+    """
+    ordering = dict.fromkeys(chain(prefix_ordering, indices))
+    result = {}
+
+    def visit(index: gem.Index) -> None:
+        if index not in result:
+            for parent in index.parents:
+                if parent in ordering:
+                    visit(parent)
+            result[index] = None
+
+    for index in ordering:
+        visit(index)
+    return tuple(result)
 
 
 def make_index_orderer(index_ordering):
@@ -434,7 +589,7 @@ class TemporaryMaterialiser:
         if isinstance(expr, gem.ListTensor):
             assigns = []
             for ii, subexpr in np.ndenumerate(expr.array):
-                assign = imp.Assignment(temp[ii], subexpr)
+                assign = imp.Assignment(self._entry(temp, ii), subexpr)
                 assigns.append(assign)
             return imp.Block(assigns)
         else:
@@ -480,7 +635,7 @@ class TemporaryMaterialiser:
     def _(self, acc: imp.Accumulate, /) -> imp.Assignment:
         rhs = self._replace(acc.indexsum.summand)
         lhs = self.temporaries[acc.indexsum]
-        return imp.Assignment(lhs, lhs+rhs)
+        return imp.Assignment(lhs, lhs+rhs, acc.indexsum.multiindex)
 
     @__call__.register
     def _(self, acc: imp.ReturnAccumulate, /) -> imp.Assignment:
@@ -492,7 +647,7 @@ class TemporaryMaterialiser:
 
     def _assign_entries(self, temp, multiindex, body):
         """Loop over the tensor axes that the enclosing loops do not cover."""
-        insn = imp.Assignment(temp[multiindex], body)
+        insn = imp.Assignment(self._entry(temp, multiindex), body)
         for idx in reversed(multiindex):
             if idx not in self.active_indices:
                 insn = imp.For(idx, imp.Block([insn]))
@@ -505,16 +660,55 @@ class TemporaryMaterialiser:
         new_expr, = gem.optimise.remove_componenttensors([new_expr])
         return new_expr
 
+    def _entry(self, temp, multiindex):
+        """Select one entry of a temporary."""
+        entry, = gem.optimise.remove_componenttensors([gem.Indexed(temp, multiindex)])
+        return entry
+
     def _make_temp_for_expr(self, /, expr: gem.Node, prefix: str) -> gem.Node:
         (_, dtype), = assign_dtypes([expr], self.scalar_type)
         loop_idxs = self.temp_indices[expr]
-        shape = tuple(i.extent for i in loop_idxs) + expr.shape
+        shape, layout = compact_index_layout(loop_idxs)
         temp = gem.Temporary(self.name_gen(prefix),
-                             shape=shape,
+                             shape=shape + expr.shape,
                              dtype=dtype)
-        indexed_temp = gem.partial_indexed(temp, loop_idxs)
+        indexed_temp = index_compact_storage(temp, layout)
         self.temporaries[expr] = indexed_temp
         return indexed_temp
+
+
+def index_compact_storage(temp: gem.Temporary, layout: tuple) -> gem.Node:
+    r"""
+    Index the leading axes of a temporary with loop indices.
+
+    Parameters
+    ----------
+    temp : gem.gem.Node
+        The GEM temporary to index.
+    layout : tuple
+        The loop index for each leading axis. A tuple of indices identifies
+        one point on a simplex lattice.
+
+    Returns
+    -------
+    gem.gem.Node
+        The part of the temporary selected by the current loop indices.
+    """
+    if all(isinstance(item, gem.Index) for item in layout):
+        return gem.partial_indexed(temp, layout)
+
+    value_indices = tuple(gem.Index(extent=extent) for extent in temp.shape[len(layout):])
+    dim2idxs = []
+    for item in (*layout, *value_indices):
+        if isinstance(item, gem.Index):
+            dim2idxs.append((0, ((item, 1),)))
+        else:
+            # Look up the rank of the first point of each row. The last
+            # index then selects consecutive entries.
+            *prefix, last = item
+            offsets = gem.Literal(simplex_lattice_ranks(item)[..., 0], dtype=gem.uint_type)
+            dim2idxs.append((gem.Indexed(offsets, tuple(prefix)), ((last, 1),)))
+    return gem.ComponentTensor(gem.FlexiblyIndexed(temp, tuple(dim2idxs)), value_indices)
 
 
 def temp_refcount(temporaries, op):
