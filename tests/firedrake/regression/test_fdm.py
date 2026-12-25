@@ -3,6 +3,7 @@ import numpy
 from firedrake import *
 from pyop3.pyop2_utils import as_tuple
 from firedrake.petsc import DEFAULT_DIRECT_SOLVER
+from firedrake.preconditioners.fdm import tabulate_exterior_derivative
 
 
 ksp = {
@@ -364,7 +365,6 @@ def test_ipdg_direct_solver(fs):
 @pytest.mark.parametrize("mat_type", ("aij",))
 @pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])
 def test_tabulate_gradient(mesh, variant, degree, mat_type):
-    from firedrake.preconditioners.fdm import tabulate_exterior_derivative
     tdim = mesh.topological_dimension
     family = {1: "DG", 2: "RTCE", 3: "NCE"}[tdim]
 
@@ -386,7 +386,6 @@ def test_tabulate_gradient(mesh, variant, degree, mat_type):
 @pytest.mark.parametrize("mat_type", ("aij",))
 @pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])
 def test_tabulate_curl(mesh, variant, degree, mat_type):
-    from firedrake.preconditioners.fdm import tabulate_exterior_derivative
     tdim = mesh.topological_dimension
     family1 = {1: "CG", 2: "CG", 3: "NCE"}[tdim]
     family2 = {1: "DG", 2: "RTCF", 3: "NCF"}[tdim]
@@ -409,7 +408,6 @@ def test_tabulate_curl(mesh, variant, degree, mat_type):
 @pytest.mark.parametrize("mat_type", ("aij", "is"))
 @pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])
 def test_tabulate_divergence(mesh, variant, degree, mat_type):
-    from firedrake.preconditioners.fdm import tabulate_exterior_derivative
     tdim = mesh.topological_dimension
     family = {1: "CG", 2: "RTCF", 3: "NCF"}[tdim]
 
@@ -428,3 +426,38 @@ def test_tabulate_divergence(mesh, variant, degree, mat_type):
     Dref.axpy(-1, Dij)
     _, _, vals = Dref.getValuesCSR()
     assert numpy.allclose(vals, 0)
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("family", ("MTW", "RT"))
+@pytest.mark.parametrize("make_mesh", [
+    pytest.param(lambda: UnitSquareMesh(2, 2), id="triangle"),
+    pytest.param(lambda: UnitCubeMesh(1, 1, 1), id="tetrahedron"),
+])
+def test_tabulate_divergence_simplex(make_mesh, family):
+    """Compare the reference divergence with assembly on sheared simplices."""
+    mesh = make_mesh()
+    transform = numpy.eye(mesh.geometric_dimension)
+    transform[0, 0], transform[0, 1], transform[1, 1] = 2, 1/3, 1/2
+    mesh.coordinates.interpolate(dot(Constant(transform), SpatialCoordinate(mesh)))
+    V = FunctionSpace(mesh, family, 1)
+    Q = FunctionSpace(mesh, "DG", 0, variant="integral(0)")
+    u = TrialFunction(V)
+    p, q = TrialFunction(Q), TestFunction(Q)
+
+    D = tabulate_exterior_derivative(V, Q)
+    # The divergence of a contravariant Piola field scales by the inverse determinant.
+    M = assemble(inner(p / JacobianDeterminant(mesh), q) * dx).petscmat
+    expected = assemble(inner(div(u), q) * dx).petscmat
+    actual = M.matMult(D)
+    actual.axpy(-1, expected)
+    assert actual.norm() < 1.e-12 * expected.norm()
+
+
+def test_tabulate_exterior_derivative_incompatible_shape():
+    """Reject incompatible component counts before inserting reference entries."""
+    mesh = UnitSquareMesh(1, 1)
+    V = VectorFunctionSpace(mesh, "CG", 1)
+    W = FunctionSpace(mesh, "N1curl", 1)
+    with pytest.raises(ValueError, match="does not match cell maps"):
+        tabulate_exterior_derivative(V, W)

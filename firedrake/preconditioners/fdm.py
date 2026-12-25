@@ -1790,8 +1790,32 @@ def allocate_matrix(preallocator, mat_type, on_diag=False, allow_repeated=False)
 
 
 def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="aij", allow_repeated=False):
-    """Tabulate exterior derivative: Vc -> Vf as an explicit sparse matrix.
-       Works for any tensor-product basis. These are the same matrices one needs for HypreAMS and friends."""
+    """Tabulate the exterior derivative as a sparse matrix.
+
+    Parameters
+    ----------
+    Vc, Vf : firedrake.functionspaceimpl.WithGeometry
+        Source and target spaces of consecutive form degrees.
+    cbcs, fbcs : collections.abc.Sequence of firedrake.DirichletBC
+        Boundary conditions on the source and target spaces.
+    comm : mpi4py.MPI.Comm, optional
+        Communicator for the matrix. The default is the target space communicator.
+    mat_type : str
+        PETSc matrix type.
+    allow_repeated : bool
+        Whether a MATIS matrix can have repeated local degrees of freedom.
+
+    Returns
+    -------
+    petsc4py.PETSc.Mat
+        Matrix that maps source coefficients to target coefficients.
+
+    Raises
+    ------
+    ValueError
+        If the form degrees are not consecutive or the reference matrix
+        dimensions do not match the numbers of local degrees of freedom.
+    """
     if comm is None:
         comm = Vf.comm
 
@@ -1803,7 +1827,10 @@ def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="
     if Vf.mesh().ufl_cell().is_simplex:
         c0 = ec.fiat_equivalent
         f1 = ef.fiat_equivalent
-        derivative = {ufl.H1: "grad", ufl.HCurl: "curl", ufl.HDiv: "div"}[Vc.ufl_element().sobolev_space]
+        # The reference mapping determines the derivative. For example, the
+        # Mardal-Tai-Winther element uses the contravariant Piola mapping
+        # even though its Sobolev space is H1.
+        derivative = {"affine": "grad", "covariant piola": "curl", "contravariant piola": "div"}[ec.mapping]
         Dhat = petsc_sparse(evaluate_dual(c0, f1, derivative), comm=COMM_SELF)
     else:
         elements = sorted(get_base_elements(ec), key=lambda e: e.formdegree)
@@ -1839,6 +1866,11 @@ def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="
     if mat_type != "is":
         allow_repeated = False
     spaces = (Vf, Vc)
+    shape = Dhat.getSize()
+    expected = tuple(V.finat_element.space_dimension() * V.block_size for V in spaces)
+    if shape != expected:
+        raise ValueError(f"Reference derivative shape {shape} does not match cell maps {expected}.")
+
     bcs = (fbcs, cbcs)
     lgmaps = tuple(V.lgmap(bcs) for V, bcs in zip(spaces, bcs))
     indices_acc = tuple(mask_local_indices(V, lgmap, allow_repeated) for V, lgmap in zip(spaces, lgmaps))
