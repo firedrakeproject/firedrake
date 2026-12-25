@@ -361,6 +361,34 @@ def test_ipdg_direct_solver(fs):
         assert norm(u_exact-uh, "H1") < 1.0E-8
 
 
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("shape", ((2,), (2, 2), (2, 3)))
+def test_fdm_tensor_components(shape):
+    """Compare the FDM operator with a separately weighted Riesz map for each component."""
+    mesh = UnitSquareMesh(2, 2, quadrilateral=True)
+    V = TensorFunctionSpace(mesh, "Q", 2, variant="fdm", shape=shape)
+    u, v = TrialFunction(V), TestFunction(V)
+    weights = Constant(numpy.arange(1, numpy.prod(shape) + 1).reshape(shape))
+    weighted_u = elem_mult(weights, u)
+    a = (inner(grad(weighted_u), grad(v)) + inner(weighted_u, v)) * dx
+
+    exact = Function(V).assign(1)
+    uh = Function(V)
+    problem = LinearVariationalProblem(a, action(a, exact), uh)
+    solver = LinearVariationalSolver(problem, solver_parameters={
+        "ksp_type": "preonly",
+        "pc_type": "python",
+        "pc_python_type": "firedrake.FDMPC",
+        "fdm_pc_type": "none",
+    })
+    solver.solve()
+    _, P = solver.snes.ksp.pc.getPythonContext().pc.getOperators()
+    expected = assemble(a).petscmat
+    error = P.copy()
+    error.axpy(-1, expected)
+    assert error.norm() < 1.e-12 * expected.norm()
+
+
 @pytest.mark.parallel(nprocs=2)
 @pytest.mark.parametrize("mat_type", ("aij",))
 @pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])

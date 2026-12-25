@@ -685,16 +685,21 @@ class FDMPC(PCBase):
 
     @cached_property
     def _element_mass_matrix(self):
+        """Return the block mass matrix for field values and their exterior derivatives."""
         Z = self.coefficients["cell"].function_space()
-        shape = (sum(V.finat_element.space_dimension() for V in Z),) + Z[0].shape
-        data = numpy.ones(shape, dtype=PETSc.RealType)
-        shape += (1,) * (3-len(shape))
-        nrows = shape[0] * shape[1]
+        ndofs = sum(V.finat_element.space_dimension() for V in Z)
+        # Each field component contributes one row per degree of freedom.
+        # The coefficient stores either the diagonal or the full block.
+        bsize = self.V[0].block_size
+        width = Z[0].block_size // bsize
+        nrows = ndofs * bsize
         ai = numpy.arange(nrows+1, dtype=PETSc.IntType)
-        aj = numpy.tile(ai[:-1].reshape((-1, shape[1])), (1, shape[2]))
-        if shape[2] > 1:
-            ai *= shape[2]
-            data = numpy.tile(numpy.eye(shape[2], dtype=data.dtype), shape[:1] + (1,)*(len(shape)-1))
+        aj = numpy.tile(ai[:-1].reshape((-1, bsize)), (1, width))
+        if width > 1:
+            ai *= width
+            data = numpy.tile(numpy.eye(width, dtype=PETSc.RealType), (ndofs, 1, 1))
+        else:
+            data = numpy.ones(nrows, dtype=PETSc.RealType)
         return PETSc.Mat().createAIJ((nrows, nrows), csr=(ai, aj, data), comm=COMM_SELF)
 
     @cached_property
