@@ -16,7 +16,7 @@ import pytools
 
 import gem
 from gem.flop_count import flops as gem_flops
-from gem.node import Memoizer, traversal, collect_refcount
+from gem.node import Memoizer, collect_refcount, traversal, traversal_children
 
 from tsfc import impero as imp, scheduling
 
@@ -64,8 +64,9 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
             return not isinstance(expression, gem.Zero)
         assignments = list(filter(nonzero, assignments))
 
-    # Just the expressions
-    expressions = [expression for variable, expression in assignments]
+    # An index can occur only on the left, for example when the kernel
+    # writes a constant to each entry of an array.
+    expressions = list(chain.from_iterable(assignments))
 
     # Collect indices in a deterministic order
     indices = list(collections.OrderedDict.fromkeys(chain.from_iterable(
@@ -79,9 +80,36 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
     apply_ordering = make_index_orderer(index_ordering)
 
     get_indices = lambda expr: apply_ordering(expr.free_indices)
+    output_indices = {i for variable, _ in assignments for i in variable.free_indices}
+
+    def get_loop_indices(expr: gem.Node) -> tuple[gem.Index, ...]:
+        r"""
+        Return the indices of the loops that evaluate an expression.
+
+        Include the indices that a ``ComponentTensor`` binds so that several
+        tensors can share a loop. If an output uses a bound index, keep the
+        loops separate. For example, in ``A[i, j] = T[j]``, the loop that fills
+        ``T[i]`` must finish before the first row of ``A`` can read all of ``T``.
+
+        Parameters
+        ----------
+        expr : gem.gem.Node
+            The expression to evaluate.
+
+        Returns
+        -------
+        tuple[gem.gem.Index, ...]
+            The loop indices, outermost first.
+        """
+        indices = expr.free_indices
+        if (isinstance(expr, gem.ComponentTensor)
+                and output_indices.isdisjoint(expr.multiindex)):
+            indices = (*indices, *expr.multiindex)
+        return apply_ordering(indices)
 
     # Build operation ordering
-    ops = scheduling.emit_operations(assignments, get_indices, emit_return_accumulate)
+    ops = scheduling.emit_operations(
+        assignments, get_loop_indices, emit_return_accumulate)
 
     # Empty kernel
     if len(ops) == 0:
@@ -91,7 +119,7 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
     ops = inline_temporaries(expressions, ops)
 
     # Build Impero AST
-    tree = make_loop_tree(ops, get_indices)
+    tree = make_loop_tree(ops, get_loop_indices)
 
     # Collect temporary indices
     temporaries = collect_temporaries(tree)
@@ -223,11 +251,16 @@ def place_declarations(tree, temporaries, get_indices):
     numbering = {t: n for n, t in enumerate(temporaries)}
     assert len(numbering) == len(temporaries)
 
-    # Collect the total number of temporary references
+    # Count each occurrence of an Impero statement. The GEM traversal
+    # would count equal subtrees only once.
     total_refcount = collections.Counter()
-    for node in traversal((tree,)):
+    pending = [tree]
+    while pending:
+        node = pending.pop()
         if isinstance(node, imp.Terminal):
             total_refcount.update(temp_refcount(numbering, node))
+        else:
+            pending.extend(reversed(node.children))
     assert set(total_refcount) == set(temporaries)
 
     # Result
@@ -331,6 +364,7 @@ class TemporaryMaterialiser:
         self.name_gen = pytools.UniqueNameGenerator()
         self.temporaries = {}
         self.used_temporaries = set()
+        self.active_indices = []
 
     @singledispatchmethod
     def __call__(self, insn, /):
@@ -342,11 +376,22 @@ class TemporaryMaterialiser:
 
     @__call__.register
     def _(self, for_: imp.For, /) -> imp.For:
-        return for_.reconstruct(self(for_.statement))
+        self.active_indices.append(for_.index)
+        statement = self(for_.statement)
+        self.active_indices.pop()
+        return for_.reconstruct(statement)
 
     @__call__.register
     def _(self, evaluate: imp.Evaluate, /) -> imp.Node:
         orig_expr = evaluate.expression
+        if (isinstance(orig_expr, gem.ComponentTensor)
+                and not set(self.active_indices).isdisjoint(orig_expr.multiindex)):
+            # A temporary local to an enclosing loop can omit the loop index.
+            # Keep the original tensor indices when replacing its body.
+            body = self._replace(orig_expr.expression)
+            temp = self._make_temp_for_expr(orig_expr, "eval")
+            return self._assign_entries(temp, orig_expr.multiindex, body)
+
         expr = self._replace(orig_expr)
         if isinstance(expr, gem.Temporary):
             # RHS is already a temporary. No value in emitting the redundant
@@ -382,10 +427,7 @@ class TemporaryMaterialiser:
                 else:
                     return imp.Call("solve", temp, expr.A, expr.B, flop_count=flop_count)
             elif isinstance(expr, gem.ComponentTensor):
-                insn = imp.Assignment(temp[expr.multiindex], expr.expression)
-                for idx in reversed(expr.multiindex):
-                    insn = imp.For(idx, imp.Block([insn]))
-                return insn
+                return self._assign_entries(temp, expr.multiindex, expr.expression)
             else:
                 return imp.Assignment(temp, expr)
 
@@ -415,6 +457,14 @@ class TemporaryMaterialiser:
         var = self._replace(acc.variable)
         expr = self._replace(acc.indexsum.summand)
         return imp.Assignment(var, var+expr)
+
+    def _assign_entries(self, temp, multiindex, body):
+        """Loop over the tensor axes that the enclosing loops do not cover."""
+        insn = imp.Assignment(temp[multiindex], body)
+        for idx in reversed(multiindex):
+            if idx not in self.active_indices:
+                insn = imp.For(idx, imp.Block([insn]))
+        return insn
 
     def _replace(self, expr):
         new_expr, used_temps = gem.replace(expr, self.temporaries, return_used=True)
@@ -458,7 +508,7 @@ def temp_refcount(temporaries, op):
         if o in temporaries:
             counter[o] += 1
         else:
-            for c in o.children:
+            for c in traversal_children(o):
                 recurse(c)
 
     def recurse_top(o):
@@ -467,7 +517,7 @@ def temp_refcount(temporaries, op):
         once, even when the root is a temporary."""
         if o in temporaries:
             counter[o] += 1
-        for c in o.children:
+        for c in traversal_children(o):
             recurse(c)
 
     if isinstance(op, imp.Initialise):
@@ -477,8 +527,10 @@ def temp_refcount(temporaries, op):
     elif isinstance(op, imp.Evaluate):
         recurse_top(op.expression)
     elif isinstance(op, imp.Return):
+        recurse(op.variable)
         recurse(op.expression)
     elif isinstance(op, imp.ReturnAccumulate):
+        recurse(op.variable)
         recurse(op.indexsum.children[0])
     elif isinstance(op, imp.Noop):
         pass

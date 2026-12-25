@@ -153,9 +153,11 @@ def handle(ops, push, decref, node):
     elif isinstance(node, impero.Return):
         ops.append(node)
         decref(node.expression)
+        decref(node.variable)
     elif isinstance(node, impero.ReturnAccumulate):
         ops.append(node)
         decref(node.indexsum.children[0])
+        decref(node.variable)
     else:
         raise AssertionError("no handler for node type %s" % type(node))
 
@@ -179,8 +181,8 @@ def emit_operations(assignments, get_indices, emit_return_accumulate=True):
     list[tsfc.impero.Terminal]
         List of Impero terminals correctly ordered to evaluate the assignments.
     """
-    # Prepare reference counts
-    refcount = collect_refcount([e for v, e in assignments])
+    # An indirect output index needs its own computation in the schedule.
+    refcount = collect_refcount([node for pair in assignments for node in pair])
 
     # Stage return operations
     staging = []

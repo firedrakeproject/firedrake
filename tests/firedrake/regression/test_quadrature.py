@@ -56,6 +56,27 @@ def test_quadrature_element(mesh, family, mat_type, diagonal):
     assemble(a, mat_type=mat_type, diagonal=diagonal)
 
 
+@pytest.fixture(params=[UnitTriangleMesh, UnitTetrahedronMesh])
+def simplex_mesh(request):
+    mesh = request.param()
+    # Shear the cell so that the stiffness matrix includes cross derivatives.
+    x, y, *rest = SpatialCoordinate(mesh)
+    mesh.coordinates.interpolate(as_vector([x + y, y, *rest]))
+    return mesh
+
+
+@pytest.mark.parametrize("degree", [1, 2, 3])
+def test_piola_map_on_simplex(simplex_mesh, degree):
+    V = FunctionSpace(simplex_mesh, "RT", degree)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = (inner(u, v) + inner(div(u), div(v))) * dx
+
+    expected = assemble(a, form_compiler_parameters={"mode": "vanilla"})
+    result = assemble(a, form_compiler_parameters={"mode": "spectral"})
+    np.testing.assert_allclose(result.M.values, expected.M.values, rtol=1e-12, atol=1e-12)
+
+
 @pytest.fixture(params=[FunctionSpace, VectorFunctionSpace, TensorFunctionSpace],
                 ids=lambda space: space.__name__)
 def boundary_quadrature_data(mesh, request):

@@ -4,43 +4,51 @@ algorithm operating on a GEM representation.
 This file is NOT for code generation as a COFFEE AST.
 """
 
+from collections import Counter
+from collections.abc import Iterable
 from itertools import chain, repeat
 import logging
 
 import numpy
 
-from gem.gem import IndexSum, one
-from gem.optimise import make_sum, make_product
-from gem.refactorise import Monomial
+from gem.gem import ComponentTensor, Index, Indexed, IndexSum, Node, Product, Sum, one
+from gem.node import Memoizer, MemoizerArg
+from gem.cost import has_arithmetic
+from gem.optimise import (delta_elimination, filtered_replace_indices, make_product,
+                          make_sum, remove_componenttensors)
+from gem.refactorise import Monomial, MonomialSum
 from gem.utils import groupby
 
 
 __all__ = ['optimise_monomial_sum']
 
 
-def monomial_sum_to_expression(monomial_sum):
+def monomial_sum_to_expression(monomial_sum: Iterable[Monomial]) -> Node:
     r"""
     Convert a monomial sum to a GEM expression.
 
     Parameters
     ----------
-    monomial_sum : gem.refactorise.MonomialSum
-        An iterable of :class:`gem.refactorise.Monomial`.
+    monomial_sum : collections.abc.Iterable[gem.refactorise.Monomial]
+        Monomials after argument factorisation.
 
     Returns
     -------
     gem.node.Node
-        GEM expression.
+        The sum of the factorised products.
     """
-    indexsums = []  # The result is summation of indexsums
-    # Group monomials according to their sum indices
-    groups = groupby(monomial_sum, key=lambda m: frozenset(m.sum_indices))
-    # Create IndexSum's from each monomial group
-    for _, monomials in groups:
-        sum_indices = monomials[0].sum_indices
-        products = [make_product(monomial.atomics + (monomial.rest,)) for monomial in monomials]
-        indexsums.append(IndexSum(make_sum(products), sum_indices))
-    return make_sum(indexsums)
+    # A coefficient can depend on argument indices after factorisation.
+    # Cancel any Kronecker deltas that now select a single entry.
+    groups = {}
+    for sum_indices, atomics, rest in monomial_sum:
+        indices, factors = delta_elimination(sum_indices, (*atomics, rest))
+        if len(indices) < len(sum_indices):
+            factors = remove_componenttensors(factors)
+        # Preserve the order in which the groups first occur.
+        _, products = groups.setdefault(frozenset(indices), (tuple(indices), []))
+        products.append(make_product(factors))
+    return make_sum(IndexSum(make_sum(products), indices)
+                    for indices, products in groups.values())
 
 
 def index_extent(factor, linear_indices):
@@ -235,6 +243,94 @@ def factorise_atomics(monomials, optimal_atomics, linear_indices):
     return new_monomials
 
 
+def share_linear_maps(monomial_sum: MonomialSum, linear_indices: Iterable[Index]) -> MonomialSum:
+    r"""
+    Share linear maps between form arguments.
+
+    Rename argument indices of equal extent to a common index before
+    comparing factors. For example, the test and trial gradients can
+    then use entries ``G[i]`` and ``G[j]`` of the same ``ComponentTensor``.
+
+    Compare summands and factors up to permutation, retaining their
+    multiplicities. Expand each distinct sum that depends on the
+    argument index at most once per map. This can miss a match, but
+    each expansion adds only one term.
+
+    Parameters
+    ----------
+    monomial_sum : gem.refactorise.MonomialSum
+        The sum of monomials to transform.
+    linear_indices : collections.abc.Iterable[gem.gem.Index]
+        The argument indices.
+
+    Returns
+    -------
+    gem.refactorise.MonomialSum
+        The sum with each shared map indexed by its original argument.
+    """
+    def count_factors(node: Node, self: Memoizer) -> Counter[Node]:
+        if isinstance(node, Product):
+            a, b = node.children
+            return self(a) + self(b)
+        return Counter((node,))
+
+    linear_indices = tuple(linear_indices)
+    canonical = {i.extent: Index(extent=i.extent) for i in linear_indices}
+    if len(canonical) == len(linear_indices):
+        return monomial_sum
+    product = Memoizer(count_factors)
+    arguments = frozenset(linear_indices)
+    replacer = MemoizerArg(filtered_replace_indices)
+    groups = {}
+    for monomial in monomial_sum:
+        for atomic in monomial.atomics:
+            involved = arguments.intersection(atomic.free_indices)
+            if len(involved) != 1:
+                continue
+            index, = involved
+            common = canonical[index.extent]
+            normal = replacer(atomic, ((index, common),))
+            # Distribute products for comparison only. For example, if B is
+            # symmetric, the entries (i, j) and (j, i) of J B J^T have the
+            # same terms even though the inner sums differ.
+            terms = Counter()
+            expanded = set()
+            pending = [(normal, Counter())]
+            while pending:
+                term, outer = pending.pop()
+                factors = outer + product(term)
+                for factor in factors:
+                    if isinstance(factor, Sum) and common in factor.free_indices and factor not in expanded:
+                        expanded.add(factor)
+                        factors[factor] -= 1
+                        pending.extend((child, factors) for child in factor.children)
+                        break
+                else:
+                    terms[frozenset(factors.items())] += 1
+            key = common, frozenset(terms.items())
+            _, occurrences = groups.setdefault(key, (normal, []))
+            occurrences.append((atomic, index))
+
+    replacements = {}
+    for (index, _), (normal, occurrences) in groups.items():
+        indices = {i for _, i in occurrences}
+        if len(indices) < 2 or not has_arithmetic((normal,)):
+            continue
+        tensor = ComponentTensor(normal, (index,))
+        replacements.update(
+            (atomic, Indexed(tensor, (original,)))
+            for atomic, original in occurrences)
+
+    if not replacements:
+        return monomial_sum
+
+    result = MonomialSum()
+    for indices, atomics, rest in monomial_sum:
+        factors = tuple(replacements.get(a, a) for a in atomics)
+        result.add(indices, factors, rest)
+    return result
+
+
 def optimise_monomial_sum(monomial_sum, linear_indices):
     r"""
     Choose optimal common atomic subexpressions and factorise a
@@ -252,6 +348,7 @@ def optimise_monomial_sum(monomial_sum, linear_indices):
     gem.node.Node
         Factorised GEM expression.
     """
+    monomial_sum = share_linear_maps(monomial_sum, linear_indices)
     groups = groupby(monomial_sum, key=lambda m: frozenset(m.sum_indices))
     new_monomials = []
     for _, monomials in groups:

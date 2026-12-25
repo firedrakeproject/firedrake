@@ -583,6 +583,12 @@ jobs:
           pip install --verbose -r requirements-build.txt
           pip install --verbose --no-build-isolation --editable .
           pip install pyrefly
+
+          : # DROP BEFORE MERGE. Install the companion FIAT branch before
+          : # firedrake-clean imports TSFC through Firedrake.
+          pip install --no-deps --force-reinstall --ignore-installed \
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/zany-matvec
+
           firedrake-clean
           pip list
 
@@ -621,6 +627,12 @@ jobs:
         run: |
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
           pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+
+          : # DROP BEFORE MERGE. Install the companion FIAT branch before
+          : # firedrake-clean imports TSFC through Firedrake.
+          pip install --no-deps --force-reinstall --ignore-installed \
+            git+https://github.com/firedrakeproject/fiat.git@pbrubeck/zany-matvec
+
           firedrake-clean
           pip list
 

@@ -169,6 +169,11 @@ runs:
           --extra-index-url https://download.pytorch.org/whl/cpu \
           "./firedrake-repo[${{ inputs.deps }}]"
 
+        : # DROP BEFORE MERGE. Install the companion FIAT branch before
+        : # firedrake-clean imports TSFC through Firedrake.
+        pip install --no-deps --force-reinstall --ignore-installed \
+          git+https://github.com/firedrakeproject/fiat.git@pbrubeck/zany-matvec
+
         firedrake-clean
         pip list
 
