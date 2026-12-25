@@ -495,17 +495,34 @@ def count_labelled_points(PETSc.DM dm, name,
 
 # TODO: don't pass the mesh, it screws with the abstraction
 def local_facet_number(mesh, facet_type):
+    """Return the local number of each facet in each supporting cell.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.MeshTopology
+        The mesh topology.
+    facet_type : str
+        ``"exterior"`` or ``"interior"`` for a non-extruded mesh, or
+        ``"exterior_vert"`` or ``"interior_vert"`` for an extruded mesh.
+
+    Returns
+    -------
+    numpy.ndarray
+        One row per facet of the specified type, with one column for exterior
+        facets or two for interior facets. Columns follow DMPlex support
+        order. Only entries for cells on this rank are defined.
+    """
     cdef:
         const PetscInt *cells=NULL
         PetscInt ncells_per_facet, nfacets_in_closure
-        PetscInt nfacets, ncells,
-        PetscInt facet, facet_renum, cell, cell_renum
-        PetscInt ci
+        PetscInt nfacets, ncells
+        PetscInt facet, facet_renum, specific_facet_renum, cell, cell_renum
+        PetscInt fi, ci, closure_fi
         PETSc.DM plex
-        np.ndarray facets
-        PETSc.Section cell_numbering
-        PETSc.Section facet_numbering
-        np.ndarray closure_facets
+        PETSc.Section cell_numbering, facet_numbering, specific_numbering
+        const PetscInt[:] facets
+        const PetscInt[:, :] closure_facets
+        unsigned int[:, ::1] facet_number_view
 
     plex = mesh.topology_dm
     cell_numbering = mesh._dm_to_entity_numbering_sec(stratum=mesh.dimension)
@@ -537,59 +554,45 @@ def local_facet_number(mesh, facet_type):
         specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_vert")
 
     nfacets_in_closure = closure_facets.shape[1]
-    nfacets = len(facets)
+    nfacets = facets.shape[0]
     facet_number = np.empty((nfacets, ncells_per_facet), dtype=np.uintc)
-    for facet in facets:
-        facet_renum = facet_numbering.getOffset(facet)
-        specific_facet_renum = specific_numbering.getOffset(facet)
+    facet_number_view = facet_number
+    for fi in range(nfacets):
+        facet = facets[fi]
+        CHKERR(PetscSectionGetOffset(facet_numbering.sec, facet, &facet_renum))
+        CHKERR(PetscSectionGetOffset(specific_numbering.sec, facet, &specific_facet_renum))
 
         CHKERR(DMPlexGetSupport(plex.dm, facet, &cells))
         CHKERR(DMPlexGetSupportSize(plex.dm, facet, &ncells))
 
         for ci in range(ncells):
             cell = cells[ci]
-            cell_renum = cell_numbering.getOffset(cell)
+            CHKERR(PetscSectionGetOffset(cell_numbering.sec, cell, &cell_renum))
             for closure_fi in range(nfacets_in_closure):
                 if closure_facets[cell_renum, closure_fi] == facet_renum:
-                    facet_number[specific_facet_renum, ci] = closure_fi
+                    facet_number_view[specific_facet_renum, ci] = closure_fi
                     break
 
     return facet_number
 
 
-cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
-                                        PetscInt p,
+cdef inline PetscInt _reorder_plex_cone(PetscDMPolytopeType ct,
                                         const PetscInt *plex_cone_old,
                                         PetscInt *plex_cone_new):
-    """Reorder DMPlex cones for tensor product cells of intervals.
+    """Reorder a DMPlex cone for comparison with the corresponding FIAT cone.
 
     Parameters
     ----------
-    dm : petsc4py.PETSc.DM
-        The DMPlex object.
-    p : int
-        The plex point.
+    ct : ``PetscDMPolytopeType``
+        The polytope type of the DMPlex point.
     plex_cone_old : ``const PetscInt *``
         The original DMPlex cone.
     plex_cone_new : ``PetscInt *``
         The reordered cone (output).
-
-    Notes
-    -----
-    This function defines fixed rules to reorder DMPlex cones that facilitates
-    comparison with the associated FIAT cones.
-    The reordered DMPlex cones are later used to construct cell_closure and to
-    compute orientations.
     """
-    if dm.getCellType(p) == PETSc.DM.PolytopeType.POINT:
+    if ct == DM_POLYTOPE_POINT:
         raise RuntimeError("POINT has no cone")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.SEGMENT:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.TRIANGLE:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.TETRAHEDRON:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.QUADRILATERAL:
+    elif ct == DM_POLYTOPE_QUADRILATERAL:
         # UFCQuadrilateral:       +---3---+
         #                         |       |
         #                         0       1
@@ -605,7 +608,7 @@ cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
         plex_cone_new[1] = plex_cone_old[2]
         plex_cone_new[2] = plex_cone_old[1]
         plex_cone_new[3] = plex_cone_old[3]
-    elif dm.getCellType(p) == PETSc.DM.PolytopeType.HEXAHEDRON:
+    elif ct == DM_POLYTOPE_HEXAHEDRON:
         # UFCHexahedron:            +-------+     +-------+
         #                          /.       |    /   5   /|
         #                         + .   3   |   +-------+ |
@@ -628,7 +631,7 @@ cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
         plex_cone_new[4] = plex_cone_old[0]
         plex_cone_new[5] = plex_cone_old[1]
     else:
-        raise NotImplementedError(f"Not implemented for {dm.getCellType(p)}")
+        raise NotImplementedError(f"Not implemented for {ct}")
 
 
 @cython.boundscheck(False)
@@ -1552,12 +1555,12 @@ cdef inline PetscInt _compute_orientation(PETSc.DM dm,
     elif ct == DM_POLYTOPE_QUADRILATERAL:
         # UFCQuadrilateral
         dim = 2
-        _reorder_plex_cone(dm, p, cone, plex_cone)
+        _reorder_plex_cone(ct, cone, plex_cone)
         return _compute_orientation_interval_tensor_product(fiat_cone, plex_cone, plex_cone_copy, dim)
     elif ct == DM_POLYTOPE_HEXAHEDRON:
         # UFCHexahedron
         dim = 3
-        _reorder_plex_cone(dm, p, cone, plex_cone)
+        _reorder_plex_cone(ct, cone, plex_cone)
         return _compute_orientation_interval_tensor_product(fiat_cone, plex_cone, plex_cone_copy, dim)
     else:
         raise ValueError(f"Unknown cell type: {ct}")
