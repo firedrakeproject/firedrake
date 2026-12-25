@@ -284,3 +284,121 @@ def test_geometric_multigrid(restrict):
     coarse_operator, _ = coarse_ksp.getOperators()
     expected.axpy(-1, coarse_operator)
     assert expected.norm() < 1e-10
+
+
+def laplace_eigenvalue(mesh, restrict, solver_parameters, marking_callback=None):
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, 0, "on_boundary")
+    problem = LinearEigenproblem(inner(grad(u), grad(v)) * dx, bcs=bc,
+                                 bc_shift=666.0, restrict=restrict)
+    parameters = {
+        "eps_gen_hermitian": None,
+        "eps_target": 0,
+        "st_type": "sinvert",
+        **solver_parameters,
+    }
+    es = LinearEigensolver(problem, 1, solver_parameters=parameters,
+                           marking_callback=marking_callback)
+    es.solve()
+    return es.eigenvalue(0)
+
+
+def mark_left_half(ctx, eigenpairs):
+    _, (u, _) = eigenpairs[0]
+    mesh = u.function_space().mesh()
+    x, _ = SpatialCoordinate(mesh)
+    M = FunctionSpace(mesh, "DG", 0)
+    return Function(M).interpolate(conditional(lt(x, 0.5), 1, 0))
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+@pytest.mark.parametrize("restrict", [True, False])
+def test_grid_sequence_uniform_refinement(restrict):
+    coarse_mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(coarse_mesh)
+    fine_mesh = UnitSquareMesh(16, 16)
+    estimate = laplace_eigenvalue(coarse_mesh, restrict, {"eps_grid_sequence": 2})
+    expected = laplace_eigenvalue(fine_mesh, restrict, {})
+    assert np.isclose(estimate, expected)
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+def test_grid_sequence_preserves_eigenfunction_output_space():
+    mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(mesh)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    bc = DirichletBC(V, 0, "on_boundary")
+    problem = LinearEigenproblem(inner(grad(u), grad(v)) * dx, bcs=bc)
+    solver = LinearEigensolver(problem, 1, solver_parameters={
+        "eps_target": 0,
+        "st_type": "sinvert",
+        "eps_grid_sequence": 1,
+    })
+    solver.solve()
+    uh, _ = solver.eigenfunction(0)
+    fine_mesh = uh.function_space().mesh()
+    expected = V.reconstruct(mesh=fine_mesh)
+    assert uh.function_space() == expected
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+def test_grid_sequence_marking_callback():
+    coarse_mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(coarse_mesh)
+    estimate = laplace_eigenvalue(coarse_mesh, False, {"eps_grid_sequence": 2},
+                                  marking_callback=mark_left_half)
+
+    fine_mesh = UnitSquareMesh(4, 4)
+    for _ in range(2):
+        M = FunctionSpace(fine_mesh, "DG", 0)
+        x, _ = SpatialCoordinate(fine_mesh)
+        markers = Function(M).interpolate(conditional(lt(x, 0.5), 1, 0))
+        fine_mesh = fine_mesh.refine_marked_elements(markers)
+    expected = laplace_eigenvalue(fine_mesh, False, {})
+    assert np.isclose(estimate, expected)
+
+
+@pytest.mark.skipslepc
+def test_grid_sequence_stops_when_marking_callback_returns_none():
+    mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(mesh)
+    estimate = laplace_eigenvalue(mesh, False, {"eps_grid_sequence": 2},
+                                  marking_callback=lambda ctx, eigenpairs: None)
+    expected = laplace_eigenvalue(mesh, False, {})
+    assert np.isclose(estimate, expected)
+
+
+@pytest.mark.skipslepc
+@pytest.mark.parallel(nprocs=[1, 3])
+def test_eigenvalue_adaptive_marker_estimate():
+    """The estimate equals the difference between the eigenvalue in the
+    space of one degree higher and the discrete eigenvalue."""
+    mesh = UnitSquareMesh(4, 4)
+    MeshHierarchy(mesh)
+    marker = EigenvalueAdaptiveMarker()
+    laplace_eigenvalue(mesh, False, {"eps_grid_sequence": 1, "eps_tol": 1e-12},
+                       marking_callback=marker)
+    estimate, = marker.estimates
+
+    V2 = FunctionSpace(mesh, "CG", 2)
+    u = TrialFunction(V2)
+    v = TestFunction(V2)
+    bc = DirichletBC(V2, 0, "on_boundary")
+    problem = LinearEigenproblem(inner(grad(u), grad(v)) * dx, bcs=bc,
+                                 bc_shift=666.0, restrict=False)
+    es = LinearEigensolver(problem, 1, solver_parameters={
+        "eps_gen_hermitian": None,
+        "eps_target": 0,
+        "st_type": "sinvert",
+        "eps_tol": 1e-12,
+    })
+    es.solve()
+    expected = es.eigenvalue(0) - estimate.goal
+    assert np.isclose(estimate.error_estimate, expected, rtol=1e-8)
