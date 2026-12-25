@@ -495,7 +495,8 @@ def test_tabulate_exterior_derivative_simplex(source, target, derivative, degree
     V = FunctionSpace(mesh, source, degree)
     W = FunctionSpace(mesh, target, degree)
     u = TrialFunction(V)
-    w, v = TrialFunction(W), TestFunction(W)
+    w = TrialFunction(W)
+    v = TestFunction(W)
 
     D = tabulate_exterior_derivative(V, W)
     M = assemble(inner(w, v) * dx).petscmat
