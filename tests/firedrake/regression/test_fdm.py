@@ -473,7 +473,8 @@ def test_tabulate_divergence_simplex(make_mesh, family):
     V = FunctionSpace(mesh, family, 1)
     Q = FunctionSpace(mesh, "DG", 0, variant="integral(0)")
     u = TrialFunction(V)
-    p, q = TrialFunction(Q), TestFunction(Q)
+    p = TrialFunction(Q)
+    q = TestFunction(Q)
 
     D = tabulate_exterior_derivative(V, Q)
     # The divergence of a contravariant Piola field scales by the inverse determinant.
