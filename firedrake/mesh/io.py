@@ -1,7 +1,12 @@
+from __future__ import annotations
+
 import os
+from typing import Any
 
 import numpy as np
-from pyop3.mpi import COMM_WORLD, temp_internal_comm
+import petsctools
+from petsctools import OptionsManager
+from pyop3.mpi import MPI, temp_internal_comm
 
 from firedrake.cython import dmcommon
 from firedrake.petsc import PETSc
@@ -9,47 +14,36 @@ from firedrake.mesh.topology import plex_from_cell_list
 
 
 @PETSc.Log.EventDecorator()
-def _from_gmsh(filename, comm=None):
-    """Read a Gmsh .msh file from `filename`.
+def _from_netgen(
+    ngmesh: Any, netgen_flags: dict, comm: MPI.Comm,
+) -> tuple[PETSc.DMPlex, Any]:
+    """Make the mesh and read the region names from a Netgen mesh.
 
-    Parameters
-    ----------
-    filename : str
-        The mesh filename.
-    comm : mpi4py.MPI.Comm | None
-        Optional communicator to build the mesh on (defaults to
-        COMM_WORLD).
-
-    Returns
-    -------
-    petsc4py.PETSc.DMPlex
-        The mesh topology.
+    Return the DMPlex and the Netgen mesh after the transformations that
+    ``netgen_flags`` specifies.
     """
-    comm = comm or COMM_WORLD
-    gmsh_plex = PETSc.DMPlex().createFromFile(filename, comm=comm)
+    from firedrake.netgen import FiredrakeMesh
 
-    return gmsh_plex
+    petsctools.cite("Betteridge2024")
+    with OptionsManager({"dm_plex_netgen_use_regions": True}, "").inserted_options():
+        mesh_map = FiredrakeMesh(ngmesh, netgen_flags, comm).meshMap
+    return mesh_map.petscPlex, mesh_map.ngMesh
 
 
 @PETSc.Log.EventDecorator()
-def _from_exodus(filename, comm):
-    """Read an Exodus .e or .exo file from `filename`.
+def _from_gmsh(filename: str, comm: MPI.Comm, geometric_dim: int | None) -> PETSc.DMPlex:
+    """Read the mesh and physical names from a Gmsh file."""
+    options = {"dm_plex_gmsh_use_regions": True, "dm_plex_gmsh_use_generic": True}
+    if geometric_dim is not None:
+        options["dm_plex_gmsh_spacedim"] = geometric_dim
+    with OptionsManager(options, "").inserted_options():
+        return PETSc.DMPlex().createFromFile(filename, comm=comm)
 
-    Parameters
-    ----------
-    filename : str
-        The mesh filename.
-    comm : mpi4py.MPI.Comm | None
-        Communicator to build the mesh on.
 
-    Returns
-    -------
-    petsc4py.PETSc.DMPlex
-        The mesh topology.
-    """
-    plex = PETSc.DMPlex().createExodusFromFile(filename, comm=comm)
-
-    return plex
+@PETSc.Log.EventDecorator()
+def _from_exodus(filename: str, comm: MPI.Comm) -> PETSc.DMPlex:
+    """Read the mesh and side set names from an Exodus file."""
+    return PETSc.DMPlex().createExodusFromFile(filename, comm=comm)
 
 
 @PETSc.Log.EventDecorator()

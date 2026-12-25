@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict, defaultdict
+from collections.abc import Mapping, Sequence
 import ctypes
 import dataclasses
 from functools import cached_property
@@ -18,7 +19,6 @@ import firedrake_rtree
 import numpy as np
 from numpy.typing import ArrayLike
 import petsctools
-from petsctools import OptionsManager
 import pyop3 as op3
 from pyop3.cache import cached_property_until
 from pyop3.mpi import COMM_WORLD, MPI, collective, temp_internal_comm
@@ -29,7 +29,7 @@ from firedrake import utils
 from firedrake.adjoint_utils import MeshGeometryMixin
 from firedrake.cython import dmcommon, rtree
 from firedrake.exceptions import CellOrientationError
-from firedrake.mesh.io import _from_cgns, _from_exodus, _from_gmsh, _from_triangle
+from firedrake.mesh.io import _from_cgns, _from_exodus, _from_gmsh, _from_netgen, _from_triangle
 from firedrake.mesh.topology import DISTRIBUTION_PARAMETERS_NOOP, MeshTopology, _generate_default_mesh_topology_name
 from firedrake.parameters import parameters
 from firedrake.petsc import PETSc
@@ -774,12 +774,20 @@ values from f.)"""
             Can use "Q" (degree 2) functions for 3D hex meshes until
             we support "HDiv Trace" elements on hex.
         label_value : int
-            The value used in the label.
+            The value to give to the selected entities. The entities that had
+            this value before the call will lose it.
         label_name : str | None
-            The name of the label to store entity selections.
+            The name of the label. The default is ``"Cell Sets"`` for cells
+            and ``"Face Sets"`` for facets. This string can be used as a
+            mesh subdomain name to select the entities with any value in the
+            label.
 
         Notes
         -----
+        This method changes the labels of this mesh. To keep this mesh
+        unchanged and mark the entities of a new mesh, use
+        :func:`~firedrake.mesh.submesh.RelabeledMesh`.
+
         All entities must live on the same topological dimension. Currently,
         one can only mark cell or facet entities.
         """
@@ -1165,6 +1173,8 @@ def Mesh(
     tolerance: float = 0.5,
     netgen_flags: dict | None = None,
     submesh_parent: MeshGeometry | None = None,
+    cell_subdomain_names: Mapping[str, int | Sequence[int]] | None = None,
+    facet_subdomain_names: Mapping[str, int | Sequence[int]] | None = None,
 ) -> MeshGeometry:
     """Construct a mesh object.
 
@@ -1177,6 +1187,9 @@ def Mesh(
         The mesh file name, a DMPlex object or a Netgen mesh object defining
         mesh topology.  See below for details on supported mesh
         formats.
+
+    Other Parameters
+    ----------------
     name : str
         Optional name of the mesh object.
     dim : int | None
@@ -1227,6 +1240,16 @@ def Mesh(
         The dictionary of flags to be passed to ngsPETSc. If not given,
         ``{"quad": False, "transform": None, "purify_to_tets": False}``
         is used.
+    cell_subdomain_names : collections.abc.Mapping[str, int | collections.abc.Sequence[int]] | None
+        A map from a mesh subdomain name to the integer cell subdomain id, or
+        the sequence of ids, to include in that subdomain. For example, with
+        ``{"fluid": 1, "solid": [2, 3]}``, the cells with subdomain id 2 or 3
+        can be selected with ``dx("solid")``.
+    facet_subdomain_names : collections.abc.Mapping[str, int | collections.abc.Sequence[int]] | None
+        A map from a mesh subdomain name to the integer facet subdomain id, or
+        the sequence of ids, to include in that subdomain. For example, with
+        ``{"walls": [1, 2]}``, the facets with subdomain id 1 or 2 can be
+        selected with ``DirichletBC(V, 0, "walls")``.
     submesh_parent : firedrake.mesh.geometry.MeshGeometry | None
         The mesh that this mesh is a submesh of. :func:`.Submesh` sets it.
 
@@ -1241,13 +1264,28 @@ def Mesh(
     are supported (determined, case insensitively, from the
     filename extension):
 
-    * GMSH: with extension `.msh`
+    * Gmsh: with extension `.msh`
     * Exodus: with extension `.e`, `.exo`
     * CGNS: with extension `.cgns`
     * Triangle: with extension `.node`
     * HDF5: with extension `.h5`, `.hdf5`
       (Can only load HDF5 files created by
       :meth:`~.CheckpointFile.save_mesh` method.)
+
+    A subdomain id can be an integer or a string. An integer refers to the
+    cells or facets marked with that integer. A mesh subdomain name, given as a
+    string, refers to the cells or facets in that subdomain. Names from the
+    mesh reader can be used as mesh subdomain names. Use
+    ``cell_subdomain_names`` and ``facet_subdomain_names`` to add cells and
+    facets to new or existing mesh subdomains. The names ``exterior_facets``,
+    ``interior_facets`` and ``firedrake_is_ghost`` cannot be used, because they
+    were reserved for internal use.
+
+    If ``meshfile`` is a coordinate field, its mesh topology will be shared
+    with the new mesh. If it is the coordinate field of an existing mesh,
+    that mesh will be returned. The mesh subdomain names will be stored on
+    the mesh topology, so they can also be used on every mesh that was
+    created from it.
 
     .. note::
 
@@ -1262,6 +1300,38 @@ def Mesh(
         reorder = parameters["reorder_meshes"]
     if distribution_parameters is None:
         distribution_parameters = {}
+    cell_subdomain_names = cell_subdomain_names or {}
+    facet_subdomain_names = facet_subdomain_names or {}
+
+    def add_subdomain_names(mesh: MeshGeometry) -> MeshGeometry:
+        """Add the selected cells and facets to the corresponding PETSc labels."""
+        dm = mesh.topology_dm
+        tdim = dm.getDimension()
+        for dim, source, names in ((tdim, dmcommon.CELL_SETS_LABEL, cell_subdomain_names),
+                                   (tdim - 1, dmcommon.FACE_SETS_LABEL, facet_subdomain_names)):
+            if not names:
+                continue
+            # Exclude points that PETSc added to complete the facet labels.
+            entities = PETSc.IS().createGeneral(
+                utils.safe_is_indices(dm.getStratumIS("depth", dim)),
+                comm=MPI.COMM_SELF,
+            )
+            for name, ids in names.items():
+                if not isinstance(name, str):
+                    raise TypeError(f"Expected a string as the mesh subdomain name, got {name!r}")
+                if name in MeshTopology._reserved_labels:
+                    raise ValueError(f"Mesh subdomain name {name!r} is reserved")
+                dm.createLabel(name)
+                label = dm.getLabel(name)
+                mesh.topology._label_version += 1
+                for sid in utils.as_tuple(ids):
+                    if not isinstance(sid, numbers.Integral):
+                        raise TypeError(f"Expected an integer subdomain id for {name!r}, got {sid!r}")
+                    points = dm.getStratumIS(source, sid)
+                    if points:
+                        label.insertIS(points.intersect(entities), sid)
+        return mesh
+
     if isinstance(meshfile, Path):
         meshfile = str(meshfile)
     if isinstance(meshfile, str) and \
@@ -1269,16 +1339,12 @@ def Mesh(
         from firedrake.output import CheckpointFile
 
         with CheckpointFile(meshfile, 'r', comm=comm) as afile:
-            return afile.load_mesh(name=name, reorder=reorder,
+            mesh = afile.load_mesh(name=name, reorder=reorder,
                                    distribution_parameters=distribution_parameters)
-    elif isinstance(meshfile, function.Function):
-        coordinates = meshfile.topological
-    elif isinstance(meshfile, function.CoordinatelessFunction):
-        coordinates = meshfile
-    else:
-        coordinates = None
-    if coordinates is not None:
-        return make_mesh_from_coordinates(coordinates, name)
+        return add_subdomain_names(mesh)
+    if isinstance(meshfile, (function.Function, function.CoordinatelessFunction)):
+        mesh = make_mesh_from_coordinates(meshfile.topological, name)
+        return add_subdomain_names(mesh)
 
     from_netgen = netgen and isinstance(meshfile, netgen.libngpy._meshing.Mesh)
 
@@ -1290,13 +1356,9 @@ def Mesh(
         if MPI.Comm.Compare(comm, plex.comm.tompi4py()) not in {MPI.CONGRUENT, MPI.IDENT}:
             raise ValueError("Communicator used to create `plex` must be at least congruent to the communicator used to create the mesh")
     elif from_netgen:
-        from firedrake.netgen import FiredrakeMesh
-
-        petsctools.cite("Betteridge2024")
         if netgen_flags is None:
             netgen_flags = {"quad": False, "transform": None, "purify_to_tets": False}
-        netgen_firedrake_mesh = FiredrakeMesh(meshfile, netgen_flags, comm)
-        plex = netgen_firedrake_mesh.meshMap.petscPlex
+        plex, netgen_mesh = _from_netgen(meshfile, netgen_flags, comm)
         plex.setName(_generate_default_mesh_topology_name(name))
 
     else:
@@ -1306,18 +1368,21 @@ def Mesh(
         elif ext.lower() == '.cgns':
             plex = _from_cgns(meshfile, comm)
         elif ext.lower() == '.msh':
-            if dim is not None:
-                opts = {"dm_plex_gmsh_spacedim": dim}
-            else:
-                opts = {}
-            opts = OptionsManager(opts, "")
-            with opts.inserted_options():
-                plex = _from_gmsh(meshfile, comm)
+            plex = _from_gmsh(meshfile, comm, dim)
         elif ext.lower() == '.node':
             plex = _from_triangle(meshfile, dim, comm)
         else:
             raise RuntimeError(f"Mesh file {meshfile} has unknown format '{ext[1:]}'.")
         plex.setName(_generate_default_mesh_topology_name(name))
+
+    if from_netgen or isinstance(meshfile, str):
+        # Check for conflicts collectively because the mesh has not yet been
+        # distributed and only the root rank may have the imported labels.
+        reserved = MeshTopology._facet_and_ghost_labels
+        with temp_internal_comm(comm) as icomm:
+            if icomm.allreduce(any(plex.hasLabel(name) for name in reserved), op=MPI.LOR):
+                raise ValueError(f"Mesh contains one of the reserved subdomain names {sorted(reserved)}")
+
     # Create mesh topology
     topology = MeshTopology(plex, name=plex.getName(), reorder=reorder,
                             distribution_parameters=distribution_parameters,
@@ -1328,7 +1393,7 @@ def Mesh(
     mesh = make_mesh_from_mesh_topology(topology, name)
 
     if from_netgen:
-        mesh.netgen_mesh = netgen_firedrake_mesh.meshMap.ngMesh
+        mesh.netgen_mesh = netgen_mesh
         mesh.netgen_flags = netgen_flags
 
         # Curve the mesh, if requested
@@ -1357,4 +1422,5 @@ def Mesh(
 
     mesh.submesh_parent = submesh_parent
     mesh._tolerance = tolerance
-    return mesh
+
+    return add_subdomain_names(mesh)

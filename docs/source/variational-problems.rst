@@ -524,6 +524,37 @@ an iterable of literal constants:
 
    bc = DirichletBC(V, (1.0, 2.0), 1)
 
+A subdomain id can be an integer or a string. An integer refers to the
+cells or facets marked with that integer. A mesh subdomain name, given
+as a string, refers to the cells or facets in that subdomain. For
+example, if both cells and facets were marked as ``"region"``, the cells
+can be selected with ``dx("region")`` and the exterior facets with
+``ds("region")``. Each cell or facet will be counted once, even if it
+was marked with several integers.
+
+Names from the mesh reader can be used as mesh subdomain names. To add
+other names, pass ``cell_subdomain_names`` or ``facet_subdomain_names``
+to :func:`~.Mesh` or to a utility mesh. Each argument must be a map from
+a mesh subdomain name to an integer marker or a sequence of integer
+markers:
+
+.. literalinclude:: ../../tests/firedrake/regression/test_bcs.py
+   :language: python3
+   :dedent:
+   :start-after: [test_dirichletbc_facet_subdomain_names 1]
+   :end-before: [test_dirichletbc_facet_subdomain_names 2]
+
+You can then use the name instead of the integer markers:
+
+.. literalinclude:: ../../tests/firedrake/regression/test_bcs.py
+   :language: python3
+   :dedent:
+   :start-after: [test_dirichletbc_facet_subdomain_names 3]
+   :end-before: [test_dirichletbc_facet_subdomain_names 4]
+
+Mesh subdomain names can also be used in integration measures, for example
+``ds("vertical")``.
+
 Strong boundary conditions are applied in the solve by passing a list
 of boundary condition objects:
 

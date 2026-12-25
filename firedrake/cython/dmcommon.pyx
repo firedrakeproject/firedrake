@@ -2,7 +2,7 @@
 
 # Utility functions common to all DMs used in Firedrake
 import enum
-from collections.abc import Sequence, Iterable
+from collections.abc import Iterable
 from numbers import Integral
 
 import cython
@@ -12,7 +12,7 @@ from mpi4py import MPI
 import ufl
 import firedrake
 from firedrake.petsc import PETSc
-from firedrake.utils import IntType, ScalarType
+from firedrake.utils import IntType, ScalarType, as_tuple, safe_is_indices
 from finat.element_factory import as_fiat_cell
 
 # ---
@@ -22,6 +22,7 @@ from libc.stdlib cimport qsort
 
 cimport numpy as np
 cimport mpi4py.MPI as MPI
+from mpi4py.libmpi cimport MPI_COMM_SELF
 cimport petsc4py.PETSc as PETSc
 
 np.import_array()
@@ -1678,29 +1679,106 @@ def entity_orientations(mesh, np.ndarray cell_closure):
     return np.asarray(entity_orientations)
 
 
-def get_boundary_set_points(dm: PETSc.DM, boundary_set: Iterable, extruded: bool) -> PETSc.IS:
-    """Return the points in the DM that match the boundary set."""
-    points = PETSc.IS().createGeneral(np.empty(0, dtype=IntType), comm=MPI.COMM_SELF)
-    for marker in boundary_set:
-        if marker == "on_boundary":
-            if extruded:
-                marker_pointss = [dm.getStratumIS("base_exterior_facets", 1)]
-            else:
-                marker_pointss = [dm.getStratumIS("exterior_facets", 1)]
-        elif marker == "top":
-            assert extruded
-            marker_pointss = [dm.getStratumIS("exterior_facets_top", 1)]
-        elif marker == "bottom":
-            assert extruded
-            marker_pointss = [dm.getStratumIS("exterior_facets_bottom", 1)]
-        elif isinstance(marker, tuple | list):
-            marker_pointss = [dm.getStratumIS(FACE_SETS_LABEL, i) for i in marker]
-        else:
-            marker_pointss = [dm.getStratumIS(FACE_SETS_LABEL, marker)]
+cpdef PETSc.IS get_label_points(PETSc.DM dm, str name):
+    """Return the union of the strata of a label.
 
-        for marker_points in marker_pointss:
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The mesh that contains the label.
+    name : str
+        The name of the label.
+
+    Returns
+    -------
+    petsc4py.PETSc.IS
+        The local points that have at least one value in the label.
+    """
+    cdef:
+        DMLabel label
+        PETSc.IS values = PETSc.IS()
+        PETSc.IS points = PETSc.IS()
+        PETSc.PetscIS *strata = NULL
+        const PetscInt *ids = NULL
+        PetscInt i, n
+
+    CHKERR(DMGetLabel(dm.dm, name.encode(), &label))
+    if label == NULL:
+        raise ValueError(f"Subdomain {name!r} not found in the mesh")
+    CHKERR(DMLabelGetValueIS(label, &values.iset))
+    CHKERR(ISGetLocalSize(values.iset, &n))
+    CHKERR(ISGetIndices(values.iset, &ids))
+    try:
+        CHKERR(PetscCalloc1(n, &strata))
+        for i in range(n):
+            CHKERR(DMLabelGetStratumIS(label, ids[i], &strata[i]))
+        CHKERR(ISConcatenate(MPI_COMM_SELF, n, strata, &points.iset))
+    finally:
+        CHKERR(ISRestoreIndices(values.iset, &ids))
+        if strata != NULL:
+            for i in range(n):
+                CHKERR(ISDestroy(&strata[i]))
+            CHKERR(PetscFree(strata))
+
+    # Count each point once even if it belongs to several strata.
+    CHKERR(ISSortRemoveDups(points.iset))
+    return points
+
+
+def get_boundary_set_points(
+    dm: PETSc.DM,
+    boundary_set: Iterable[int | str | tuple[int | str, ...]],
+    extruded: bool,
+) -> PETSc.IS:
+    """Return the points in the closure of the selected facets.
+
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The mesh that contains the facets.
+    boundary_set : collections.abc.Iterable[int | str | tuple[int | str, ...]]
+        The facets to select. An integer refers to the facets marked with that
+        integer. A mesh subdomain name, given as a string, refers to the facets
+        with any value in the label of that name. A tuple refers to the union of
+        its entries.
+    extruded : bool
+        Whether the mesh is extruded.
+
+    Returns
+    -------
+    petsc4py.PETSc.IS
+        The local points in the closure.
+    """
+    points = PETSc.IS().createGeneral([], comm=MPI.COMM_SELF)
+    named = None
+    for markers in boundary_set:
+        for marker in as_tuple(markers):
+            if marker == "on_boundary":
+                name = "base_exterior_facets" if extruded else "exterior_facets"
+                marker_points = dm.getStratumIS(name, 1)
+            elif marker in ("top", "bottom"):
+                assert extruded
+                marker_points = dm.getStratumIS(f"exterior_facets_{marker}", 1)
+            elif isinstance(marker, str):
+                marked = get_label_points(dm, marker)
+                named = marked if named is None else named.union(marked)
+                continue
+            else:
+                marker_points = dm.getStratumIS(FACE_SETS_LABEL, marker)
             if marker_points:
                 points = points.union(marker_points)
+
+    if named is not None:
+        # Select facets before completion so that cells and isolated
+        # vertices in the same label cannot constrain extra nodes.
+        facets = PETSc.IS().createGeneral(
+            safe_is_indices(dm.getStratumIS("depth", dm.getDimension() - 1)),
+            comm=MPI.COMM_SELF,
+        )
+        closure = PETSc.DMLabel().create("boundary", comm=dm.comm)
+        closure.setStratumIS(1, named.intersect(facets))
+        dm.labelComplete(closure)
+        points = points.union(closure.getStratumIS(1))
     return points
 
 
@@ -1816,8 +1894,8 @@ def facet_closure_nodes(V, sub_domain):
     ----------
     V : firedrake.functionspaceimpl.WithGeometry
         The function space.
-    sub_domain : tuple[int, ...] | str
-        A tuple of mesh markers selecting the facets, or
+    sub_domain : tuple[int | str, ...] | str
+        A tuple of mesh markers or mesh subdomain names selecting the facets, or
         the magic string "on_boundary" indicating the entire boundary.
 
     Returns
@@ -3933,20 +4011,16 @@ def submesh_create(PETSc.DM dm,
         See :func:`~firedrake.mesh.submesh.Submesh`.
     label_name : str | None
         Name of the label, or `None` to select every cell.
-    subdomain_id : int | collections.abc.Sequence[int] | None
-        Values in the label, unused if ``label_name`` is `None`.
+    subdomain_id : int | str | tuple[int | str, ...] | None
+        The points to include in the submesh. An integer refers to the points
+        with that value in the label ``label_name``. A mesh subdomain name,
+        given as a string, refers to the points with any value in the label of
+        that name. A tuple refers to the union of its entries.
     ignore_label_halo : bool
         If labeled points in the halo are ignored.
     comm : mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None
         An optional sub-communicator to define the submesh.
     """
-    cdef:
-        PETSc.IS points, subpoints
-        PETSc.DMLabel label, temp_label
-        char *temp_label_name = <char *>"firedrake_submesh_temp_label"
-        PetscInt pStart, pEnd, p, i, stratum_size = 0, label_value = 1
-        const PetscInt *stratum_indices = NULL
-
     # Parse default subdim, label_name, and subdomain_id
     dim = dm.getDimension()
     if subdomain_id == "on_boundary":
@@ -3977,52 +4051,32 @@ def submesh_create(PETSc.DM dm,
         elif subdim == dim - 1:
             label_name = FACE_SETS_LABEL
 
-    # Cast subdomain_id into an iterable
-    if isinstance(subdomain_id, str) or not isinstance(subdomain_id, Sequence):
-        subdomain_id = (subdomain_id,)
-    # Take the union of the all the label values
-    label = dm.getLabel(label_name)
-    points = PETSc.IS()
-    for sub in subdomain_id:
+    points = PETSc.IS().createGeneral([], comm=MPI.COMM_SELF)
+    for sub in as_tuple(subdomain_id):
         if isinstance(sub, Integral):
-            subpoints = label.getStratumIS(sub)
+            subpoints = dm.getStratumIS(label_name, sub)
         elif sub == "on_boundary":
             subpoints = dm.getStratumIS("exterior_facets", 1)
+        elif isinstance(sub, str):
+            subpoints = get_label_points(dm, sub)
         else:
             raise ValueError(f"Submesh construction got invalid subdomain_id {sub}.")
-        if not subpoints:
-            # The stratum is empty on this rank, and PETSc then returns a
-            # NULL IS, which IS.union cannot take.
-            continue
-        if points:
+        if subpoints:
             points = points.union(subpoints)
-        else:
-            points = subpoints
-    # Create temp_label that contains no lower-dimensional points.
-    dm.createLabel(temp_label_name)
-    temp_label = dm.getLabel(temp_label_name)
-    if points:
-        CHKERR(ISGetSize(points.iset, &stratum_size))
-    if stratum_size > 0:
-        CHKERR(ISGetIndices(points.iset, &stratum_indices))
-        CHKERR(DMPlexGetDepthStratum(dm.dm, subdim, &pStart, &pEnd))
-        for i in range(stratum_size):
-            p = stratum_indices[i]
-            # Only include points on the submesh topological dimension,
-            # culling all lower-dimensional points.
-            if pStart <= p < pEnd:
-                CHKERR(DMLabelSetValue(<DMLabel>temp_label.dmlabel, p, label_value))
-        CHKERR(ISRestoreIndices(points.iset, &stratum_indices))
-    # Make submesh using temp_label.
-    subdm, ownership_transfer_sf = dm.filter(label=temp_label,
-                                             value=label_value,
+
+    # Filter on a separate label so that the parent retains all its marks.
+    entities = PETSc.IS().createGeneral(
+        safe_is_indices(dm.getStratumIS("depth", subdim)),
+        comm=MPI.COMM_SELF,
+    )
+    selection = PETSc.DMLabel().create("submesh", comm=dm.comm)
+    selection.setStratumIS(1, points.intersect(entities))
+    subdm, ownership_transfer_sf = dm.filter(label=selection,
+                                             value=1,
                                              ignoreHalo=ignore_label_halo,
                                              sanitizeSubMesh=PETSC_TRUE,
                                              comm=comm)
 
-    # Destroy temp_label.
-    dm.removeLabel(temp_label_name)
-    subdm.removeLabel(temp_label_name)
     submesh_update_facet_labels(dm, subdm)
     submesh_correct_entity_classes(dm, subdm, ownership_transfer_sf)
 

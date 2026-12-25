@@ -40,8 +40,15 @@ class BCBase:
         The :class:`.FunctionSpace` on which the boundary condition
         should be applied.
     sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
-        The integer id(s) of the boundary region over which the
-        boundary condition should be applied. The string "on_boundary" may be used
+        The facets on which to apply the boundary condition. An integer refers
+        to the facets marked with that integer. A mesh subdomain name, given as
+        a string, refers to the facets in that subdomain. Names from the mesh
+        reader can be used as mesh subdomain names. An iterable refers to the
+        union of its entries. A tuple of integers can be used as an entry to
+        select only the nodes shared by the facets marked with each integer.
+        For example, ``[1, 3]`` refers to two sides of a square, and
+        ``[(1, 3)]`` refers to the corner between them.
+        The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on
         the top and bottom boundaries of the extruded mesh respectively.
@@ -156,41 +163,24 @@ class BCBase:
                     bcnodes = np.setdiff1d(bcnodes, deriv_ids)
             return bcnodes
 
-        # 'subdomain_id' has the form
+        # 'self.sub_domain' has the form
         #
         #     (A, B, C)
         #
-        # where each entry is either itself a tuple or a string. For instance
+        # where each entry is an integer, a string, or a tuple of integers. For instance
         # 'A' may be
         #
         #     (1, 2, 3)
         #
         # or a special string like "on_boundary".
         #
-        # The points constrained by the boundary condition is the *intersection
+        # The points constrained by the boundary condition are the *intersection
         # of the inner entries* (e.g. 1 ∩ 2 ∩ 3), but the *union of the outer
         # entries* (e.g. A ∪ B ∪ C).
-        sub_d = (self.sub_domain,) if isinstance(self.sub_domain, str) else as_tuple(self.sub_domain)
-        sub_d = [s if isinstance(s, str) else as_tuple(s) for s in sub_d]
         bcnodes = []
-        for s in sub_d:
-            if isinstance(s, str):
-                bcnodes.append(hermite_stride(self._function_space.boundary_nodes(s)))
-            else:
-                # s is of one of the following formats:
-                # facet: (i, )
-                # edge: (i, j)
-                # vertex: (i, j, k)
-                # take intersection of facet nodes, and add it to bcnodes
-                # i, j, k can also be strings.
-                bcnodes1 = []
-                for ss in s:
-                    # intersection of facets
-                    # Edge conditions have only been tested with Lagrange elements.
-                    # Need to expand the list.
-                    bcnodes1.append(hermite_stride(self._function_space.boundary_nodes(ss)))
-                bcnodes1 = reduce(np.intersect1d, bcnodes1)
-                bcnodes.append(bcnodes1)
+        for s in self.sub_domain:
+            facet_nodes = [hermite_stride(V.boundary_nodes(marker)) for marker in utils.as_tuple(s)]
+            bcnodes.append(reduce(np.intersect1d, facet_nodes))
         bcnodes = np.unique(np.concatenate(bcnodes))
 
         with temp_internal_comm(self._function_space.mesh().comm) as icomm:
@@ -325,8 +315,15 @@ class DirichletBC(BCBase, DirichletBCMixin):
         ``V`` or a UFL expression that can be interpolated or projected into
         ``V``. Numeric literals and sequences are converted to UFL expressions.
     sub_domain : int | str | collections.abc.Iterable[int | str | tuple[int, ...]]
-        The integer id(s) of the boundary region over which the
-        boundary condition should be applied. The string "on_boundary" may be used
+        The facets on which to apply the boundary condition. An integer refers
+        to the facets marked with that integer. A mesh subdomain name, given as
+        a string, refers to the facets in that subdomain. Names from the mesh
+        reader can be used as mesh subdomain names. An iterable refers to the
+        union of its entries. A tuple of integers can be used as an entry to
+        select only the nodes shared by the facets marked with each integer.
+        For example, ``[1, 3]`` refers to two sides of a square, and
+        ``[(1, 3)]`` refers to the corner between them.
+        The string "on_boundary" may be used
         to indicate all of the boundaries of the domain. In the case of extrusion
         the ``top`` and ``bottom`` strings are used to flag the bcs application on
         the top and bottom boundaries of the extruded mesh respectively.
