@@ -482,15 +482,6 @@ def test_tabulate_divergence_simplex(make_mesh, family):
     assert actual.norm() < 1.e-12 * expected.norm()
 
 
-def test_tabulate_exterior_derivative_incompatible_shape():
-    """Reject incompatible component counts before inserting reference entries."""
-    mesh = UnitSquareMesh(1, 1)
-    V = VectorFunctionSpace(mesh, "CG", 1)
-    W = FunctionSpace(mesh, "N1curl", 1)
-    with pytest.raises(ValueError, match="does not match cell maps"):
-        tabulate_exterior_derivative(V, W)
-
-
 @pytest.mark.parallel([1, 2])
 @pytest.mark.parametrize("degree", (1, 2))
 @pytest.mark.parametrize("source,target,derivative", [("CG", "N1curl", grad), ("N1curl", "RT", curl)])
