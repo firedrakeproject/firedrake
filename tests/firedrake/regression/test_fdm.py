@@ -3,6 +3,7 @@ import numpy
 from firedrake import *
 from pyop3.pyop2_utils import as_tuple
 from firedrake.petsc import DEFAULT_DIRECT_SOLVER
+from firedrake.preconditioners.fdm import tabulate_exterior_derivative
 
 
 ksp = {
@@ -360,11 +361,38 @@ def test_ipdg_direct_solver(fs):
         assert norm(u_exact-uh, "H1") < 1.0E-8
 
 
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("shape", ((2,), (2, 2), (2, 3)))
+def test_fdm_tensor_components(shape):
+    """Compare the FDM operator with a separately weighted Riesz map for each component."""
+    mesh = UnitSquareMesh(2, 2, quadrilateral=True)
+    V = TensorFunctionSpace(mesh, "Q", 2, variant="fdm", shape=shape)
+    u, v = TrialFunction(V), TestFunction(V)
+    weights = Constant(numpy.arange(1, numpy.prod(shape) + 1).reshape(shape))
+    weighted_u = elem_mult(weights, u)
+    a = (inner(grad(weighted_u), grad(v)) + inner(weighted_u, v)) * dx
+
+    exact = Function(V).assign(1)
+    uh = Function(V)
+    problem = LinearVariationalProblem(a, action(a, exact), uh)
+    solver = LinearVariationalSolver(problem, solver_parameters={
+        "ksp_type": "preonly",
+        "pc_type": "python",
+        "pc_python_type": "firedrake.FDMPC",
+        "fdm_pc_type": "none",
+    })
+    solver.solve()
+    _, P = solver.snes.ksp.pc.getPythonContext().pc.getOperators()
+    expected = assemble(a).petscmat
+    error = P.copy()
+    error.axpy(-1, expected)
+    assert error.norm() < 1.e-12 * expected.norm()
+
+
 @pytest.mark.parallel(nprocs=2)
 @pytest.mark.parametrize("mat_type", ("aij",))
 @pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])
 def test_tabulate_gradient(mesh, variant, degree, mat_type):
-    from firedrake.preconditioners.fdm import tabulate_exterior_derivative
     tdim = mesh.topological_dimension
     family = {1: "DG", 2: "RTCE", 3: "NCE"}[tdim]
 
@@ -386,7 +414,6 @@ def test_tabulate_gradient(mesh, variant, degree, mat_type):
 @pytest.mark.parametrize("mat_type", ("aij",))
 @pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])
 def test_tabulate_curl(mesh, variant, degree, mat_type):
-    from firedrake.preconditioners.fdm import tabulate_exterior_derivative
     tdim = mesh.topological_dimension
     family1 = {1: "CG", 2: "CG", 3: "NCE"}[tdim]
     family2 = {1: "DG", 2: "RTCF", 3: "NCF"}[tdim]
@@ -409,7 +436,6 @@ def test_tabulate_curl(mesh, variant, degree, mat_type):
 @pytest.mark.parametrize("mat_type", ("aij", "is"))
 @pytest.mark.parametrize("variant,degree", [("spectral", 1), ("spectral", 4), ("integral", 4), ("fdm", 4)])
 def test_tabulate_divergence(mesh, variant, degree, mat_type):
-    from firedrake.preconditioners.fdm import tabulate_exterior_derivative
     tdim = mesh.topological_dimension
     family = {1: "CG", 2: "RTCF", 3: "NCF"}[tdim]
 
@@ -428,3 +454,54 @@ def test_tabulate_divergence(mesh, variant, degree, mat_type):
     Dref.axpy(-1, Dij)
     _, _, vals = Dref.getValuesCSR()
     assert numpy.allclose(vals, 0)
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("family", ("MTW", "RT"))
+@pytest.mark.parametrize("make_mesh", [
+    pytest.param(lambda: UnitSquareMesh(2, 2), id="triangle"),
+    pytest.param(lambda: UnitCubeMesh(1, 1, 1), id="tetrahedron"),
+])
+def test_tabulate_divergence_simplex(make_mesh, family):
+    """Compare the reference divergence with assembly on sheared simplices."""
+    mesh = make_mesh()
+    transform = numpy.eye(mesh.geometric_dimension)
+    transform[0, 0] = 2
+    transform[0, 1] = 1/3
+    transform[1, 1] = 1/2
+    mesh.coordinates.interpolate(dot(Constant(transform), SpatialCoordinate(mesh)))
+    V = FunctionSpace(mesh, family, 1)
+    Q = FunctionSpace(mesh, "DG", 0, variant="integral(0)")
+    u = TrialFunction(V)
+    p = TrialFunction(Q)
+    q = TestFunction(Q)
+
+    D = tabulate_exterior_derivative(V, Q)
+    # The divergence of a contravariant Piola field scales by the inverse determinant.
+    M = assemble(inner(p / JacobianDeterminant(mesh), q) * dx).petscmat
+    expected = assemble(inner(div(u), q) * dx).petscmat
+    actual = M.matMult(D)
+    actual.axpy(-1, expected)
+    assert actual.norm() < 1.e-12 * expected.norm()
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("degree", (1, 2))
+@pytest.mark.parametrize("source,target,derivative", [("CG", "N1curl", grad), ("N1curl", "RT", curl)])
+def test_tabulate_exterior_derivative_simplex(source, target, derivative, degree):
+    """Compare reference gradients and curls with assembly on sheared tetrahedra."""
+    mesh = UnitCubeMesh(1, 1, 1)
+    x, y, z = SpatialCoordinate(mesh)
+    mesh.coordinates.interpolate(as_vector([2*x + y/3, y/2, z]))
+    V = FunctionSpace(mesh, source, degree)
+    W = FunctionSpace(mesh, target, degree)
+    u = TrialFunction(V)
+    w = TrialFunction(W)
+    v = TestFunction(W)
+
+    D = tabulate_exterior_derivative(V, W)
+    M = assemble(inner(w, v) * dx).petscmat
+    expected = assemble(inner(derivative(u), v) * dx).petscmat
+    actual = M.matMult(D)
+    actual.axpy(-1, expected)
+    assert actual.norm() < 1.e-12 * expected.norm()

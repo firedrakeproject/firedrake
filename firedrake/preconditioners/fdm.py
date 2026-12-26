@@ -685,16 +685,21 @@ class FDMPC(PCBase):
 
     @cached_property
     def _element_mass_matrix(self):
+        """Return the block mass matrix for field values and their exterior derivatives."""
         Z = self.coefficients["cell"].function_space()
-        shape = (sum(V.finat_element.space_dimension() for V in Z),) + Z[0].shape
-        data = numpy.ones(shape, dtype=PETSc.RealType)
-        shape += (1,) * (3-len(shape))
-        nrows = shape[0] * shape[1]
+        ndofs = sum(V.finat_element.space_dimension() for V in Z)
+        # Each field component contributes one row per degree of freedom.
+        # The coefficient stores either the diagonal or the full block.
+        bsize = self.V[0].block_size
+        width = Z[0].block_size // bsize
+        nrows = ndofs * bsize
         ai = numpy.arange(nrows+1, dtype=PETSc.IntType)
-        aj = numpy.tile(ai[:-1].reshape((-1, shape[1])), (1, shape[2]))
-        if shape[2] > 1:
-            ai *= shape[2]
-            data = numpy.tile(numpy.eye(shape[2], dtype=data.dtype), shape[:1] + (1,)*(len(shape)-1))
+        aj = numpy.tile(ai[:-1].reshape((-1, bsize)), (1, width))
+        if width > 1:
+            ai *= width
+            data = numpy.tile(numpy.eye(width, dtype=PETSc.RealType), (ndofs, 1, 1))
+        else:
+            data = numpy.ones(nrows, dtype=PETSc.RealType)
         return PETSc.Mat().createAIJ((nrows, nrows), csr=(ai, aj, data), comm=COMM_SELF)
 
     @cached_property
@@ -1790,8 +1795,32 @@ def allocate_matrix(preallocator, mat_type, on_diag=False, allow_repeated=False)
 
 
 def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="aij", allow_repeated=False):
-    """Tabulate exterior derivative: Vc -> Vf as an explicit sparse matrix.
-       Works for any tensor-product basis. These are the same matrices one needs for HypreAMS and friends."""
+    """Tabulate the exterior derivative as a sparse matrix.
+
+    Parameters
+    ----------
+    Vc, Vf : firedrake.functionspaceimpl.WithGeometry
+        Source and target spaces of consecutive form degrees.
+    cbcs, fbcs : collections.abc.Sequence[firedrake.bcs.DirichletBC]
+        Boundary conditions on the source and target spaces.
+    comm : mpi4py.MPI.Comm | None
+        Communicator for the matrix. The default is the target space communicator.
+    mat_type : str
+        PETSc matrix type.
+    allow_repeated : bool
+        Whether a MATIS matrix can have repeated local degrees of freedom.
+
+    Returns
+    -------
+    petsc4py.PETSc.Mat
+        Matrix that maps source coefficients to target coefficients.
+
+    Raises
+    ------
+    ValueError
+        If the form degrees are not consecutive or the reference matrix
+        dimensions do not match the numbers of local degrees of freedom.
+    """
     if comm is None:
         comm = Vf.comm
 
@@ -1803,7 +1832,7 @@ def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="
     if Vf.mesh().ufl_cell().is_simplex:
         c0 = ec.fiat_equivalent
         f1 = ef.fiat_equivalent
-        derivative = {ufl.H1: "grad", ufl.HCurl: "curl", ufl.HDiv: "div"}[Vc.ufl_element().sobolev_space]
+        derivative = {"affine": "grad", "covariant piola": "curl", "contravariant piola": "div"}[ec.mapping]
         Dhat = petsc_sparse(evaluate_dual(c0, f1, derivative), comm=COMM_SELF)
     else:
         elements = sorted(get_base_elements(ec), key=lambda e: e.formdegree)
@@ -1839,6 +1868,11 @@ def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="
     if mat_type != "is":
         allow_repeated = False
     spaces = (Vf, Vc)
+    shape = Dhat.getSize()
+    expected = tuple(V.finat_element.space_dimension() * V.block_size for V in spaces)
+    if shape != expected:
+        raise ValueError(f"Reference derivative shape {shape} does not match cell maps {expected}.")
+
     bcs = (fbcs, cbcs)
     lgmaps = tuple(V.lgmap(bcs) for V, bcs in zip(spaces, bcs))
     indices_acc = tuple(mask_local_indices(V, lgmap, allow_repeated) for V, lgmap in zip(spaces, lgmaps))
@@ -2813,7 +2847,7 @@ def evaluate_dual(source, target, derivative=None):
         if derivative == "curl":
             d = B.shape[1]
             idx = ((i, j) for i in reversed(range(d)) for j in reversed(range(i+1, d)))
-            B = numpy.stack([((-1)**k) * (B[:, i, j, :] - B[:, j, i, :])
+            B = numpy.stack([((-1)**k) * (B[:, j, i, :] - B[:, i, j, :])
                              for k, (i, j) in enumerate(idx)], axis=1)
         elif derivative == "div":
             B = numpy.trace(B, axis1=1, axis2=2)
