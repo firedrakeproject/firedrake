@@ -1801,9 +1801,9 @@ def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="
     ----------
     Vc, Vf : firedrake.functionspaceimpl.WithGeometry
         Source and target spaces of consecutive form degrees.
-    cbcs, fbcs : collections.abc.Sequence of firedrake.DirichletBC
+    cbcs, fbcs : collections.abc.Sequence[firedrake.bcs.DirichletBC]
         Boundary conditions on the source and target spaces.
-    comm : mpi4py.MPI.Comm, optional
+    comm : mpi4py.MPI.Comm | None
         Communicator for the matrix. The default is the target space communicator.
     mat_type : str
         PETSc matrix type.
@@ -1832,9 +1832,6 @@ def tabulate_exterior_derivative(Vc, Vf, cbcs=(), fbcs=(), comm=None, mat_type="
     if Vf.mesh().ufl_cell().is_simplex:
         c0 = ec.fiat_equivalent
         f1 = ef.fiat_equivalent
-        # The reference mapping determines the derivative. For example, the
-        # Mardal-Tai-Winther element uses the contravariant Piola mapping
-        # even though its Sobolev space is H1.
         derivative = {"affine": "grad", "covariant piola": "curl", "contravariant piola": "div"}[ec.mapping]
         Dhat = petsc_sparse(evaluate_dual(c0, f1, derivative), comm=COMM_SELF)
     else:
