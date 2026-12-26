@@ -515,12 +515,13 @@ class Function(ufl.Coefficient, FunctionMixin):
         ----------
         expr : ufl.core.expr.Expr
             Expression to be assigned.
-        subset : pyop3.index_tree.tree.Index | None
-            Subset of nodes to assign to.
+        subset : pyop3.index_tree.tree.Index | firedrake.mesh.topology.MeshLoopIndex | int | None
+            A node subset, a loop over cells, or a cell subdomain ID.
+            A cell selection includes all nodes of those cells, including
+            nodes that they share with unselected cells.
         allow_missing_dofs : bool
             Permit assignment between objects with mismatching nodes. If `True` then
             assignee nodes with no matching assigner nodes are ignored.
-            Only significant if assigning across submeshes.
 
         Returns
         -------
@@ -529,8 +530,11 @@ class Function(ufl.Coefficient, FunctionMixin):
 
         Notes
         -----
-        expr may only contain :class:`Function` s on the same :class:`.WithGeometry` as the
-        assignee :class:`Function` or those on the similar spaces on submeshes.
+        The operands can use restrictions of the same element on related
+        meshes. Each operand contributes zero at nodes that it omits.
+        If no operand covers a selected node, set ``allow_missing_dofs=True``
+        to keep its current value.
+
         Similar functionality is available for the augmented assignment
         operators `+=`, `-=`, `*=` and `/=`. For example, if ``f`` and ``g`` are
         both Functions on the same :class:`.FunctionSpace` then::

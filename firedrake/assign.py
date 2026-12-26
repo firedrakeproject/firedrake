@@ -22,6 +22,8 @@ from firedrake.cofunction import Cofunction
 from firedrake.constant import Constant
 from firedrake.function import Function
 from firedrake.functionspaceimpl import WithGeometryBase, is_mixed
+from firedrake.mesh import MeshLoopIndex
+from firedrake.pack import pack
 from firedrake.petsc import PETSc
 from firedrake.ufl_expr import extract_domains
 from firedrake.utils import IntType
@@ -201,8 +203,8 @@ class Assigner:
         Function or cofunction being assigned to.
     expression : ufl.core.expr.Expr | ufl.form.BaseForm
         Expression to be assigned.
-    subset : pyop3.index_tree.tree.Slice | types.EllipsisType
-        Subset to apply the assignment over.
+    subset : pyop3.index_tree.tree.Slice | firedrake.mesh.topology.MeshLoopIndex | int | types.EllipsisType
+        A node subset, a loop over cells, or a cell subdomain ID.
     mode : firedrake.assign.AssignmentMode
         The assignment mode (standard, iadd, isub, imul or idiv).
     allow_missing_dofs : bool
@@ -213,7 +215,7 @@ class Assigner:
         self,
         assignee: Function | Cofunction,
         expression: ufl.core.expr.Expr | ufl.form.BaseForm,
-        subset: op3.Slice | types.EllipsisType = Ellipsis,
+        subset: op3.Slice | MeshLoopIndex | int | types.EllipsisType = Ellipsis,
         *,
         mode: AssignmentMode = AssignmentMode.STANDARD,
         allow_missing_dofs: bool = False,
@@ -434,7 +436,7 @@ def assignment_subset(subset: Any, V: WithGeometryBase) -> op3.Slice | types.Ell
     Parameters
     ----------
     subset : object
-        The subset of nodes to update.
+        A node subset, a loop over cells, or a cell subdomain ID.
     V : firedrake.functionspaceimpl.WithGeometryBase
         The space of the assignee.
 
@@ -443,6 +445,12 @@ def assignment_subset(subset: Any, V: WithGeometryBase) -> op3.Slice | types.Ell
     pyop3.index_tree.tree.Slice | types.EllipsisType
         The nodes to update.
     """
+    if isinstance(subset, int):
+        subset = V.mesh().iter("cell", subset)
+    if isinstance(subset, MeshLoopIndex):
+        if subset.integral_type != "cell" or subset.mesh.topology is not V.mesh().topology:
+            raise ValueError("The subset must select cells of the assignee mesh")
+        return _shared_nodes(V, subset)
     subset = parse_subset(subset)
     if isinstance(subset, op3.Slice) and subset.axis == "nodes":
         return _shared_nodes(V, subset)
@@ -462,7 +470,7 @@ def _shared_nodes(V: WithGeometryBase, subset: op3.Index) -> op3.Slice:
     V : firedrake.functionspaceimpl.WithGeometryBase
         The space of the assignee.
     subset : pyop3.index_tree.tree.Index
-        The local selection of nodes.
+        The local selection of nodes or cells.
 
     Returns
     -------
@@ -471,10 +479,15 @@ def _shared_nodes(V: WithGeometryBase, subset: op3.Index) -> op3.Slice:
     """
     # Reduce the markers to the owners because a rank can select a node
     # that it holds only as a ghost.
-    marker = op3.Dat.zeros(V.nodes, dtype=IntType)
-    node = V.nodes[subset].iter()
-    op3.loop(node, marker[node].assign(1, mode="max"), eager=True)
-    return parse_subset(np.flatnonzero(marker.data_ro_with_halos))
+    if isinstance(subset, MeshLoopIndex):
+        marker = V.make_dat(valuetype=IntType)
+        op3.loop(subset, pack(marker, subset, V).assign(1, mode="max"), eager=True)
+    else:
+        marker = op3.Dat.zeros(V.nodes, dtype=IntType)
+        node = V.nodes[subset].iter()
+        op3.loop(node, marker[node].assign(1, mode="max"), eager=True)
+    marked = marker.data_ro_with_halos.reshape(-1, marker.axes.block_size)
+    return parse_subset(np.flatnonzero(marked.any(axis=1)))
 
 
 @functools.singledispatch
