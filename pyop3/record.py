@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+from collections.abc import Callable
 from typing import Any
 
 import pyop3.cache
@@ -132,11 +133,25 @@ def _record_new(self, **attrs: Any) -> Any:
 
 
 def _finalize_obj(obj: pyop3.obj.Object) -> None:
-    # Call any finaliser functions. Because inheritance is complicated we ignore
-    # it and call all of the finalisers we find in the MRO.
-    for type_ in type(obj).__mro__:
-        if hasattr(type_, _demangle(type_, "__record_post_init")):
-            getattr(type_, _demangle(type_, "__record_post_init"))(obj)
+    for finalizer in _get_finalizers(type(obj)):
+        finalizer(obj)
+
+
+@functools.cache
+def _get_finalizers(cls: type) -> tuple[Callable[[Any], None], ...]:
+    """Return the finaliser functions of a record class.
+
+    Records are created very often, so we only want to search the MRO once per
+    class.
+
+    """
+    # Because inheritance is complicated we ignore it and collect all of the
+    # finalisers we find in the MRO.
+    return tuple(
+        getattr(type_, _demangle(type_, "__record_post_init"))
+        for type_ in cls.__mro__
+        if hasattr(type_, _demangle(type_, "__record_post_init"))
+    )
 
 
 # Now we have abstract attrs I don't think we need this any more
