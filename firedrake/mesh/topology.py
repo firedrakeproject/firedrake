@@ -1770,6 +1770,12 @@ class AbstractMeshTopology(abc.ABC):
         else:
             return op3.StarForest(self.topology_dm.getPointSF(), self.comm)
 
+    @cached_property_until_topology_changes
+    def has_empty_rank(self) -> bool:
+        """Return whether a rank owns no cells."""
+        with temp_internal_comm(self.comm) as icomm:
+            return icomm.allreduce(self.cells.owned.local_size == 0, op=MPI.LOR)
+
     @property
     def topology(self):
         """Return the underlying mesh topology object."""

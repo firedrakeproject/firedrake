@@ -792,7 +792,7 @@ values from f.)"""
         return self
 
     @PETSc.Log.EventDecorator()
-    def refine_marked_elements(self, mark):
+    def refine_marked_elements(self, mark: Function, redistribute: bool = True) -> MeshGeometry:
         """Adaptively refine a mesh using a DG0 marking function.
 
         Parameters
@@ -800,17 +800,17 @@ values from f.)"""
         mark : firedrake.function.Function
             A DG0 `~firedrake.function.Function` on this mesh: cells
             with a positive value ``n`` are refined ``n`` times.
+        redistribute : bool
+            Whether to redistribute the refined mesh if a rank owns no cells.
 
         Returns
         -------
         MeshGeometry
-            The adaptively refined mesh, recording this mesh as its
-            ``_adaptive_parent`` and the DMPlex points relative to it as its
-            ``_adaptive_fine_to_coarse_points``, ready to be passed to
+            The refined mesh, which can be passed to
             :meth:`~firedrake.mg.mesh.HierarchyBase.add_mesh`.
         """
         from firedrake.adapt import refine_marked_elements
-        return refine_marked_elements(self, mark)
+        return refine_marked_elements(self, mark, redistribute=redistribute)
 
     @PETSc.Log.EventDecorator()
     def curve_field(self, order, permutation_tol=None, cg_field=None):
