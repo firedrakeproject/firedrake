@@ -99,11 +99,11 @@ class CPU(Device):
         elif isinstance(arr, np.ndarray):
             output = arr
             if constant:
-                output = flag_constant(output)
+                flag_constant(output)
         elif isinstance(arr, list):
             output = np.array(arr) 
             if constant:
-                output = flag_constant(arr)
+                flag_constant(arr)
         else:
             raise TypeError(f"{type(arr)} not supported.")
 
@@ -237,6 +237,61 @@ class AMDGPU(GPU):
         """The name of the GPU architecture without its target features"""
         name = self.cp.cuda.runtime.getDeviceProperties(self.device_id)["gcnArchName"]
         return name.decode().split(":")[0]
+
+
+# NOTE: The current GPU parent class asserts the existence of CuPy and loads
+# its runtime. CuPy isn't always available as on Apple Metal, so a cleaner
+# alternative would be to have a base class and a CuPy subclass.
+class MetalGPU(GPU):
+
+    name = "MetalGPU"
+    # NOTE: This runtime doesn't exist (yet).
+    runtime_library = "mlir_metal_runtime"
+    private_address_space = 6
+    """Memory that belongs to a single thread. The number is only meaningful in the pass
+    that turns memref memory spaces into SPIR-V storage classes (see MapMemRefStorageClassPass in MLIR).
+    6 refera to the Function storage which stores a function's local variables in the thread registers.
+    Moreover, only allocas defined on this address space can be lowered to SPIR-V.
+    """
+    arch = None
+    """`arch` only matters for flags in lowering passes that depend on the architecture (e.g., chip name)
+    SPIR-V passes don't use it, so we do not set it."""
+
+    def __init__(self):
+        self.device_id = 0
+        DEVICE_TO_ARRAY_TYPE[self] = np.ndarray
+
+    # Override all array methods to be like on CPU
+    # since Apple Metal has unified memory.
+    # NOTE: We want to make sure we don't do a copy here
+    def asarray(self, arr, *, constant=False):
+        if isinstance(arr, list):
+            arr = np.array(arr)
+        elif not isinstance(arr, np.ndarray):
+            raise TypeError(f"{type(arr)} not supported.")
+
+        if arr.dtype == np.float64:
+            arr = arr.astype(np.float32)
+
+        if constant:
+            flag_constant(arr)
+        return arr
+
+    def zeros_like(self, arr):
+        return np.zeros_like(arr)
+
+    def empty(self, shape, *, dtype=None):
+        return np.empty(shape, dtype=dtype)
+
+    def zeros(self, shape, *, dtype=None):
+        return np.zeros(shape, dtype=dtype)
+
+    def full(self, shape, fill_value, *, dtype=None):
+        return np.full(shape, fill_value, dtype=dtype)
+
+    def array(self, obj, *, dtype=None):
+        return np.array(obj, dtype=dtype)
+
 
 
 def _node_local_rank() -> int:

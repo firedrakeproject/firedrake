@@ -12,7 +12,7 @@ from typing import Any
 import pyop3.config 
 from pyop3 import utils
 from pyop3.buffer import NullBuffer, ArrayBuffer, IndexedBuffer
-from pyop3.device import Device, HOST_DEVICE, get_current_device
+from pyop3.device import Device, HOST_DEVICE, get_current_device, MetalGPU
 from pyop3.compile.passes.mlir.atomics import ATOMIC_RMW_KIND_ADDF, ATOMIC_RMW_KIND_ADDI
 from pyop3.compile.passes.impero.utils import is_temporary
 
@@ -54,10 +54,19 @@ FLOAT_TYPES = (f32, f64)
 FP_FAST = arith.FastMathFlagsAttr("fast")
 
 
+def device_float_type():
+    if isinstance(get_current_device(), MetalGPU):
+        return f32
+    return f64
+
+
 def get_mlir_type(dtype):
     dt = np.dtype(dtype)
     if dt.kind == "f":
-        return f64 if dt.itemsize == 8 else f32
+        if isinstance(get_current_device(), MetalGPU):
+            return f32
+        else:
+            return f64 if dt.itemsize == 8 else f32
     elif dt.kind in "iu":
         return IntegerType(8 * dt.itemsize)
     elif dt.kind == "b":
@@ -392,7 +401,8 @@ class MLIRBuilder:
 
     def _to_float(self, ssa: SSAValue) -> SSAValue:
         """Convert an integer scalar to f64, because the MLIR math functions take floating-point operands."""
-        return ssa if is_float(ssa.type) else self._convert_type(ssa, f64)
+        # return ssa if is_float(ssa.type) else self._convert_type(ssa, f64)
+        return ssa if is_float(ssa.type) else self._convert_type(ssa, device_float_type())
 
     def _align_scalars(self, a: SSAValue, b: SSAValue):
         """ Bring two scalars to common type
@@ -480,9 +490,28 @@ class MLIRBuilder:
     @_declare_buffer.register(gem.Literal)
     def _(self, node: gem.Literal) -> SSAValue:
         """ Define Literal (tensor-valued constant) as global constant read-only (flat) buffer """
+        device = get_current_device()
+        node_dtype = get_mlir_type(node.dtype)
+
+        # Set a private array only for Metal and inside the item loop
+        if isinstance(device, MetalGPU) and self._in_item_loop:
+            space = device.private_address_space
+            memory_space = IntegerAttr(space, i64)
+            alloca_op = memref.AllocaOp.get(node_dtype, shape=(node.array.size, ), memory_space=memory_space)
+            alloca_val = alloca_op.results[0]  # SSA value of the allocated array
+            self.insert_at_entry(alloca_op)  # insert allocas at the start of the entry block
+            # now define store ops AFTER the alloca ops
+            builder = Builder(InsertPoint.after(alloca_op))
+            for k, v in enumerate(node.array.flat):
+                val = self._const(v, node_dtype)
+                idx = self._const(k, INDEX_TYPE)
+                store_op = memref.StoreOp.get(val, alloca_val, [idx])
+                builder.insert(store_op)
+            return alloca_val
+
         return self._declare_global(
             self.unique_name("literal"),
-            get_mlir_type(node.dtype),
+            node_dtype,
             node.array.flatten(),
             constant=True,
         )
@@ -643,7 +672,7 @@ class MLIRBuilder:
         """
         if tree.is_parallel and not self._in_item_loop:
             return self.enter_parallel(tree)
-        if self._is_generic(tree):
+        if not isinstance(get_current_device(), MetalGPU) and self._is_generic(tree):
             return self.enter_generic(tree)
 
         return self.enter_for(tree)
@@ -973,7 +1002,8 @@ class MLIRBuilder:
 
     @_process.register
     def _(self, obj: numbers.Number, /, **kwargs):
-        return self._const(obj, i64 if isinstance(obj, numbers.Integral) else f64)
+        # return self._const(obj, i64 if isinstance(obj, numbers.Integral) else f64)
+        return self._const(obj, i64 if isinstance(obj, numbers.Integral) else device_float_type())
 
     # }}}
 

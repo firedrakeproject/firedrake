@@ -8,7 +8,7 @@ from gem.impero_utils import ImperoC
 from pyop3.compile.passes.impero.item_loop import (
     assign_crossing_values, batch_items, flatten_item_temporaries, mark_atomics,
 )
-from pyop3.device import GPU, Device
+from pyop3.device import GPU, Device, MetalGPU
 
 
 def apply_passes(impero: ImperoC, device: Device) -> imp.Block:

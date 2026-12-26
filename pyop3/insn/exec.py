@@ -495,6 +495,9 @@ class CompiledCodeExecutor:
                 for i, buf_view in enumerate(self.kernel_name_to_buffer_info.values())
             ]
 
+        if len(self.kernel_name_to_buffer_info) == 16:
+            breakpoint()
+
         utils.debug_assert(
             lambda: all(arg is not None for arg in exec_arguments),
             "Attempting to pass a null pointer to the executable",

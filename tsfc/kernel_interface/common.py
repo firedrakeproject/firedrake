@@ -232,6 +232,13 @@ class KernelBuilderMixin(object):
         # Construct ImperoC
         assignments = tuple(zip(return_variables, expressions))
 
+        breakpoint()
+        # DEBUG: Inspect the GEM that TSFC produces and handles to `GemCompiler`
+        # which then inlines it into `pyop3`'s global loop.
+        # from gem.pprint import pprint
+        # return_variables
+        # pprint(expressions)
+
         if to_impero:
             index_ordering = get_index_ordering(ctx['quadrature_indices'], return_variables)
             try:

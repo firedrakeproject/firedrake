@@ -50,6 +50,7 @@ from random import randint
 from tempfile import gettempdir, mkstemp
 from textwrap import dedent
 from typing import Self, Any
+import re
 
 import petsctools
 from mpi4py import MPI
@@ -70,7 +71,8 @@ from pyop3.log import INFO, debug, progress, warning
 
 import time
 
-from pyop3.device import GPU, get_current_device
+from pyop3.device import GPU, get_current_device, MetalGPU
+from pyop3.compile.passes.mlir import METAL_HOST_PASSES
 
 def _check_hashes(x, y, datatype):
     """MPI reduction op to check if code hashes differ across ranks."""
@@ -518,7 +520,13 @@ class MLIRCompiler(Compiler):
     @property
     def ldflags(self) -> tuple[str, ...]:
         device = get_current_device()
-        runtime = (f"-l{device.runtime_library}",) if isinstance(device, GPU) else ()
+        if isinstance(device, MetalGPU):
+            runtime_source = Path(__file__).parent / "compile" / "metal_runtime.m"
+            runtime = (str(runtime_source), "-fobjc-arc", "-framework", "Foundation", "-framework", "Metal")
+        elif isinstance(device, GPU):
+            runtime = (f"-l{device.runtime_library}",)
+        else:
+            runtime = ()
         return (*super().ldflags, *runtime)
 
 
@@ -702,6 +710,66 @@ def make_so(compiler, code, extension, comm):
                         with open(logfile, "a") as log:
                             log.writelines(f"{ptx_log}\n" for ptx_log in logs)
 
+                    # METAL ONLY intermediate step
+                    # From the "lowered" MLIR:
+                    # 1. extract the spir-v module and remove the gpu.module from the mlir script
+                    # 2. serialize the extracted spirv module
+                    # 3. convert spirv to metal
+                    # 4. insert the metal text into a gpu.binary block
+                    # 5. lower the new mlir script
+                    if isinstance(get_current_device(), MetalGPU):
+                        text = lowered_name.read_text()
+                        if "spirv.module" in text:
+                            # 1.
+                            _, spirv_block, text = _split_module_block(text, "spirv.module")
+                            spirv_filename = filename.with_suffix(".spirv.mlir")
+                            spirv_filename.write_text(spirv_block)
+                            gpu_module_name, _, text = _split_module_block(text, "gpu.module")
+                            # 2.
+                            spv_filename = filename.with_suffix(".spv")
+                            serialize_spirv_cmd = (
+                                compiler.mlir_translate,
+                                "--no-implicit-module",
+                                "--serialize-spirv",
+                                str(spirv_filename),
+                                "-o",
+                                str(spv_filename),
+                            )
+                            _run(serialize_spirv_cmd, logfile, errfile, step="Serialize SPIR-V")
+                            # 3.
+                            metal_filename = filename.with_suffix(".metal")
+                            convert_to_metal_cmd = (
+                                "spirv-cross",
+                                str(spv_filename),
+                                "--msl",
+                                "--msl-version",
+                                "30000",
+                                "--output",
+                                str(metal_filename)
+                            )
+                            _run(convert_to_metal_cmd, logfile, errfile, step="Convert SPIR-V to Metal")
+                            # 4.
+                            # MLIR can't contain quotes, backslashes or new lines so we replace each with the corresponding hex code
+                            msl = "".join(c if c.isprintable() and c not in '"\\' else f"\\{ord(c):02X}" for c in metal_filename.read_text())
+                            # The MLIR syntax requires every gpu.binary object to have a (valid GPU) target but MLIR doesn't have one for Metal.
+                            # The target attributes are left empty since the runtime ignores it.
+                            target = "#spirv.target_env<#spirv.vce<v1.3, [Shader], []>, #spirv.resource_limits<>>"
+                            binary = f'  gpu.binary @{gpu_module_name} [#gpu.object<{target}, "{msl}">]\n'
+                            end = text.rindex("}")
+                            text = text[:end] + binary + text[end:]
+                        # 5.
+                        host_mlir_filename = filename.with_suffix(".host.mlir")
+                        host_mlir_filename.write_text(text)
+                        lower_new_mlir_cmd = (
+                            compiler.mlir_opt,
+                            *METAL_HOST_PASSES,
+                            str(host_mlir_filename),
+                            "-o",
+                            str(lowered_name),
+                        )
+                        _run(lower_new_mlir_cmd, logfile, errfile, step="Lower new host MLIR")
+
+
                     # mlir -> llvm
                     llname = filename.with_suffix(".ll")
                     translate_cmd = (
@@ -713,6 +781,11 @@ def make_so(compiler, code, extension, comm):
                     )
 
                     _run(translate_cmd, logfile, errfile, step="Translating", filemode="a")
+
+                    if isinstance(get_current_device(), MetalGPU):
+                        # MLIR places the kernel's load/unload functions in a section of the `.so` file
+                        # that only exists on Linux
+                        llname.write_text(llname.read_text().replace(' section ".text.startup"', ""))
 
                     # llvm -> shared library
                     # NOTE: How can I guarantee this is clang??
@@ -823,3 +896,12 @@ def clear_compiler_disk_cache(prompt=False):
             shutil.rmtree(directory, ignore_errors=True)
         else:
             print("Not removing cached libraries")
+
+
+def _split_module_block(text, op):
+    # return the block name, the block and the remaining text when stripping the block
+    match = re.search(rf"^  {re.escape(op)} @(\w+).*?^  \}}\n", text, re.M | re.S)
+    return match[1], match[0], text[:match.start()] + text[match.end():]
+
+
+

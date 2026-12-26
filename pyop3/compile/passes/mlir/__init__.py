@@ -18,7 +18,7 @@ from xdsl.utils.exceptions import DiagnosticException
 
 import pyop3.config
 from pyop3.compile.passes.mlir.atomics import RelaxAtomicRMWPass
-from pyop3.device import AMDGPU, CPU, CUDAGPU, Device
+from pyop3.device import AMDGPU, CPU, CUDAGPU, Device, MetalGPU
 from pyop3.exceptions import CompilationException
 
 
@@ -87,8 +87,35 @@ MLIR_OPT_PASSES = {
     AMDGPU: _gpu_mlir_opt_passes(
         "--rocdl-attach-target=chip={arch} O=3", "--convert-gpu-to-rocdl=chipset={arch} runtime=HIP",
     ),
+    # bufferization + outlining + lowering to spirv-mlir
+    MetalGPU: (
+        *BUFFERIZE_PASSES,
+        "--canonicalize",
+        "--cse",
+        "--gpu-launch-sink-index-computations",
+        "--gpu-kernel-outlining",
+        "--expand-strided-metadata",
+        "--lower-affine",
+        "--spirv-attach-target=ver=v1.3 caps=Shader,Int64,AtomicFloat32AddEXT, exts=SPV_KHR_storage_buffer_storage_class,SPV_EXT_shader_atomic_float_add",
+        "--test-spirv-entry-point-abi=workgroup-size=128",
+        "--convert-math-to-spirv",
+        "--convert-gpu-to-spirv=use-64bit-index=true",
+        "--spirv-lower-abi-attrs",
+        "--spirv-update-vce"
+    ),
 }
 """The `mlir-opt` passes of each device. `{arch}` is replaced with the architecture of the device."""
+
+METAL_HOST_PASSES = (
+    "--convert-scf-to-cf",
+    "--gpu-to-llvm",
+    "--convert-cf-to-llvm",
+    "--convert-func-to-llvm",
+    "--finalize-memref-to-llvm",
+    "--convert-arith-to-llvm",
+    "--convert-index-to-llvm",
+    "--reconcile-unrealized-casts",
+)
 
 # The CPU passes run --buffer-deallocation-pipeline, which rejects llvm.atomicrmw because
 # that operation does not declare its memory effects. So the CPU kernels keep the
@@ -97,6 +124,7 @@ XDSL_PASSES = {
     CPU: (),
     CUDAGPU: (RelaxAtomicRMWPass(),),
     AMDGPU: (RelaxAtomicRMWPass(syncscope="agent", no_fine_grained_memory=True),),
+    MetalGPU: (),
 }
 """The pyop3 xDSL passes of each device, which run before `mlir-opt`."""
 

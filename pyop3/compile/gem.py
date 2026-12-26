@@ -14,7 +14,7 @@ from typing import Any
 import gem
 import gem.impero
 import numpy as np
-import cupy as cp
+# import cupy as cp
 from immutabledict import immutabledict as idict
 from petsc4py import PETSc
 
@@ -135,10 +135,22 @@ class GemExecutable(Executable):
 
         The Impero passes of `apply_passes` run before `MLIRBuilder`, and the xDSL passes of `apply_xdsl_passes` after it.
         """
+        breakpoint()
         tree = apply_passes(self._impero, get_current_device())
         builder = MLIRBuilder(tree, self.arguments)
         module, kernel_args, func_name = builder.build()
         module_code = apply_xdsl_passes(module, get_current_device())
+
+        # xDSL's gpu.launch lacks the optional `asyncObject` operand of latest MLIR
+        module_code = module_code.replace(
+            "array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>",
+            "array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0>",
+        )
+
+        # DEBUG: inspect the generated MLIR code
+        # Save it to a .mlir file and run mlir-opt on it (parses the generic format
+        # and prints it back in custom format)
+        # This is what's done in `pyop3/cc/load.py`
 
         # The argument devices are only complete after `build` has been called
         return module_code, kernel_args, func_name, builder.argument_devices
@@ -562,6 +574,6 @@ def _(array: np.ndarray, /) -> _MemRef:
     return _MemRef(array.ctypes.data, array.ctypes.data, 0, array.size, 1)
 
 
-@_as_memref.register
-def _(array: cp.ndarray, /) -> _MemRef:
-    return _MemRef(array.data.ptr, array.data.ptr, 0, array.size, 1)
+# @_as_memref.register
+# def _(array: cp.ndarray, /) -> _MemRef:
+#     return _MemRef(array.data.ptr, array.data.ptr, 0, array.size, 1)
