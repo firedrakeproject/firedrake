@@ -139,7 +139,7 @@ The nonlinear form for the problem is:
 
     F = (mu * inner(sym(grad(u)), sym(grad(v))) * dx    # Viscous terms
      - inner(p, div(v)) * dx                            # Pressure gradient
-     - inner(f, T*v) * dx                               # Buoyancy term
+     - inner(T*f, v) * dx                               # Buoyancy term
      - inner(div(u), q) * dx                            # Incompressibility constraint
      + inner(dot(u, grad(T)), w) * dx                   # Temperature advection term
      + inner(grad(T), grad(w)) * dx                     # Temperature diffusion term

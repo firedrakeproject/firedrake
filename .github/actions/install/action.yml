@@ -63,6 +63,7 @@ runs:
           : # Dependencies needed to run the test suite
           apt-get -y install \
             fonts-dejavu \
+            gmsh \
             graphviz \
             graphviz-dev \
             parallel \

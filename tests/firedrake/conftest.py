@@ -1,7 +1,9 @@
 """Global test configuration."""
 
 import functools
+import importlib.util
 import os
+import shutil
 import sys
 
 # Disable warnings for missing options when running with pytest as PETSc does
@@ -103,6 +105,13 @@ def _skip_test_dependency(dependency):
         except ImportError:
             return skip
 
+    elif dependency == "gmsh":
+        # The demos use both the gmsh program and its Python module
+        if shutil.which("gmsh") and importlib.util.find_spec("gmsh"):
+            return not skip
+        else:
+            return skip
+
     elif dependency in ("mumps", "hypre", "exodusii", "cgns", "triangle", "tetgen"):
         return dependency not in get_external_packages()
 
@@ -124,6 +133,7 @@ dependency_skip_markers_and_reasons = (
     ("netgen", "skipnetgen", "Netgen and ngsPETSc are not installed"),
     ("vtk", "skipvtk", "VTK is not installed"),
     ("pygraphviz", "skipgraphviz", "pygraphviz is not installed"),
+    ("gmsh", "skipgmsh", "gmsh or its Python module is not installed"),
 )
 
 
@@ -194,6 +204,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "skipnetgen: mark as skipped if netgen and ngsPETSc is not installed"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skipgmsh: mark as skipped if the gmsh program or its Python module is not installed"
     )
     config.addinivalue_line(
         "markers",

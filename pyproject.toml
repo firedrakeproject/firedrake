@@ -118,6 +118,7 @@ vtk = [
 
 # Dependencies needed to run the full test suite
 ci = [
+  "gmsh",
   "ipympl",  # needed for notebook testing
   "jax",
   "jupytext",  # convert the .py tutorial notebooks to .ipynb for testing

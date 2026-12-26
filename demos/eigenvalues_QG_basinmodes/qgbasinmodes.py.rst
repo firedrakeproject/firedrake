@@ -156,8 +156,8 @@ boundary, while preserving the original function space for the eigenmodes.
 .. code-block:: python
 
   eigenproblem = LinearEigenproblem(
-          A=beta*phi*psi.dx(0)*dx,
-          M=-inner(grad(psi), grad(phi))*dx - F*psi*phi*dx,
+          A=inner(beta*psi.dx(0), phi)*dx,
+          M=-inner(grad(psi), grad(phi))*dx - inner(F*psi, phi)*dx,
           bcs=bc, restrict=True)
 
 Next we program our eigenvalue solver through the PETSc options system. The

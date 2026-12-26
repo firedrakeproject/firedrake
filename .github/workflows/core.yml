@@ -90,6 +90,8 @@ env:
   PYTEST_MPI_MAX_NPROCS: 8
   PYOP3_SPMD_STRICT: 1
   FIREDRAKE_CI: 1
+  # Limit the batch size so that xdist distributes the slow demos and notebooks across workers.
+  FIREDRAKE_XDIST_ARGS: -n 8 --maxschedchunk=1
   # NOTE: One should occasionally update test_durations.json by running
   # 'make test_durations' inside a 'firedrake:latest' Docker image.
   EXTRA_PYTEST_ARGS: --splitting-algorithm least_duration --timeout=1200 --timeout-method=thread -o faulthandler_timeout=1260 --durations-path=./firedrake-repo/tests/test_durations.json --durations=50
@@ -165,7 +167,7 @@ jobs:
         if: success() || steps.install.conclusion == 'success'
         run: |
           . venv/bin/activate
-          firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
+          firedrake-run-split-tests 1 1 "$FIREDRAKE_XDIST_ARGS" "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
         timeout-minutes: 90
 
       - name: Run tests (nprocs = 2)
@@ -392,7 +394,7 @@ jobs:
           : # Run 10% of the whole test suite (nprocs = {1, 2, 3})
           PYTEST_ARGS="--splits 10 --group 1 -m parallel[match] $EXTRA_PYTEST_ARGS firedrake-repo/tests/firedrake"
 
-          python3 -m pytest -n 8 $PYTEST_ARGS
+          python3 -m pytest $FIREDRAKE_XDIST_ARGS $PYTEST_ARGS
           mpiexec -n 2 python3 -m pytest $PYTEST_ARGS
           mpiexec -n 3 python3 -m pytest $PYTEST_ARGS
         timeout-minutes: 30
@@ -420,7 +422,7 @@ jobs:
         if: inputs.trigger == 'pr' && (success() || steps.install.conclusion == 'success')
         run: |
           . venv/bin/activate
-          firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
+          firedrake-run-split-tests 1 1 "$FIREDRAKE_XDIST_ARGS" "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
         timeout-minutes: 90
 
       - name: Run Firedrake tests (nprocs = 2)
