@@ -1,9 +1,8 @@
 from functools import partial
-import pyop3 as op3
 from pyop3.mpi import MPI, temp_internal_comm
 from finat.ufl import MixedElement
 from firedrake.function import Function
-from firedrake.pack import pack
+from firedrake.functionspaceimpl import WithGeometry
 from firedrake.petsc import PETSc
 from firedrake.preconditioners.base import PCBase
 from firedrake.bcs import restricted_function_space
@@ -254,37 +253,24 @@ def restricted_dofs(celem, felem):
     return indices
 
 
-def get_restriction_indices(V, W):
-    """Return the list of dofs in the space V such that W = V[indices].
+def get_restriction_indices(V: WithGeometry, W: WithGeometry) -> numpy.ndarray:
+    """Return the local indices in V of the degrees of freedom in W.
+
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        The original space.
+    W : firedrake.functionspaceimpl.WithGeometry
+        The restriction or product of restrictions of V.
+
+    Returns
+    -------
+    numpy.ndarray
+        The indices in the order of the owned degrees of freedom of W.
     """
-    v_func = Function(V, val=numpy.arange(V.axes.local_size, dtype=PETSc.IntType), dtype=PETSc.IntType)
-    w_func = Function(W, val=numpy.full(W.axes.local_size, -1, dtype=PETSc.IntType), dtype=PETSc.IntType)
-
-    vsize = sum(Vsub.finat_element.space_dimension() for Vsub in V)
-    eperm = numpy.concatenate([restricted_dofs(Wsub.finat_element, V.finat_element) for Wsub in W])
-    if len(eperm) < vsize:
-        eperm = numpy.concatenate((eperm, numpy.setdiff1d(numpy.arange(vsize, dtype=PETSc.IntType), eperm)))
-
-    wsize = sum(Vsub.finat_element.space_dimension() * Vsub.block_size for Vsub in W)
-    c_code = f"""\
-int perm[{len(eperm)}] = {{ {', '.join(map(str, eperm))} }};
-
-for (PetscInt i=0; i<{wsize}; i++)
-  w[i] = v[perm[i]];"""
-    kernel = op3.Function.from_c_string(
-        "copy",
-        c_code,
-        [("w", PETSc.IntType, op3.WRITE), ("v", PETSc.IntType, op3.READ)],
-        libraries=(op3.cc.LIBPETSC,),
-    )
-
-    op3.loop(
-        c := V.mesh().iter("cell"),
-        kernel(
-            pack(w_func, c),
-            pack(v_func, c),
-        ),
-        eager=True,
-    )
-    retval = w_func.dat.data_ro
-    return retval
+    numbering = Function(V, dtype=PETSc.IntType)
+    numbering.dat.data_wo_with_halos.flat[:] = numpy.arange(V.dof_count, dtype=PETSc.IntType)
+    return numpy.concatenate([
+        Function(space.collapse(), dtype=PETSc.IntType).assign(numbering).dat.data_ro.ravel()
+        for space in W
+    ])

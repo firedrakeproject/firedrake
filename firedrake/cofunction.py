@@ -280,7 +280,6 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         allow_missing_dofs : bool
             Permit assignment between objects with mismatching nodes. If `True` then
             assignee nodes with no matching assigner nodes are ignored.
-            Only significant if assigning across submeshes.
 
         Returns
         -------
@@ -289,8 +288,11 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
         Notes
         -----
-        expr may only contain :class:`Cofunction` s on the same :class:`.FiredrakeDualSpace` as the
-        assignee :class:`Cofunction` or those on the similar spaces on submeshes.
+        The operands can use restrictions of the same element on related
+        meshes. Each operand contributes zero at nodes that it omits.
+        If no operand covers a selected node, set ``allow_missing_dofs=True``
+        to keep its current value.
+
         Similar functionality is available for the augmented assignment
         operators `+=`, `-=`, `*=` and `/=`. For example, if ``f`` and ``g`` are
         both Cofunctions on the same :class:`.FiredrakeDualSpace` then::

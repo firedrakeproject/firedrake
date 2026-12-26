@@ -157,16 +157,69 @@ def test_assign_repeated_sees_changed_constant_and_real():
 
 
 @pytest.mark.parallel(2)
-def test_assign_subset_selected_on_ghost():
+@pytest.mark.parametrize("source_element", [lambda e: e, lambda e: e["facet"]], ids=["full", "facet"])
+def test_assign_subset_selected_on_ghost(source_element):
     # Each rank owns one cell. Select the shared edge only on the rank
     # that holds a ghost copy of its nodes.
     distribution = {"partitioner_type": "simple", "overlap_type": (DistributedMeshOverlapType.NONE, 0)}
     mesh = UnitSquareMesh(2, 1, quadrilateral=True, distribution_parameters=distribution)
     V = FunctionSpace(mesh, "CG", 3)
+    W = FunctionSpace(mesh, source_element(V.ufl_element()))
     x, y = SpatialCoordinate(mesh)
-    source = Function(V).interpolate(1 + y)
+    source = Function(W).interpolate(1 + y)
     target = Function(V).assign(-1)
     ghosts = np.arange(target.dat.data_ro.size, target.dat.data_ro_with_halos.size)
     target.assign(source, subset=ghosts)
     expected = Function(V).interpolate(conditional(abs(x - 0.5) < 1e-12, 1 + y, -1))
     assert norm(target - expected) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("make_element", [
+    pytest.param(lambda cell: FiniteElement("CG", cell, 3), id="scalar"),
+    pytest.param(lambda cell: FiniteElement("RT", cell, 2), id="rt"),
+    pytest.param(lambda cell: VectorElement("CG", cell, 3), id="vector"),
+    pytest.param(lambda cell: TensorElement("CG", cell, 3, symmetry=True), id="symmetric"),
+])
+def test_assign_complementary_restrictions(make_element):
+    mesh = UnitSquareMesh(2, 2)
+    element = make_element(mesh.ufl_cell())
+    V = FunctionSpace(mesh, element)
+    I = FunctionSpace(mesh, element["interior"])
+    F = FunctionSpace(mesh, element["facet"])
+    f = Function(V)
+    data = f.dat.data_wo
+    data[:] = np.arange(1, data.size + 1).reshape(data.shape)
+    interior = Function(I).assign(3 * f)
+    facet = Function(F).assign(2 * f)
+    target = Function(V).assign(-1)
+    target.assign(2 * interior + 3 * facet)
+    assert norm(target - 6 * f) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
+def test_assign_restricted_element_dual():
+    mesh = UnitSquareMesh(2, 2)
+    V = FunctionSpace(mesh, "CG", 3)
+    F = FunctionSpace(mesh, V.ufl_element()["facet"])
+    x, y = SpatialCoordinate(mesh)
+    f = Function(V).interpolate(x + y)
+    v = TestFunction(F)
+    r = assemble(inner(1 + x, v) * dx)
+    s = Cofunction(V.dual()).assign(r, allow_missing_dofs=True)
+    trace = Function(F).interpolate(x + y)
+    assert np.isclose(assemble(action(s, f)), assemble(action(r, trace)))
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("quadrilateral", [False, True])
+def test_assign_facet_nodes(quadrilateral):
+    mesh = UnitSquareMesh(2, 2, quadrilateral=quadrilateral)
+    V = FunctionSpace(mesh, "CG", 3)
+    F = FunctionSpace(mesh, V.ufl_element()["facet"])
+    x, y = SpatialCoordinate(mesh)
+    expr = x**2 + 2*y
+    f = Function(V).interpolate(expr)
+    actual = Function(F).assign(f)
+    expected = Function(F).interpolate(expr)
+    assert norm(actual - expected) < 1e-12

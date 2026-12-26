@@ -385,3 +385,36 @@ def test_redistributed_subset_assignment():
     g.assign(2 * mesh.coordinates, subset=subset)
     expected = Function(W).interpolate(conditional(x[0] < 0.5, 2*x, x))
     assert norm(g - expected) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("redistribute", [False, True])
+def test_submesh_assign_composed_restrictions(marked_mesh, redistribute):
+    mesh = marked_mesh
+    x, y = SpatialCoordinate(mesh)
+    submesh = Submesh(mesh, subdomain_id=7, redistribute=redistribute)
+    V = FunctionSpace(mesh, "CG", 3)
+    F = FunctionSpace(submesh, V.ufl_element()["facet"])
+    W = RestrictedFunctionSpace(F, boundary_set={1})
+    f = Function(V).interpolate(x + 2*y)
+    g = Function(W).assign(f)
+    u, v = SpatialCoordinate(submesh)
+    expected = Function(W).interpolate(u + 2*v)
+    assert norm(g - expected) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
+def test_submesh_assign_complementary_restrictions(marked_mesh):
+    mesh = marked_mesh
+    x, y = SpatialCoordinate(mesh)
+    submesh = Submesh(mesh, subdomain_id=7, redistribute=True)
+    u, v = SpatialCoordinate(submesh)
+    V = FunctionSpace(mesh, "CG", 3)
+    I = FunctionSpace(submesh, V.ufl_element()["interior"])
+    F = FunctionSpace(submesh, V.ufl_element()["facet"])
+    interior = Function(I).interpolate(3 * (u + v))
+    facet = Function(F).interpolate(2 * (u + v))
+    target = Function(V).assign(-1)
+    target.assign(2 * interior + 3 * facet + Constant(1), allow_missing_dofs=True)
+    expected = Function(V).interpolate(conditional(x <= 0.5, 6 * (x + y) + 1, -1))
+    assert norm(target - expected) < 1e-12

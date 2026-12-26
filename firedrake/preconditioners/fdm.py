@@ -9,7 +9,7 @@ from firedrake.preconditioners.base import PCBase
 from firedrake.preconditioners.facet_split import restricted_dofs, split_dofs
 from firedrake.formmanipulation import ExtractSubBlock
 from firedrake.functionspace import FunctionSpace
-from firedrake.functionspaceimpl import WithGeometry
+from firedrake.functionspaceimpl import WithGeometry, unrestrict_element
 from firedrake.function import Function
 from firedrake.cofunction import Cofunction
 from firedrake.cython.dmcommon import get_preallocation
@@ -1883,21 +1883,6 @@ def restrict_element(ele, restriction_domain):
         return type(ele)(*(restrict_element(e, restriction_domain) for e in ele.sub_elements))
     else:
         return ele[restriction_domain]
-
-
-def unrestrict_element(ele):
-    """Get an element that might or might not be restricted and
-       return the parent unrestricted element."""
-    if isinstance(ele, finat.ufl.VectorElement):
-        return type(ele)(unrestrict_element(ele._sub_element), dim=ele.num_sub_elements)
-    elif isinstance(ele, finat.ufl.TensorElement):
-        return type(ele)(unrestrict_element(ele._sub_element), shape=ele._shape, symmetry=ele.symmetry())
-    elif isinstance(ele, finat.ufl.MixedElement):
-        return type(ele)(*(unrestrict_element(e) for e in ele.sub_elements))
-    elif isinstance(ele, finat.ufl.RestrictedElement):
-        return unrestrict_element(ele._element)
-    else:
-        return ele
 
 
 def get_base_elements(e):
