@@ -15,6 +15,7 @@ def mh():
 def test_poisson_gmg(mh, family, degree):
     test_params = {
         "ksp_type": "cg",
+        "ksp_rtol": 1E-8,
         "ksp_max_it": 10,
         "pc_type": "mg",
         "mg_levels_ksp_type": "chebyshev",
