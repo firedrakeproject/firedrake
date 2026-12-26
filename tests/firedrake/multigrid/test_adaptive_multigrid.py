@@ -152,6 +152,90 @@ def test_refine_marked_elements_repeats(coarse_mesh):
     assert max_children[2] > max_children[1]
 
 
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("right", [0, 1, 2])
+def test_refine_marked_elements_coarsens_left_half(right):
+    """Compare local coarsening with direct refinement of the other half."""
+    mesh = UnitSquareMesh(4, 4)
+    M = FunctionSpace(mesh, "DG", 0)
+    fine = mesh.refine_marked_elements(Function(M).assign(1))
+    x = SpatialCoordinate(fine)
+    F = FunctionSpace(fine, "DG", 0)
+    markers = Function(F).interpolate(conditional(x[0] < 0.5, -1, right))
+    adapted = fine.refine_marked_elements(markers)
+
+    x = SpatialCoordinate(mesh)
+    markers = Function(M).interpolate(conditional(x[0] < 0.5, 0, 1 + min(right, 1)))
+    expected = mesh.refine_marked_elements(markers)
+
+    def cell_moment(m):
+        # Sum the x-coordinates of the cell centroids to distinguish the two halves.
+        x = SpatialCoordinate(m)
+        return assemble(x[0] / CellVolume(m) * dx)
+
+    assert np.isclose(cell_moment(adapted), cell_moment(expected))
+
+
+@pytest.mark.parallel([1, 2])
+def test_refine_marked_elements_undo_last_step(coarse_mesh):
+    """Coarsening after two refinements in one call removes only the second."""
+    M = FunctionSpace(coarse_mesh, "DG", 0)
+    fine = coarse_mesh.refine_marked_elements(Function(M).assign(2))
+    F = FunctionSpace(fine, "DG", 0)
+    adapted = fine.refine_marked_elements(Function(F).assign(-1))
+    expected = coarse_mesh.refine_marked_elements(Function(M).assign(1))
+    A = FunctionSpace(adapted, "DG", 0)
+    E = FunctionSpace(expected, "DG", 0)
+    assert A.dim() == E.dim()
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("family, degree", [("CG", 1), ("CG", 2), ("DG", 1), ("RT", 1), ("N1curl", 1)])
+def test_transfer_to_coarsened_mesh(family, degree):
+    """Transfers are exact in the space on both the coarsened and the refined cells."""
+    def mark(mesh, expr):
+        x, _ = SpatialCoordinate(mesh)
+        return Function(FunctionSpace(mesh, "DG", 0)).interpolate(expr(x))
+
+    base = UnitSquareMesh(6, 6)
+    source = base.refine_marked_elements(mark(base, lambda x: conditional(lt(x, 0.6), 1, 0)))
+    target = source.refine_marked_elements(
+        mark(source, lambda x: conditional(lt(x, 0.3), -1, conditional(gt(x, 0.7), 1, 0))))
+    hierarchy = MeshHierarchy(source)
+    hierarchy.add_mesh(target)
+
+    def exact(mesh):
+        x, y = SpatialCoordinate(mesh)
+        if family == "RT":
+            expr = as_vector([1 + x, y])
+        elif family == "N1curl":
+            expr = as_vector([1 - y, x])
+        else:
+            expr = 1 + x - 2*y
+        V = FunctionSpace(mesh, family, degree)
+        return Function(V).project(expr, solver_parameters={"ksp_rtol": 1e-14})
+
+    coarse = exact(source)
+    fine = exact(target)
+    prolonged = Function(fine.function_space())
+    prolong(coarse, prolonged)
+    assert errornorm(fine, prolonged) < 1e-10
+
+    # Restriction is the adjoint of prolongation.
+    residual = assemble(inner(fine, TestFunction(fine.function_space()))*dx)
+    restricted = Cofunction(coarse.function_space().dual())
+    restrict(residual, restricted)
+    assert np.isclose(assemble(action(restricted, coarse)), assemble(action(residual, prolonged)), rtol=1e-10)
+
+    injected = Function(coarse.function_space())
+    if family == "DG":
+        with pytest.raises(NotImplementedError):
+            inject(fine, injected)
+    else:
+        inject(fine, injected)
+        assert errornorm(coarse, injected) < 1e-10
+
+
 def test_add_mesh_rejects_unrelated_mesh():
     """Cell maps are only meaningful relative to the mesh they were built
     against, so a mesh refined from anything but the finest level is refused

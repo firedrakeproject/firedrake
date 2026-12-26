@@ -7,6 +7,7 @@ import numpy as np
 import petsctools
 import ufl
 from finat.ufl import BrokenElement, FiniteElement
+from mpi4py import MPI
 from petsctools.options import DefaultOptionSet, get_default_options
 from ufl import avg, dS, ds, dx, inner, replace
 
@@ -30,14 +31,15 @@ if TYPE_CHECKING:
     from pyop3.types import *
 
 
-# PETSc's DMAdaptFlag value requesting refinement, for the adapt label.
+# PETSc's DMAdaptFlag values for the adaptation label.
 DM_ADAPT_REFINE = 1
+DM_ADAPT_COARSEN = 2
 
 ADAPT_LABEL = "_adaptive_dmplex_adapt"
 
 
 def _adapt_marked_cells(mesh, cell_marker):
-    """Refine the cells of ``mesh`` marked by ``cell_marker`` and return the refined DMPlex."""
+    """Adapt the marked cells and return the new DMPlex."""
     dm = mesh.topology_dm
     ncoarse = mesh.cells.owned.local_size
 
@@ -49,11 +51,11 @@ def _adapt_marked_cells(mesh, cell_marker):
         dm.createLabel(ADAPT_LABEL)
         adapt_label = dm.getLabel(ADAPT_LABEL)
         adapt_indicator = np.zeros(cell_marker.dat.data_ro_with_halos.shape, dtype=IntType)
-        adapt_indicator[:ncoarse] = cell_marker.dat.data_ro.real > 0
-        dmcommon.mark_points_with_function_array(
-            dm, cell_marker.function_space().dm.getLocalSection(), 0,
-            adapt_indicator, adapt_label, DM_ADAPT_REFINE,
-        )
+        section = cell_marker.function_space().dm.getLocalSection()
+        values = cell_marker.dat.data_ro.real
+        for flag, marked in ((DM_ADAPT_REFINE, values > 0), (DM_ADAPT_COARSEN, values < 0)):
+            adapt_indicator[:ncoarse] = marked
+            dmcommon.mark_points_with_function_array(dm, section, 0, adapt_indicator, adapt_label, flag)
 
     parameters = {"dm_plex_transform_type": "refine_sbr"}
     try:
@@ -84,34 +86,98 @@ def _copy_adaptive_refinement_metadata(source_mesh, target_mesh):
     target_mesh._tolerance = source_mesh.tolerance
 
 
-def refine_marked_elements(mesh, cell_marker):
-    """Adaptively refine a mesh using a DG0 marking function.
+def _points_to_last_source(dm, source):
+    """Map the points of an adapted DMPlex to the points of the mesh that ``source`` was refined from."""
+    root = source.getCoarseDM()
+    points = impl.transform_source_points(dm)
+    while dm.getCoarseDM() != root:
+        dm = dm.getCoarseDM()
+        points = impl.compose_points(impl.transform_source_points(dm), points)
+    return points
 
-    Positive integer marker values request repeated refinement of the
-    corresponding cells. The vertices of a Netgen mesh are snapped onto its
-    geometry after each round, and the coordinates are curved to their
-    original degree at the end.
+
+def _adapted_cell_maps(source, source_points, target, target_points):
+    """Map each owned cell to the owned cells of the other mesh that come from the same cell.
+
+    Parameters
+    ----------
+    source : firedrake.mesh.geometry.MeshGeometry
+        The mesh before the adaptation.
+    source_points : numpy.ndarray
+        The point of the common ancestor that produced each DMPlex point of ``source``.
+    target : firedrake.mesh.geometry.MeshGeometry
+        The mesh after the adaptation.
+    target_points : numpy.ndarray
+        The point of the common ancestor that produced each DMPlex point of ``target``.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, numpy.ndarray]
+        The maps from ``source`` to ``target`` and from ``target`` to
+        ``source``, in Firedrake cell numbering. Short rows are right-padded
+        with -1 in the first map. In the second map they repeat their first
+        cell, because the transfer kernels read every candidate.
+    """
+    def ancestor_cells(mesh, points):
+        dm = mesh.topology_dm
+        start, _ = dm.getHeightStratum(0)
+        _, plex_cells = impl.get_entity_renumbering(dm, mesh._cell_numbering, "cell")
+        return points[plex_cells[:mesh.cells.owned.local_size] + start]
+
+    def match(rows, columns):
+        order = np.argsort(columns, kind="stable")
+        first = np.searchsorted(columns, rows, side="left", sorter=order)
+        last = np.searchsorted(columns, rows, side="right", sorter=order)
+        width = source.comm.allreduce(int((last - first).max(initial=0)), op=MPI.MAX)
+        cells = np.full((len(rows), width), -1, dtype=IntType)
+        for j in range(width):
+            found = first + j < last
+            cells[found, j] = order[first[found] + j]
+        return cells
+
+    source_cells = ancestor_cells(source, source_points)
+    target_cells = ancestor_cells(target, target_points)
+    source_to_target = match(source_cells, target_cells)
+    target_to_source = match(target_cells, source_cells)
+    target_to_source = np.where(target_to_source < 0, target_to_source[:, :1], target_to_source)
+    return source_to_target, target_to_source
+
+
+def refine_marked_elements(mesh, cell_marker):
+    """Refine or coarsen a mesh with a DG0 marking function.
+
+    After each round, snap the vertices of a Netgen mesh onto its geometry.
+    Restore the original polynomial degree of its coordinates at the end.
 
     Parameters
     ----------
     mesh : firedrake.mesh.geometry.MeshGeometry
-        The mesh to refine.
+        The mesh to adapt.
     cell_marker : firedrake.function.Function
-        A DG0 :class:`~firedrake.function.Function` on ``mesh``: cells with a
-        positive value ``n`` are refined ``n`` times.
+        A DG0 function on ``mesh``. A positive integer requests that many
+        refinements. A negative value requests coarsening. If any value is
+        negative, the call performs one round of adaptation.
 
     Returns
     -------
     firedrake.mesh.geometry.MeshGeometry
-        The adaptively refined mesh, with ``_adaptive_parent`` set to
-        ``mesh`` and ``_adaptive_fine_to_coarse_points`` set to the DMPlex
-        point of ``mesh`` that each of its DMPlex points was refined from.
+        The adapted mesh, which records the input as its adaptive parent. It
+        stores a map to the points of the input, or maps between the cells of
+        both meshes if any cell was coarsened.
+
+    Notes
+    -----
+    Coarsening can undo a request from the last refinement step if all
+    children of the cell have negative markers. A positive marker on a child
+    of a cell without a request adds a request to that step, so that a later
+    call can undo it. Any other positive marker adds a second step, and then
+    later calls can only undo the requests of the second step.
     """
     with cell_marker.dat.vec_ro as v:
-        _, num_refinements = v.max()
-    # Always run at least one adaptation pass, even when no cell is marked,
-    # so that a fresh mesh (with its own cell maps) is produced uniformly.
-    num_refinements = max(int(np.rint(num_refinements)), 1)
+        _, minimum = v.min()
+        _, maximum = v.max()
+    # A coarsened mesh has no map to the input cells for subsequent rounds.
+    num_refinements = 1 if minimum < 0 else max(int(np.rint(maximum)), 1)
 
     current_mesh = mesh
     current_mark = cell_marker
@@ -121,8 +187,14 @@ def refine_marked_elements(mesh, cell_marker):
         new_dm = _adapt_marked_cells(current_mesh, current_mark)
         if is_netgen:
             ngmesh = _snap_to_netgen(new_dm, mesh.netgen_mesh)
-        fine_to_coarse_points = impl.compose_points(
-            fine_to_coarse_points, impl.transform_source_points(new_dm))
+        if new_dm.getCoarseDM():
+            # After coarsening, the saved transform no longer maps to the input mesh.
+            fine_to_coarse_points = None
+        else:
+            if ref == num_refinements - 1:
+                new_dm.setCoarseDM(current_mesh.topology_dm)
+            fine_to_coarse_points = impl.compose_points(
+                fine_to_coarse_points, impl.transform_source_points(new_dm))
         with PETSc.Log.Event("AdaptiveRefine: Mesh()"):
             current_mesh = Mesh(
                 new_dm,
@@ -144,8 +216,8 @@ def refine_marked_elements(mesh, cell_marker):
                 ancestor = fine_to_coarse[:, 0]
                 refined = ancestor >= 0
                 current_mark = Function(FunctionSpace(current_mesh, "DG", 0))
-                current_mark.dat.data_wo[refined] = \
-                    cell_marker.dat.data_ro[ancestor[refined]] - (ref + 1)
+                remaining = cell_marker.dat.data_ro.real[ancestor[refined]] - (ref + 1)
+                current_mark.dat.data_wo[refined] = np.maximum(remaining, 0)
 
     final_mesh = current_mesh
     if is_netgen:
@@ -156,6 +228,11 @@ def refine_marked_elements(mesh, cell_marker):
 
     final_mesh._adaptive_parent = mesh
     final_mesh._adaptive_fine_to_coarse_points = fine_to_coarse_points
+    if fine_to_coarse_points is None:
+        # Both meshes come from the source of the last refinement of the input mesh.
+        source_points = impl.transform_source_points(mesh.topology_dm)
+        target_points = _points_to_last_source(final_mesh.topology_dm, mesh.topology_dm)
+        final_mesh._adaptive_cell_maps = _adapted_cell_maps(mesh, source_points, final_mesh, target_points)
     _copy_adaptive_refinement_metadata(mesh, final_mesh)
     return final_mesh
 
