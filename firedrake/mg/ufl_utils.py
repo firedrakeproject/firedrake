@@ -280,38 +280,61 @@ def reconstruct_function(expr, self, coefficient_mapping=None):
     return new
 
 
+def _transfer_coefficients(fine: PETSc.DM, restriction: PETSc.Mat, rscale: PETSc.Vec,
+                           injection: PETSc.Mat, coarse: PETSc.DM) -> None:
+    """Transfer the coefficients of the fine problem to the coarse problem.
+
+    Parameters
+    ----------
+    fine
+        The fine DM.
+    restriction
+        The restriction matrix (ignored).
+    rscale
+        The scaling of the restriction (ignored).
+    injection
+        The injection matrix (ignored).
+    coarse
+        The coarse DM.
+    """
+    cctx = get_appctx(coarse)
+    cmapping = cctx._coefficient_mapping
+    if cmapping is None:
+        return
+
+    manager = get_transfer_manager(fine)
+    for c, mapped in cmapping.items():
+        manager.transfer(c, mapped)
+
+    # Apply bcs
+    if cctx.pre_apply_bcs:
+        for bc in cctx._problem.dirichlet_bcs():
+            bc.apply(cctx._x)
+
+
+def add_coarsen_hook(dm: PETSc.DM) -> None:
+    """Register a hook to update the coarse coefficients during restriction.
+
+    Parameters
+    ----------
+    dm
+        The DM coarsened by the solver. A split can use a different DM
+        from the one cached by its function space.
+    """
+    if not dm.getAttr("_coarsen_hook"):
+        # The hook is persistent and cumulative, but also problem-independent.
+        # Therefore, we are only adding it once.
+        dm.addCoarsenHook(lambda fine, coarse: add_coarsen_hook(coarse), _transfer_coefficients)
+        dm.setAttr("_coarsen_hook", True)
+
+
 @_reconstruct.register(firedrake.NonlinearVariationalProblem)
 def reconstruct_nlvp(problem, self, coefficient_mapping=None):
     new_problem = get_relative(self, problem)
     if new_problem is not None:
         return new_problem
 
-    def transfer_callback(fine, restriction, rscale, injection, coarse):
-        cctx = get_appctx(coarse)
-        cmapping = cctx._coefficient_mapping
-        if cmapping is None:
-            return
-
-        manager = get_transfer_manager(fine)
-        for c, mapped in cmapping.items():
-            manager.transfer(c, mapped)
-
-        # Apply bcs
-        if cctx.pre_apply_bcs:
-            for bc in cctx._problem.dirichlet_bcs():
-                bc.apply(cctx._x)
-
-    def coarsen_callback(fine, coarse):
-        if not coarse.getAttr("_coarsen_hook"):
-            coarse.addCoarsenHook(coarsen_callback, transfer_callback)
-            coarse.setAttr("_coarsen_hook", True)
-
-    dm = problem.u_restrict.function_space().dm
-    if not dm.getAttr("_coarsen_hook"):
-        # The hook is persistent and cumulative, but also problem-independent.
-        # Therefore, we are only adding it once.
-        dm.addCoarsenHook(coarsen_callback, transfer_callback)
-        dm.setAttr("_coarsen_hook", True)
+    add_coarsen_hook(problem.u_restrict.function_space().dm)
 
     if coefficient_mapping is None:
         coefficient_mapping = {}

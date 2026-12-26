@@ -1,6 +1,7 @@
 import pytest
 from firedrake import *
 from firedrake.bcs import restricted_function_space
+from firedrake.formmanipulation import subspace
 from firedrake.functionspace import DualSpace
 from ufl.duals import is_dual, is_primal
 
@@ -85,6 +86,15 @@ def test_indexed_function_space_index(fs):
 
 def test_mixed_function_space_split(fs):
     assert fs.subspaces == tuple(fs)
+
+
+def test_mixed_function_space_labels(fs):
+    W = fs * fs
+    first = subspace(W, (0, 1))
+    second = subspace(W, (2, 3))
+    assert first != second
+    assert len({first, second}) == 2
+    assert TestFunction(first) != TestFunction(second)
 
 
 def test_function_space_collapse(cg1):

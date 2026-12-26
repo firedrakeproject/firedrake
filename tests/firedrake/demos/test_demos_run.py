@@ -1,6 +1,7 @@
 import glob
 import importlib
 import os
+import shutil
 import subprocess
 import sys
 from collections import namedtuple
@@ -11,7 +12,7 @@ import pyadjoint
 import pytest
 
 
-Demo = namedtuple("Demo", ["loc"])
+Demo = namedtuple("Demo", ["loc", "files"], defaults=[()])
 
 
 CWD = abspath(dirname(__file__))
@@ -151,6 +152,10 @@ DEMO_PARAMS = [
     ),
     pytest.param(Demo(("nonlinear_pc", "nonlinear_pc_allen_cahn"))),
     pytest.param(
+        Demo(("nonlinear_pc", "nonlinear_fieldsplit"), files=("docs/source/images/david_talking.jpg",)),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipmumps],
+    ),
+    pytest.param(
         Demo(("reynolds_robust_navier_stokes_hdiv", "reynolds_robust_navier_stokes_hdiv")),
         marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
     ),
@@ -200,6 +205,9 @@ def _prepare_demo(demo, monkeypatch, tmpdir):
 
     demo_dir, demo_name = demo.loc
     rst_file = f"{DEMO_DIR}/{demo_dir}/{demo_name}.py.rst"
+
+    for filename in demo.files:
+        shutil.copy(Path(DEMO_DIR).parent / filename, tmpdir)
 
     # Check if we need to generate any meshes
     geos = glob.glob(f"{dirname(rst_file)}/*.geo")

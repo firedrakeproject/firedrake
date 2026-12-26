@@ -6,6 +6,7 @@ from pyop3.mpi import COMM_WORLD
 
 import firedrake
 from firedrake import function
+from firedrake.formmanipulation import subspace
 from firedrake.logging import warning
 from firedrake.matrix import MatrixBase
 from firedrake.petsc import PETSc
@@ -125,6 +126,21 @@ class VectorSpaceBasis:
         new_basis = VectorSpaceBasis(vecs, constant=self._constant, comm=self.comm)
         new_basis.orthonormalize()
         return new_basis
+
+    def split(self, fields: tuple[int, ...]) -> VectorSpaceBasis:
+        """Return the basis for the selected fields.
+
+        Parameters
+        ----------
+        fields
+            The indices of the selected fields in the original space.
+
+        Returns
+        -------
+        VectorSpaceBasis
+            The original basis.
+        """
+        return self
 
     @PETSc.Log.EventDecorator()
     def orthogonalize(self, b):
@@ -313,6 +329,30 @@ class MixedVectorSpaceBasis:
             else:
                 bases.append(function_space.sub(basis.index))
         return MixedVectorSpaceBasis(function_space, bases)
+
+    def split(self, fields: tuple[int, ...]) -> VectorSpaceBasis | MixedVectorSpaceBasis | None:
+        """Return the basis for the selected fields.
+
+        Parameters
+        ----------
+        fields
+            The field indices in the original mixed space, ordered as in the split.
+
+        Returns
+        -------
+        VectorSpaceBasis | MixedVectorSpaceBasis | None
+            The basis of a single field, or ``None`` if that field has no basis.
+            For several fields, a mixed basis with the original component
+            bases and placeholders indexed by their positions in the split.
+        """
+        bases = [self._bases[i] for i in fields]
+        if len(fields) == 1:
+            basis, = bases
+            return basis if isinstance(basis, VectorSpaceBasis) else None
+        function_space = subspace(self._function_space, fields)
+        return MixedVectorSpaceBasis(
+            function_space, [basis if isinstance(basis, VectorSpaceBasis) else function_space.sub(i)
+                             for i, basis in enumerate(bases)])
 
     def _build_monolithic_basis(self):
         r"""Build a basis for the complete mixed space.

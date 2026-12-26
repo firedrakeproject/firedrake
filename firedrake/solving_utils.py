@@ -246,8 +246,10 @@ class _SNESContext:
         self.snes = None
 
         self.fcp = problem.form_compiler_parameters
-        # Function to hold current guess
         self._x = problem.u_restrict
+        """The current solution for the fields updated by this solver."""
+        self._full_x = self._x
+        """The current solution for the outermost problem, shared by all splits."""
 
         if appctx is None:
             appctx = {}
@@ -388,7 +390,7 @@ class _SNESContext:
             sub_pmat_type=self.sub_pmat_type,
             appctx=self.appctx,
             options_prefix=self.options_prefix,
-            transfer_manager=self.transfer_manager,
+            transfer_manager=self._transfer_manager,
             pre_jacobian_callback=self._pre_jacobian_callback,
             pre_function_callback=self._pre_function_callback,
             post_jacobian_callback=self._post_jacobian_callback,
@@ -400,6 +402,12 @@ class _SNESContext:
             if kwargs.get(k) is None:
                 kwargs[k] = v
         return _SNESContext(problem, mat_type, pmat_type, **kwargs)
+
+    def invalidate_jacobian(self) -> None:
+        """Invalidate the Jacobian of this problem and of each split."""
+        self._jacobian_assembled = False
+        for ctx in chain.from_iterable(self._splits.values()):
+            ctx.invalidate_jacobian()
 
     @cached_property
     def coefficient_dms(self) -> tuple[PETSc.DM, ...]:
@@ -553,6 +561,8 @@ class _SNESContext:
         if self._transfer_manager is not None:
             raise ValueError("Must set transfer manager before first use.")
         self._transfer_manager = manager
+        for ctx in chain.from_iterable(self._splits.values()):
+            ctx.transfer_manager = manager
 
     def set_objective(self, snes):
         if self._problem.E:
@@ -610,15 +620,14 @@ class _SNESContext:
             else:
                 # result remains mixed
                 slice_ = [problem.u_restrict.function_space()._labels[i] for i in field]
-            val = problem.u_restrict.dat[slice_]
-            subu = Function(V, val=val)
+            subu = Function(V, val=problem.u_restrict.dat[slice_])
             if len(field) == 1:
                 subsplit = (subu,)
             else:
                 # Split it apart to shove in the form.
                 subsplit = split(subu)
             vec = []
-            for i, ui in enumerate(problem.u.subfunctions):
+            for i, ui in enumerate(problem.u_restrict.subfunctions):
                 if i in field:
                     # If this is a field we're keeping, get it from
                     # the new function. Otherwise just point to the
@@ -661,7 +670,8 @@ class _SNESContext:
                     bc_temp = bc.reconstruct(V, subu, u, field, problem.is_linear)
                 if bc_temp is not None:
                     bcs.append(bc_temp)
-            new_problem = NLVP(F, subu, bcs=bcs, J=J, Jp=Jp, is_linear=problem.is_linear,
+            E = replace(problem.E, {problem.u_restrict: u}) if problem.E is not None else None
+            new_problem = NLVP(F, subu, bcs=bcs, J=J, Jp=Jp, objective=E, is_linear=problem.is_linear,
                                form_compiler_parameters=problem.form_compiler_parameters)
             new_problem._constant_jacobian = problem._constant_jacobian
             name = V.name if len(V) == 1 else None
@@ -682,15 +692,37 @@ class _SNESContext:
                 pmat_type = self.pmat_type
                 sub_pmat_type = self.sub_pmat_type
 
-            splits.append(self.reconstruct(
+            split_ctx = self.reconstruct(
                 new_problem,
                 mat_type=mat_type,
                 sub_mat_type=sub_mat_type,
                 pmat_type=pmat_type,
                 sub_pmat_type=sub_pmat_type,
                 options_prefix=options_prefix,
-            ))
+            )
+            split_ctx._full_x = self._full_x
+            split_ctx._nullspace = self._nullspace.split(field) if self._nullspace is not None else None
+            split_ctx._nullspace_T = self._nullspace_T.split(field) if self._nullspace_T is not None else None
+            split_ctx._near_nullspace = self._near_nullspace.split(field) if self._near_nullspace is not None else None
+            splits.append(split_ctx)
         return self._splits.setdefault(fields, splits)
+
+    def _set_state(self, X: PETSc.Vec) -> None:
+        """Copy the current solution into the function shared by all splits.
+
+        Parameters
+        ----------
+        X
+            The full solution, including the fields held fixed by the split.
+
+        Notes
+        -----
+        Each split has a view of the fields updated by its solver.
+        Write to the full Dat so that assembly can refresh the halos of
+        the fixed fields as well.
+        """
+        with self._full_x.dat.vec_wo as x:
+            X.copy(x)
 
     @staticmethod
     def form_objective(snes, X):
@@ -699,16 +731,13 @@ class _SNESContext:
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            The nonlinear solver.
         X : petsc4py.PETSc.Vec
-            the current guess (a Vec)
+            The full solution, including the fields held fixed by the split.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
-        # X may not be the same vector as the vec behind self._x, so
-        # copy guess in from X.
-        with ctx._x.dat.vec_wo as v:
-            X.copy(v)
+        ctx._set_state(X)
 
         # Apply DirichletBC on the solution
         if not ctx._problem.restrict:
@@ -719,27 +748,20 @@ class _SNESContext:
 
     @staticmethod
     def form_function(snes, X, F):
-        r"""Form the residual for this problem
+        r"""Form the residual for this problem.
 
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            The nonlinear solver.
         X : petsc4py.PETSc.Vec
-            the current guess (a Vec)
+            The full solution, including the fields held fixed by the split.
         F : petsc4py.PETSc.Vec
-            the residual at X (a Vec)
+            The residual at ``X``.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
-
-        # X may not be the same vector as the vec behind self._x, so
-        # copy guess in from X.
-        # NOTE: I think we may have to set 'leaves_valid' to false here, as I
-        # don't think ctx._x.dat knows enough about changes. This could be
-        # done according to the vec state.
-        if ctx._x.dat._work_vec.handle != X.handle:
-            ctx._x.dat.data_wo[...] = X.array_r.reshape((-1, *ctx._x.dat.axes.block_shape))
+        ctx._set_state(X)
 
         if ctx._pre_function_callback is not None:
             ctx._pre_function_callback(X)
@@ -770,13 +792,13 @@ class _SNESContext:
         Parameters
         ----------
         snes : petsc4py.PETSc.SNES
-            a PETSc SNES object
+            The nonlinear solver.
         X : petsc4py.PETSc.Vec
-            the current guess (a Vec)
+            The full solution, including the fields held fixed by the split.
         J : petsc4py.PETSc.Mat
-            the Jacobian (a Mat)
+            The Jacobian at ``X``.
         P : petsc4py.PETSc.Mat
-            the preconditioner matrix (a Mat)
+            The preconditioning matrix at ``X``.
         """
         dm = snes.getDM()
         ctx = dmhooks.get_appctx(dm)
@@ -789,10 +811,7 @@ class _SNESContext:
             return
         ctx._jacobian_assembled = True
 
-        # X may not be the same vector as the vec behind self._x, so
-        # copy guess in from X.
-        with ctx._x.dat.vec_wo as v:
-            X.copy(v)
+        ctx._set_state(X)
 
         if ctx._pre_jacobian_callback is not None:
             ctx._pre_jacobian_callback(X)
@@ -809,17 +828,6 @@ class _SNESContext:
         ctx.set_nullspace(ctx._nullspace, ises, transpose=False, near=False)
         ctx.set_nullspace(ctx._nullspace_T, ises, transpose=True, near=False)
         ctx.set_nullspace(ctx._near_nullspace, ises, transpose=False, near=True)
-
-    @staticmethod
-    def create_operators(ksp):
-        dm = ksp.getDM()
-        ctx = dmhooks.get_appctx(dm)
-        A = ctx._jac.petscmat
-        if ctx.Jp is None:
-            return A
-
-        P = ctx._pjac.petscmat
-        return A, P
 
     @staticmethod
     def compute_operators(ksp, J, P):

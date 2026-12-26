@@ -19,6 +19,7 @@ def test_nullspace(V):
     L = -conj(v)*ds(3) + conj(v)*ds(4)
 
     nullspace = VectorSpaceBasis(constant=True)
+    assert nullspace.split((0,)) is nullspace
     u = Function(V)
     solve(a == L, u, nullspace=nullspace)
 
@@ -150,6 +151,37 @@ def test_nullspace_preassembled(V):
     exact = Function(V)
     exact.interpolate(x[1] - 0.5)
     assert sqrt(assemble(inner((u - exact), (u - exact))*dx)) < 5e-8
+
+
+@pytest.fixture
+def mixed_nullspace():
+    mesh = UnitIntervalMesh(2)
+    V = FunctionSpace(mesh, "CG", 1)
+    Q = FunctionSpace(mesh, "DG", 0)
+    T = FunctionSpace(mesh, "CG", 2)
+    W = V * Q * T
+    basis = VectorSpaceBasis(constant=True, comm=mesh.comm)
+    return MixedVectorSpaceBasis(W, [W.sub(0), W.sub(1), basis])
+
+
+def test_nullspace_split_single_field(mixed_nullspace):
+    assert mixed_nullspace.split((2,)) is tuple(mixed_nullspace)[2]
+
+
+def test_nullspace_split_empty_field(mixed_nullspace):
+    assert mixed_nullspace.split((0,)) is None
+
+
+@pytest.mark.parametrize("fields", [(1, 0), (2, 0), (1, 2), (2, 1, 0)])
+def test_mixed_nullspace_split(mixed_nullspace, fields):
+    components = tuple(mixed_nullspace)
+    basis = mixed_nullspace.split(fields)
+    for i, (field, component) in enumerate(zip(fields, basis, strict=True)):
+        if field == 2:
+            assert component is components[field]
+        else:
+            assert component.index == i
+            assert component.collapse() == components[field].collapse()
 
 
 def test_nullspace_mixed():
