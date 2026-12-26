@@ -515,8 +515,10 @@ class Function(ufl.Coefficient, FunctionMixin):
         ----------
         expr : ufl.core.expr.Expr
             Expression to be assigned.
-        subset : pyop3.index_tree.tree.Index | None
-            Subset of nodes to assign to.
+        subset : pyop3.index_tree.tree.Index | firedrake.mesh.topology.MeshLoopIndex | int | None
+            A node subset, a loop over cells, or a cell subdomain ID.
+            A cell selection includes all nodes of those cells, including
+            nodes that they share with unselected cells.
         allow_missing_dofs : bool
             Permit assignment between objects with mismatching nodes. If `True` then
             assignee nodes with no matching assigner nodes are ignored.

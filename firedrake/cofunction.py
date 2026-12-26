@@ -272,8 +272,10 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         ----------
         expr : ufl.form.BaseForm
             Expression to be assigned.
-        subset : pyop3.index_tree.tree.Index | None
-            Subset of values to assign to.
+        subset : pyop3.index_tree.tree.Index | firedrake.mesh.topology.MeshLoopIndex | int | None
+            A node subset, a loop over cells, or a cell subdomain ID.
+            A cell selection includes all nodes of those cells, including
+            nodes that they share with unselected cells.
         expr_from_assemble : bool
             Flag indicating whether the expression results from an assemble operation
             performed within the current method. Required for the `CofunctionAssignBlock`.

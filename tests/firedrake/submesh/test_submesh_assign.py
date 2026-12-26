@@ -418,3 +418,18 @@ def test_submesh_assign_complementary_restrictions(marked_mesh):
     target.assign(2 * interior + 3 * facet + Constant(1), allow_missing_dofs=True)
     expected = Function(V).interpolate(conditional(x <= 0.5, 6 * (x + y) + 1, -1))
     assert norm(target - expected) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
+def test_submesh_assign_cell_subset_redistributed(marked_mesh):
+    mesh = marked_mesh
+    x, y = SpatialCoordinate(mesh)
+    submesh = Submesh(mesh, subdomain_id=7, redistribute=True)
+    V = FunctionSpace(mesh, "CG", 2)
+    W = FunctionSpace(submesh, "CG", 2)
+    u, v = SpatialCoordinate(submesh)
+    source = Function(W).interpolate(u + v)
+    target = Function(V).assign(-1)
+    target.assign(2 * source, subset=mesh.iter("cell", 7))
+    expected = Function(V).interpolate(conditional(x <= 0.5, 2 * (x + y), -1))
+    assert norm(target - expected) < 1e-12

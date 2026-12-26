@@ -223,3 +223,19 @@ def test_assign_facet_nodes(quadrilateral):
     actual = Function(F).assign(f)
     expected = Function(F).interpolate(expr)
     assert norm(actual - expected) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
+def test_assign_cell_subset():
+    mesh = UnitSquareMesh(4, 2, distribution_parameters={"overlap_type": (DistributedMeshOverlapType.NONE, 0)})
+    x, y = SpatialCoordinate(mesh)
+    DG0 = FunctionSpace(mesh, "DG", 0)
+    marker = Function(DG0).interpolate(conditional(x < 0.5, 1, 0))
+    mesh.mark_entities(marker, 7)
+    V = VectorFunctionSpace(mesh, "CG", 2)
+    expr = as_vector([x, 1 + y])
+    source = Function(V).interpolate(expr)
+    target = Function(V).assign(-1)
+    target.assign(source, subset=7)
+    expected = Function(V).interpolate(conditional(x <= 0.5, expr, as_vector([-1, -1])))
+    assert norm(target - expected) < 1e-12
