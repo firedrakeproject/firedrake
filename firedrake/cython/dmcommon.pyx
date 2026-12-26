@@ -495,9 +495,23 @@ def count_labelled_points(PETSc.DM dm, name,
 
 # TODO: don't pass the mesh, it screws with the abstraction
 def local_facet_number(mesh, facet_type):
+    """Return the local number of each facet in each adjacent cell.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.AbstractMeshTopology
+        The mesh topology.
+    facet_type : str
+        The set of facets to number.
+
+    Returns
+    -------
+    numpy.ndarray
+        The local facet numbers in the order of the cells in the DMPlex support.
+    """
     cdef:
         const PetscInt *cells=NULL
-        PetscInt ncells_per_facet, nfacets_in_closure
+        PetscInt ncells_per_facet, nfacets_in_closure, closure_offset = 0
         PetscInt nfacets, ncells,
         PetscInt facet, facet_renum, cell, cell_renum
         PetscInt ci
@@ -528,13 +542,22 @@ def local_facet_number(mesh, facet_type):
         facets = mesh._entity_dm_indices("exterior_facet_vert")
         facet_numbering = mesh._dm_to_entity_numbering_sec("facet_vert")
         specific_numbering = mesh._dm_to_entity_numbering_sec("exterior_facet_vert")
-    else:
-        assert facet_type == "interior_vert"
+    elif facet_type == "interior_vert":
         closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_vert_label].data_ro_with_halos
         ncells_per_facet = 2
         facets = mesh._entity_dm_indices("interior_facet_vert")
         facet_numbering = mesh._dm_to_entity_numbering_sec("facet_vert")
         specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_vert")
+    elif facet_type == "interior_horiz":
+        # Count the vertical facets first to match the numbering on the tensor product cell.
+        closure_offset = mesh._closure_sizes[mesh.cell_label][mesh.facet_vert_label]
+        closure_facets = mesh._closure_dats(mesh.cell_label)[mesh.facet_horiz_label].data_ro_with_halos
+        ncells_per_facet = 2
+        facets = mesh._entity_dm_indices("interior_facet_horiz")
+        facet_numbering = mesh._dm_to_entity_numbering_sec("facet_horiz")
+        specific_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_horiz")
+    else:
+        raise ValueError(f"Unknown facet type {facet_type!r}")
 
     nfacets_in_closure = closure_facets.shape[1]
     nfacets = len(facets)
@@ -551,7 +574,7 @@ def local_facet_number(mesh, facet_type):
             cell_renum = cell_numbering.getOffset(cell)
             for closure_fi in range(nfacets_in_closure):
                 if closure_facets[cell_renum, closure_fi] == facet_renum:
-                    facet_number[specific_facet_renum, ci] = closure_fi
+                    facet_number[specific_facet_renum, ci] = closure_offset + closure_fi
                     break
 
     return facet_number

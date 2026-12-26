@@ -1014,8 +1014,28 @@ class AbstractFunctionSpace:
     @_with_mesh_heavy_cache
     def _iterset_to_node_map_dat(
         self,
-        iter_type: Literal["cell", "exterior_facet", "interior_facet"],
+        iter_type: str,
     ) -> op3.Dat:
+        """Map each entity in the iteration set to its node numbers.
+
+        Parameters
+        ----------
+        iter_type : str
+            The name of the iteration set.
+
+        Returns
+        -------
+        pyop3.Dat
+            The node numbers for each entity.
+        """
+        mesh = self.mesh().unique().topology
+        subsets = mesh._entity_subset_names(iter_type)
+        if len(subsets) > 1:
+            return op3.Dat.from_components(
+                mesh._entity_axes(iter_type).materialize(),
+                [self._iterset_to_node_map_dat(subset) for subset in subsets],
+            )
+
         # To convert between the fully unrolled DoF map and a node-wise one
         # we just need to stride and divide by the block size.
         dof_map_dat = self._iterset_to_dof_map_dat(iter_type)
@@ -1045,10 +1065,29 @@ class AbstractFunctionSpace:
     @cached_method_until_mesh_topology_changes
     def _iterset_to_dof_map_dat(
         self,
-        iter_type: Literal["cell", "exterior_facet", "interior_facet"],
+        iter_type: str,
     ) -> op3.Dat:
-        """Return a dat mapping iteration entities to offsets."""
+        """Map each entity in the iteration set to its degree of freedom offsets.
+
+        Parameters
+        ----------
+        iter_type : str
+            The name of the iteration set.
+
+        Returns
+        -------
+        pyop3.Dat
+            The degree of freedom offsets for each entity.
+        """
         from firedrake import pack
+
+        mesh = self.mesh().unique().topology
+        subsets = mesh._entity_subset_names(iter_type)
+        if len(subsets) > 1:
+            return op3.Dat.from_components(
+                mesh._entity_axes(iter_type).materialize(),
+                [self._iterset_to_dof_map_dat(subset) for subset in subsets],
+            )
 
         # When we build maps we discard parent information because everything is
         # done relative to the current space. For example, the map could be between

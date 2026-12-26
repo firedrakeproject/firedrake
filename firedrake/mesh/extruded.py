@@ -313,6 +313,33 @@ class ExtrudedMeshTopology(MeshTopology):
     # {{{ facet iteration
 
     @cached_property
+    def interior_facet_horiz_local_facet_indices(self) -> op3.Dat:
+        """Return the local numbers of each horizontal interior facet.
+
+        Returns
+        -------
+        pyop3.Dat
+            The facet number in each of the two adjacent cells.
+        """
+        numbers = dmcommon.local_facet_number(self, "interior_horiz")
+        axes = op3.AxisTree.from_iterable([self.interior_facets_horiz.as_axis(), 2])
+        return op3.Dat(axes, data=numbers.flatten())
+
+    @cached_property
+    def interior_facet_local_facet_indices(self) -> op3.Dat:
+        """Return the local numbers of each interior facet.
+
+        Returns
+        -------
+        pyop3.Dat
+            The facet numbers in both adjacent cells, in the order of ``interior_facets``.
+        """
+        return op3.Dat.from_components(
+            self.interior_facets.materialize(),
+            [self.interior_facet_vert_local_facet_indices, self.interior_facet_horiz_local_facet_indices],
+        )
+
+    @cached_property
     def exterior_facets_top(self) -> op3.IndexedAxisTree:
         return self._entity_axes("exterior_facet_top")
 
