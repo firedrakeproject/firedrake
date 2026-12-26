@@ -4,7 +4,7 @@ transforms the TSFC-generated code to make it suitable for
 passing to the backends.
 
 """
-from os import path, environ, getuid, makedirs
+from os import path, environ, getuid
 import tempfile
 import collections
 
@@ -21,7 +21,7 @@ from tsfc.kernel_interface.firedrake_loopy import ActiveDomainNumbers
 import pyop3 as op3
 from pyop3.cache import memory_and_disk_cache, default_parallel_hashkey
 from pyop3.constants import Intent
-from pyop3.mpi import COMM_SELF, COMM_WORLD
+from pyop3.mpi import COMM_SELF
 
 from firedrake.formmanipulation import split_form
 from firedrake.parameters import parameters as default_parameters
@@ -282,22 +282,6 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
 
     kernels = tuple(kernels)
     return kernels
-
-
-def clear_cache(comm=None):
-    """Clear the Firedrake TSFC kernel cache."""
-    comm = comm or COMM_WORLD
-    if comm.rank == 0:
-        import shutil
-        shutil.rmtree(_cachedir, ignore_errors=True)
-        _ensure_cachedir(comm=comm)
-
-
-def _ensure_cachedir(comm=None):
-    """Ensure that the TSFC kernel cache directory exists."""
-    comm = comm or COMM_WORLD
-    if comm.rank == 0:
-        makedirs(_cachedir, exist_ok=True)
 
 
 def gather_integer_subdomain_ids(knls):

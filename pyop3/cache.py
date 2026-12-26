@@ -10,6 +10,7 @@ import itertools
 import os
 import pickle
 import re
+import shutil
 import weakref
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Mapping, MutableMapping
@@ -68,6 +69,9 @@ are the function names to avoid this dictionary getting too large. Multiple
 caches of the same function will aggregate their results.
 
 """
+
+_disk_cache_dirs = pyop3.collections.OrderedSet()
+"""The directories where results are disk cached to."""
 
 
 # TODO: This should live in utils.py but there is a (bad) import of pyop3.cache
@@ -862,6 +866,7 @@ def serial_cache(hashkey=cachetools.keys.hashkey, cache_factory=lambda: DEFAULT_
 
 
 def disk_only_cache(*args, cachedir=pyop3.config.cache_dir, **kwargs):
+    _disk_cache_dirs.add(cachedir)
     return parallel_cache(*args, **kwargs, make_cache=lambda: DictLikeDiskAccess(cachedir))
 
 
@@ -987,3 +992,35 @@ class WeakHeavyObjectCacheStore:
 
     def _drop(self, obj_id):
         self._data.pop(obj_id, None)
+
+
+def clear_disk_caches(prompt: bool = False) -> None:
+    """Empty known disk caches.
+
+    Parameters
+    ----------
+    prompt : bool
+        Whether to block and ask for user confirmation before clearing.
+
+    """
+    for directory in _disk_cache_dirs:
+        if not os.path.exists(directory):
+            print(f"Cache directory {directory} could not be found")
+            continue
+
+        remove = True
+        if prompt:
+            user = input(f"Remove cached results from {directory}? [Y/n]: ")
+
+            while user.lower() not in ['', 'y', 'n']:
+                print("Please answer y or n.")
+                user = input(f"Remove cached libraries from {directory}? [Y/n]: ")
+
+            if user.lower() == 'n':
+                remove = False
+
+        if remove:
+            print(f"Removing cached results from {directory}")
+            shutil.rmtree(directory, ignore_errors=True)
+        else:
+            print(f"Not removing cached results from {directory}")
