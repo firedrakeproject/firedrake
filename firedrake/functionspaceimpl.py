@@ -53,41 +53,43 @@ cached_method_until_mesh_topology_changes = cached_method_until(
 )
 
 
-def check_element(element, top=True):
-    """Run some checks on the provided element.
+def check_element(element: finat.ufl.FiniteElementBase, top: bool = True) -> None:
+    """Check the element family and the ordering of element modifiers.
 
-    The :class:`finat.ufl.mixedelement.VectorElement` and
-    :class:`finat.ufl.mixedelement.TensorElement` modifiers must be "outermost"
-    for function space construction to work, excepting that they
-    should not wrap a :class:`finat.ufl.mixedelement.MixedElement`.  Similarly,
-    a base :class:`finat.ufl.mixedelement.MixedElement` must be outermost (it
-    can contain :class:`finat.ufl.mixedelement.MixedElement` instances, provided
-    they satisfy the other rules). This function checks that.
+    Vector and tensor modifiers must be outermost and cannot wrap mixed
+    elements. Element modifiers are checked recursively.
 
     Parameters
     ----------
-    element : finat.ufl.finiteelementbase.FiniteElementBase
-        The :class:`UFL element
-        <finat.ufl.finiteelementbase.FiniteElementBase>` to check.
+    element : finat.ufl.FiniteElementBase
+        Element to check.
     top : bool
-        Are we at the top element (in which case the modifier is legal)?
-
-    Returns
-    -------
-    None
-        ``None`` if the element is legal.
+        Whether the element is the outermost element in a function space.
 
     Raises
     ------
     ValueError
-        If the element is illegal.
+        If the element modifiers are not in a valid order.
+    NotImplementedError
+        If the element is not supported.
+
+    Notes
+    -----
+    On hexahedral meshes, Firedrake handles the orientation of shared edge
+    and face degrees of freedom only for Q elements. DQ, DPC and Real
+    elements do not need these transformations. Each cell has its own
+    degrees of freedom for a broken element, so the family of the enclosed
+    element does not need to support shared degrees of freedom.
     """
     if isinstance(element.cell, CellSequence) and \
        type(element) is not finat.ufl.MixedElement:
         raise ValueError("MixedElement modifier must be outermost")
-    if element.cell.cellname == "hexahedron" and \
-       element.family() not in ["Q", "DQ", "Real"]:
-        raise NotImplementedError("Currently can only use 'Q', 'DQ', and/or 'Real' elements on hexahedral meshes, not", element.family())
+    if (top and element.cell.cellname == "hexahedron"
+            and element.family() not in {"Q", "DQ", "DPC", "Real", "BrokenElement"}):
+        raise NotImplementedError(
+            f"Unsupported element family {element.family()!r} on hexahedral meshes. "
+            "Use Q, DQ, DPC, Real, or a broken element."
+        )
     if type(element) in (finat.ufl.BrokenElement, finat.ufl.RestrictedElement,
                          finat.ufl.HDivElement, finat.ufl.HCurlElement):
         inner = (element._element, )
