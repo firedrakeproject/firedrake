@@ -111,8 +111,8 @@ specification of the variational problem is particularly simple:
 .. code-block:: python
     :dedent: 0
 
-        a = dot(sigma, tau)*dx + div(tau)*u*dx + div(sigma)*v*dx
-        L = -f*v*dx
+        a = inner(sigma, tau)*dx + inner(u, div(tau))*dx + inner(div(sigma), v)*dx
+        L = -inner(f, v)*dx
 
 Now we treat the mysterious optional ``aP`` argument.  When solving a
 linear system, Firedrake allows specifying that the problem should be
@@ -575,7 +575,7 @@ providing a function that constructs this operator to our
         sigma, u = TrialFunctions(W)
         tau, v = TestFunctions(W)
 
-        return (dot(sigma, tau) + div(sigma)*div(tau) + u*v)*dx
+        return (inner(sigma, tau) + inner(div(sigma), div(tau)) + inner(u, v))*dx
 
 Now we set up the solver parameters.  We will still use a
 ``fieldsplit`` preconditioner, but this time it will be additive,

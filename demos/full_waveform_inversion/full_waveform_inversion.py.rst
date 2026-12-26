@@ -192,14 +192,13 @@ The point source value :math:`d_s(\mathbf{x}_s) = 1.0` is coded as:
 
 .. code-block:: python
 
-    d_s = Function(V_s)
-    d_s.interpolate(1.0)
+    d_s = Constant(1.0)
 
 We then interpolate a cofunction in :math:`V_s^{\ast}` onto :math:`V^{\ast}` to then have :math:`q_s \in V^{\ast}`:
 
 .. code-block:: python
 
-    source_cofunction = assemble(d_s * TestFunction(V_s) * dx)
+    source_cofunction = assemble(inner(d_s, TestFunction(V_s)) * dx)
     q_s = Cofunction(V.dual()).interpolate(source_cofunction)
 
 
@@ -218,9 +217,9 @@ The forward wave equation solver is written as follows:
         # Quadrature rule for lumped mass matrix.
         quad_rule = finat.quadrature.make_quadrature(V.finat_element.cell, V.ufl_element().degree(), "KMV")
         m = (1 / (c * c))
-        time_term =  m * (u - 2.0 * u_n + u_nm1) / Constant(dt**2) * v * dx(scheme=quad_rule)
-        nf = (1 / c) * ((u_n - u_nm1) / dt) * v * ds
-        a = dot(grad(u_n), grad(v)) * dx(scheme=quad_rule)
+        time_term = inner(m * (u - 2.0 * u_n + u_nm1) / Constant(dt**2), v) * dx(scheme=quad_rule)
+        nf = inner((1 / c) * ((u_n - u_nm1) / dt), v) * ds
+        a = inner(grad(u_n), grad(v)) * dx(scheme=quad_rule)
         F = time_term + a + nf
         lin_var = LinearVariationalProblem(lhs(F), rhs(F) + source_function, u_np1)
         # Since the linear system matrix is diagonal, the solver parameters are set to construct a solver,

@@ -762,7 +762,7 @@ use:
 * ``ksp_rtol``: ``1e-7``
 * ``pc_type``: ``lu``
 * ``pc_factor_mat_solver_type`` : ``mumps``
-* ``pc_factor_mat_mumps_icntl_14``: 200
+* ``mat_mumps_icntl_14``: 200
 
 For nonlinear variational solves we additionally have:
 
