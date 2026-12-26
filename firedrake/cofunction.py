@@ -302,9 +302,10 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         Assignment can only be performed for simple weighted sum expressions and constant
         values. Things like ``u.assign(2*v + Constant(3.0))``.
         """
-        from firedrake.assign import Assigner, parse_subset
+        from firedrake.assign import Assigner, assignment_subset
 
-        subset = parse_subset(subset)
+        if subset is None:
+            subset = Ellipsis
 
         # Complete any pending reductions if we are doing subset assignment.
         # This is because assign uses 'cofunc.dat.data_wo' which assumes
@@ -317,7 +318,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         expr = ufl.as_ufl(expr)
         if isinstance(expr, (ufl.classes.Zero, ufl.ZeroBaseForm)):
             with stop_annotating(modifies=(self,)):
-                self.dat[subset].zero(eager=True)
+                self.dat[assignment_subset(subset, self.function_space())].zero(eager=True)
             return self
         elif (isinstance(expr, Cofunction)
               and expr.function_space() == self.function_space()):
@@ -340,6 +341,7 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
             # TODO: Shouldn't need to cast the axes
             # self.dat[subset].assign(expr.dat[subset], eager=True)
+            subset = assignment_subset(subset, self.function_space())
             lhs = self.dat[subset]
             rhs = expr.dat[subset]
             lhs.assign(rhs, eager=True)

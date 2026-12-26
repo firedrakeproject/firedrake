@@ -1115,6 +1115,60 @@ class AbstractFunctionSpace:
         # This is functionally the same kind of thing as WithGeometry.reconstruct
         # but that is really tangled and I need something very specific.
 
+    @cached_method()
+    def _submesh_dof_sf(self, source: AbstractFunctionSpace) -> PETSc.SF:
+        """Map the owned degrees of freedom that two spaces share.
+
+        Parameters
+        ----------
+        source : firedrake.functionspaceimpl.AbstractFunctionSpace
+            The space from which to assign.
+
+        Returns
+        -------
+        petsc4py.PETSc.SF
+            The star forest from the source space to this space.
+        """
+        target_mesh = self.mesh()
+        source_mesh = source.mesh()
+        ancestor = target_mesh.submesh_youngest_common_ancestor(source_mesh)
+        if ancestor is None:
+            raise ValueError("The meshes must have a common submesh ancestor")
+
+        points = target_mesh._ancestor_point_sf(ancestor)
+        if source_mesh is not ancestor:
+            points = source_mesh._ancestor_point_sf(ancestor).createInverse().compose(points)
+
+        if self.ufl_element() != source.ufl_element():
+            # Compare the elements on the common ancestor. For example, a
+            # trace on the boundary has a different reference cell.
+            cell = ancestor.ufl_cell()
+            target_element = self.ufl_element().reconstruct(cell=cell)
+            source_element = source.ufl_element().reconstruct(cell=cell)
+            if self.block_size != source.block_size or target_element != source_element:
+                raise ValueError("Assignment requires the same element on the common ancestor")
+
+            # PETSc expands each point by the number of DoFs in the leaf
+            # section. Exclude points where the source has no nodes.
+            source_counts = _num_entity_dofs(source.finat_element)
+            shared = numpy.zeros(target_mesh.num_points, dtype=bool)
+            for dim, count in _num_entity_dofs(self.finat_element).items():
+                if not count or not source_counts.get(dim, 0):
+                    continue
+                if count != source_counts[dim]:
+                    raise ValueError("The elements have different numbers of nodes on a shared entity")
+                shared[target_mesh._entity_dm_indices(dim)] = True
+            _, leaves, _ = points.getGraph()
+            points = points.createEmbeddedLeafSF(numpy.flatnonzero(shared[leaves]).astype(IntType))
+
+        # Include constrained values. The distributed section starts at
+        # the first leaf, but the target section starts at point zero.
+        roots = source._restricted_section
+        offsets, section = points.distributeSection(roots)
+        remote = numpy.empty(target_mesh.num_points, dtype=IntType)
+        remote[slice(*section.getChart())] = offsets
+        return points.createSectionSF(roots, remote, self._restricted_section)
+
     @cached_property
     def submesh_parent_to_child_map(self) -> op3.ScalarMap:
         """Return the map between parent and child meshes.

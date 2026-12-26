@@ -12,33 +12,54 @@ from mpi4py import MPI
 
 from pyadjoint.tape import annotate_tape
 import pyop3 as op3
+from pyop3.expr.visitors import evaluate_arraywise
+from pyop3.mpi import temp_internal_comm
 import ufl.classes
 from ufl.constantvalue import as_ufl
 from ufl.corealg.dag_traverser import DAGTraverser
 
-import firedrake.ufl_expr
 from firedrake.cofunction import Cofunction
 from firedrake.constant import Constant
 from firedrake.function import Function
+from firedrake.functionspaceimpl import WithGeometryBase, is_mixed
 from firedrake.petsc import PETSc
+from firedrake.ufl_expr import extract_domains
 from firedrake.utils import IntType
 
 if TYPE_CHECKING:
     from pyop3.types import *
 
 
-class AssignExprBuilder(DAGTraverser):
-    """Traverser used for converting an expression into a pyop3 expression."""
+def _same_layout(V: WithGeometryBase, W: WithGeometryBase) -> bool:
+    """Check whether two spaces use the same ordering of nodes.
 
-    def __init__(
-        self,
-        function_space: firedrake.functionspaceimpl.WithGeometry,
-        assignee_axes: op3.IndexedAxisTree | op3.UnitIndexedAxisTree | op3.AxisForest,
-        loop_index: op3.LoopIndex | None,
-    ) -> None:
+    Parameters
+    ----------
+    V, W : firedrake.functionspaceimpl.WithGeometryBase
+        The spaces to compare.
+
+    Returns
+    -------
+    bool
+        Whether the assignment can use the source data directly.
+    """
+    return (V.mesh() == W.mesh() and V.ufl_element() == W.ufl_element()
+            and all(v.boundary_set == w.boundary_set for v, w in zip(V, W, strict=True)))
+
+
+class AssignExprBuilder(DAGTraverser):
+    """Build a PyOP3 expression in the layout of the assignee.
+
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The space of the assignee.
+    """
+
+    def __init__(self, function_space: WithGeometryBase) -> None:
         self.function_space = function_space
-        self.assignee_axes = assignee_axes
-        self.loop_index = loop_index
+        self.transfers: list[tuple[PETSc.SF, op3.Dat, op3.Dat]] = []
+        self.full_coverage = False
         self.array_assign_safe = True
         super().__init__()
 
@@ -47,72 +68,46 @@ class AssignExprBuilder(DAGTraverser):
         super().process(*args, **kwargs)
 
     @process.register
-    def _(self, func: Function | Cofunction, /) -> op3.Dat:
+    def _(self, func: Function | Cofunction, /) -> tuple[op3.Dat | op3.Scalar, bool]:
+        """Return the operand and record any transfer that it requires.
+
+        Parameters
+        ----------
+        func : firedrake.function.Function | firedrake.cofunction.Cofunction
+            The operand to represent in the space of the assignee.
+
+        Returns
+        -------
+        pyop3.expr.tensor.dat.Dat | pyop3.expr.Scalar
+            The operand in the PyOP3 expression.
+        bool
+            Whether the operand varies from node to node.
+        """
         if func.ufl_element().family() == "Real":
             if not func.ufl_shape:
-                # Scalars can be broadcast to vector/tensor-valued spaces, so
-                # we don't care about axes in that case.
                 return op3.Scalar(func.dat.global_data.item()), False
-            elif self.loop_index is None:
-                # Doing assignment using arrays, assignee_axes is not packed and
-                # cannot be used.
-                axes = op3.AxisTree.from_iterable(func.function_space().shape or (1,))
-            else:
-                # Doing assignment with code generation, assignee_axes are packed and
-                # we have to make sure that the axes agree.
-                axes = self.assignee_axes.materialize()
-            return (op3.Dat(axes, data=func.dat.global_data), False)
+            axes = op3.AxisTree.from_iterable(func.function_space().shape or (1,))
+            return op3.Dat(axes, data=func.dat.global_data), False
 
-        if func.ufl_element() != self.function_space.ufl_element():
-            raise ValueError(
-                "All functions in the expression must have the same element as the assignee"
-            )
+        V = self.function_space
+        W = func.function_space()
+        if _same_layout(V, W):
+            self.full_coverage = True
+            return func.dat, True
 
-        if self.loop_index is not None:
-            assignee_mesh = self.function_space.mesh()
-            func_mesh = func.function_space().mesh()
-            if func_mesh != assignee_mesh:
-                common_ancestor = assignee_mesh.submesh_youngest_common_ancestor(func_mesh)
-                if not common_ancestor:
-                    raise ValueError(
-                        "All functions in the expression must be defined on a single domain "
-                        "that is in the same submesh family as domain of the assignee"
-                    )
+        if is_mixed(V) or is_mixed(W):
+            # A mixed space has a separate section for each field. Let
+            # PyOP3 match the fields and their boundary constraints.
+            if V.mesh() != W.mesh() or V.ufl_element() != W.ufl_element():
+                raise ValueError("Mixed assignment requires the same mesh and element")
+            self.array_assign_safe = False
+            return func.dat, True
 
-                loop_index = self.loop_index
-                # We are looping over the points of the target mesh, so we need to go
-                # target points -> common ancestor -> func points
-                aa = assignee_mesh.submesh_ancestors
-                for a in reversed(aa[:aa.index(common_ancestor)]):
-                    # This seems very inefficient
-                    afs = self.function_space.reconstruct(mesh=a)
-                    loop_index = afs.submesh_child_to_parent_map(loop_index)
-
-                bb = func_mesh.submesh_ancestors
-                for b in bb[:bb.index(common_ancestor)]:
-                    bfs = self.function_space.reconstruct(mesh=b)
-                    loop_index = bfs.submesh_parent_to_child_map(loop_index)
-
-                op3_expr = func.dat[loop_index]
-
-            else:
-                op3_expr = func.dat[self.loop_index]
-
-        else:
-            op3_expr = func.dat
-
-            # If we have a restricted function space we have different data
-            # layouts so naive array assignment will fail and we have to fall
-            # back to generating code.
-            if any(
-                func_fs.boundary_set != self_fs.boundary_set
-                for func_fs, self_fs in zip(
-                    func.function_space(), self.function_space, strict=True
-                )
-            ):
-                self.array_assign_safe = False
-
-        return op3_expr, True
+        sf = V.topological._submesh_dof_sf(W.topological)
+        # Each operand contributes zero at nodes that its restriction omits.
+        mapped = V.make_dat(valuetype=func.dat.dtype)
+        self.transfers.append((sf, func.dat, mapped))
+        return mapped, True
 
     @process.register(Constant)
     def _(self, const) -> tuple[op3.Dat, bool, bool]:
@@ -225,9 +220,8 @@ class Assigner:
     ):
         self.assignee = assignee
         self.expression = as_ufl(expression)
-        self.subset = parse_subset(subset)
+        self.subset = assignment_subset(subset, assignee.function_space())
         self.mode = mode
-        # NOTE: We now don't do anything with this option
         self.allow_missing_dofs = allow_missing_dofs
 
     @PETSc.Log.EventDecorator()
@@ -252,13 +246,6 @@ class Assigner:
         self._assign_op()
 
     @cached_property
-    def _cross_mesh(self) -> bool:
-        """Return whether the expression and assignee are on different (sub)meshes."""
-        expr_meshes = firedrake.ufl_expr.extract_domains(self.expression)
-        assignee_meshes = self.assignee.function_space().mesh()
-        return any(mesh not in assignee_meshes for mesh in expr_meshes)
-
-    @cached_property
     def _assign_op(self) -> Callable[[], None]:
         # Write a bare number with the eager assignment, because generated code
         # contains the value of the number and every new value would need new
@@ -269,13 +256,11 @@ class Assigner:
 
         # Reuse the assignment built for an earlier call with the same subset
         # and the same expression structure, and call it with the dats of this
-        # call. Skip cross-mesh assignments, because they run in a function
-        # that holds the assignee and swaps its buffer around the loop. Skip
-        # distinct dats that share a buffer, because the call would map two
-        # placeholders to that buffer and only one of their intents would apply.
-        if self.subset is not Ellipsis and not self._cross_mesh:
+        # call. Transfers need the original dats. Also skip distinct dats
+        # that share a buffer because only one of their intents would apply.
+        if self.subset is not Ellipsis:
             dats = {self.assignee.dat: 0}
-            structure = _expression_structure(self.expression, dats)
+            structure = _expression_structure(self.expression, dats, self.assignee.function_space())
             if structure is not None and len({dat.buffer for dat in dats}) == len(dats):
                 key = (self.subset, self.mode, structure, tuple((dat.axes, dat.dtype) for dat in dats))
                 assignment, names = self._cached_assignment(key, tuple(dats))
@@ -313,6 +298,54 @@ class Assigner:
         assignment = self._build_assign_op(placeholders)
         return assignment, tuple(p.name for p in placeholders.values())
 
+    def _assign_with_transfers(self, builder: AssignExprBuilder, expr: ExpressionT) -> Callable[[], None]:
+        """Map each operand before evaluating the expression at shared nodes.
+
+        Parameters
+        ----------
+        builder : firedrake.assign.AssignExprBuilder
+            The transfers and coverage of the operands.
+        expr : pyop3.types.ExpressionT
+            The expression in the layout of the assignee.
+
+        Returns
+        -------
+        collections.abc.Callable
+            The operation that transfers and combines the operands.
+        """
+        V = self.assignee.function_space()
+        if self.mode != AssignmentMode.STANDARD and any(mesh not in V.mesh() for mesh in extract_domains(self.expression)):
+            raise NotImplementedError("Augmented assignment across submeshes is not supported")
+
+        nowned = V.axes.owned.local_size // V.block_size
+        # A node needs a value from at least one operand. Each star forest
+        # has one leaf per shared degree of freedom, including all components.
+        covered = np.full(nowned, builder.full_coverage)
+        for sf, _, _ in builder.transfers:
+            _, leaves, _ = sf.getGraph()
+            covered[leaves // V.block_size] = True
+
+        selected = np.zeros(V.nodes.local_size, dtype=bool)
+        selected[V.nodes[self.subset].buffer_slice(include_ghosts=True)] = True
+        selected = selected[:nowned]
+        if not self.allow_missing_dofs:
+            with temp_internal_comm(V.comm) as comm:
+                if comm.allreduce(bool((selected & ~covered).any()), op=MPI.LOR):
+                    raise ValueError("Unmatched assignee nodes require allow_missing_dofs=True")
+        nodes = np.flatnonzero(selected & covered)
+
+        def assign_op() -> None:
+            for sf, source, mapped in builder.transfers:
+                unit, _ = op3.dtypes.get_mpi_dtype(source.dtype)
+                src = source.data_ro_with_halos
+                dst = mapped.data_wo_with_halos
+                sf.bcastBegin(unit, src, dst, MPI.REPLACE)
+                sf.bcastEnd(unit, src, dst, MPI.REPLACE)
+            values = evaluate_arraywise(expr)
+            self.assignee.dat.data_rw_with_halos[nodes] = values[nodes]
+
+        return assign_op
+
     def _build_assign_op(self, placeholders: dict[op3.Dat, op3.Dat] | None = None) -> Callable[[], None]:
         """Build the operation that performs the assignment.
 
@@ -321,19 +354,8 @@ class Assigner:
         placeholders : dict[pyop3.expr.tensor.dat.Dat, pyop3.expr.tensor.dat.Dat] | None
             Dats that replace the dats of the assignee and of the expression.
         """
-        if self._cross_mesh:
-            # If we are assigning between submeshes then we have to generate a
-            # full parloop in order to be able to include maps. For example:
-            #
-            #     for i
-            #       dat1[i] <- dat2[g(f(i))]
-            loop_index = self.assignee.function_space().nodes[self.subset].iter()
-            op3_assignee = self.assignee.dat[loop_index]
-        else:
-            loop_index = None
-            op3_assignee = self.assignee.dat[self.subset]
-
-        expr_builder = AssignExprBuilder(self.assignee.function_space(), op3_assignee.axes, loop_index)
+        op3_assignee = self.assignee.dat[self.subset]
+        expr_builder = AssignExprBuilder(self.assignee.function_space())
         op3_expr, _ = expr_builder(self.expression)
 
         if placeholders is not None:
@@ -354,68 +376,10 @@ class Assigner:
             case _:
                 raise NotImplementedError
 
-        if self._cross_mesh:
-            if self.mode != AssignmentMode.STANDARD:
-                raise NotImplementedError(
-                    "Currently a bug where iadd/isub/etc does not actually change the assignee"
-                )
+        if expr_builder.transfers:
+            return self._assign_with_transfers(expr_builder, op3_expr)
 
-            # We use an intermediate buffer array to make sure that owned DoFs are
-            # updated upon assigning. This is because the point ownership is not
-            # guaranteed to be the same between target and source meshes (see
-            # 'sanitizeSubMesh' kwarg for DMPlex.filter).
-            #
-            # The following example illustrates the issue that a naive assignment would cause.
-            #
-            # Consider the following target/source meshes distributed over 2 processes
-            # with no partition overlap:
-            #
-            #                0----0----0----1----1
-            #                |         |         |
-            # target         0    0    0    1    1
-            # (parent mesh)  |         |         |
-            #                0----0----0----1----1  (owning ranks are shown)
-            #
-            #                          1----1----1
-            #                          |         |
-            # source                   1    1    1
-            # (submesh)                |         |
-            #                          1----1----1  (owning ranks are shown)
-            #
-            # Consider CG1 functions f (on parent) and fsub (on submesh). By a naive
-            # f.assign(fsub, subset=...), the DoFs shared by rank 0 and rank 1 would
-            # only be updated on rank 1, which sees those DoFs as ghost, and those
-            # updated values on rank 1 would be overridden by the old values on rank 0
-            # upon a halo exchange.
-            #
-            # NOTE: I believe that this limitation only exists because if we don't
-            # have enough overlap then we can get orphaned subpoints (i.e. edges or
-            # vertices) on one rank with no available cell. I think a much more
-            # sensible thing to do here is make sure that we have an appropriate
-            # overlap from the outset.
-
-            # create a persistent loop object so we can reuse it
-            loop = op3.loop(loop_index, op3_assignee.assign(op3_expr, _weakref=False))
-
-            def assign_op() -> None:
-                # swap out another buffer for the computation
-                assignee_buffer = self.assignee.dat.buffer
-                orig_assignee_data = assignee_buffer._current_device_array.copy()
-
-                fmin = np.finfo(assignee_buffer.dtype).min
-                assignee_buffer._current_device_array[...] = fmin
-
-                # FIXME: These parameters shouldn't be needed if we correctly
-                # mask things (by intersecting meshes)
-                loop(compiler_parameters={"propagate_negatives": True, "mask_array_accesses": True})
-
-                # now write back only the values that were touched
-                assignee_buffer.reduce_leaves_to_roots(MPI.MAX)
-                unchanged_idxs = np.flatnonzero(np.isclose(assignee_buffer._current_device_array, fmin))
-                assignee_buffer._current_device_array[unchanged_idxs] = orig_assignee_data[unchanged_idxs]
-
-        # If possible try to do the assignment by operating on numpy arrays
-        elif self.subset is Ellipsis and expr_builder.array_assign_safe:
+        if self.subset is Ellipsis and expr_builder.array_assign_safe:
             # TODO: This is technically less efficient than the compile strategy
             # for repeated use. This should be exposed to the user.
             def assign_op() -> None:
@@ -427,7 +391,9 @@ class Assigner:
         return assign_op
 
 
-def _expression_structure(expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int]) -> Hashable | None:
+def _expression_structure(
+    expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int], target: WithGeometryBase,
+) -> Hashable | None:
     """Return the structure of an expression for the cache key of `Assigner`.
 
     Parameters
@@ -437,6 +403,8 @@ def _expression_structure(expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int]) ->
     dats : dict[pyop3.expr.tensor.dat.Dat, int]
         The dats found so far, each mapped to its position. This function adds
         the dats of the functions and constants in ``expr``.
+    target : firedrake.functionspaceimpl.WithGeometryBase
+        The space of the assignee.
 
     Returns
     -------
@@ -444,10 +412,10 @@ def _expression_structure(expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int]) ->
         The expression with each function and constant replaced by the
         position of its dat, or `None` if the assignment cannot be cached.
     """
-    if isinstance(expr, (Function, Cofunction)) and expr.ufl_element().family() == "Real":
-        # AssignExprBuilder copies the value of a Real function into a new Dat
-        return None
-    elif isinstance(expr, (Function, Cofunction, Constant)):
+    if isinstance(expr, (Function, Cofunction)):
+        if expr.ufl_element().family() == "Real" or not _same_layout(target, expr.function_space()):
+            return None
+    if isinstance(expr, (Function, Cofunction, Constant)):
         # Tag the position so that it cannot compare equal to a number
         return ("dat", dats.setdefault(expr.dat, len(dats)))
     elif isinstance(expr, ufl.classes.MultiIndex):
@@ -456,8 +424,57 @@ def _expression_structure(expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int]) ->
     elif not expr.ufl_operands:
         return expr
     else:
-        operands = tuple(_expression_structure(op, dats) for op in expr.ufl_operands)
+        operands = tuple(_expression_structure(op, dats, target) for op in expr.ufl_operands)
         return None if None in operands else (type(expr), *operands)
+
+
+def assignment_subset(subset: Any, V: WithGeometryBase) -> op3.Slice | types.EllipsisType:
+    """Return the nodes to update on each rank.
+
+    Parameters
+    ----------
+    subset : object
+        The subset of nodes to update.
+    V : firedrake.functionspaceimpl.WithGeometryBase
+        The space of the assignee.
+
+    Returns
+    -------
+    pyop3.index_tree.tree.Slice | types.EllipsisType
+        The nodes to update.
+    """
+    subset = parse_subset(subset)
+    if isinstance(subset, op3.Slice) and subset.axis == "nodes":
+        return _shared_nodes(V, subset)
+    return subset
+
+
+@op3.cache.cached_on(
+    lambda V, subset: V.topological,
+    get_key=lambda V, subset: subset,
+    make_cache=lambda: op3.cache.LRUCache(16),
+)
+def _shared_nodes(V: WithGeometryBase, subset: op3.Index) -> op3.Slice:
+    """Include a node on all ranks if any rank selects it.
+
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometryBase
+        The space of the assignee.
+    subset : pyop3.index_tree.tree.Index
+        The local selection of nodes.
+
+    Returns
+    -------
+    pyop3.index_tree.tree.Slice
+        The union of the selections on all ranks.
+    """
+    # Reduce the markers to the owners because a rank can select a node
+    # that it holds only as a ghost.
+    marker = op3.Dat.zeros(V.nodes, dtype=IntType)
+    node = V.nodes[subset].iter()
+    op3.loop(node, marker[node].assign(1, mode="max"), eager=True)
+    return parse_subset(np.flatnonzero(marker.data_ro_with_halos))
 
 
 @functools.singledispatch
