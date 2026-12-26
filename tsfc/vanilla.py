@@ -6,17 +6,25 @@ from gem.unconcatenate import unconcatenate
 
 
 def Integrals(expressions, quadrature_multiindex, argument_multiindices, parameters):
-    """Constructs an integral representation for each GEM integrand
+    r"""
+    Construct an integral representation for each GEM integrand
     expression.
 
-    :arg expressions: integrand multiplied with quadrature weight;
-                      multi-root GEM expression DAG
-    :arg quadrature_multiindex: quadrature multiindex (tuple)
-    :arg argument_multiindices: tuple of argument multiindices,
-                                one multiindex for each argument
-    :arg parameters: parameters dictionary
+    Parameters
+    ----------
+    expressions : collections.abc.Iterable[gem.node.Node]
+        Integrand multiplied with quadrature weight; multi-root GEM expression DAG.
+    quadrature_multiindex : tuple[gem.gem.Index, ...]
+        Quadrature multiindex (tuple).
+    argument_multiindices : tuple[tuple[gem.gem.Index, ...], ...]
+        Tuple of argument multiindices, one multiindex for each argument.
+    parameters : dict
+        Parameters dictionary.
 
-    :returns: list of integral representations
+    Returns
+    -------
+    list
+        List of integral representations.
     """
     # Unroll
     max_extent = parameters["unroll_indexsum"]
@@ -28,14 +36,25 @@ def Integrals(expressions, quadrature_multiindex, argument_multiindices, paramet
     return [index_sum(e, quadrature_multiindex) for e in expressions]
 
 
-def flatten(var_reps, index_cache):
-    """Flatten mode-specific intermediate representation to a series of
+def flatten(var_reps, index_cache, return_increments=True):
+    r"""
+    Flatten mode-specific intermediate representation to a series of
     assignments.
 
-    :arg var_reps: series of (return variable, [integral representation]) pairs
-    :arg index_cache: cache :py:class:`dict` for :py:func:`unconcatenate`
+    Parameters
+    ----------
+    var_reps : collections.abc.Iterable
+        Series of (return variable, [integral representation]) pairs.
+    index_cache : dict
+        Cache :class:`dict` for :func:`gem.unconcatenate.unconcatenate`.
+    return_increments : bool
+        Whether the kernel will increment the return variables, rather than
+        assign to them.
 
-    :returns: series of (return variable, GEM expression root) pairs
+    Returns
+    -------
+    collections.abc.Iterable
+        Series of (return variable, GEM expression root) pairs.
     """
     return unconcatenate([(variable, reduce(Sum, reps))
                           for variable, reps in var_reps],

@@ -1,6 +1,8 @@
 from collections import OrderedDict
 
-from ufl.corealg.multifunction import MultiFunction
+from ufl.classes import Expr, PositiveRestricted
+from ufl.corealg.dag_traverser import DAGTraverser
+from ufl.form import BaseForm
 
 from gem import (Literal, Sum, Product, Indexed, ComponentTensor, IndexSum,
                  Solve, Inverse, Variable, view, Delta, Index, Division)
@@ -8,7 +10,7 @@ from gem import indices as make_indices
 from gem.node import Memoizer
 from gem.node import pre_traversal as traverse_dags
 
-from functools import singledispatch
+from functools import singledispatch, singledispatchmethod
 import firedrake.slate.slate as sl
 import loopy as lp
 from loopy.transform.callable import merge
@@ -18,22 +20,38 @@ from tsfc.loopy import profile_insns
 from petsc4py import PETSc
 
 
-class RemoveRestrictions(MultiFunction):
-    """UFL MultiFunction for removing any restrictions on the
-    integrals of forms.
-    """
-    expr = MultiFunction.reuse_if_untouched
+class RemoveRestrictions(DAGTraverser):
+    """Strip positive restrictions before compiling a Slate tensor."""
 
-    def positive_restricted(self, o):
-        return self(o.ufl_operands[0])
+    @singledispatchmethod
+    def process(self, o: Expr | BaseForm) -> Expr | BaseForm:
+        """Transform the integrand of a Slate tensor."""
+        return super().process(o)
+
+    @process.register(Expr)
+    @process.register(BaseForm)
+    def _(self, o: Expr | BaseForm) -> Expr | BaseForm:
+        return self.reuse_if_untouched(o)
+
+    @process.register(PositiveRestricted)
+    @DAGTraverser.postorder
+    def _(self, o: PositiveRestricted, operand: Expr) -> Expr:
+        return operand
 
 
 def slate_to_gem(expression, options):
     """Convert a slate expression to gem.
 
-    :arg expression: A slate expression.
-    :returns: A singleton list of gem expressions and a mapping from
-        gem variables to UFL "terminal" forms.
+    Parameters
+    ----------
+    expression : firedrake.slate.slate.TensorBase
+        A slate expression.
+
+    Returns
+    -------
+    tuple
+        A singleton list of gem expressions and a mapping from gem variables to UFL
+        "terminal" forms.
     """
 
     mapper, var2terminal = slate2gem(expression, options)
@@ -42,7 +60,7 @@ def slate_to_gem(expression, options):
 
 @singledispatch
 def _slate2gem(expr, self):
-    raise AssertionError("Cannot handle terminal type: %s" % type(expr))
+    raise AssertionError(f"Cannot handle terminal type: {type(expr)}")
 
 
 @_slate2gem.register(sl.Tensor)
@@ -153,16 +171,21 @@ def slate2gem(expression, options):
 
 
 def depth_first_search(graph, node, visited, schedule):
-    """A recursive depth-first search (DFS) algorithm for
+    """Perform a recursive depth-first search (DFS) for
     traversing a DAG consisting of Slate expressions.
 
-    :arg graph: A DAG whose nodes (vertices) are Slate expressions
-                with edges connected to dependent expressions.
-    :arg node: A starting vertex.
-    :arg visited: A set keeping track of visited nodes.
-    :arg schedule: A list of reverse-postordered nodes. This list is
-                   used to produce a topologically sorted list of
-                   Slate nodes.
+    Parameters
+    ----------
+    graph : dict
+        A DAG whose nodes (vertices) are Slate expressions with edges connected to
+        dependent expressions.
+    node : firedrake.slate.slate.TensorBase
+        A starting vertex.
+    visited : set
+        A set keeping track of visited nodes.
+    schedule : list
+        A list of reverse-postordered nodes. This list is used to produce a
+        topologically sorted list of Slate nodes.
     """
     if node not in visited:
         visited.add(node)
@@ -174,11 +197,14 @@ def depth_first_search(graph, node, visited, schedule):
 
 
 def topological_sort(exprs):
-    """Topologically sorts a list of Slate expressions. The
+    """Topologically sort a list of Slate expressions. The
     expression graph is constructed by relating each Slate
     node with a list of dependent Slate nodes.
 
-    :arg exprs: A list of Slate expressions.
+    Parameters
+    ----------
+    exprs : collections.abc.Iterable[firedrake.slate.slate.TensorBase]
+        A list of Slate expressions.
     """
     graph = OrderedDict((expr, set(traverse_dags([expr])) - {expr})
                         for expr in exprs)
@@ -192,7 +218,7 @@ def topological_sort(exprs):
 
 
 def merge_loopy(slate_loopy, output_arg, builder, var2terminal, name):
-    """ Merges tsfc loopy kernels and slate loopy kernel into a wrapper kernel."""
+    """Merge tsfc loopy kernels and slate loopy kernel into a wrapper kernel."""
     from firedrake.slate.slac.kernel_builder import SlateWrapperBag
     coeffs = builder.collect_coefficients()
     constants = builder.collect_constants()
@@ -288,19 +314,16 @@ from loopy.translation_unit import TranslationUnit
 # to support Firedrake.)
 
 class DimChanger(IdentityMapper):
-    """
-    Mapper to change the dimensions of an argument.
+    r"""Mapper to change the dimensions of an argument.
 
-    .. attribute:: callee_arg_dict
+    Parameters
+    ----------
+    callee_arg_dict : dict
+        A mapping from the argument name (:class:`str`) to instances of
+        :class:`loopy.kernel.array.ArrayBase`.
 
-       A mapping from the argument name (:class:`str`) to instances of
-       :class:`loopy.kernel.array.ArrayBase`.
-
-    .. attribute:: desired_shape
-
-       A mapping from argument name (:class:`str`) to an instance of
-       :class:`tuple`.
-
+    desired_shape : dict
+        A mapping from argument name (:class:`str`) to an instance of :class:`tuple`.
     """
     def __init__(self, callee_arg_dict, desired_shape):
         self.callee_arg_dict = callee_arg_dict
@@ -330,11 +353,15 @@ class DimChanger(IdentityMapper):
 
 def _match_caller_callee_argument_dimension_for_single_kernel(
         caller_knl, callee_knl):
-    """
-    :returns: a copy of *caller_knl* with the instance of
+    """Align the argument dimensions required by *caller_knl*.
+
+    Returns
+    -------
+    loopy.LoopKernel
+        A copy of *caller_knl* with the instance of
         :class:`loopy.kernel.function_interface.CallableKernel` addressed by
-        *callee_function_name* in the *caller_knl* aligned with the argument
-        dimensions required by *caller_knl*.
+        *callee_function_name* in the *caller_knl* aligned with the argument dimensions
+        required by *caller_knl*.
     """
     from loopy.kernel.array import ArrayBase
     from loopy.kernel.data import auto
@@ -360,13 +387,13 @@ def _match_caller_callee_argument_dimension_for_single_kernel(
         _, pos_to_kw = get_kw_pos_association(callee_knl)
         arg_id_to_shape = {}
         for arg_id, arg in insn.arg_id_to_arg().items():
-            arg_id = pos_to_kw[arg_id]
+            arg_name = pos_to_kw[arg_id]
 
             arg_descr = get_arg_descriptor_for_expression(caller_knl, arg)
             if isinstance(arg_descr, ArrayArgDescriptor):
-                arg_id_to_shape[arg_id] = arg_descr.shape
+                arg_id_to_shape[arg_name] = arg_descr.shape
             else:
-                arg_id_to_shape[arg_id] = (1, )
+                arg_id_to_shape[arg_name] = (1, )
 
         dim_changer = DimChanger(
                 callee_knl.arg_dict,
@@ -386,8 +413,7 @@ def _match_caller_callee_argument_dimension_for_single_kernel(
                 # without arguments that required to be matched, so this is ok.
                 new_callee_insns.append(callee_insn)
             else:
-                raise NotImplementedError("Unknown instruction %s." %
-                        type(insn))
+                raise NotImplementedError(f"Unknown instruction {type(insn)}.")
 
         new_args = [arg if not isinstance(arg, ArrayBase)
                     else arg.copy(shape=arg_id_to_shape[arg.name],
@@ -434,16 +460,17 @@ class _FunctionCalledChecker(CombineMapper):
 
 
 def _match_caller_callee_argument_dimension_(program, callee_function_name):
-    """
-    Returns a copy of *program* with the instance of
+    """Return a copy of *program* with the instance of
     :class:`loopy.kernel.function_interface.CallableKernel` addressed by
     *callee_function_name* in the *program* aligned with the argument
     dimensions required by *caller_knl*.
-    .. note::
-        The callee kernel addressed by *callee_function_name*, should be
-        called at only one location throughout the program, as multiple
-        invocations would demand complex renaming logic which is not
-        implemented yet.
+
+    Notes
+    -----
+    The callee kernel addressed by *callee_function_name*, should be
+    called at only one location throughout the program, as multiple
+    invocations would demand complex renaming logic which is not
+    implemented yet.
     """
     assert isinstance(program, TranslationUnit)
     assert isinstance(callee_function_name, str)

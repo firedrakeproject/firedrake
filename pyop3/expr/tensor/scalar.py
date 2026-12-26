@@ -36,7 +36,7 @@ class Scalar(Tensor):
     # TODO: It would be nice to accept dtype here to alloc an empty thing
     def __init__(
         self,
-        value: numbers.Number | None = None,
+        value: NumberT | None = None,
         comm: MPI.Comm | None = None,
         *,
         buffer: AbstractBuffer | None = None,
@@ -105,11 +105,11 @@ class Scalar(Tensor):
         return as_linear_buffer_expression(self)
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         return self.value
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         return self.local_max
 
     def as_array(self, mode: Literal["ro", "wo", "rw"]) -> np.ndarray:
@@ -135,6 +135,21 @@ class Scalar(Tensor):
                 return self.buffer.data_rw
             case _:
                 raise ValueError(f"Unknown array access mode '{mode}'")
+
+    @property
+    def data_ro_with_halos(self) -> np.ndarray:
+        """Return a read-only view of the scalar's buffer."""
+        return self.data_ro
+
+    @property
+    def data_wo_with_halos(self) -> np.ndarray:
+        """Return a write-only view of the scalar's buffer."""
+        return self.data_wo
+
+    @property
+    def data_rw_with_halos(self) -> np.ndarray:
+        """Return a modifiable view of the scalar's buffer."""
+        return self.data_rw
 
     # }}}
 

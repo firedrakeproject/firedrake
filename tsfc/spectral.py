@@ -2,15 +2,16 @@ from collections import OrderedDict, defaultdict, namedtuple
 from functools import partial
 from itertools import chain, zip_longest
 
-from gem.gem import Delta, Indexed, Sum, index_sum, one
+from gem.gem import Delta, FlexiblyIndexed, Indexed, Sum, index_sum, one
 from gem.node import Memoizer, MemoizerArg
 from gem.optimise import filtered_replace_indices
 from gem.optimise import delta_elimination as _delta_elimination
 from gem.optimise import replace_division, unroll_indexsum
 from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomials
 from gem.unconcatenate import unconcatenate
-from gem.coffee import optimise_monomial_sum
 from gem.utils import groupby
+
+from tsfc.coffee import optimise_monomial_sum
 
 
 Integral = namedtuple('Integral', ['expression',
@@ -19,17 +20,25 @@ Integral = namedtuple('Integral', ['expression',
 
 
 def Integrals(expressions, quadrature_multiindex, argument_multiindices, parameters):
-    """Constructs an integral representation for each GEM integrand
+    r"""
+    Construct an integral representation for each GEM integrand
     expression.
 
-    :arg expressions: integrand multiplied with quadrature weight;
-                      multi-root GEM expression DAG
-    :arg quadrature_multiindex: quadrature multiindex (tuple)
-    :arg argument_multiindices: tuple of argument multiindices,
-                                one multiindex for each argument
-    :arg parameters: parameters dictionary
+    Parameters
+    ----------
+    expressions : collections.abc.Iterable[gem.node.Node]
+        Integrand multiplied with quadrature weight; multi-root GEM expression DAG.
+    quadrature_multiindex : tuple[gem.gem.Index, ...]
+        Quadrature multiindex (tuple).
+    argument_multiindices : tuple[tuple[gem.gem.Index, ...], ...]
+        Tuple of argument multiindices, one multiindex for each argument.
+    parameters : dict
+        Parameters dictionary.
 
-    :returns: list of integral representations
+    Returns
+    -------
+    list
+        List of integral representations.
     """
     # Rewrite: a / b => a * (1 / b)
     expressions = replace_division(expressions)
@@ -52,7 +61,26 @@ def _delta_inside(node, self):
                for child in node.children)
 
 
-def flatten(var_reps, index_cache):
+def flatten(var_reps, index_cache, return_increments=True):
+    r"""
+    Flatten mode-specific intermediate representation to a series of
+    assignments.
+
+    Parameters
+    ----------
+    var_reps : collections.abc.Iterable
+        Series of (return variable, [integral representation]) pairs.
+    index_cache : dict
+        Cache :class:`dict` for :func:`gem.unconcatenate.unconcatenate`.
+    return_increments : bool
+        Whether the kernel will increment the return variables, rather than
+        assign to them.
+
+    Returns
+    -------
+    collections.abc.Iterable
+        Series of (return variable, GEM expression root) pairs.
+    """
     quadrature_indices = OrderedDict()
 
     pairs = []  # assignment pairs
@@ -98,7 +126,8 @@ def flatten(var_reps, index_cache):
         # result into delta_simplified.
         for variable, monomial_sum in zip(variables, monomial_sums):
             for monomial in monomial_sum:
-                var, s, a, r = delta_elimination(variable, *monomial, index_replacer)
+                var, s, a, r = delta_elimination(variable, *monomial, index_replacer,
+                                                 return_increments)
                 narrow_variables.setdefault(var)
                 delta_simplified[var].add(s, a, r)
 
@@ -107,8 +136,10 @@ def flatten(var_reps, index_cache):
         monomial_sum = delta_simplified[variable]
         # Collect sum indices applicable to the current MonomialSum
         sum_indices = set(chain.from_iterable(m.sum_indices for m in monomial_sum))
-        # Put them in a deterministic order
-        sum_indices = [i for i in quadrature_indices if i in sum_indices]
+        # Put them in a deterministic order, quadrature indices first
+        sum_indices = ([i for i in quadrature_indices if i in sum_indices]
+                       + sorted(sum_indices.difference(quadrature_indices),
+                                key=lambda index: index.count))
         # Apply sum factorisation combined with COFFEE technology
         expression = sum_factorise(variable, sum_indices, monomial_sum)
         yield (variable, expression)
@@ -118,12 +149,14 @@ finalise_options = dict(replace_delta=False)
 
 
 def classify(argument_indices, expression, delta_inside):
-    """Classifier for argument factorisation"""
+    r"""
+    Classifier for argument factorisation.
+    """
     n = len(argument_indices.intersection(expression.free_indices))
     if n == 0:
         return OTHER
     elif n == 1:
-        if isinstance(expression, (Delta, Indexed)) and not delta_inside(expression):
+        if isinstance(expression, (Delta, FlexiblyIndexed, Indexed)) and not delta_inside(expression):
             return ATOMIC
         else:
             return COMPOUND
@@ -131,8 +164,36 @@ def classify(argument_indices, expression, delta_inside):
         return COMPOUND
 
 
-def delta_elimination(variable, sum_indices, args, rest, index_replacer):
-    """IndexSum-Delta cancellation for monomials."""
+def delta_elimination(variable, sum_indices, args, rest, index_replacer, return_increments):
+    r"""
+    Cancel the Deltas of a monomial against its sum indices.
+
+    For an increment, also cancel the Deltas against the indices of the
+    return variable. This narrows the return variable to the entries that
+    the Deltas select, and leaves the other entries unwritten.
+
+    Parameters
+    ----------
+    variable : gem.gem.Node
+        The return variable.
+    sum_indices : tuple
+        The sum indices of the monomial.
+    args : tuple
+        The atomic factors of the monomial.
+    rest : gem.gem.Node
+        The remaining factor of the monomial.
+    index_replacer : gem.node.MemoizerArg
+        The memoizer that replaces indices.
+    return_increments : bool
+        Whether the kernel will increment the return variable, rather than
+        assign to it.
+
+    Returns
+    -------
+    tuple
+        The return variable, the sum indices, the atomic factors and the
+        remaining factor after the cancellation.
+    """
     factors = list(args) + [variable, rest]  # construct factors
 
     def prune(factors):
@@ -147,16 +208,16 @@ def delta_elimination(variable, sum_indices, args, rest, index_replacer):
     sum_indices, factors = _delta_elimination(sum_indices, factors)
     factors = prune(factors)
 
-    # Cancel variable indices
-    var_indices, factors = _delta_elimination(variable.free_indices, factors)
-    factors = prune(factors)
+    if return_increments:
+        # Cancel variable indices
+        var_indices, factors = _delta_elimination(variable.free_indices, factors)
+        factors = prune(factors)
+        assert set(var_indices) == set(factors[-2].free_indices)
 
     # Destructure factors after cancellation
     rest = factors.pop()
     variable = factors.pop()
     args = [f for f in factors if f != one]
-
-    assert set(var_indices) == set(variable.free_indices)
     return variable, sum_indices, args, rest
 
 

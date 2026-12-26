@@ -1,28 +1,21 @@
 import numpy
 from collections import namedtuple, OrderedDict
+from typing import Any
 
 from ufl import Coefficient, FunctionSpace
-from ufl.domain import MeshSequence
+from ufl.domain import AbstractDomain, MeshSequence
 
-from finat.ufl import MixedElement as ufl_MixedElement, FiniteElement
+from finat.ufl import FiniteElement
 
 import gem
-from gem.flop_count import count_flops
 
 import loopy as lp
 
 from tsfc import kernel_args
+from tsfc.flop_count import count_flops
 from finat.element_factory import as_fiat_cell, create_element
 from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type
 from tsfc.loopy import generate as generate_loopy
-
-
-# Expression kernel description type
-ExpressionKernel = namedtuple('ExpressionKernel', ['ast', 'oriented', 'needs_cell_sizes',
-                                                   'coefficient_numbers',
-                                                   'needs_external_coords',
-                                                   'tabulations', 'name', 'arguments',
-                                                   'flop_count', 'event'])
 
 
 ActiveDomainNumbers = namedtuple('ActiveDomainNumbers', ['coordinates',
@@ -79,6 +72,24 @@ class Kernel:
         self.name = name
         self.event = event
 
+    def _has_argument(self, argument_type) -> bool:
+        return any(isinstance(arg, argument_type) for arg in self.arguments or ())
+
+    @property
+    def needs_external_coords(self) -> bool:
+        """Whether the kernel expects coordinates from the caller."""
+        return self._has_argument(kernel_args.CoordinatesKernelArg)
+
+    @property
+    def oriented(self) -> bool:
+        """Whether the kernel expects cell orientations from the caller."""
+        return self._has_argument(kernel_args.CellOrientationsKernelArg)
+
+    @property
+    def needs_cell_sizes(self) -> bool:
+        """Whether the kernel expects cell sizes from the caller."""
+        return self._has_argument(kernel_args.CellSizesKernelArg)
+
     @property
     def needs_petsc(self) -> bool:
         """Whether the kernel requires PETSc to record a log event."""
@@ -86,18 +97,29 @@ class Kernel:
 
 
 class KernelBuilderBase(_KernelBuilderBase):
+    r"""
+    An instance of KernelBuilderBase.
+    """
 
     def __init__(self, scalar_type):
-        """Initialise a kernel builder."""
         super().__init__(scalar_type=scalar_type)
 
     def _coefficient(self, coefficient, name):
-        """Prepare a coefficient. Adds glue code for the coefficient
+        r"""
+        Prepare a coefficient. Adds glue code for the coefficient
         and adds the coefficient to the coefficient map.
 
-        :arg coefficient: :class:`ufl.Coefficient`
-        :arg name: coefficient name
-        :returns: GEM expression representing the coefficient
+        Parameters
+        ----------
+        coefficient : ufl.coefficient.Coefficient
+            :class:`ufl.Coefficient`.
+        name : str
+            Coefficient name.
+
+        Returns
+        -------
+        gem.node.Node
+            GEM expression representing the coefficient.
         """
         expr = prepare_coefficient(coefficient, name, self._domain_integral_type_map)
         self.coefficient_map[coefficient] = expr
@@ -147,18 +169,20 @@ class KernelBuilderBase(_KernelBuilderBase):
     def set_cell_sizes(self, domains):
         """Setup a fake coefficient for "cell sizes" for each domain.
 
-        Parameters
-        ----------
-        domains : list or tuple
-            All domains in the form.
-
         This is required for scaling of derivative basis functions on
         physically mapped elements (Argyris, Bell, etc...).  We need a
         measure of the mesh size around each vertex (hence this lives
         in P1).
 
-        Should the domain have topological dimension 0 this does
-        nothing.
+        A domain of topological dimension 0 gets a ``(None, None)`` entry:
+        every domain must keep its slot, since the active domain numbers
+        index this dict positionally.
+
+        Parameters
+        ----------
+        domains : list or tuple
+            All domains in the form.
+
         """
         self._cell_sizes = {}
         for i, domain in enumerate(domains):
@@ -169,6 +193,8 @@ class KernelBuilderBase(_KernelBuilderBase):
                 f = Coefficient(FunctionSpace(domain, FiniteElement("P", domain.ufl_cell(), 1)))
                 expr = prepare_coefficient(f, f"cell_sizes_{i}", self._domain_integral_type_map)
                 self._cell_sizes[domain] = (expr, kernel_args.CellSizesKernelArg)
+            else:
+                self._cell_sizes[domain] = (None, None)
 
     def create_element(self, element, **kwargs):
         """Create a FInAT element (suitable for tabulating with) given
@@ -176,131 +202,62 @@ class KernelBuilderBase(_KernelBuilderBase):
         return create_element(element, **kwargs)
 
     def generate_arg_from_variable(self, var, dtype=None):
-        """Generate kernel arg from a :class:`gem.Variable`.
+        r"""
+        Generate kernel arg from a :class:`gem.gem.Variable`.
 
-        :arg var: a :class:`gem.Variable`
-        :arg dtype: dtype of the kernel arg
-        :returns: kernel arg
+        Parameters
+        ----------
+        var : gem.gem.Variable
+            A :class:`gem.gem.Variable`.
+        dtype : :data:`numpy.typing.DTypeLike`
+            Dtype of the kernel arg.
+
+        Returns
+        -------
+        loopy.ArrayArg
+            Kernel arg.
         """
         return lp.GlobalArg(var.name, dtype=dtype or self.scalar_type, shape=var.shape)
 
     def generate_arg_from_expression(self, expr, dtype=None):
-        """Generate kernel arg from gem expression(s).
+        r"""
+        Generate kernel arg from gem expression(s).
 
-        :arg expr: gem expression(s) representing a coefficient or the output tensor
-        :arg dtype: dtype of the kernel arg
-        :returns: kernel arg
+        Parameters
+        ----------
+        expr : gem.node.Node
+            Gem expression(s) representing a coefficient or the output tensor.
+        dtype : :data:`numpy.typing.DTypeLike`
+            Dtype of the kernel arg.
+
+        Returns
+        -------
+        loopy.ArrayArg
+            Kernel arg.
         """
         var, = gem.extract_type(expr if isinstance(expr, tuple) else (expr, ), gem.Variable)
         return self.generate_arg_from_variable(var, dtype=dtype or self.scalar_type)
 
 
-class ExpressionKernelBuilder(KernelBuilderBase):
-    """Builds expression kernels for UFL interpolation in Firedrake."""
-
-    def __init__(self, scalar_type):
-        super(ExpressionKernelBuilder, self).__init__(scalar_type=scalar_type)
-        self.oriented = False
-        self.cell_sizes = False
-
-    def set_coefficients(self, coefficients):
-        """Prepare the coefficients of the expression.
-
-        :arg coefficients: UFL coefficients from Firedrake
-        """
-        self.coefficient_split = {}
-
-        for i, coefficient in enumerate(coefficients):
-            if type(coefficient.ufl_element()) == ufl_MixedElement:
-                subcoeffs = coefficient.subfunctions  # Firedrake-specific
-                self.coefficient_split[coefficient] = subcoeffs
-                for j, subcoeff in enumerate(subcoeffs):
-                    self._coefficient(subcoeff, f"w_{i}_{j}")
-            else:
-                self._coefficient(coefficient, f"w_{i}")
-
-    def set_constants(self, constants):
-        for i, const in enumerate(constants):
-            gemexpr = prepare_constant(const, i)
-            self.constant_map[const] = gemexpr
-
-    def set_coefficient_numbers(self, coefficient_numbers):
-        """Store the coefficient indices of the original form.
-
-        :arg coefficient_numbers: Iterable of indices describing which coefficients
-            from the input expression need to be passed in to the kernel.
-        """
-        self.coefficient_numbers = coefficient_numbers
-
-    def register_requirements(self, ir):
-        """Inspect what is referenced by the IR that needs to be
-        provided by the kernel interface."""
-        self.oriented, self.cell_sizes, self.tabulations = check_requirements(ir)
-
-    def set_output(self, o):
-        """Produce the kernel return argument"""
-        loopy_arg = lp.GlobalArg(o.name, dtype=self.scalar_type, shape=o.shape)
-        self.output_arg = kernel_args.OutputKernelArg(loopy_arg)
-
-    def construct_kernel(self, impero_c, index_names, needs_external_coords, log=False, name=None):
-        """Constructs an :class:`ExpressionKernel`.
-
-        :arg impero_c: gem.ImperoC object that represents the kernel
-        :arg index_names: pre-assigned index names
-        :arg needs_external_coords: If ``True``, the first argument to
-            the kernel is an externally provided coordinate field.
-        :arg log: bool if the Kernel should be profiled with Log events
-
-        :returns: :class:`ExpressionKernel` object
-        """
-        args = [self.output_arg]
-        if self.oriented:
-            cell_orientations, = tuple(x for x, _ in self._cell_orientations.values())
-            funarg = self.generate_arg_from_expression(cell_orientations, dtype=numpy.int32)
-            args.append(kernel_args.CellOrientationsKernelArg(funarg))
-        if self.cell_sizes:
-            cell_sizes, = tuple(self._cell_sizes.values())
-            funarg = self.generate_arg_from_expression(cell_sizes[0])
-            args.append(kernel_args.CellSizesKernelArg(funarg))
-        for _, expr in self.coefficient_map.items():
-            # coefficient_map is OrderedDict.
-            funarg = self.generate_arg_from_expression(expr)
-            args.append(kernel_args.CoefficientKernelArg(funarg))
-
-        # now constants
-        for gemexpr in self.constant_map.values():
-            funarg = self.generate_arg_from_expression(gemexpr)
-            args.append(kernel_args.ConstantKernelArg(funarg))
-
-        for name_, shape in self.tabulations:
-            tab_loopy_arg = lp.GlobalArg(name_, dtype=self.scalar_type, shape=shape)
-            args.append(kernel_args.TabulationKernelArg(tab_loopy_arg))
-
-        loopy_args = [arg.loopy_arg for arg in args]
-
-        name = name or "expression_kernel"
-        loopy_kernel, event = generate_loopy(impero_c, loopy_args, self.scalar_type,
-                                             name, index_names, log=log,
-                                             return_increments=False)
-        return ExpressionKernel(loopy_kernel, self.oriented, self.cell_sizes,
-                                self.coefficient_numbers, needs_external_coords,
-                                self.tabulations, name, args, count_flops(impero_c), event)
-
-
 class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
-    """Helper class for building a :class:`Kernel` object."""
+    r"""
+    Helper class for building a :class:`Kernel` object.
+    """
 
     def __init__(self, integral_data_info, scalar_type,
                  diagonal=False):
-        """Initialise a kernel builder."""
         super(KernelBuilder, self).__init__(scalar_type)
         self.fem_scalar_type = scalar_type
         self.diagonal = diagonal
         self.local_tensor = None
         self.coefficient_number_index_map = OrderedDict()
         self.integral_data_info = integral_data_info
-        self._domain_integral_type_map = integral_data_info.domain_integral_type_map  # For consistency with ExpressionKernelBuilder.
+        self.coefficient_split = integral_data_info.coefficient_split
+        self._domain_integral_type_map = integral_data_info.domain_integral_type_map
         self.set_arguments()
+        domains = tuple(integral_data_info.domain_integral_type_map)
+        self.set_entity_numbers(domains)
+        self.set_entity_orientations(domains)
 
     def set_arguments(self):
         """Process arguments."""
@@ -329,7 +286,8 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_numbers = {}
+        self._entity_numbers: \
+            dict[AbstractDomain, dict[str | None, gem.Node | None]] = {}
         self._entity_ids = {}
         for i, domain in enumerate(domains):
             fiat_cell = as_fiat_cell(domain.ufl_cell())
@@ -363,7 +321,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             All domains in the form.
 
         """
-        self._entity_orientations = {}
+        self._entity_orientations: dict[Any, dict[str | None, Any]] = {}
         for i, domain in enumerate(domains):
             integral_type = self.integral_data_info.domain_integral_type_map[domain]
             variable_name = f"entity_orientations_{i}"
@@ -411,18 +369,30 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         provided by the kernel interface."""
         return check_requirements(ir)
 
-    def construct_kernel(self, name, ctx, log=False):
-        """Construct a fully built :class:`Kernel`.
+    def construct_kernel(self, name, ctx, log=False, return_increments=True):
+        r"""
+        Construct a fully built :class:`Kernel`.
 
         This function contains the logic for building the argument
         list for assembly kernels.
 
-        :arg name: kernel name
-        :arg ctx: kernel builder context to get impero_c from
-        :arg log: bool if the Kernel should be profiled with Log events
-        :returns: :class:`Kernel` object
+        Parameters
+        ----------
+        name : str
+            Kernel name.
+        ctx : object
+            Kernel builder context to get impero_c from.
+        log : bool
+            Bool if the Kernel should be profiled with Log events.
+        return_increments : bool
+            Does codegen for Return nodes increment the output argument, or assign to it?
+
+        Returns
+        -------
+        tsfc.kernel_interface.firedrake_loopy.Kernel
+            :class:`Kernel` object.
         """
-        impero_c, _, _, tabulations, active_variables = self.compile_gem(ctx)
+        impero_c, _, _, tabulations, active_variables = self.compile_gem(ctx, return_increments=return_increments)
         if impero_c is None:
             return self.construct_empty_kernel(name)
         info = self.integral_data_info
@@ -471,7 +441,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         coefficient_indices = tuple(tuple(v) for v in coefficient_indices.values())
         assert len(coefficient_indices) == len(info.coefficient_numbers)
 
-        ext_dict = {}
+        ext_dict: dict[AbstractDomain, tuple] = {}
         for domain, expr in self._entity_numbers.items():
             integral_type = info.domain_integral_type_map[domain]
             if integral_type == "exterior_facet":
@@ -487,7 +457,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         )
         args.extend(args_)
 
-        int_dict = {}
+        int_dict: dict[AbstractDomain, tuple] = {}
         for domain, expr in self._entity_numbers.items():
             integral_type = info.domain_integral_type_map[domain]
             if integral_type == "interior_facet":
@@ -537,7 +507,8 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             args.append(kernel_args.TabulationKernelArg(tab_loopy_arg))
         index_names = get_index_names(ctx['quadrature_indices'], self.argument_multiindices, ctx['index_cache'])
         ast, event_name = generate_loopy(impero_c, [arg.loopy_arg for arg in args],
-                                         self.scalar_type, name, index_names, log=log)
+                                         self.scalar_type, name, index_names, log=log,
+                                         return_increments=return_increments)
         flop_count = count_flops(impero_c)  # Estimated total flops for this kernel.
         return Kernel(ast=ast,
                       arguments=tuple(args),
@@ -561,10 +532,18 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
                       event=event_name)
 
     def construct_empty_kernel(self, name):
-        """Return None, since Firedrake needs no empty kernels.
+        r"""
+        Return None, since Firedrake needs no empty kernels.
 
-        :arg name: function name
-        :returns: None
+        Parameters
+        ----------
+        name : str
+            Function name.
+
+        Returns
+        -------
+        None
+            None.
         """
         return None
 

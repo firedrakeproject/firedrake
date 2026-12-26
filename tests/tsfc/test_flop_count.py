@@ -1,8 +1,7 @@
 import pytest
 import gem.gem as gem
-from gem.flop_count import count_flops
-from gem.impero_utils import preprocess_gem
-from gem.impero_utils import compile_gem
+from tsfc.flop_count import count_flops
+from tsfc.impero_utils import compile_gem, preprocess_gem
 
 
 def test_count_flops(expression):
@@ -11,7 +10,7 @@ def test_count_flops(expression):
     assert flops == expected
 
 
-@pytest.fixture(params=("expr1", "expr2", "expr3", "expr4"))
+@pytest.fixture(params=("expr1", "expr2", "expr3", "expr4", "expr5"))
 def expression(request):
     if request.param == "expr1":
         expr = gem.Sum(gem.Product(gem.Variable("a", ()), gem.Literal(2)),
@@ -21,7 +20,7 @@ def expression(request):
         Ci = C[i]
         expr, = preprocess_gem([expr])
         assignments = [(Ci, expr)]
-        expr = compile_gem(assignments, (i,))
+        expr = compile_gem(assignments, (i,), float)
         # C += a*2 + 3/b
         expected = 1 + 3
     elif request.param == "expr2":
@@ -32,7 +31,7 @@ def expression(request):
         Ci = C[i]
         expr, = preprocess_gem([expr])
         assignments = [(Ci, expr)]
-        expr = compile_gem(assignments, (i,))
+        expr = compile_gem(assignments, (i,), float)
         # C += max(1, 2) >= min(3, 1)
         expected = 1 + 3
     elif request.param == "expr3":
@@ -42,7 +41,7 @@ def expression(request):
         Cij = C[i, j]
         expr, = preprocess_gem([expr[i, j]])
         assignments = [(Cij, expr)]
-        expr = compile_gem(assignments, (i, j))
+        expr = compile_gem(assignments, (i, j), float)
         # C += solve(Id(3x3), Id(3x3)^{-1})
         expected = 9 + 18 + 54 + 54
     elif request.param == "expr4":
@@ -55,9 +54,23 @@ def expression(request):
         expr = Cjk
         expr, = preprocess_gem([expr])
         assignments = [(gem.Variable("C", (15, 8))[j, k], expr)]
-        expr = compile_gem(assignments, (j, k))
+        expr = compile_gem(assignments, (j, k), float)
         # Cjk += \sum_i Aij * Bki
         expected = 2 * 10 * 8 * 15
+    elif request.param == "expr5":
+        A = gem.Variable("A", (4,))
+        B = gem.Variable("B", (4,))
+        n = gem.Variable("n", (), dtype=gem.uint_type)
+        two = gem.Literal(2, dtype=gem.uint_type)
+        k = gem.VariableIndex(gem.Remainder(gem.FloorDiv(n, two), two))
+        expr = gem.Product(gem.Indexed(A, (k,)), gem.Indexed(B, (k,)))
+        C = gem.Variable("C", (1,))
+        i, = gem.indices(1)
+        expr, = preprocess_gem([expr])
+        assignments = [(C[i], expr)]
+        expr = compile_gem(assignments, (i,), float)
+        # C += A[k] * B[k], where k = n // 2 % 2 is integer arithmetic
+        expected = 1 + 1
 
     else:
         raise ValueError("Unexpected expression")

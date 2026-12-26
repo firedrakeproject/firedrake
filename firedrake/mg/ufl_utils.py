@@ -22,7 +22,7 @@ class ReconstructionError(Exception):
 
 class ReconstructIntegrand(DAGTraverser):
 
-    """Reconstruct a :class:`ufl.Expr` with coefficients, arguments and
+    """A reconstructor for a :class:`ufl.core.expr.Expr` with coefficients, arguments and
     domain data on the target mesh level."""
 
     def __init__(self, dispatch, coefficient_mapping=None):
@@ -71,7 +71,7 @@ class ReconstructIntegrand(DAGTraverser):
 
 @singledispatch
 def _reconstruct(expr, self, coefficient_mapping=None):
-    """Fallback case: leave an expression with no registered handler unchanged."""
+    """Leave an expression with no registered handler unchanged."""
     return expr
 
 
@@ -86,13 +86,11 @@ def refine(expr, self, coefficient_mapping=None):
 
 
 def as_ufl_domain(obj):
-    """Return the underlying ufl domain"""
+    """Return the underlying ufl domain."""
     if isinstance(obj, _SNESContext):
         obj = obj._problem
     if isinstance(obj, firedrake.NonlinearVariationalProblem):
         obj = obj.u.function_space()
-    elif isinstance(obj, firedrake.LinearEigenproblem):
-        obj = obj.output_space
 
     if isinstance(obj, (firedrake.functionspaceimpl.WithGeometryBase,
                         firedrake.functionspaceimpl.MixedFunctionSpace)):
@@ -163,12 +161,21 @@ def reconstruct_expr(expr, self, coefficient_mapping=None):
 def reconstruct_form(form, self, coefficient_mapping=None):
     """Return a coarse or fine mesh version of a form.
 
-    :arg form: The :class:`~ufl.classes.Form` to reconstruct.
-    :kwarg coefficient_mapping: an optional map from coefficients to their
+    Parameters
+    ----------
+    form : ufl.form.Form | None
+        The :class:`~ufl.classes.Form` to reconstruct.
+    self : collections.abc.Callable
+        The mesh reconstruction function.
+    coefficient_mapping : dict | None
+        An optional map from coefficients to their
         reconstructed equivalents.
 
+    Notes
+    -----
     This maps over the form and replaces coefficients and arguments
-    with their coarse/fine mesh equivalents."""
+    with their coarse/fine mesh equivalents.
+    """
     if form is None:
         return None
 
@@ -323,8 +330,14 @@ def reconstruct_nlvp(problem, self, coefficient_mapping=None):
     return new_problem
 
 
-@_reconstruct.register(firedrake.LinearEigenproblem)
-def reconstruct_eigenproblem(problem, self, coefficient_mapping=None):
+@refine.register(firedrake.LinearEigenproblem)
+def refine_eigenproblem(problem, self, coefficient_mapping=None):
+    """Return the eigenproblem on the refined mesh.
+
+    Coarsening uses `reconstruct_nlvp` instead, because a multigrid
+    preconditioner only assembles J = A - shift M on the coarse meshes.
+    The coarse problems then use the same shift `Constant` as ``problem``.
+    """
     new_problem = get_relative(self, problem)
     if new_problem is not None:
         return new_problem
@@ -335,8 +348,11 @@ def reconstruct_eigenproblem(problem, self, coefficient_mapping=None):
            for bc in problem.bcs]
     A = self(problem.A, self, coefficient_mapping=coefficient_mapping)
     M = self(problem.M, self, coefficient_mapping=coefficient_mapping)
-    new_problem = firedrake.LinearEigenproblem(A, M, bcs=bcs,
-                                               bc_shift=problem.bc_shift, restrict=problem.restrict)
+    Jp = self(problem.Jp, self, coefficient_mapping=coefficient_mapping)
+    new_problem = firedrake.LinearEigenproblem(
+        A, M, bcs=bcs, bc_shift=problem.bc_shift, restrict=problem.restrict, Jp=Jp,
+        form_compiler_parameters=problem.form_compiler_parameters,
+    )
     attach_relative(self, problem, new_problem)
     return new_problem
 

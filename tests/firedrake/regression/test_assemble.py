@@ -1,6 +1,7 @@
 import pytest
 import numpy as np
 import pyop3 as op3
+from pytest_mpi.parallel_assert import parallel_assert
 from firedrake import *
 from firedrake.assemble import TwoFormAssembler
 from firedrake.utils import ScalarType
@@ -191,7 +192,7 @@ def test_assemble_matis(mesh, shape, mat_type, dirichlet_bcs):
 
     aij_ref.axpy(-1, aij)
     ind, iptr, values = aij_ref.getValuesCSR()
-    assert np.allclose(values, 0)
+    parallel_assert(np.allclose(values, 0))
 
 
 @pytest.mark.parallel
@@ -209,7 +210,7 @@ def test_assemble_matis_nest_local_rows(mesh):
     for i in range(len(Z)):
         local_mat = A.getNestSubMatrix(i, i).getISLocalMat()
         indptr, _ = local_mat.getRowIJ()
-        assert np.all(np.diff(indptr) > 0)
+        parallel_assert(np.all(np.diff(indptr) > 0))
 
 
 @pytest.mark.parallel([1, 3])
@@ -227,7 +228,7 @@ def test_assemble_bcs_outside_integral(mesh, mat_type):
     diagonal = aij.getDiagonal().array_r
     # The owned nodes come before the ghost nodes in the local numbering.
     owned_nodes = bc.nodes[bc.nodes < diagonal.size]
-    assert np.allclose(diagonal[owned_nodes], 1)
+    parallel_assert(np.allclose(diagonal[owned_nodes], 1))
 
 
 def test_assemble_diagonal(mesh):
@@ -264,6 +265,14 @@ def test_zero_bc_nodes(mesh):
         bc.zero(b1)
     b2 = assemble(a, bcs=bcs, zero_bc_nodes=True)
     assert np.allclose(b1.dat.data, b2.dat.data)
+
+
+@pytest.mark.parametrize("measure", [dx, ds])
+def test_assemble_vanishing_zero_form(mesh, measure):
+    # regression test for firedrake issue #3598
+    result = assemble(0 * measure(domain=mesh))
+    assert isinstance(result, ScalarType.type)
+    assert result == 0
 
 
 @pytest.mark.xfail(reason="Assembler caching not currently supported for zero forms")
@@ -314,6 +323,83 @@ def test_one_form_assembler_cache(mesh):
     # changing zero_bc_nodes should increase the cache size
     assemble(L, zero_bc_nodes=False)
     assert len(L._cache[_FORM_CACHE_KEY]) == 4
+
+
+def standalone_cofunction(V):
+    return Cofunction(V.dual())
+
+
+def first_subfunction(V):
+    W = V * V
+    w = Cofunction(W.dual())
+    return w.subfunctions[0]
+
+
+def second_subfunction(V):
+    W = V * V
+    w = Cofunction(W.dual())
+    return w.subfunctions[1]
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("make_tensor", [standalone_cofunction, first_subfunction, second_subfunction])
+@pytest.mark.parametrize("make_previous_tensor", [standalone_cofunction, first_subfunction, second_subfunction])
+def test_assemble_one_form_into_tensor_after_another_tensor(mesh, make_previous_tensor, make_tensor):
+    x, y = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 2)
+    v = TestFunction(V)
+    L = inner(1 + x*y, v) * dx
+    previous_tensor = make_previous_tensor(V)
+    tensor = make_tensor(V)
+    assemble(L, tensor=previous_tensor)
+    assemble(L, tensor=tensor)
+    # The basis functions sum to one, so the entries sum to the integral of 1 + x*y
+    with tensor.dat.vec_ro as vec:
+        assert np.isclose(vec.sum(), 1.25)
+
+
+@pytest.mark.parallel([1, 3])
+def test_assemble_one_form_into_subfunction_leaves_other_subfunction_zero(mesh):
+    x, y = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 2)
+    W = V * V
+    v = TestFunction(V)
+    L = inner(1 + x*y, v) * dx
+    c = Cofunction(V.dual())
+    w = Cofunction(W.dual())
+    assemble(L, tensor=c)
+    assemble(L, tensor=w.subfunctions[1])
+    with w.subfunctions[0].dat.vec_ro as vec:
+        assert vec.norm() == 0
+
+
+@pytest.mark.parallel([1, 3])
+def test_assemble_one_form_without_tensor_after_subfunction(mesh):
+    x, y = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 2)
+    W = V * V
+    v = TestFunction(V)
+    L = inner(1 + x*y, v) * dx
+    w = Cofunction(W.dual())
+    assemble(L, tensor=w.subfunctions[1])
+    c = assemble(L)
+    # The basis functions sum to one, so the entries sum to the integral of 1 + x*y
+    with c.dat.vec_ro as vec:
+        assert np.isclose(vec.sum(), 1.25)
+
+
+@pytest.mark.parallel([1, 3])
+def test_assemble_interpolate_into_subfunction_after_function(mesh):
+    x, y = SpatialCoordinate(mesh)
+    V = FunctionSpace(mesh, "CG", 2)
+    W = V * V
+    expr = interpolate(1 + x*y, V)
+    f = Function(V)
+    w = Function(W)
+    assemble(expr, tensor=f)
+    assemble(expr, tensor=w.subfunctions[1])
+    # 1 + x*y is in the CG2 space, so the interpolation is exact
+    assert errornorm(1 + x*y, w.subfunctions[1]) < 1e-12
 
 
 @pytest.mark.xfail(reason="Assembler caching not currently supported for two forms")

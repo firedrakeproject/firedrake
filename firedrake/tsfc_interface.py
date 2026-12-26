@@ -10,8 +10,8 @@ import collections
 
 import ufl
 import finat.ufl
-from ufl import conj, Form, ZeroBaseForm
-from .ufl_expr import TestFunction, extract_domains
+from ufl import Form, ZeroBaseForm
+from .ufl_expr import extract_domains
 
 from tsfc import compile_form as original_tsfc_compile_form
 from tsfc.parameters import PARAMETERS as tsfc_default_parameters
@@ -21,7 +21,7 @@ from tsfc.kernel_interface.firedrake_loopy import ActiveDomainNumbers
 import pyop3 as op3
 from pyop3.cache import memory_and_disk_cache, default_parallel_hashkey
 from pyop3.constants import Intent
-from pyop3.mpi import COMM_WORLD
+from pyop3.mpi import COMM_SELF, COMM_WORLD
 
 from firedrake.formmanipulation import split_form
 from firedrake.parameters import parameters as default_parameters
@@ -52,18 +52,24 @@ _cachedir = environ.get(
 )
 
 
-def tsfc_compile_form_hashkey(form, prefix, parameters, dont_split_numbers, diagonal):
+def tsfc_compile_form_hashkey(form, prefix, parameters, dont_split_numbers, diagonal, return_increments):
     return default_parallel_hashkey(
         form.signature(),
         prefix,
         utils.tuplify(parameters),
         dont_split_numbers,
         diagonal,
+        return_increments,
     )
 
 
 def _compile_form_comm(form, *args, **kwargs):
-    return form.ufl_domains()[0].comm
+    domains = form.ufl_domains()
+    if not domains:
+        if form.empty():
+            return COMM_SELF
+        raise ValueError("Cannot determine a communicator for a non-empty form without a domain.")
+    return domains[0].comm
 
 
 # Decorate the original tsfc.compile_form with a cache
@@ -75,6 +81,30 @@ tsfc_compile_form = memory_and_disk_cache(
 
 
 class TSFCKernel:
+    r"""A wrapper for one or more TSFC kernels compiled from a given :class:`~ufl.classes.Form`.
+
+    Parameters
+    ----------
+    form : ufl.classes.Form
+        The :class:`~ufl.classes.Form` from which to compile the kernels.
+    name : str
+        A prefix to be applied to the compiled kernel names. This is primarily useful for debugging.
+    parameters : dict
+        A dict of parameters to pass to the form compiler.
+    domain_number_map : dict
+        Map from domain numbers in the provided (split) form to domain numbers in the original form.
+    coefficient_numbers : dict
+        Map from coefficient numbers in the provided (split) form to coefficient numbers in the original form.
+    constant_numbers : dict
+        Map from local constant numbers in the provided (split) form to constant numbers in the original form.
+    dont_split_numbers : tuple
+        Block-local coefficient numbers of coefficients that are not to be split into components by form compiler.
+    access : pyop3.constants.Intent
+        The access descriptor of the output tensor.
+    diagonal : bool
+        If assembling a matrix is it diagonal?
+    """
+
     def __init__(
         self,
         form,
@@ -84,33 +114,13 @@ class TSFCKernel:
         coefficient_numbers,
         constant_numbers,
         dont_split_numbers,
+        access=op3.INC,
         diagonal=False
     ):
-        """A wrapper object for one or more TSFC kernels compiled from a given :class:`~ufl.classes.Form`.
-
-        Parameters
-        ----------
-        form : ufl.classes.Form
-            The :class:`~ufl.classes.Form` from which to compile the kernels.
-        name : str
-            A prefix to be applied to the compiled kernel names. This is primarily useful for debugging.
-        parameters : dict
-            A dict of parameters to pass to the form compiler.
-        domain_number_map : dict
-            Map from domain numbers in the provided (split) form to domain numbers in the original form.
-        coefficient_numbers : dict
-            Map from coefficient numbers in the provided (split) form to coefficient numbers in the original form.
-        constant_numbers : dict
-            Map from local constant numbers in the provided (split) form to constant numbers in the original form.
-        dont_split_numbers : tuple
-            Block-local coefficient numbers of coefficients that are not to be split into components by form compiler.
-        diagonal : bool
-            If assembling a matrix is it diagonal?
-
-        """
         tree = tsfc_compile_form(form, prefix=name, parameters=parameters,
                                  dont_split_numbers=dont_split_numbers,
-                                 diagonal=diagonal)
+                                 diagonal=diagonal,
+                                 return_increments=(access == op3.INC))
         kernels = []
         for kernel in tree:
             domain_number = domain_number_map[kernel.domain_number]
@@ -139,7 +149,7 @@ class TSFCKernel:
             ast = ast.with_entrypoints(kernel.name)
 
             libraries = (op3.cc.LIBPETSC,) if kernel.needs_petsc else ()
-            pyop3_kernel = as_pyop3_local_kernel(ast, len(kernel.arguments), libraries=libraries)
+            pyop3_kernel = as_pyop3_local_kernel(ast, len(kernel.arguments), access=access, libraries=libraries)
             kernels.append(KernelInfo(kernel=pyop3_kernel,
                                       integral_type=kernel.integral_type,
                                       subdomain_id=kernel.subdomain_id,
@@ -156,7 +166,7 @@ class TSFCKernel:
 SplitKernel = collections.namedtuple("SplitKernel", ["indices", "kinfo"])
 
 
-def _compile_form_hashkey(form, name, parameters=None, split=True, dont_split=(), diagonal=False):
+def _compile_form_hashkey(form, name, parameters=None, split=True, dont_split=(), diagonal=False, access=op3.INC):
     return (
         form.signature(),
         name,
@@ -164,6 +174,7 @@ def _compile_form_hashkey(form, name, parameters=None, split=True, dont_split=()
         split,
         _make_dont_split_numbers(dont_split, form),
         diagonal,
+        access,
     )
 
 
@@ -174,7 +185,7 @@ def _compile_form_hashkey(form, name, parameters=None, split=True, dont_split=()
     cachedir=_cachedir
 )
 @PETSc.Log.EventDecorator()
-def compile_form(form, name, parameters=None, split=True, dont_split=(), diagonal=False):
+def compile_form(form, name, parameters=None, split=True, dont_split=(), diagonal=False, access=op3.INC):
     """Compile a form using TSFC.
 
     Parameters
@@ -194,27 +205,29 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
         Coefficients that are not to be split into components by form compiler.
     diagonal : bool
         If assembling a matrix is it diagonal?
+    access : pyop3.constants.Intent
+        The access descriptor of the output tensor.
 
     Returns
     -------
-    Tuple
-        A tuple of tuples of
-        (index, integral type, subdomain id, coordinates, coefficients, needs_orientations, ``pyop2.op2.Kernel``).
+    tuple[SplitKernel, ...]
+        A tuple of split kernels, each of which contains the local indices and
+        the TSFC kernel information for one form component.
 
     Notes
-    ----
+    -----
     ``needs_orientations`` indicates whether the form requires cell
     orientation information (for correctly pulling back to reference
     elements on embedded manifolds).
 
     The coordinates are extracted from the domain of the integral (a
-    :func:`~.Mesh`)
+    :func:`.Mesh`)
 
     """
 
     # Check that we get a Form
-    if not isinstance(form, Form):
-        raise RuntimeError("Unable to convert object to a UFL form: %s" % repr(form))
+    if not isinstance(form, (Form, ZeroBaseForm, ufl.Interpolate)):
+        raise RuntimeError(f"Unable to convert object to a UFL form: {form!r}")
 
     if parameters is None:
         parameters = default_parameters["form_compiler"].copy()
@@ -236,17 +249,27 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
             nargs = 1
         iterable = ([(None, )*nargs, form], )
     for idx, f in iterable:
-        f = _real_mangle(f)
         if isinstance(f, ZeroBaseForm) or f.empty():
             # If we're assembling the R space component of a mixed argument,
             # and that component doesn't actually appear in the form then we
             # have an empty form, which we should not attempt to assemble.
             continue
+        if isinstance(f, Form) and any(i.ufl_domain().extruded for i in f.integrals_by_type("interior_facet")):
+            # Compile separate kernels because vertical and horizontal facets
+            # use different quadrature rules.
+            integrals = []
+            for integral in f.integrals():
+                kind = integral.integral_type()
+                subsets = integral.ufl_domain().topology._entity_subset_names(kind)
+                if len(subsets) == 1:
+                    integrals.append(integral)
+                else:
+                    integrals.extend(integral.reconstruct(integral_type=subset) for subset in subsets)
+            f = Form(integrals)
+
         # Map local domain/coefficient/constant numbers (as seen inside the
         # compiler) to the global coefficient/constant numbers
         meshes = extract_domains(f)
-        if any(mesh.extruded for mesh in meshes):
-            f = _split_extruded_interior_facets(f)
         domain_number_map = tuple(all_meshes.index(m) for m in meshes)
         coefficient_numbers = tuple(
             numbering[c] for c in f.coefficients()
@@ -264,6 +287,7 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
             coefficient_numbers,
             constant_numbers,
             dont_split_numbers,
+            access,
             diagonal,
         )
         for kinfo in tsfc_kernel.kernels:
@@ -271,52 +295,6 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
 
     kernels = tuple(kernels)
     return kernels
-
-
-def _real_mangle(form):
-    """If the form contains arguments in the Real function space, replace these with literal 1 before passing to tsfc."""
-
-    a = form.arguments()
-    reals = [x.ufl_element().family() == "Real" for x in a]
-    if not any(reals):
-        return form
-    replacements = {}
-    for arg, r in zip(a, reals):
-        if r:
-            replacements[arg] = 1
-    # If only the test space is Real, we need to turn the trial function into a test function.
-    if reals == [True, False]:
-        replacements[a[1]] = conj(TestFunction(a[1].function_space()))
-    return ufl.replace(form, replacements)
-
-
-def _split_extruded_interior_facets(form: Form) -> Form:
-    """Split the interior facet integrals over extruded meshes.
-
-    The interior facets of an extruded mesh are the union of its vertical
-    and horizontal interior facets. Each ``interior_facet`` integral over an
-    extruded mesh is replaced by an ``interior_facet_vert`` integral and an
-    ``interior_facet_horiz`` integral, which TSFC can compile.
-
-    Parameters
-    ----------
-    form
-        The form to transform.
-
-    Returns
-    -------
-    ufl.classes.Form
-        A form that has no ``interior_facet`` integrals over extruded meshes.
-
-    """
-    integrals = []
-    for integral in form.integrals():
-        if integral.integral_type() == "interior_facet" and integral.ufl_domain().extruded:
-            integrals.append(integral.reconstruct(integral_type="interior_facet_vert"))
-            integrals.append(integral.reconstruct(integral_type="interior_facet_horiz"))
-        else:
-            integrals.append(integral)
-    return Form(integrals)
 
 
 def clear_cache(comm=None):
@@ -340,7 +318,10 @@ def gather_integer_subdomain_ids(knls):
 
     This is needed to correctly interpret the ``"otherwise"`` subdomain ID.
 
-    :arg knls: Iterable of :class:`SplitKernel` objects.
+    Parameters
+    ----------
+    knls : collections.abc.Iterable[SplitKernel]
+        Iterable of :class:`SplitKernel` objects.
     """
     all_integer_subdomain_ids = collections.defaultdict(lambda: collections.defaultdict(set))
     for _, kinfo in knls:
@@ -369,7 +350,7 @@ def as_pyop3_local_kernel(
         The kernel code, for example a loopy kernel.
     nargs
         The number of arguments that the kernel expects.
-    access
+    access : pyop3.constants.Intent
         The access descriptor of the first kernel argument. The other
         arguments are read-only.
     libraries
@@ -377,7 +358,7 @@ def as_pyop3_local_kernel(
 
     Returns
     -------
-    pyop3.Function
+    pyop3.insn.base.Function
         The pyop3 function that calls the kernel.
 
     """
@@ -388,10 +369,17 @@ def as_pyop3_local_kernel(
 def extract_numbered_coefficients(expr, numbers):
     """Return expression coefficients specified by a numbering.
 
-    :arg expr: A UFL expression.
-    :arg numbers: Iterable of indices used for selecting the correct coefficients
-        from ``expr``.
-    :returns: A list of UFL coefficients.
+    Parameters
+    ----------
+    expr : ufl.core.expr.Expr | ufl.BaseForm
+        A UFL expression.
+    numbers : collections.abc.Iterable[int]
+        Iterable of indices used for selecting the correct coefficients from ``expr``.
+
+    Returns
+    -------
+    list[ufl.coefficient.BaseCoefficient]
+        A list of UFL coefficients.
     """
     orig_coefficients = ufl.algorithms.extract_coefficients(expr)
     coefficients = []

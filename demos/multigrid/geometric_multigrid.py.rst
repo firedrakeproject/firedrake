@@ -14,7 +14,7 @@ Creating a geometric hierarchy
 
 Geometric multigrid requires a geometric hierarchy of meshes on which
 the equations will be discretised.  To create a hierarchy, we use
-:func:`~.MeshHierarchy` to create a hierarchy of meshes, the resulting
+:func:`.MeshHierarchy` to create a hierarchy of meshes, the resulting
 object remembers the relationships between them.  Currently, these
 hierarchies are constructed using regular bisection refinement, so we
 must create a coarse mesh.
@@ -53,7 +53,7 @@ step is just to grab the finest mesh and define the problem.
   u = TrialFunction(V)
   v = TestFunction(V)
 
-  a = dot(grad(u), grad(v))*dx
+  a = inner(grad(u), grad(v))*dx
 
   bcs = DirichletBC(V, zero(), (1, 2, 3, 4))
 
@@ -66,7 +66,7 @@ know the exact solution and can compute an error.
 
   f = -0.5*pi*pi*(4*cos(pi*x) - 5*cos(pi*x*0.5) + 2)*sin(pi*y)
 
-  L = f*v*dx
+  L = inner(f, v)*dx
 
 The exact solution is:
 
@@ -89,8 +89,7 @@ and another to compute the error.
 .. code-block:: python
 
   def error(u):
-      expect = Function(V).interpolate(exact)
-      return norm(assemble(u - expect))
+      return errornorm(exact, u)
 
 Specifying the solver
 ~~~~~~~~~~~~~~~~~~~~~
@@ -161,7 +160,7 @@ with specified velocity inflow and outflow conditions.
   v, q = TestFunctions(Z)
   nu = Constant(1)
 
-  a = (nu*inner(grad(u), grad(v)) - p * div(v) + div(u) * q)*dx
+  a = (nu*inner(grad(u), grad(v)) - inner(p, div(v)) + inner(div(u), q))*dx
 
   L = inner(Constant((0, 0)), v) * dx
 
@@ -176,7 +175,7 @@ with specified velocity inflow and outflow conditions.
   Constant(1.0), Constant(0.0))
 
   value = gbar*(1 - (2*t/l)**2)
-  inflowoutflow = Function(V).interpolate(as_vector([value, 0]))
+  inflowoutflow = as_vector([value, 0])
   bcs = [DirichletBC(Z.sub(0), inflowoutflow, (1, 2)),
   DirichletBC(Z.sub(0), zero(2), (3, 4))]
 
@@ -203,7 +202,7 @@ bilinear form to the solver ourselves:
   class Mass(AuxiliaryOperatorPC):
 
       def form(self, pc, test, trial):
-          a = 1/nu * inner(test, trial)*dx
+          a = 1/nu * inner(trial, test)*dx
           bcs = None
           return (a, bcs)
 

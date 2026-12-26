@@ -236,7 +236,7 @@ Now we express the Poisson equation in UFL.
 
   psi = TestFunction(Wbar)
   dphi = TrialFunction(Wbar)
-  phi_eqn = dphi.dx(0)*psi.dx(0)*dx - H*(fstar-fbar)*psi*dx
+  phi_eqn = inner(dphi.dx(0), psi.dx(0))*dx - inner(H*(fstar-fbar), psi)*dx
 
 To deal mathematically with the null space of the potential, we expressed the
 problem in :math:`\mathring{\bar{W}}`. Programmatically we will express the
@@ -257,16 +257,16 @@ will be non-singular and so solvable with direct methods.
 
 .. code-block:: python
 
-  shift_eqn = dphi.dx(0)*psi.dx(0)*dx + dphi*psi*dx
+  shift_eqn = inner(dphi.dx(0), psi.dx(0))*dx + inner(dphi, psi)*dx
 
-We use these to define a :class:`~.LinearVariationalProblem`.
+We use these to define a :class:`.LinearVariationalProblem`.
 
 .. code-block:: python
 
   phi_problem = LinearVariationalProblem(lhs(phi_eqn), rhs(phi_eqn),
                                          phi, aP=shift_eqn)
 
-Now we build the :class:`~.LinearVariationalSolver`. The problem
+Now we build the :class:`.LinearVariationalSolver`. The problem
 is preconditioned by the shifted operator which is solved using a direct
 solver, and we pass the nullspace of globally constant functions to
 the solver.
@@ -306,7 +306,7 @@ bilinear form:
   n = FacetNormal(mesh)
   un = 0.5*(dot(u, n) + abs(dot(u, n)))
   df = TrialFunction(V)
-  df_a = q*df*dx
+  df_a = inner(df, q)*dx
 
 The problem is defined on an extruded mesh, so the interior facets are
 separated into horizontal and vertical ones.
@@ -321,9 +321,9 @@ boundary. Due to the periodic boundary conditions in :math:`x_1`, the only exter
 
 .. code-block:: python
 
-  df_L = dtc*(div(u*q)*fstar*dx
-     - (q('+') - q('-'))*(un('+')*fstar('+') - un('-')*fstar('-'))*dS
-     - conditional(dot(u, n) > 0, q*dot(u, n)*fstar, 0.)*ds_tb
+  df_L = dtc*(inner(fstar, div(u*q))*dx
+     - inner(un('+')*fstar('+') - un('-')*fstar('-'), jump(q))*dS
+     - inner(conditional(real(dot(u, n)) > 0, dot(u, n)*fstar, 0.), q)*ds_tb
       )
 
 We then use this to build a solver.

@@ -15,7 +15,8 @@ from firedrake.slate.slac.tsfc_driver import compile_terminal_form
 
 from tsfc import kernel_args
 from finat.element_factory import create_element
-from tsfc.loopy import create_domains, assign_dtypes
+from tsfc.loopy import create_domains
+from tsfc.impero_utils import assign_dtypes
 
 from pytools import UniqueNameGenerator
 
@@ -28,14 +29,19 @@ CoefficientInfo = namedtuple("CoefficientInfo",
 CoefficientInfo.__doc__ = """\
 Context information for creating coefficient temporaries.
 
-:param space_index: An integer denoting the function space index.
-:param offset_index: An integer denoting the starting position in
-                     the vector temporary for assignment.
-:param shape: A singleton with an integer describing the shape of
-              the coefficient temporary.
-:param vector: The :class:`~.slate.AssembledVector` containing the
-               relevant data to be placed into the temporary.
-:param local_temp: The local temporary for the coefficient vector.
+Parameters
+----------
+space_index : int
+    An integer denoting the function space index.
+offset_index : int
+    An integer denoting the starting position in the vector temporary for assignment.
+shape : tuple
+    A singleton with an integer describing the shape of the coefficient temporary.
+vector : firedrake.slate.slate.AssembledVector
+    The :class:`~.slate.AssembledVector` containing the relevant data to be placed into
+    the temporary.
+local_temp : gem.gem.Variable
+    The local temporary for the coefficient vector.
 """
 
 
@@ -52,6 +58,17 @@ class CellFacetKernelArg(kernel_args.KernelArg):
 
 
 class LocalLoopyKernelBuilder:
+
+    r"""A builder for local loopy kernels.
+
+    Parameters
+    ----------
+    expression : firedrake.slate.slate.TensorBase
+        A :class:`~.firedrake.slate.TensorBase` object.
+    tsfc_parameters : dict | None
+        An optional `dict` of parameters to provide to TSFC when constructing
+        subkernels associated with the expression.
+    """
 
     coordinates_arg_name = "coords"
     cell_facets_arg_name = "cell_facets"
@@ -81,12 +98,6 @@ class LocalLoopyKernelBuilder:
                                  "subdomains_interior_facet"]
 
     def __init__(self, expression, tsfc_parameters=None):
-        """Constructor for the LocalGEMKernelBuilder class.
-
-        :arg expression: a :class:`~.firedrake.slate.TensorBase` object.
-        :arg tsfc_parameters: an optional `dict` of parameters to provide to
-            TSFC when constructing subkernels associated with the expression.
-        """
 
         assert isinstance(expression, slate.TensorBase)
 
@@ -96,7 +107,7 @@ class LocalLoopyKernelBuilder:
         self.kernel_counter = count()
 
     def tsfc_cxt_kernels(self, terminal):
-        r"""Gathers all :class:`~.ContextKernel`\s containing all TSFC kernels,
+        r"""Gather all :class:`~.ContextKernel`\s containing all TSFC kernels,
         and integral type information.
         """
 
@@ -104,7 +115,7 @@ class LocalLoopyKernelBuilder:
                                      tsfc_parameters=self.tsfc_parameters)
 
     def shape(self, tensor):
-        """ A helper method to retrieve tensor shape information.
+        """Retrieve tensor shape information.
         In particular needed for the right shape of scalar tensors.
         """
         if tensor.shape == ():
@@ -113,7 +124,7 @@ class LocalLoopyKernelBuilder:
             return tensor.shape
 
     def extent(self, argument):
-        """ Return the value size of a constant or coefficient."""
+        """Return the value size of a constant or coefficient."""
         if isinstance(argument, Constant):
             return (argument.dat.axes.global_size,)
         else:
@@ -124,7 +135,7 @@ class LocalLoopyKernelBuilder:
                 return (create_element(element).space_dimension(),)
 
     def generate_lhs(self, tensor, temp):
-        """ Generation of an lhs for the loopy kernel,
+        """Generate a LHS for the loopy kernel,
             which contains the TSFC assembly of the tensor.
         """
         idx = self.bag.index_creator(self.shape(tensor))
@@ -132,8 +143,8 @@ class LocalLoopyKernelBuilder:
         return SubArrayRef(idx, lhs)
 
     def collect_tsfc_kernel_data(self, mesh, tsfc_coefficients, tsfc_constants, wrapper_coefficients, wrapper_constants, kinfo):
-        """ Collect the kernel data aka the parameters fed into the subkernel,
-            that are coordinates, orientations, cell sizes and cofficients.
+        """Collect the kernel data aka the parameters fed into the subkernel,
+            that are coordinates, orientations, cell sizes and coefficients.
         """
 
         kernel_data = []
@@ -178,7 +189,7 @@ class LocalLoopyKernelBuilder:
         return kernel_data
 
     def loopify_tsfc_kernel_data(self, kernel_data):
-        """ This method generates loopy arguments from the kernel data,
+        """Generate loopy arguments from the kernel data,
             which are then fed to the TSFC loopy kernel. The arguments
             are arrays and have to be fed element by element to loopy
             aka they have to be subarrayrefed.
@@ -251,7 +262,7 @@ class LocalLoopyKernelBuilder:
             return False
 
     def collect_coefficients(self):
-        """Saves all coefficients of self.expression where non-mixed coefficients
+        """Save all coefficients of self.expression where non-mixed coefficients
         are dicts of form {coeff: (name, extent)} and mixed coefficients are
         double dicts of form {mixed_coeff: {coeff_per_space: (name, extent)}}.
         """
@@ -267,17 +278,20 @@ class LocalLoopyKernelBuilder:
         return coeff_dict
 
     def collect_constants(self):
-        """ All constants of self.expression as a list """
+        """Return all constants of self.expression as a tuple."""
         return tuple(
             (constant, f"c_{i}")
             for i, constant in enumerate(self.expression.constants())
         )
 
     def initialise_terminals(self, var2terminal, coefficients):
-        """ Initilisation of the variables in which coefficients
+        """Initialise the variables in which coefficients
             and the Tensors coming from TSFC are saved.
 
-            :arg var2terminal: dictionary that maps Slate Tensors to gem Variables
+        Parameters
+        ----------
+        var2terminal : dict
+            Dictionary that maps Slate Tensors to gem Variables.
         """
         tensor2temp = OrderedDict()
         inits = []
@@ -294,7 +308,7 @@ class LocalLoopyKernelBuilder:
                 indices = self.bag.index_creator(self.shape(slate_tensor))
                 inames = {var.name for var in indices}
                 var = pym.Subscript(pym.Variable(loopy_tensor.name), indices)
-                inits.append(loopy.Assignment(var, "0.", id="init%d" % len(inits),
+                inits.append(loopy.Assignment(var, "0.", id=f"init{len(inits)}",
                                               within_inames=frozenset(inames)))
 
             else:
@@ -322,7 +336,7 @@ class LocalLoopyKernelBuilder:
                     name = names[i] if ismixed else names
                     var = pym.Subscript(pym.Variable(loopy_tensor.name), offset_index)
                     c = pym.Subscript(pym.Variable(name), indices)
-                    inits.append(loopy.Assignment(var, c, id="init%d" % len(inits),
+                    inits.append(loopy.Assignment(var, c, id=f"init{len(inits)}",
                                                   within_inames=frozenset(inames)))
                     offset += shp
 
@@ -414,7 +428,7 @@ class LocalLoopyKernelBuilder:
         return args, tmp_args
 
     def generate_tsfc_calls(self, terminal, loopy_tensor):
-        """A setup method to initialize all the local assembly
+        """Initialise all the local assembly
         kernels generated by TSFC. This function also collects any
         information regarding orientations and extra include directories.
         """
@@ -431,7 +445,7 @@ class LocalLoopyKernelBuilder:
                     inames_dep = []
 
                     if integral_type not in self.supported_integral_types:
-                        raise ValueError("Integral type '%s' not recognized" % integral_type)
+                        raise ValueError(f"Integral type '{integral_type}' not recognized")
 
                     # Prepare lhs and args for call to tsfc kernel
                     output_var = pym.Variable(loopy_tensor.name)
@@ -465,7 +479,7 @@ class LocalLoopyKernelBuilder:
                     elif self.is_integral_type(integral_type, "layer_integral"):
                         predicates = self.layer_integral_predicates(slate_tensor, integral_type)
                     else:
-                        raise ValueError("Unhandled integral type {}".format(integral_type))
+                        raise ValueError(f"Unhandled integral type {integral_type}")
 
                     # rename the kernel so we don't get clashes with different subdomains
                     loopy_kernel = kinfo.kernel.code.callables_table[kinfo.kernel.name].subkernel
@@ -537,9 +551,17 @@ class IndexCreator:
     def _create_indices(self, extents):
         """Create new indices with specified extents.
 
-        :arg extents. :class:`tuple` or :class:`int` for extent of each index
-        :returns: tuple of pymbolic Variable objects representing
-            indices, one for each extent."""
+        Parameters
+        ----------
+        extents : tuple | int
+            :class:`tuple` or :class:`int` for extent of each index.
+
+        Returns
+        -------
+        tuple
+            Tuple of pymbolic Variable objects representing indices, one for each
+            extent.
+        """
         indices = []
         for ext in extents:
             name = self.namer()
@@ -549,5 +571,5 @@ class IndexCreator:
 
     @property
     def domains(self):
-        """ISL domains for the currently known indices."""
+        """Return ISL domains for the currently known indices."""
         return create_domains(self.inames.items())

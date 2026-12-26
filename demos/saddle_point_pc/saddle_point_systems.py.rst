@@ -111,15 +111,15 @@ specification of the variational problem is particularly simple:
 .. code-block:: python
     :dedent: 0
 
-        a = dot(sigma, tau)*dx + div(tau)*u*dx + div(sigma)*v*dx
-        L = -f*v*dx
+        a = inner(sigma, tau)*dx + inner(u, div(tau))*dx + inner(div(sigma), v)*dx
+        L = -inner(f, v)*dx
 
 Now we treat the mysterious optional ``aP`` argument.  When solving a
 linear system, Firedrake allows specifying that the problem should be
 preconditioned with an operator different to the operator defining the
 problem to be solved.  We will use this functionality in a number of
 cases later.  The ``aP`` function will take one argument, the
-:class:`~.FunctionSpace` defining the space, and return a bilinear
+:class:`.FunctionSpace` defining the space, and return a bilinear
 form suitable for assembling as an operator.  Obviously we only do so
 if ``aP`` is provided.
 
@@ -130,7 +130,7 @@ if ``aP`` is provided.
             aP = aP(W)
 
 Now we have all the pieces to build our linear system.  We will return a
-:class:`~.LinearVariationalSolver` object from this function.  It is here that
+:class:`.LinearVariationalSolver` object from this function.  It is here that
 we must specify whether we want a monolithic matrix or not, by setting the
 preconditioner matrix type in the solver parameters.
 
@@ -163,7 +163,7 @@ To illustrate the problem, we first attempt to solve the problem on a
 sequence of finer and finer meshes preconditioning the problem with
 zero-fill incomplete LU factorisation.  Configuration of the solver is
 carried out by providing appropriate parameters when constructing the
-:class:`~.LinearVariationalSolver` object through the ``solver_parameters``
+:class:`.LinearVariationalSolver` object through the ``solver_parameters``
 keyword argument which should be a :class:`dict` of parameters.  These
 parameters are passed directly to PETSc_, and their form is described
 in more detail in :doc:`/solving-interface`.  For this problem, we use
@@ -493,7 +493,7 @@ we then use to solve the problem, we can provide one ourselves.
 Recall that :math:`S` is spectrally a Laplacian only in a
 discontinuous space.  A natural choice is therefore to use an interior
 penalty DG formulation for the Laplacian term on the block of the scalar
-variable. We can provide it as an :class:`~.AuxiliaryOperatorPC` via a python preconditioner. Note that the ``form`` method in ``AuxiliaryOperatorPC`` takes the test functions as the first argument and the trial functions as the second argument, which is the reverse of the usual convention.
+variable. We can provide it as an :class:`.AuxiliaryOperatorPC` via a python preconditioner. Note that the ``form`` method in ``AuxiliaryOperatorPC`` takes the test functions as the first argument and the trial functions as the second argument, which is the reverse of the usual convention.
 
 .. code-block:: python
 
@@ -575,7 +575,7 @@ providing a function that constructs this operator to our
         sigma, u = TrialFunctions(W)
         tau, v = TestFunctions(W)
 
-        return (dot(sigma, tau) + div(sigma)*div(tau) + u*v)*dx
+        return (inner(sigma, tau) + inner(div(sigma), div(tau)) + inner(u, v))*dx
 
 Now we set up the solver parameters.  We will still use a
 ``fieldsplit`` preconditioner, but this time it will be additive,

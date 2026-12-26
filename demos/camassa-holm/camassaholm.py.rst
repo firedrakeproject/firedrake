@@ -84,10 +84,10 @@ We then set the parameters for the scheme.
   dt = 0.1
   Dt = Constant(dt)
 
-These are set with type :class:`~.Constant` so that the values can be
+These are set with type :class:`.Constant` so that the values can be
 changed without needing to regenerate code.
 
-We use a :func:`periodic mesh <.PeriodicIntervalMesh>` of width 40
+We use a :func:`.PeriodicIntervalMesh` of width 40
 with 100 cells,
 
 .. code-block:: python
@@ -95,7 +95,7 @@ with 100 cells,
   n = 100
   mesh = PeriodicIntervalMesh(n, 40.0)
 
-and build a :class:`mixed function space <.MixedFunctionSpace>` for the
+and build a :class:`.MixedFunctionSpace` for the
 two variables.
 
 .. code-block:: python
@@ -135,8 +135,8 @@ solver since the problem is one dimensional).
   p = TestFunction(V)
   m = TrialFunction(V)
 
-  am = p*m*dx
-  Lm = (p*u0 + alphasq*p.dx(0)*u0.dx(0))*dx
+  am = inner(m, p)*dx
+  Lm = (inner(u0, p) + alphasq*inner(u0.dx(0), p.dx(0)))*dx
 
   solve(am == Lm, m0, solver_parameters={
         'ksp_type': 'preonly',
@@ -167,8 +167,8 @@ expression.
   uh = 0.5*(u1 + u0)
 
   L = (
-  (q*u1 + alphasq*q.dx(0)*u1.dx(0) - q*m1)*dx +
-  (p*(m1-m0) + Dt*(p*uh.dx(0)*mh -p.dx(0)*uh*mh))*dx
+  (inner(u1, q) + alphasq*inner(u1.dx(0), q.dx(0)) - inner(m1, q))*dx +
+  (inner(m1-m0, p) + Dt*(inner(uh.dx(0)*mh, p) - inner(uh*mh, p.dx(0))))*dx
   )
 
 Since we are in one dimension, we use a direct solver for the linear
@@ -251,7 +251,7 @@ This solution leads to emergent peakons (peaked solitons); the left
 peakon is travelling faster than the right peakon, so they collide and
 momentum is transferred to the right peakon.
 
-At last, we call the function :func:`plot <firedrake.pyplot.plot>` on the final
+At last, we call the function :func:`plot <firedrake.pyplot.mpl.plot>` on the final
 value to visualize it:
 
 .. code-block:: python

@@ -17,9 +17,9 @@ from firedrake.slate.slac.utils import slate_to_gem, merge_loopy
 from firedrake.slate.slac.optimise import optimise
 
 from firedrake import tsfc_interface
-from firedrake.logging import logger
+from firedrake.logging import info_green
 from firedrake.parameters import parameters
-from gem import impero_utils
+from tsfc import impero_utils
 from itertools import chain
 
 import pyop3 as op3
@@ -40,8 +40,6 @@ import copy
 from petsc4py import PETSc
 
 __all__ = ['compile_expression']
-
-GREEN = "\033[1;37;32m%s\033[0m"
 
 cell_to_facets_dtype = np.dtype(np.int8)
 
@@ -75,15 +73,15 @@ def _compile_expression_comm(*args, **kwargs):
 )
 @PETSc.Log.EventDecorator()
 def compile_expression(slate_expr, compiler_parameters=None):
-    """Takes a Slate expression `slate_expr` and returns the appropriate
+    """Take a Slate expression `slate_expr` and return the appropriate
     `pyop3.insn.base.Function` object representing the Slate expression.
 
     Parameters
     ----------
-    slate_expr
+    slate_expr : firedrake.slate.slate.TensorBase
         A :class:`firedrake.slate.slate.Tensor` expression.
-    tsfc_parameters
-        an optional `dict` of form compiler parameters to
+    compiler_parameters : dict | None
+        An optional `dict` of form compiler parameters to
         be passed to TSFC during the compilation of ufl forms.
 
     Returns
@@ -92,7 +90,7 @@ def compile_expression(slate_expr, compiler_parameters=None):
         A `tuple` containing a ``SplitKernel(idx, kinfo)``
     """
     if not isinstance(slate_expr, slate.TensorBase):
-        raise ValueError("Expecting a `TensorBase` object, not %s" % type(slate_expr))
+        raise ValueError(f"Expecting a `TensorBase` object, not {type(slate_expr)}")
 
     # Update default parameters with passed parameters
     # The deepcopy is needed because parameters is a nested dict
@@ -109,7 +107,7 @@ def compile_expression(slate_expr, compiler_parameters=None):
 def get_temp_info(loopy_kernel):
     """Get information about temporaries in loopy kernel.
 
-    Returns memory in bytes and number of temporaries.
+    Return memory in bytes and number of temporaries.
     """
     mems = [temp.nbytes for temp in loopy_kernel.temporary_variables.values()]
     mem_total = sum(mems)
@@ -199,15 +197,20 @@ def generate_loopy_kernel(slate_expr, compiler_parameters=None):
     # Cache the resulting kernel
     # Slate kernels are never split, so indicate that with None in the index slot.
     idx = tuple([None]*slate_expr.rank)
-    logger.info(GREEN % "compile_slate_expression finished in %g seconds.", time.time() - cpu_time)
+    info_green(f"compile_slate_expression finished in {time.time() - cpu_time:g} seconds.", stacklevel=2)
     return (SplitKernel(idx, kinfo),)
 
 
 def gem_to_loopy(gem_expr, var2terminal, scalar_type):
-    """ Method encapsulating stage 2.
-    Converts the gem expression dag into imperoc first, and then further into loopy.
-    :return slate_loopy: 2-tuple of loopy kernel for slate operations
-        and loopy GlobalArg for the output variable.
+    """Encapsulate stage 2.
+
+    Convert the gem expression dag into imperoc first, and then further into loopy.
+
+    Returns
+    -------
+    slate_loopy : tuple[loopy.TranslationUnit, loopy.ArrayArg]
+        2-tuple of loopy kernel for slate operations and loopy GlobalArg for the output
+        variable.
     """
     # Creation of return variables for outer loopy
     shape = gem_expr.shape if len(gem_expr.shape) != 0 else (1,)
@@ -228,7 +231,7 @@ def gem_to_loopy(gem_expr, var2terminal, scalar_type):
     assignments = list(zip(ret_vars, preprocessed_gem_expr))
 
     # Part A: slate to impero_c
-    impero_c = impero_utils.compile_gem(assignments, (), remove_zeros=False)
+    impero_c = impero_utils.compile_gem(assignments, (), scalar_type, remove_zeros=False)
 
     # Part B: impero_c to loopy
     output_arg = OutputKernelArg(output_loopy_arg)

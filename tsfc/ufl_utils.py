@@ -1,15 +1,16 @@
 """Utilities for preprocessing UFL objects."""
 
-from functools import singledispatch
-
-import numpy
+from functools import singledispatch, singledispatchmethod
 
 import ufl
-from ufl import as_tensor, indices, replace
+from ufl import replace
 from ufl.algorithms import compute_form_data as ufl_compute_form_data
 from ufl.algorithms import estimate_total_polynomial_degree
 from ufl.algorithms.analysis import extract_arguments, extract_coefficients, extract_type
-from ufl.algorithms.apply_function_pullbacks import apply_function_pullbacks
+from ufl.algorithms.apply_function_pullbacks import (
+    apply_function_pullbacks,
+    apply_inverse_pullback,
+)
 from ufl.algorithms.apply_algebra_lowering import apply_algebra_lowering
 from ufl.algorithms.apply_derivatives import apply_derivatives
 from ufl.algorithms.apply_geometry_lowering import apply_geometry_lowering
@@ -19,22 +20,105 @@ from ufl.algorithms.remove_component_tensors import remove_component_tensors
 from ufl.algorithms.comparison_checker import do_comparison_check
 from ufl.algorithms.remove_complex_nodes import remove_complex_nodes
 from ufl.algorithms.signature import compute_expression_signature
-from ufl.corealg.multifunction import MultiFunction
+from ufl.corealg.dag_traverser import DAGTraverser
 from ufl.geometry import QuadratureWeight
 from ufl.geometry import Jacobian, JacobianDeterminant, JacobianInverse
 from ufl.classes import (Abs, Argument, CellOrientation,
                          Expr, FloatValue, Division,
-                         Product,
+                         Curl, Div, Grad, MultiIndex, Product, ReferenceCurl,
+                         ReferenceDiv, ReferenceGrad, ReferenceValue, Restricted, Terminal,
                          ScalarValue, Sqrt, Zero, CellVolume, FacetArea)
 from ufl.utils.sorting import sorted_by_count
-from ufl.domain import extract_domains, extract_unique_domain
+from ufl.domain import extract_domains
 
+import gem
 from gem.node import MemoizerArg
+
+from finat.element_factory import as_fiat_cell
+from finat.point_set import UnknownPointSet
+from finat.quadrature import QuadratureRule
+from finat.ufl import FiniteElement, TensorElement
 
 from tsfc.modified_terminals import is_modified_terminal, analyse_modified_terminal
 
 
 preserve_geometry_types = (CellVolume, FacetArea)
+
+# The gem.Variable that holds a point which is only known at run time. TSFC
+# tabulates at any variable whose name starts with "rt_", and the assembler
+# passes the reference coordinates of the point cloud in its place.
+RUNTIME_POINT_VARIABLE = "rt_X"
+
+
+def runtime_quadrature_element(domain: ufl.AbstractDomain,
+                               ufl_element: ufl.AbstractFiniteElement) -> ufl.AbstractFiniteElement:
+    """Construct a Quadrature element for interpolation onto a runtime point.
+
+    The point is one that is only known at run time, for example a point of a
+    `firedrake.mesh.VertexOnlyMesh`.
+
+    Parameters
+    ----------
+    domain
+        The source domain, whose cells the point is located in.
+    ufl_element
+        The UFL element of the target FunctionSpace.
+
+    Returns
+    -------
+    ufl.AbstractFiniteElement
+        A Quadrature element on the source cell, with one point that TSFC reads
+        from `RUNTIME_POINT_VARIABLE`, and the value shape of ``ufl_element``.
+
+    """
+    cell = domain.ufl_cell()
+    point_expr = gem.Variable(RUNTIME_POINT_VARIABLE, (1, cell.topological_dimension))
+    point_set = UnknownPointSet(point_expr)
+    rule = QuadratureRule(point_set, weights=[1.0], ref_el=as_fiat_cell(cell))
+
+    shape = ufl_element.pullback.physical_value_shape(ufl_element, domain)
+    rt_element = FiniteElement("Quadrature", cell=cell, degree=0, quad_scheme=rule)
+    if shape:
+        symmetry = None if len(shape) < 2 else ufl_element.symmetry()
+        rt_element = TensorElement(rt_element, shape=shape, symmetry=symmetry)
+    return rt_element
+
+
+def preprocess_interpolate(ufl_interpolate: ufl.Interpolate,
+                           element: ufl.AbstractFiniteElement,
+                           domain: ufl.AbstractDomain,
+                           complex_mode: bool = False) -> ufl.Interpolate:
+    """Prepare a standalone interpolation for TSFC.
+
+    Parameters
+    ----------
+    ufl_interpolate
+        The interpolation to preprocess.
+    element
+        The UFL element of the interpolation target.
+    domain
+        The domain the operand is evaluated on.
+    complex_mode
+        Is the scalar type complex?
+
+    Returns
+    -------
+    ufl.Interpolate
+        The interpolation with its operand in ``element``'s reference frame.
+
+    Notes
+    -----
+    A standalone interpolation never reaches `compute_form_data`, so the operand
+    gets the scalar preprocessing here.  Interpolations inside a form are lowered
+    by `ufl.algorithms.apply_function_pullbacks`.
+    """
+    dual_arg, operand = ufl_interpolate.argument_slots()
+    operand = apply_inverse_pullback(operand, element, domain)
+    operand = preprocess_expression(operand, complex_mode=complex_mode)
+    operand = simplify_abs(operand, complex_mode)
+    # Build the UFL node directly: the operand is now in the reference frame,
+    # so it no longer matches the physical shape a Firedrake Interpolate checks.
+    return ufl.Interpolate(operand, dual_arg)
 
 
 def compute_form_data(form,
@@ -80,7 +164,9 @@ def compute_form_data(form,
 
 
 def extract_firedrake_constants(a):
-    """Build a sorted list of all constants in a"""
+    r"""
+    Build a sorted list of all constants in a.
+    """
     return sorted_by_count(extract_type(a, TSFCConstantMixin))
 
 
@@ -128,11 +214,18 @@ def entity_avg(integrand, measure, argument_multiindices):
 
 def preprocess_expression(expression, complex_mode=False,
                           do_apply_restrictions=False):
-    """Imitates the compute_form_data processing pipeline.
+    r"""
+    Imitate the compute_form_data processing pipeline.
 
-    :arg complex_mode: Are we in complex UFL mode?
-    :arg do_apply_restrictions: Propogate restrictions to terminals?
+    Parameters
+    ----------
+    complex_mode : bool
+        Are we in complex UFL mode?
+    do_apply_restrictions : bool
+        Propagate restrictions to terminals?
 
+    Notes
+    -----
     Useful, for example, to preprocess non-scalar expressions, which
     are not and cannot be forms.
     """
@@ -162,61 +255,54 @@ def preprocess_expression(expression, complex_mode=False,
     return expression
 
 
-class ModifiedTerminalMixin(object):
-    """Mixin to use with MultiFunctions that operate on modified
-    terminals."""
-
-    def unexpected(self, o):
-        assert False, "Not expected %r at this stage." % o
-
-    # global derivates should have been pulled back
-    grad = unexpected
-    div = unexpected
-    curl = unexpected
-
-    # div and curl should have been algebraically lowered
-    reference_div = unexpected
-    reference_curl = unexpected
-
-    def _modified_terminal(self, o):
-        assert is_modified_terminal(o)
-        return self.modified_terminal(o)
-
-    # Unlike UFL, we do not regard Indexed as a terminal modifier.
-    # indexed = _modified_terminal
-
-    positive_restricted = _modified_terminal
-    negative_restricted = _modified_terminal
-    single_value_restricted = _modified_terminal
-    to_be_restricted = _modified_terminal
-
-    reference_grad = _modified_terminal
-    reference_value = _modified_terminal
-
-    terminal = _modified_terminal
-
-
-class PickRestriction(MultiFunction, ModifiedTerminalMixin):
+class PickRestriction(DAGTraverser):
     """Pick out parts of an expression with specified restrictions on
     the arguments.
 
-    :arg test: The restriction on the test function.
-    :arg trial:  The restriction on the trial function.
+    Parameters
+    ----------
+    test : str | None
+        The restriction on the test function.
+    trial : str | None
+        The restriction on the trial function.
 
+    Notes
+    -----
     Returns those parts of the expression that have the requested
     restrictions, or else :class:`ufl.classes.Zero` if no such part
     exists.
     """
     def __init__(self, test=None, trial=None):
+        super().__init__()
         self.restrictions = {0: test, 1: trial}
-        MultiFunction.__init__(self)
 
-    expr = MultiFunction.reuse_if_untouched
+    @singledispatchmethod
+    def process(self, o: Expr) -> Expr:
+        """Select the terms with the requested restrictions."""
+        return super().process(o)
 
-    def multi_index(self, o):
+    @process.register(Expr)
+    def _(self, o: Expr) -> Expr:
+        return self.reuse_if_untouched(o)
+
+    @process.register(MultiIndex)
+    @process.register(Terminal)
+    def _(self, o: Expr) -> Expr:
         return o
 
-    def modified_terminal(self, o):
+    @process.register(Grad)
+    @process.register(Div)
+    @process.register(Curl)
+    @process.register(ReferenceDiv)
+    @process.register(ReferenceCurl)
+    def _(self, o: Expr) -> Expr:
+        raise AssertionError(f"Not expected {o!r} at this stage.")
+
+    @process.register(Restricted)
+    @process.register(ReferenceGrad)
+    @process.register(ReferenceValue)
+    def _(self, o: Expr) -> Expr:
+        assert is_modified_terminal(o)
         mt = analyse_modified_terminal(o)
         t = mt.terminal
         r = mt.restriction
@@ -239,16 +325,24 @@ def ufl_reuse_if_untouched(o, *ops):
 
 @singledispatch
 def _simplify_abs(o, self, in_abs):
-    """Single-dispatch function to simplify absolute values.
+    r"""
+    Simplify absolute values using single dispatch.
 
-    :arg o: UFL node
-    :arg self: Callback handler for recursion
-    :arg in_abs: Is ``o`` inside an absolute value?
+    Parameters
+    ----------
+    o : ufl.core.expr.Expr
+        UFL node.
+    self : collections.abc.Callable
+        Callback handler for recursion.
+    in_abs : bool
+        Is ``o`` inside an absolute value?
 
+    Notes
+    -----
     When ``in_abs`` we must return a non-negative value, potentially
     by wrapping the returned node with ``Abs``.
     """
-    raise AssertionError("UFL node expected, not %s" % type(o))
+    raise AssertionError(f"UFL node expected, not {type(o)}")
 
 
 @_simplify_abs.register(Expr)
@@ -328,143 +422,10 @@ def simplify_abs(expression, complex_mode):
     return mapper(expression, False)
 
 
-def apply_mapping(expression, element, domain):
-    """Apply the inverse of the pullback for element to an expression.
-
-    :arg expression: An expression in physical space
-    :arg element: The element we're going to interpolate into, whose
-         value_shape must match the shape of the expression, and will
-         advertise the pullback to apply.
-    :arg domain: Optional domain to provide in case expression does
-         not contain a domain (used for constructing geometric quantities).
-    :returns: A new UFL expression with shape element.reference_value_shape
-    :raises NotImplementedError: If we don't know how to apply the
-        inverse of the pullback.
-    :raises ValueError: If we get shape mismatches.
-
-    The following is borrowed from the UFC documentation:
-
-    Let g be a field defined on a physical domain T with physical
-    coordinates x. Let T_0 be a reference domain with coordinates
-    X. Assume that F: T_0 -> T such that
-
-      x = F(X)
-
-    Let J be the Jacobian of F, i.e J = dx/dX and let K denote the
-    inverse of the Jacobian K = J^{-1}. Then we (currently) have the
-    following four types of mappings:
-
-    'identity' mapping for g:
-
-      G(X) = g(x)
-
-    For vector fields g:
-
-    'contravariant piola' mapping for g:
-
-      G(X) = det(J) K g(x)   i.e  G_i(X) = det(J) K_ij g_j(x)
-
-    'covariant piola' mapping for g:
-
-      G(X) = J^T g(x)          i.e  G_i(X) = J^T_ij g(x) = J_ji g_j(x)
-
-    'double covariant piola' mapping for g:
-
-      G(X) = J^T g(x) J     i.e. G_il(X) = J_ji g_jk(x) J_kl
-
-    'double contravariant piola' mapping for g:
-
-      G(X) = det(J)^2 K g(x) K^T  i.e. G_il(X)=(detJ)^2 K_ij g_jk K_lk
-
-    'covariant contravariant piola' mapping for g:
-
-      G(X) = det(J) J^T g(x) K^T     i.e. G_il(X) = det(J) J_ji g_jk(x) K_lk
-
-    If 'contravariant piola' or 'covariant piola' (or their double
-    variants) are applied to a matrix-valued function, the appropriate
-    mappings are applied row-by-row.
-    """
-    mesh = extract_unique_domain(expression)
-    if mesh is None:
-        mesh = domain
-    if domain is not None and mesh != domain:
-        raise NotImplementedError("Multiple domains not supported")
-    pvs = element.pullback.physical_value_shape(element, mesh)
-    if expression.ufl_shape != pvs:
-        raise ValueError(f"Mismatching shapes, got {expression.ufl_shape}, expected {pvs}")
-    mapping = element.mapping().lower()
-    if mapping == "identity":
-        rexpression = expression
-    elif mapping == "covariant piola":
-        J = Jacobian(mesh)
-        *k, i, j = indices(len(expression.ufl_shape) + 1)
-        kj = (*k, j)
-        rexpression = as_tensor(J[j, i] * expression[kj], (*k, i))
-    elif mapping == "l2 piola":
-        detJ = JacobianDeterminant(mesh)
-        rexpression = expression * detJ
-    elif mapping == "contravariant piola":
-        K = JacobianInverse(mesh)
-        detJ = JacobianDeterminant(mesh)
-        *k, i, j = indices(len(expression.ufl_shape) + 1)
-        kj = (*k, j)
-        rexpression = as_tensor(detJ * K[i, j] * expression[kj], (*k, i))
-    elif mapping == "double covariant piola":
-        J = Jacobian(mesh)
-        *k, i, j, m, n = indices(len(expression.ufl_shape) + 2)
-        kmn = (*k, m, n)
-        rexpression = as_tensor(J[m, i] * expression[kmn] * J[n, j], (*k, i, j))
-    elif mapping == "double contravariant piola":
-        K = JacobianInverse(mesh)
-        detJ = JacobianDeterminant(mesh)
-        *k, i, j, m, n = indices(len(expression.ufl_shape) + 2)
-        kmn = (*k, m, n)
-        rexpression = as_tensor(detJ**2 * K[i, m] * expression[kmn] * K[j, n], (*k, i, j))
-    elif mapping == "covariant contravariant piola":
-        J = Jacobian(mesh)
-        K = JacobianInverse(mesh)
-        detJ = JacobianDeterminant(mesh)
-        *k, i, j, m, n = indices(len(expression.ufl_shape) + 2)
-        kmn = (*k, m, n)
-        rexpression = as_tensor(detJ * J[m, i] * expression[kmn] * K[j, n], (*k, i, j))
-    elif mapping == "symmetries":
-        # This tells us how to get from the pieces of the reference
-        # space expression to the physical space one.
-        # We're going to apply the inverse of the physical to
-        # reference space mapping.
-        fcm = element.flattened_sub_element_mapping()
-        sub_elem = element.sub_elements[0]
-        shape = expression.ufl_shape
-        flat = ufl.as_vector([expression[i] for i in numpy.ndindex(shape)])
-        vs = sub_elem.pullback.physical_value_shape(sub_elem, mesh)
-        rvs = sub_elem.reference_value_shape
-        seen = set()
-        rpieces = []
-        gm = int(numpy.prod(vs, dtype=int))
-        for gi, ri in enumerate(fcm):
-            # For each unique piece in reference space
-            if ri in seen:
-                continue
-            seen.add(ri)
-            # Get the physical space piece
-            piece = [flat[gm*gi + j] for j in range(gm)]
-            piece = as_tensor(numpy.asarray(piece).reshape(vs))
-            # get into reference space
-            piece = apply_mapping(piece, sub_elem, mesh)
-            assert piece.ufl_shape == rvs
-            # Concatenate with the other pieces
-            rpieces.extend([piece[idx] for idx in numpy.ndindex(rvs)])
-        # And reshape
-        rexpression = as_tensor(numpy.asarray(rpieces).reshape(element.reference_value_shape))
-    else:
-        raise NotImplementedError(f"Don't know how to handle mapping type {mapping} for expression of rank {ufl.FunctionSpace(mesh, element).value_shape}")
-    if rexpression.ufl_shape != element.reference_value_shape:
-        raise ValueError(f"Mismatching reference shapes, got {rexpression.ufl_shape} expected {element.reference_value_shape}")
-    return rexpression
-
-
 class TSFCConstantMixin:
-    """ Mixin class to identify Constants """
+    r"""
+    Mixin class to identify Constants.
+    """
 
     def __init__(self):
         pass

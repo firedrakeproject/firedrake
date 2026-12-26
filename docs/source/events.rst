@@ -129,7 +129,7 @@ Firedrake USA '20
 ~~~~~~~~~~~~~~~~~
 
 We held a Firedrake user and developer workshop for the first
-time in North America at the University of Washingon on 10 and 11
+time in North America at the University of Washington on 10 and 11
 February 2020. For more information, see the
 :doc:`the workshop page <firedrake_usa_20>`.
 
@@ -193,11 +193,8 @@ see :doc:`the workshop page <firedrake_17>`.
 Firedrake tutorial at CNRS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The Firedrake team presented a Firedrake tutorial at CNRS in
-Paris. See `this web page
-<https://calcul.math.cnrs.fr/spip.php?article274>`_.  The tutorial
-materials are accessible as part of the :doc:`firedrake documentation
-<documentation>`.
+The Firedrake team gave a tutorial at CNRS in Paris. The tutorial
+materials are available in the :doc:`Firedrake documentation <documentation>`.
 
 FEniCS '15
 ~~~~~~~~~~

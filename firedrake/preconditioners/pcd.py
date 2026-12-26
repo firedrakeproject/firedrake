@@ -1,8 +1,6 @@
 from firedrake.preconditioners.base import PCBase
 from firedrake.petsc import PETSc
 
-__all__ = ("PCDPC", )
-
 
 class PCDPC(PCBase):
 
@@ -41,7 +39,7 @@ class PCDPC(PCBase):
     """
     def initialize(self, pc):
         from firedrake import (TrialFunction, TestFunction, dx, inner,
-                               grad, split, Constant, parameters)
+                               dot, grad, split, Constant, parameters)
         from firedrake.assemble import assemble, get_assembler
         if pc.getType() != "python":
             raise ValueError("Expecting PC type python")
@@ -60,10 +58,10 @@ class PCDPC(PCBase):
         p = TrialFunction(Q)
         q = TestFunction(Q)
 
-        mass = p*q*dx
+        mass = inner(p, q)*dx
 
         # Regularisation to avoid having to think about nullspaces.
-        stiffness = inner(grad(p), grad(q))*dx + Constant(1e-6)*p*q*dx
+        stiffness = inner(grad(p), grad(q))*dx + Constant(1e-6)*inner(p, q)*dx
 
         opts = PETSc.Options()
         # we're inverting Mp and Kp, so default them to assembled.
@@ -108,7 +106,7 @@ class PCDPC(PCBase):
         velid = context.appctx["velocity_space"]
 
         u0 = split(state)[velid]
-        fp = 1.0/Re * inner(grad(p), grad(q))*dx + inner(u0, grad(p))*q*dx
+        fp = 1.0/Re * inner(grad(p), grad(q))*dx + inner(dot(u0, grad(p)), q)*dx
 
         self.Re = Re
         form_assembler = get_assembler(fp, bcs=None, form_compiler_parameters=context.fc_params, mat_type=self.Fp_mat_type, options_prefix=prefix + "Fp_")
@@ -136,8 +134,7 @@ class PCDPC(PCBase):
     def view(self, pc, viewer=None):
         super(PCDPC, self).view(pc, viewer)
         viewer.printfASCII("Pressure-Convection-Diffusion inverse K^-1 F_p M^-1:\n")
-        viewer.printfASCII("Reynolds number in F_p (applied matrix-free) is %s\n" %
-                           str(self.Re))
+        viewer.printfASCII(f"Reynolds number in F_p (applied matrix-free) is {str(self.Re)}\n")
         viewer.printfASCII("KSP solver for K^-1:\n")
         self.Kksp.view(viewer)
         viewer.printfASCII("KSP solver for M^-1:\n")

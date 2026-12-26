@@ -4,6 +4,7 @@ import numpy as np
 from functools import reduce
 from firedrake import *
 from firedrake.petsc import DEFAULT_DIRECT_SOLVER
+from firedrake.preconditioners.bddc import create_matis, get_restricted_dofs
 
 
 @pytest.fixture
@@ -44,6 +45,9 @@ def bddc_params(mat_type="is", cellwise=False, adaptive=False,
             "bddc_pc_bddc_deluxe_zerorows": False,
             "bddc_pc_bddc_adaptive_threshold": 5,
         })
+    # The default workspace of MUMPS can be too small to factorize the coarse matrix in parallel
+    if DEFAULT_DIRECT_SOLVER == "mumps":
+        sp["bddc_pc_bddc_coarse_mat_mumps_icntl_14"] = 200
     # On MacOSX the distributed right-hand side is bugged!
     if DEFAULT_DIRECT_SOLVER == "mumps" and sys.platform == "darwin":
         sp.update({"bddc_pc_bddc_coarse_mat_mumps_icntl_20": 0})
@@ -236,7 +240,6 @@ def mh(request):
 @pytest.mark.parametrize("variant", ("spectral", "fdm"))
 def test_vertex_dofs(mh, variant, degree):
     """Check that we extract the right number of vertex dofs from a high order Lagrange space."""
-    from firedrake.preconditioners.bddc import get_restricted_dofs
     mesh = mh[-1]
     P1 = FunctionSpace(mesh, "Lagrange", 1, variant=variant)
     V0 = FunctionSpace(mesh, "Lagrange", degree, variant=variant)
@@ -313,7 +316,6 @@ def test_bddc_elasticity_aij_simplex(rg, family, degree, cellwise):
 @pytest.mark.parametrize("cellwise", (True, False))
 @pytest.mark.parametrize("local_mat_type", ("aij", "matfree"))
 def test_create_matis(local_mat_type, cellwise):
-    from firedrake.preconditioners.bddc import create_matis
     mesh = UnitSquareMesh(4, 4)
     V = FunctionSpace(mesh, "CG", 1)
     a = inner(grad(TrialFunction(V)), grad(TestFunction(V)))*dx
@@ -332,3 +334,29 @@ def test_create_matis(local_mat_type, cellwise):
         A.convert("aij")
         B.axpy(-1, A)
         assert np.isclose(B.norm(PETSc.NormType.FROBENIUS), 0)
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("cellwise", (True, False))
+@pytest.mark.parametrize("local_mat_type", ("aij", "matfree"))
+def test_create_matis_dirichlet_bc(rg, local_mat_type, cellwise):
+    """Test that the MatIS and the assembled matrix agree on a function that vanishes on the boundary."""
+    mesh = UnitSquareMesh(4, 4)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(grad(u), grad(v))*dx
+    bc = DirichletBC(V, 0, "on_boundary")
+    A = assemble(a, bcs=bc, mat_type="matfree").petscmat
+    B = assemble(a, bcs=bc, mat_type="aij").petscmat
+    A, assembler = create_matis(A, local_mat_type, cellwise=cellwise)
+
+    x = rg.uniform(V, -1, 1)
+    bc.zero(x)
+    Ax = A.createVecLeft()
+    Bx = B.createVecLeft()
+    with x.dat.vec_ro as xvec:
+        A.mult(xvec, Ax)
+        B.mult(xvec, Bx)
+    Bx.axpy(-1, Ax)
+    assert np.isclose(Bx.norm(), 0)

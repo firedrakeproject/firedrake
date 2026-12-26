@@ -12,13 +12,20 @@ __all__ = ['errornorm', 'norm']
 def errornorm(u, uh, norm_type="L2", degree_rise=None, mesh=None):
     """Compute the error :math:`e = u - u_h` in the specified norm.
 
-    :arg u: a :class:`firedrake.function.Function` or UFL expression containing an "exact" solution
-    :arg uh: a :class:`firedrake.function.Function` containing the approximate solution
-    :arg norm_type: the type of norm to compute, see :func:`.norm` for
-         details of supported norm types.
-    :arg degree_rise: ignored.
-    :arg mesh: an optional mesh on which to compute the error norm
-         (currently ignored).
+    Parameters
+    ----------
+    u : ufl.core.expr.Expr
+        A :class:`firedrake.function.Function` or UFL expression containing an "exact" solution.
+    uh : firedrake.function.Function
+        A :class:`firedrake.function.Function` containing the approximate solution.
+    norm_type : str
+        The type of norm to compute. See :func:`.norm` for
+        details of supported norm types.
+    degree_rise : int | None
+        Ignored.
+    mesh : firedrake.mesh.geometry.MeshGeometry | None
+        An optional mesh on which to compute the error norm
+        (currently ignored).
     """
     urank = len(u.ufl_shape)
     uhrank = len(uh.ufl_shape)
@@ -42,19 +49,25 @@ def errornorm(u, uh, norm_type="L2", degree_rise=None, mesh=None):
 def norm(v, norm_type="L2", mesh=None):
     r"""Compute the norm of ``v``.
 
-    :arg v: a ufl expression (:class:`~.ufl.classes.Expr`) to compute the norm of
-    :arg norm_type: the type of norm to compute, see below for
-         options.
-    :arg mesh: an optional mesh on which to compute the norm
-         (currently ignored).
+    Parameters
+    ----------
+    v : ufl.core.expr.Expr
+        A UFL expression (:class:`ufl.core.expr.Expr`) to compute the norm of.
+    norm_type : str
+        The type of norm to compute. See below for
+        options.
+    mesh : firedrake.mesh.geometry.MeshGeometry | None
+        An optional mesh on which to compute the norm
+        (currently ignored).
 
+    Notes
+    -----
     Available norm types are:
 
     - Lp :math:`||v||_{L^p} = (\int |v|^p)^{\frac{1}{p}} \mathrm{d}x`
     - H1 :math:`||v||_{H^1}^2 = \int (v, v) + (\nabla v, \nabla v) \mathrm{d}x`
     - Hdiv :math:`||v||_{H_\mathrm{div}}^2 = \int (v, v) + (\nabla\cdot v, \nabla \cdot v) \mathrm{d}x`
     - Hcurl :math:`||v||_{H_\mathrm{curl}}^2 = \int (v, v) + (\nabla \wedge v, \nabla \wedge v) \mathrm{d}x`
-
     """
     typ = norm_type.lower()
     p = 2
@@ -66,7 +79,7 @@ def norm(v, norm_type="L2", mesh=None):
             if p < 1:
                 raise ValueError
         except ValueError:
-            raise ValueError("Don't know how to interpret %s-norm" % norm_type)
+            raise ValueError(f"Don't know how to interpret {norm_type}-norm")
         expr = inner(v, v)
     elif typ == 'h1':
         expr = inner(v, v) + inner(grad(v), grad(v))
@@ -75,6 +88,6 @@ def norm(v, norm_type="L2", mesh=None):
     elif typ == "hcurl":
         expr = inner(v, v) + inner(curl(v), curl(v))
     else:
-        raise RuntimeError("Unknown norm type '%s'" % norm_type)
+        raise RuntimeError(f"Unknown norm type '{norm_type}'")
 
     return assemble((expr**(p/2))*dx)**(1/p)

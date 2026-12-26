@@ -229,8 +229,8 @@ Finally, we are ready to define the solvers of our equations. First, equation fo
 
 .. code-block:: python
 
-    a_phi_f = trial_W * v_W * ds(top_id)
-    L_phi_f = (phi_f - dt * eta) * v_W * ds(top_id)
+    a_phi_f = inner(trial_W, v_W) * ds(top_id)
+    L_phi_f = inner(phi_f - dt * eta, v_W) * ds(top_id)
     LVP_phi_f = LinearVariationalProblem(a_phi_f, L_phi_f, phi_f, bcs=BC_exclude_beyond_surface)
     LVS_phi_f = LinearVariationalSolver(LVP_phi_f)
 
@@ -238,8 +238,8 @@ Second, equation for the beam displacement :math:`{\bf X}`, where we also fix it
 
 .. code-block:: python
 
-    a_X = dot(trial_B, v_B) * dx(structure_id)
-    L_X = dot((X + dt * U), v_B) * dx(structure_id)
+    a_X = inner(trial_B, v_B) * dx(structure_id)
+    L_X = inner(X + dt * U, v_B) * dx(structure_id)
     # no-motion beam bottom boundary condition
     BC_bottom = DirichletBC(V_B, as_vector([0.0, 0.0]), bottom_id)
     LVP_X = LinearVariationalProblem(a_X, L_X, X, bcs=[BC_bottom, BC_exclude_beyond_solid])
@@ -256,14 +256,14 @@ Finally, we define solvers for :math:`\phi`, :math:`{\bf U}` and :math:`\eta` in
     BC_phi_f = DirichletBC(mixed_V.sub(0), phi_f, top_id)
     delX = nabla_grad(X)
     delv_B = nabla_grad(v_s)
-    T_x_dv = lam * div(X) * div(v_s) + mu * (inner(delX, delv_B + transpose(delv_B)))
-    a_U = rho_B * dot(trial_s, v_s) * dx(structure_id)
-    L_U = (rho_B * dot(U, v_s) - dt * T_x_dv) * dx(structure_id)
-    a_phi = dot(grad(trial_f), grad(v_f)) * dx(fluid_id)
+    T_x_dv = lam * inner(div(X), div(v_s)) + mu * (inner(delX, delv_B + transpose(delv_B)))
+    a_U = rho_B * inner(trial_s, v_s) * dx(structure_id)
+    L_U = (rho_B * inner(U, v_s) - dt * T_x_dv) * dx(structure_id)
+    a_phi = inner(grad(trial_f), grad(v_f)) * dx(fluid_id)
     if coupling:
-        a_U += dot(avg(v_s), n_int) * avg(trial_f) * dS  # avg(...) necessary here and below
-        L_U += dot(avg(v_s), n_int) * avg(phi) * dS
-        a_phi += -dot(n_int, avg(trial_s)) * avg(v_f) * dS
+        a_U += inner(avg(trial_f) * n_int, avg(v_s)) * dS  # avg(...) necessary here and below
+        L_U += inner(avg(phi) * n_int, avg(v_s)) * dS
+        a_phi += -inner(dot(n_int, avg(trial_s)), avg(v_f)) * dS
     LVP_U_phi = LinearVariationalProblem(a_U + a_phi, L_U, result_mixed,
                                          bcs=[BC_phi_f,
                                               BC_bottom_mixed,
@@ -272,10 +272,10 @@ Finally, we define solvers for :math:`\phi`, :math:`{\bf U}` and :math:`\eta` in
     LVS_U_phi = LinearVariationalSolver(LVP_U_phi)
 
     # eta
-    a_eta = trial_W * v_W * ds(top_id)
-    L_eta = eta * v_W * ds(top_id) + dt * dot(grad(v_W), grad(phi)) * dx(fluid_id)
+    a_eta = inner(trial_W, v_W) * ds(top_id)
+    L_eta = inner(eta, v_W) * ds(top_id) + dt * inner(grad(phi), grad(v_W)) * dx(fluid_id)
     if coupling:
-        L_eta += -dt * dot(n_int, avg(U)) * avg(v_W) * dS
+        L_eta += -dt * inner(dot(n_int, avg(U)), avg(v_W)) * dS
     LVP_eta = LinearVariationalProblem(a_eta, L_eta, eta, bcs=BC_exclude_beyond_surface)
     LVS_eta = LinearVariationalSolver(LVP_eta)
 
@@ -319,7 +319,8 @@ To save data for visualization, we change the position of the nodes in the mesh,
             return
         mesh_static = mesh.coordinates.copy(deepcopy=True)
         mesh.coordinates += X
-        mesh.coordinates.dat.data_rw[:, 1] += eta.dat.data_ro
+        z = mesh.coordinates.sub(1)
+        z.assign(z + eta)
         outfile_phi.write(phi)
         mesh.coordinates.assign(mesh_static)
 
@@ -360,7 +361,7 @@ The mesh is deflected for visualization only. As the model is linear, the actual
 
 A python script version of this demo can be found :demo:`here <linear_fluid_structure_interaction.py>`.
 
-The mesh file is :demo:`here <L_domain.msh>`. It can be generated with `gmsh <http://gmsh.info/>`__ from :demo:`this file <L_domain.geo>` with a command: gmsh -2 L_domain.geo.
+The mesh file is :demo:`here <L_domain.msh>`. It can be generated with `gmsh <https://gmsh.info/>`__ from :demo:`this file <L_domain.geo>` with a command: gmsh -2 L_domain.geo.
 
 An extended 3D version of this code is published `here <https://zenodo.org/record/1162196>`__.
 

@@ -25,7 +25,7 @@ class DofTypeError(FiredrakeException):
 
 class VertexOnlyMeshMissingPointsError(FiredrakeException):
     """Exception raised when 1 or more points are not found by a
-    :func:`~.VertexOnlyMesh` in its parent mesh.
+    :func:`.VertexOnlyMesh` in its parent mesh.
 
     Attributes
     ----------
@@ -41,6 +41,12 @@ class VertexOnlyMeshMissingPointsError(FiredrakeException):
             f"{self.n_missing_points} vertices are outside the mesh and have "
             "been removed from the VertexOnlyMesh."
         )
+
+
+class MismatchingFunctionSpaceError(FiredrakeException):
+    """Raised when a function space does not match the one expected, such as a
+    boundary condition applied to a form whose arguments live elsewhere.
+    """
 
 
 class NonUniqueMeshSequenceError(FiredrakeException):
@@ -82,3 +88,8 @@ class PointNotInDomainError(FiredrakeException):
 
 class FunctionMigrationError(FiredrakeException):
     """Raised when automatic migration of Function data between mesh topology versions fails."""
+
+
+class CellOrientationError(FiredrakeException):
+    """Exception raised when there are problems with cell orientations."""
+    pass

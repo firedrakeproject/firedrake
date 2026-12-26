@@ -12,7 +12,7 @@ from firedrake.adjoint_utils.checkpointing import maybe_disk_checkpoint
 
 
 def extract_subfunction(u, V):
-    """If V is a subspace of the function-space of u, return the component of u that is in that subspace."""
+    r"""Return the component of u in V if V is a subspace of the function space of u."""
     if V.index is not None:
         # V is an indexed subspace of a MixedFunctionSpace
         return u.sub(V.index)
@@ -61,12 +61,10 @@ class GenericSolveBlock(Block):
         if bcs is not None:
             self.bcs = Enlist(bcs)
 
-        if isinstance(self.lhs, ufl.Form) and isinstance(self.rhs, (ufl.Form, ufl.Cofunction)):
-            self.linear = True
+        self.linear = isinstance(self.lhs, ufl.BaseForm) and len(self.lhs.arguments()) == 2
+        if isinstance(self.rhs, ufl.BaseForm):
             for c in self.rhs.coefficients():
                 self.add_dependency(c, no_duplicates=True)
-        else:
-            self.linear = False
 
         for c in self.lhs.coefficients():
             self.add_dependency(c, no_duplicates=True)
@@ -103,7 +101,7 @@ class GenericSolveBlock(Block):
             rhs_string = ufl2unicode(self.rhs)
         except AttributeError:
             rhs_string = str(self.rhs)
-        return "solve({} = {})".format(lhs_string, rhs_string)
+        return f"solve({lhs_string} = {rhs_string})"
 
     def _create_F_form(self):
         # Process the equation forms, replacing values with checkpoints,
@@ -149,7 +147,7 @@ class GenericSolveBlock(Block):
         return replace_coeffs
 
     def _replace_form(self, form, func=None):
-        """Replace the form coefficients with checkpointed values
+        """Replace the form coefficients with checkpointed values.
 
         func represents the initial guess if relevant.
         """
@@ -558,6 +556,16 @@ def solve_init_params(self, args, kwargs, varform):
     if len(self.adj_kwargs) <= 0:
         self.adj_kwargs = self.forward_kwargs.copy()
 
+        # The adjoint operator is the transpose, so nullspace and transpose_nullspace
+        # swap. Without a transpose_nullspace, the operator is taken as symmetric.
+        if "nullspace" in self.adj_kwargs or "transpose_nullspace" in self.adj_kwargs:
+            nullspace = self.adj_kwargs.get("nullspace")
+            transpose_nullspace = self.adj_kwargs.get("transpose_nullspace")
+            if transpose_nullspace is None:
+                transpose_nullspace = nullspace
+            self.adj_kwargs["nullspace"] = transpose_nullspace
+            self.adj_kwargs["transpose_nullspace"] = nullspace
+
         if varform:
             if "J" in self.forward_kwargs:
                 self.adj_kwargs["J"] = firedrake.adjoint(
@@ -572,7 +580,12 @@ def solve_init_params(self, args, kwargs, varform):
                 raise NotImplementedError(
                     "Annotation of adaptive solves not implemented."
                 )
-            self.adj_kwargs.pop("appctx", None)
+            # The adjoint solves do not use the application context or the
+            # callbacks of the forward solver.
+            for key in ("appctx", "pre_jacobian_callback", "post_jacobian_callback",
+                        "pre_function_callback", "post_function_callback",
+                        "marking_callback"):
+                self.adj_kwargs.pop(key, None)
 
     solver_params = kwargs.get("solver_parameters", None)
     if solver_params is not None and "mat_type" in solver_params:
@@ -614,21 +627,22 @@ class SolveVarFormBlock(GenericSolveBlock):
 
 
 class NonlinearVariationalSolveBlock(GenericSolveBlock):
-    def __init__(self, equation, func, bcs, adj_cache, problem_J,
+    def __init__(self, equation, func, bcs, adj_cache, problem_forms,
                  solver_kwargs, **kwargs):
         lhs = equation.lhs
         rhs = equation.rhs
 
         self._adj_cache = adj_cache
         self._dFdm_cache = adj_cache.setdefault("dFdm_cache", {})
-        self.problem_J = problem_J
         self.solver_kwargs = solver_kwargs
 
         super().__init__(lhs, rhs, func, bcs, **{**solver_kwargs, **kwargs})
 
-        if self.problem_J is not None:
-            for coeff in self.problem_J.coefficients():
-                self.add_dependency(coeff, no_duplicates=True)
+        # The forward solve also assembles the Jacobian, preconditioner and objective.
+        for form in problem_forms:
+            if form is not None:
+                for coeff in form.coefficients():
+                    self.add_dependency(coeff, no_duplicates=True)
 
     def _init_solver_parameters(self, args, kwargs):
         super()._init_solver_parameters(args, kwargs)
@@ -727,8 +741,9 @@ class NonlinearVariationalSolveBlock(GenericSolveBlock):
     def _ad_solver_replace_forms(self, solver=Solver.FORWARD):
         if solver == Solver.FORWARD:
             problem = self._ad_solvers["forward_nlvs"]._problem
-            self._ad_assign_coefficients(problem.F, solver)
-            self._ad_assign_coefficients(problem.J, solver)
+            for form in (problem.F, problem.J, problem.Jp, problem.E):
+                if form is not None:
+                    self._ad_assign_coefficients(form, solver)
             self._ad_assign_bcs(problem)
         else:
             self._ad_assign_coefficients(
@@ -832,8 +847,7 @@ class ProjectBlock(SolveVarFormBlock):
 
 
 class SupermeshProjectBlock(Block):
-    r"""
-    Annotates supermesh projection.
+    r"""A block for annotating supermesh projection.
 
     Suppose we have a source space, :math:`V_A`, and a target space,
     :math:`V_B`. Projecting a source from :math:`V_A` to :math:`V_B` amounts to
@@ -847,7 +861,7 @@ class SupermeshProjectBlock(Block):
       * :math:`M_{AB}` is the mixed mass matrix for :math:`V_A` and
         :math:`V_B`,
       * :math:`v_A` and :math:`v_B` are vector representations of the source
-        and target :class:`firedrake.function.Function` s.
+        and target :class:`firedrake.function.Function`\s.
 
     This can be broken into two steps:
       Step 1. form RHS, multiplying the source with the mixed mass matrix;
@@ -920,8 +934,7 @@ class SupermeshProjectBlock(Block):
 
     def evaluate_adj_component(self, inputs, adj_inputs, block_variable, idx,
                                prepared=None):
-        """
-        Evaluate the adjoint to one output of the block
+        """Evaluate the adjoint to one output of the block.
 
         Recall that the forward propagation can be broken down as:
           Step 1. multiply :math:`w := M_{AB} * v_A`;
@@ -943,8 +956,10 @@ class SupermeshProjectBlock(Block):
 
     def evaluate_tlm_component(self, inputs, tlm_inputs, block_variable, idx,
                                prepared=None):
-        """
+        """Evaluate the tangent linear model (TLM) component of the block.
+
         Given that the input is a `Function`, we just have a linear operation.
+
         As such, the tlm is just the sum of each tlm input projected into the
         target space.
         """

@@ -15,21 +15,28 @@ __all__ = ['VectorSpaceBasis', 'MixedVectorSpaceBasis']
 
 
 class VectorSpaceBasis:
-    r"""Build a basis for a vector space.
+    r"""A basis for a vector space.
 
     You can use this basis to express the null space of a singular operator.
 
-    :arg vecs: a list of :class:`firedrake.function.Function`\s spanning the space.
-    :arg constant: does the null space include the constant vector?
-         If you pass ``constant=True`` you should not also include the
-         constant vector in the list of ``vecs`` you supply.
-    :arg comm: Communicator to create the nullspace on.
+    Parameters
+    ----------
+    vecs : collections.abc.Iterable[firedrake.function.Function] | None
+        A list of :class:`firedrake.function.Function`\s spanning the space.
+    constant : bool
+        Does the null space include the constant vector?
+        If you pass ``constant=True`` you should not also include the
+        constant vector in the list of ``vecs`` you supply.
+    comm : mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None
+        Communicator to create the nullspace on.
 
+    Notes
+    -----
     .. note::
 
        Before using this object in a solver, you must ensure that the
        basis is orthonormal.  You can do this by calling
-       :meth:`orthonormalize`, this modifies the provided vectors *in
+       :meth:`orthonormalize`. This modifies the provided vectors *in
        place*.
 
     .. warning::
@@ -63,9 +70,13 @@ class VectorSpaceBasis:
 
     @PETSc.Log.EventDecorator()
     def nullspace(self, comm=None):
-        r"""The PETSc NullSpace object for this :class:`.VectorSpaceBasis`.
+        r"""Return the PETSc NullSpace object for this :class:`.VectorSpaceBasis`.
 
-        :kwarg comm: DEPRECATED pass to VectorSpaceBasis.__init__()."""
+        Parameters
+        ----------
+        comm : mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None
+            DEPRECATED. Pass to ``VectorSpaceBasis.__init__()``.
+        """
         if hasattr(self, "_nullspace"):
             return self._nullspace
         if comm:
@@ -86,17 +97,14 @@ class VectorSpaceBasis:
         """
         constant = self._constant
         basis = self._petsc_vecs
-        for i, vec in enumerate(basis):
-            alphas = []
-            for vec_ in basis[:i]:
-                alphas.append(vec.dot(vec_))
-            for alpha, vec_ in zip(alphas, basis[:i]):
-                vec.axpy(-alpha, vec_)
-            if constant:
-                # Subtract constant mode
-                alpha = vec.sum()
-                vec.array -= alpha
-            vec.normalize()
+        for i, (function_, vec) in enumerate(zip(self._vecs, basis)):
+            with function_.dat.vec_rw as vec:
+                previous = basis[:i]
+                if previous:
+                    vec.maxpy(-vec.mDot(previous), previous)
+                if constant:
+                    vec.shift(-vec.sum() / vec.getSize())
+                vec.normalize()
         self.check_orthogonality()
         self._ad_orthogonalized = True
 
@@ -105,8 +113,8 @@ class VectorSpaceBasis:
 
         Parameters
         ----------
-        function_space
-            the new :class:`~.FunctionSpace`.
+        function_space : firedrake.functionspaceimpl.WithGeometryBase
+            The new :class:`~.FunctionSpace`.
 
         Returns
         -------
@@ -122,13 +130,19 @@ class VectorSpaceBasis:
     def orthogonalize(self, b):
         r"""Orthogonalize ``b`` with respect to this :class:`.VectorSpaceBasis`.
 
-        :arg b: a :class:`firedrake.function.Function`
+        Parameters
+        ----------
+        b : firedrake.function.Function
+            A :class:`firedrake.function.Function`.
 
+        Notes
+        -----
         .. note::
 
-            Modifies ``b`` in place."""
+            Modifies ``b`` in place.
+        """
         nullsp = self.nullspace()
-        with b.dat.vec_ro as v:
+        with b.dat.vec_rw as v:
             nullsp.remove(v)
         self._ad_orthogonalized = True
 
@@ -136,9 +150,15 @@ class VectorSpaceBasis:
     def check_orthogonality(self, orthonormal=True):
         r"""Check if the basis is orthogonal.
 
-        :arg orthonormal: If True check that the basis is also orthonormal.
+        Parameters
+        ----------
+        orthonormal : bool
+            If True, check that the basis is also orthonormal.
 
-        :raises ValueError: If the basis is not orthogonal/orthonormal.
+        Raises
+        ------
+        ValueError
+            If the basis is not orthogonal/orthonormal.
         """
         eps = numpy.sqrt(numpy.finfo(PETSc.ScalarType).eps)
         basis = self._petsc_vecs
@@ -161,7 +181,7 @@ class VectorSpaceBasis:
                                      " inner product is %g", i, i+j+1, abs(dot))
 
     def is_orthonormal(self):
-        r"""Is this vector space basis orthonormal?"""
+        r"""Return whether this vector space basis is orthonormal."""
         try:
             self.check_orthogonality(orthonormal=True)
             return True
@@ -169,7 +189,7 @@ class VectorSpaceBasis:
             return False
 
     def is_orthogonal(self):
-        r"""Is this vector space basis orthogonal?"""
+        r"""Return whether this vector space basis is orthogonal."""
         try:
             self.check_orthogonality(orthonormal=False)
             return True
@@ -177,13 +197,20 @@ class VectorSpaceBasis:
             return False
 
     def _apply(self, matrix, transpose=False, near=False):
-        r"""Set this VectorSpaceBasis as a nullspace for a matrix
+        r"""Set this VectorSpaceBasis as a nullspace for a matrix.
 
-        :arg matrix: a :class:`~.MatrixBase` whose nullspace should
-             be set.
-        :kwarg transpose: Should this be set as the transpose
-             nullspace instead?  Used to orthogonalize the right hand
-             side wrt the provided nullspace.
+        Parameters
+        ----------
+        matrix : firedrake.matrix.MatrixBase
+            A :class:`~.MatrixBase` whose nullspace should
+            be set.
+        transpose : bool
+            Should this be set as the transpose
+            nullspace instead?  Used to orthogonalize the right hand
+            side with respect to the provided nullspace.
+        near : bool
+            Should this be set as the near nullspace instead?
+            Incompatible with ``transpose=True``.
         """
         if not isinstance(matrix, MatrixBase):
             return
@@ -199,17 +226,12 @@ class VectorSpaceBasis:
                 matrix.petscmat.setNullSpace(self.nullspace())
 
     def __iter__(self):
-        r"""Yield self when iterated over"""
+        r"""Yield self when iterated over."""
         yield self
 
 
 class MixedVectorSpaceBasis:
-    r"""A basis for a mixed vector space
-
-    :arg function_space: the :class:`~.MixedFunctionSpace` this vector
-         space is a basis for.
-    :arg bases: an iterable of bases for the null spaces of the
-         subspaces in the mixed space.
+    r"""A basis for a mixed vector space.
 
     You can use this to express the null space of a singular operator
     on a mixed space.  The bases you supply will be used to set null
@@ -218,7 +240,18 @@ class MixedVectorSpaceBasis:
     an indexed function space as a placeholder in the positions you
     don't care about.
 
-    For example, consider a mixed poisson discretisation with pure
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`~.MixedFunctionSpace` this vector
+        space is a basis for.
+    bases : collections.abc.Sequence[firedrake.nullspace.VectorSpaceBasis | firedrake.functionspaceimpl.WithGeometryBase]
+        An iterable of bases for the null spaces of the
+        subspaces in the mixed space.
+
+    Examples
+    --------
+    For example, consider a mixed Poisson discretisation with pure
     Neumann boundary conditions::
 
         V = FunctionSpace(mesh, "BDM", 1)
@@ -254,9 +287,9 @@ class MixedVectorSpaceBasis:
                 continue
             # Must be indexed function space
             if i != basis.index:
-                raise RuntimeError("FunctionSpace with index %d cannot appear at position %d" % (basis.index, i))
+                raise RuntimeError(f"FunctionSpace with index {basis.index} cannot appear at position {i}")
             if basis.parent != function_space:
-                raise RuntimeError("FunctionSpace with index %d does not have %s as a parent" % (basis.index, function_space))
+                raise RuntimeError(f"FunctionSpace with index {basis.index} does not have {function_space} as a parent")
         self._bases = bases
         self._nullspace = None
 
@@ -265,8 +298,8 @@ class MixedVectorSpaceBasis:
 
         Parameters
         ----------
-        function_space
-            the new :class:`~.FunctionSpace`.
+        function_space : firedrake.functionspaceimpl.WithGeometryBase
+            The new :class:`~.FunctionSpace`.
 
         Returns
         -------
@@ -303,37 +336,42 @@ class MixedVectorSpaceBasis:
             with v.dat.vec_ro as v_:
                 self._petsc_vecs.append(v_)
 
-        # orthonormalize:
         basis = self._petsc_vecs
-        for i, vec in enumerate(basis):
-            alphas = []
-            for vec_ in basis[:i]:
-                alphas.append(vec.dot(vec_))
-            for alpha, vec_ in zip(alphas, basis[:i]):
-                vec.axpy(-alpha, vec_)
-            vec.normalize()
+        for i, mvec in enumerate(self._vecs):
+            with mvec.dat.vec_rw as vec:
+                previous = basis[:i]
+                if previous:
+                    vec.maxpy(-vec.mDot(previous), previous)
+                vec.normalize()
 
         self._nullspace = PETSc.NullSpace().create(constant=False,
                                                    vectors=self._petsc_vecs,
                                                    comm=self.comm)
 
     def _apply_monolithic(self, matrix, transpose=False, near=False):
-        r"""Set this class:`MixedVectorSpaceBasis` as a nullspace for a
+        r"""Set this :class:`MixedVectorSpaceBasis` as a nullspace for a
         matrix.
 
-        :arg matrix: a :class:`~.MatrixBase` whose nullspace should
-             be set.
+        Parameters
+        ----------
+        matrix : firedrake.matrix.MatrixBase
+            A :class:`~.MatrixBase` whose nullspace should
+            be set.
+        transpose : bool
+            Should this be set as the transpose
+            nullspace instead?  Used to orthogonalize the right hand
+            side with respect to the provided nullspace.
+        near : bool
+            Should this be set as the near nullspace instead?
+            Incompatible with ``transpose=True``.
 
-        :kwarg transpose: Should this be set as the transpose
-             nullspace instead?  Used to orthogonalize the right hand
-             side wrt the provided nullspace.
-        :kwarg near: Should this be set as the near nullspace instead?
-             Incompatible with transpose=True.
-
+        Notes
+        -----
         Note, this only hangs the nullspace on the Mat, you should
         normally be using :meth:`_apply` which also hangs the
         nullspace on the appropriate fieldsplit ISes for Schur
-        complements."""
+        complements.
+        """
         if self._nullspace is None:
             self._build_monolithic_basis()
         if near:
@@ -348,17 +386,24 @@ class MixedVectorSpaceBasis:
                 matrix.petscmat.setNullSpace(self._nullspace)
 
     def _apply(self, matrix_or_ises, transpose=False, near=False):
-        r"""Set this :class:`MixedVectorSpaceBasis` as a nullspace for a matrix
+        r"""Set this :class:`MixedVectorSpaceBasis` as a nullspace for a matrix.
 
-        :arg matrix_or_ises: either a :class:`~.MatrixBase` to set a
-             nullspace on, or else a list of PETSc ISes to compose a
-             nullspace with.
-        :kwarg transpose: Should this be set as the transpose
-             nullspace instead?  Used to orthogonalize the right hand
-             side wrt the provided nullspace.
-        :kwarg near: Should this be set as the near nullspace instead?
-             Incompatible with transpose=True.
+        Parameters
+        ----------
+        matrix_or_ises : firedrake.matrix.MatrixBase | collections.abc.Sequence[petsc4py.PETSc.IS] | None
+            Either a :class:`~.MatrixBase` to set a
+            nullspace on, or else a list of PETSc ISes to compose a
+            nullspace with.
+        transpose : bool
+            Should this be set as the transpose
+            nullspace instead?  Used to orthogonalize the right hand
+            side with respect to the provided nullspace.
+        near : bool
+            Should this be set as the near nullspace instead?
+            Incompatible with ``transpose=True``.
 
+        Notes
+        -----
         .. note::
 
            If you're using a Schur complement preconditioner you
@@ -374,8 +419,7 @@ class MixedVectorSpaceBasis:
             if rows != cols:
                 raise RuntimeError("Can only apply nullspace to square operator")
             if rows != len(self):
-                raise RuntimeError("Shape of matrix (%d, %d) does not match size of nullspace %d" %
-                                   (rows, cols, len(self)))
+                raise RuntimeError(f"Shape of matrix ({rows}, {cols}) does not match size of nullspace {len(self)}")
             # Hang the expanded nullspace on the big matrix
             self._apply_monolithic(matrix, transpose=transpose, near=near)
             return
@@ -394,10 +438,10 @@ class MixedVectorSpaceBasis:
                 is_.compose(key, basis.nullspace())
 
     def __iter__(self):
-        r"""Yield the individual bases making up this MixedVectorSpaceBasis"""
+        r"""Yield the individual bases making up this MixedVectorSpaceBasis."""
         for basis in self._bases:
             yield basis
 
     def __len__(self):
-        r"""The number of bases in this MixedVectorSpaceBasis"""
+        r"""Return the number of bases in this MixedVectorSpaceBasis."""
         return len(self._bases)

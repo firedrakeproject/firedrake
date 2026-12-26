@@ -108,22 +108,21 @@ spaces as follows:
   sigma, u = TrialFunctions(W)
   tau, v = TestFunctions(W)
 
-Next we declare our source function ``f`` over the DG space and initialise it
-with our chosen right hand side function value.
+Next we write our source function ``f`` as an expression in the spatial
+coordinates.
 
 .. code-block:: python
 
   x, y = SpatialCoordinate(mesh)
-  f = Function(DG).interpolate(
-      10*exp(-(pow(x - 0.5, 2) + pow(y - 0.5, 2)) / 0.02))
+  f = 10*exp(-(pow(x - 0.5, 2) + pow(y - 0.5, 2)) / 0.02)
 
 After dropping the vanishing boundary term on the right hand side, the
 bilinear and linear forms of the variational problem are defined as:
 
 .. code-block:: python
 
-  a = (dot(sigma, tau) + div(tau)*u + div(sigma)*v)*dx
-  L = - f*v*dx
+  a = (inner(sigma, tau) + inner(u, div(tau)) + inner(div(sigma), v))*dx
+  L = - inner(f, v)*dx
 
 The strongly enforced boundary conditions on the BDM space on the top and
 bottom of the domain are declared as:
@@ -165,7 +164,7 @@ visualisation tool such as `ParaView <http://www.paraview.org/>`__:
   VTKFile("poisson_mixed.pvd").write(u)
 
 We could use the built in plot function of firedrake by calling
-:func:`plot <firedrake.pyplot.tripcolor>` to plot a surface graph. Before that,
+:func:`plot <firedrake.pyplot.mpl.tripcolor>` to plot a surface graph. Before that,
 matplotlib.pyplot should be installed and imported:
 
 .. code-block:: python

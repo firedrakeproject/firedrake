@@ -19,6 +19,10 @@ on:
         description: Whether to deploy the website
         type: boolean
         default: false
+      only_docs:
+        description: Are the changes only to the documentation?
+        type: boolean
+        default: false
       test_complex:
         description: Whether to test a complex build
         type: boolean
@@ -86,6 +90,8 @@ env:
   PYTEST_MPI_MAX_NPROCS: 8
   PYOP3_SPMD_STRICT: 1
   FIREDRAKE_CI: 1
+  # Limit the batch size so that xdist distributes the slow demos and notebooks across workers.
+  FIREDRAKE_XDIST_ARGS: -n 8 --maxschedchunk=1
   # NOTE: One should occasionally update test_durations.json by running
   # 'make test_durations' inside a 'firedrake:latest' Docker image.
   EXTRA_PYTEST_ARGS: --splitting-algorithm least_duration --timeout=1200 --timeout-method=thread -o faulthandler_timeout=1260 --durations-path=./firedrake-repo/tests/test_durations.json --durations=50
@@ -96,12 +102,10 @@ jobs:
 
   test_default:
     name: Test default
+    if: inputs.only_docs == false
     runs-on: [self-hosted, Linux]
     container:
       image: ubuntu:latest
-    env:
-      # Disable some compiler optimisations as they cause runner-specific bugs
-      PYOP3_EXTRA_CFLAGS: -O1 -fno-fast-math
     steps:
       - name: Fix HOME
         # GitHub actions overwrite HOME to /github/home which causes permissions
@@ -163,7 +167,7 @@ jobs:
         if: success() || steps.install.conclusion == 'success'
         run: |
           . venv/bin/activate
-          firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
+          firedrake-run-split-tests 1 1 "$FIREDRAKE_XDIST_ARGS" "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
         timeout-minutes: 90
 
       - name: Run tests (nprocs = 2)
@@ -275,6 +279,7 @@ jobs:
   # we have to build the matrix as a separate step
   gen_linux_extra_matrix:
     name: Prepare matrix for Linux extra tests
+    if: inputs.only_docs == false
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.generate.outputs.matrix }}
@@ -309,6 +314,7 @@ jobs:
   test_linux_extra:
     name: Test Linux extra
     needs: gen_linux_extra_matrix
+    if: needs.gen_linux_extra_matrix.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -318,8 +324,6 @@ jobs:
       image: ubuntu:latest
       options: --gpus all
     env:
-      # Disable some compiler optimisations as they cause runner-specific bugs
-      PYOP3_EXTRA_CFLAGS: -O1 -fno-fast-math
       # Prevent PETSc from exiting with an error due to using non-GPU aware system MPI
       PETSC_OPTIONS: -use_gpu_aware_mpi 0
     steps:
@@ -390,7 +394,7 @@ jobs:
           : # Run 10% of the whole test suite (nprocs = {1, 2, 3})
           PYTEST_ARGS="--splits 10 --group 1 -m parallel[match] $EXTRA_PYTEST_ARGS firedrake-repo/tests/firedrake"
 
-          python3 -m pytest -n 8 $PYTEST_ARGS
+          python3 -m pytest $FIREDRAKE_XDIST_ARGS $PYTEST_ARGS
           mpiexec -n 2 python3 -m pytest $PYTEST_ARGS
           mpiexec -n 3 python3 -m pytest $PYTEST_ARGS
         timeout-minutes: 30
@@ -418,7 +422,7 @@ jobs:
         if: inputs.trigger == 'pr' && (success() || steps.install.conclusion == 'success')
         run: |
           . venv/bin/activate
-          firedrake-run-split-tests 1 1 -n 8 "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
+          firedrake-run-split-tests 1 1 "$FIREDRAKE_XDIST_ARGS" "$EXTRA_PYTEST_ARGS" firedrake-repo/tests/firedrake
         timeout-minutes: 90
 
       - name: Run Firedrake tests (nprocs = 2)
@@ -478,7 +482,7 @@ jobs:
   test_macos:
     name: Test macOS
     runs-on: [self-hosted, macOS]
-    if: inputs.test_macos
+    if: inputs.only_docs == false && inputs.test_macos
     steps:
       - name: Pre-run cleanup
         # Make sure the current directory is empty
@@ -554,9 +558,38 @@ jobs:
       - name: Setup flake8 annotations
         uses: rbialon/flake8-annotations@v1
       - name: Install linting packages
-        run: pip install flake8 pylint cython-lint
+        run: pip install flake8 pylint cython-lint numpydoc
       - name: Lint codebase
         run: make lint GITHUB_ACTIONS_FORMATTING=1
+      - name: Lint docstrings
+        run: make doclint
+
+  typecheck:
+    name: Run type checks
+    runs-on: [self-hosted, Linux]
+    container:
+      image: firedrakeproject/firedrake-vanilla-default:dev-${{ inputs.base_ref }}
+    steps:
+      - name: Fix HOME
+        # GitHub actions overwrite HOME to /github/home which causes permissions
+        # issues for certain operations (observed at 'pip cache purge')
+        # (https://github.com/actions/runner/issues/863)
+        run: echo "HOME=/root" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+
+      - name: Install Firedrake
+        run: |
+          pip install --verbose -r requirements-build.txt
+          pip install --verbose --no-build-isolation --editable .
+          pip install pyrefly
+          firedrake-clean
+          pip list
+
+      - name: Run type checks
+        run: make typecheck
 
   # Docs
 
@@ -589,8 +622,7 @@ jobs:
         id: install
         run: |
           pip install --verbose -r ./firedrake-repo/requirements-build.txt
-          CC=mpicc CXX=mpicxx \
-            pip install --verbose --no-build-isolation './firedrake-repo[docs]'
+          pip install --verbose --no-build-isolation './firedrake-repo[docs]'
           firedrake-clean
           pip list
 

@@ -5,11 +5,14 @@ from functools import cached_property, reduce
 from itertools import chain, product
 import copy
 
+from ufl.algorithms.analysis import extract_base_form_operators, has_type
+from ufl.classes import Cofunction, GeometricQuantity, Interpolate
+from ufl.finiteelement import AbstractFiniteElement
 from ufl.utils.sequences import max_degree
-from ufl.domain import extract_unique_domain
+from ufl.domain import MeshSequence, extract_unique_domain
+from ufl.algorithms.apply_coefficient_split import CoefficientSplitter
 
 import gem
-import gem.impero_utils as impero_utils
 import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
@@ -18,8 +21,11 @@ from finat.quadrature import AbstractQuadratureRule
 from gem.node import traversal
 from gem.optimise import constant_fold_zero
 from gem.optimise import remove_componenttensors as prune
+from gem.unconcatenate import unconcatenate
 from numpy import asarray
-from tsfc import fem
+from tsfc import fem, impero_utils
+from tsfc.parameters import is_complex
+from tsfc.ufl_utils import preprocess_interpolate
 from finat.element_factory import as_fiat_cell, create_element
 from finat.ufl import MixedElement
 from tsfc.kernel_interface import KernelInterface
@@ -27,10 +33,11 @@ from tsfc.logging import logger
 
 
 class KernelBuilderBase(KernelInterface):
-    """Helper class for building local assembly kernels."""
+    r"""
+    Helper class for building local assembly kernels.
+    """
 
     def __init__(self, scalar_type):
-        """Initialise a kernel builder."""
         self.scalar_type = scalar_type
 
         self.prepare = []
@@ -38,9 +45,9 @@ class KernelBuilderBase(KernelInterface):
 
         # Coordinates
         self.domain_coordinate = {}
-
         # Coefficients
         self.coefficient_map = collections.OrderedDict()
+        self.coefficient_split = {}
 
         # Constants
         self.constant_map = collections.OrderedDict()
@@ -53,7 +60,7 @@ class KernelBuilderBase(KernelInterface):
         return self.domain_coordinate[domain]
 
     def coefficient(self, ufl_coefficient, restriction):
-        """A function that maps :class:`ufl.Coefficient`s to GEM
+        """A function that maps :class:`ufl.Coefficient` to GEM
         expressions."""
         kernel_arg = self.coefficient_map[ufl_coefficient]
         domain = extract_unique_domain(ufl_coefficient)
@@ -62,6 +69,11 @@ class KernelBuilderBase(KernelInterface):
             return kernel_arg
         else:
             return kernel_arg[{'+': 0, '-': 1}[restriction]]
+
+    def coefficient_components(self, ufl_coefficient, restriction):
+        """Return GEM expressions for a coefficient's stored components."""
+        coefficients = self.coefficient_split.get(ufl_coefficient, (ufl_coefficient,))
+        return tuple(self.coefficient(coefficient, restriction) for coefficient in coefficients)
 
     def constant(self, const):
         return self.constant_map[const]
@@ -105,13 +117,18 @@ class KernelBuilderBase(KernelInterface):
         return self._entity_orientations[domain][restriction]
 
     def apply_glue(self, prepare=None, finalise=None):
-        """Append glue code for operations that are not handled in the
+        r"""
+        Append glue code for operations that are not handled in the
         GEM abstraction.
 
         Current uses: mixed interior facet mess
 
-        :arg prepare: code snippets to be prepended to the kernel
-        :arg finalise: code snippets to be appended to the kernel
+        Parameters
+        ----------
+        prepare : collections.abc.Iterable
+            Code snippets to be prepended to the kernel.
+        finalise : collections.abc.Iterable
+            Code snippets to be appended to the kernel.
         """
         if prepare is not None:
             self.prepare.extend(prepare)
@@ -119,72 +136,199 @@ class KernelBuilderBase(KernelInterface):
             self.finalise.extend(finalise)
 
     def register_requirements(self, ir):
-        """Inspect what is referenced by the IR that needs to be
+        r"""
+        Inspect what is referenced by the IR that needs to be
         provided by the kernel interface.
 
-        :arg ir: multi-root GEM expression DAG
+        Parameters
+        ----------
+        ir : collections.abc.Iterable[gem.node.Node]
+            Multi-root GEM expression DAG.
         """
         # Nothing is required by default
         pass
 
     @property
     def domain_integral_type_map(self):
-        """domain integral_type map."""
+        r"""
+        Domain integral_type map.
+        """
         return self._domain_integral_type_map
 
 
-class KernelBuilderMixin(object):
+class KernelBuilderMixin:
     """Mixin for KernelBuilder classes."""
 
+    def compile_interpolate(self, ufl_interpolate: Interpolate,
+                            target_element: AbstractFiniteElement,
+                            params: dict, ctx: dict) -> list:
+        """Compile UFL interpolate.
+
+        Parameters
+        ----------
+        ufl_interpolate
+            Unprocessed UFL interpolation.
+        target_element
+            UFL element of the interpolation target. This is not the dual
+            argument's own element when the target is a point cloud: the
+            points are then only known at run time, so the target is a
+            quadrature element on the source cell.
+        params
+            Parameter dictionary containing ``"mode"``.
+        ctx
+            Context created with :meth:`create_context`.
+
+        Returns
+        -------
+        list
+            Integral representations for the interpolation.
+        """
+        preprocessed_interpolate = preprocess_interpolate(
+            ufl_interpolate,
+            target_element,
+            self.integral_data_info.domain,
+            complex_mode=is_complex(params["scalar_type"]),
+        )
+        dual_arg, operand = preprocessed_interpolate.argument_slots()
+        operand = CoefficientSplitter(self.coefficient_split)(operand)
+
+        elements = [f.ufl_element() for f in (*self.integral_data_info.coefficients,
+                                              *self.integral_data_info.arguments)]
+        needs_external_coords = bool(
+            has_type(operand, GeometricQuantity)
+            or any(map(fem.needs_coordinate_mapping, elements))
+        )
+        if needs_external_coords:
+            self.set_coordinates(tuple(self.integral_data_info.domain_integral_type_map))
+        try:
+            target_element = self.create_element(target_element)
+        except KeyError:
+            # FInAT only elements
+            raise NotImplementedError(f"Don't know how to create FIAT element for {target_element}")
+        config = self.fem_config()
+        config.update(argument_multiindices=self.argument_multiindices,
+                      index_cache=ctx["index_cache"])
+        evaluations = fem.dual_evaluate(operand, dual_arg, target_element, config)
+        if not isinstance(dual_arg, Cofunction):
+            evaluation, quadrature_indices, basis_indices = evaluations[0]
+            # A dual Argument indexes the return value, so the dual basis must
+            # tabulate onto the indices the output tensor was built with.
+            output_indices = self.argument_multiindices[self.integral_data_info.arguments.index(dual_arg)]
+            if tuple(i.extent for i in basis_indices) != tuple(i.extent for i in output_indices):
+                raise ValueError("Interpolation output index shape mismatch")
+            evaluation, = gem.optimise.remove_componenttensors([evaluation], tuple(zip(basis_indices, output_indices)))
+            evaluations = [(evaluation, quadrature_indices, output_indices)]
+
+        return_variables = []
+        reps = []
+        for evaluation, quadrature_indices, _ in evaluations:
+            for variable, expr in unconcatenate(
+                    [(self.return_variables[0], evaluation)], ctx["index_cache"]):
+                summed_indices = tuple(
+                    dict.fromkeys(chain(
+                        (index for index in quadrature_indices
+                         if index in expr.free_indices),
+                        (index for index in expr.free_indices
+                         if index not in variable.free_indices),
+                    ))
+                )
+                ctx["quadrature_indices"].extend(summed_indices)
+                return_variables.append(variable)
+                reps.extend(self.construct_integrals(
+                    [expr], params, summed_indices,
+                    (variable.index_ordering(),)
+                ))
+        self.return_variables = tuple(return_variables)
+        # Argument factorisation does not cancel every Delta here, so lower them.
+        ctx["finalise_options"]["replace_delta"] = True
+        return reps
+
     def compile_integrand(self, integrand, params, ctx):
-        """Compile UFL integrand.
+        r"""
+        Compile UFL integrand.
 
-        :arg integrand: UFL integrand.
-        :arg params: a dict containing "quadrature_rule".
-        :arg ctx: context created with :meth:`create_context` method.
+        Parameters
+        ----------
+        integrand : ufl.core.expr.Expr
+            UFL integrand.
+        params : dict
+            A dict containing "quadrature_rule".
+        ctx : object
+            Context created with :meth:`create_context` method.
 
+        Notes
+        -----
         See :meth:`create_context` for typical calling sequence.
         """
         # Compile: ufl -> gem
         info = self.integral_data_info
         functions = [*info.arguments, self.coordinate(info.domain), *info.coefficients]
+        functions.extend(extract_base_form_operators(integrand))
         set_quad_rule(params, info.domain.ufl_cell(), info.integral_type, functions)
         quad_rule = params["quadrature_rule"]
         config = self.fem_config()
         config['argument_multiindices'] = self.argument_multiindices
         config['quadrature_rule'] = quad_rule
         config['index_cache'] = ctx['index_cache']
+
         expressions = fem.compile_ufl(integrand,
                                       fem.PointSetContext(**config))
         ctx['quadrature_indices'].extend(quad_rule.point_set.indices)
         return expressions
 
-    def construct_integrals(self, integrand_expressions, params):
-        """Construct integrals from integrand expressions.
+    def construct_integrals(self, integrand_expressions, params,
+                            quadrature_multiindex=None,
+                            argument_multiindices=None):
+        r"""
+        Construct integrals from integrand expressions.
 
-        :arg integrand_expressions: gem expressions for integrands.
-        :arg params: a dict containing "mode" and "quadrature_rule".
+        Parameters
+        ----------
+        integrand_expressions : collections.abc.Iterable[gem.node.Node]
+            Gem expressions for integrands.
+        params : dict
+            A dict containing ``"mode"`` and ``"quadrature_rule"``.
 
-        integrand_expressions must be indexed with :attr:`argument_multiindices`;
+        Notes
+        -----
+        integrand_expressions must be indexed with ``argument_multiindices``;
         these gem expressions are obtained by calling :meth:`compile_integrand`
         method or by modifying the gem expressions returned by
         :meth:`compile_integrand`.
 
+        quadrature_multiindex is the sequence of indices to contract. When it
+        is not given, use the point indices from the quadrature rule.
+
+        argument_multiindices are the free indices of the return variables.
+        When they are not given, use the builder's argument multiindices.
+
         See :meth:`create_context` for typical calling sequence.
         """
         mode = pick_mode(params["mode"])
+        if quadrature_multiindex is None:
+            quadrature_multiindex = params["quadrature_rule"].point_set.indices
+        if argument_multiindices is None:
+            argument_multiindices = self.argument_multiindices
         return mode.Integrals(integrand_expressions,
-                              params["quadrature_rule"].point_set.indices,
-                              self.argument_multiindices,
+                              quadrature_multiindex,
+                              argument_multiindices,
                               params)
 
     def stash_integrals(self, reps, params, ctx):
-        """Stash integral representations in ctx.
+        r"""
+        Stash integral representations in ctx.
 
-        :arg reps: integral representations.
-        :arg params: a dict containing "mode".
-        :arg ctx: context in which reps are stored.
+        Parameters
+        ----------
+        reps : collections.abc.Iterable
+            Integral representations.
+        params : dict
+            A dict containing "mode".
+        ctx : object
+            Context in which reps are stored.
 
+        Notes
+        -----
         See :meth:`create_context` for typical calling sequence.
         """
         mode = pick_mode(params["mode"])
@@ -193,13 +337,27 @@ class KernelBuilderMixin(object):
         for var, rep in zip(self.return_variables, reps):
             mode_irs[mode].setdefault(var, []).append(rep)
 
-    def compile_gem(self, ctx):
-        """Compile gem representation of integrals to impero_c.
+    def compile_gem(self, ctx, return_increments=True):
+        r"""
+        Compile gem representation of integrals to impero_c.
 
-        :arg ctx: the context containing the gem representation of integrals.
-        :returns: a tuple of impero_c, oriented, needs_cell_sizes, tabulations
-            required to finally construct a kernel in :meth:`construct_kernel`.
+        Parameters
+        ----------
+        ctx : object
+            The context containing the gem representation of integrals.
+        return_increments : bool
+            Whether the kernel will increment the output argument, rather than
+            assign to it. An assignment must also store zero values, because
+            the output argument can contain nonzero values on entry to the
+            kernel.
 
+        Returns
+        -------
+        tuple
+            A tuple of impero_c, oriented, needs_cell_sizes, tabulations required to finally construct a kernel.
+
+        Notes
+        -----
         See :meth:`create_context` for typical calling sequence.
         """
         # Finalise mode representations into a set of assignments
@@ -207,7 +365,7 @@ class KernelBuilderMixin(object):
 
         assignments = []
         for mode, var_reps in mode_irs.items():
-            assignments.extend(mode.flatten(var_reps.items(), ctx['index_cache']))
+            assignments.extend(mode.flatten(var_reps.items(), ctx['index_cache'], return_increments))
 
         if assignments:
             return_variables, expressions = zip(*assignments)
@@ -220,6 +378,7 @@ class KernelBuilderMixin(object):
         options = dict(reduce(operator.and_,
                               [mode.finalise_options.items()
                                for mode in mode_irs.keys()]))
+        options.update(ctx['finalise_options'])
         expressions = impero_utils.preprocess_gem(expressions, **options)
 
         # Let the kernel interface inspect the optimised IR to register
@@ -233,7 +392,13 @@ class KernelBuilderMixin(object):
         assignments = list(zip(return_variables, expressions))
         index_ordering = get_index_ordering(ctx['quadrature_indices'], return_variables)
         try:
-            impero_c = impero_utils.compile_gem(assignments, index_ordering, remove_zeros=True)
+            impero_c = impero_utils.compile_gem(
+                assignments,
+                index_ordering,
+                self.scalar_type,
+                remove_zeros=return_increments,
+                emit_return_accumulate=return_increments,
+            )
         except impero_utils.NoopError:
             impero_c = None
         return impero_c, oriented, needs_cell_sizes, tabulations, active_variables
@@ -277,6 +442,11 @@ class KernelBuilderMixin(object):
 
         Dict for mode representations.
 
+        *finalise_options*
+
+        Options overriding the modes' own :func:`tsfc.impero_utils.preprocess_gem`
+        options.
+
         For each set of integrals to make a kernel for (i,e.,
         `integral_data.integrals`), one must first create a ctx object by
         calling :meth:`create_context` method.
@@ -299,12 +469,14 @@ class KernelBuilderMixin(object):
         """
         return {'index_cache': {},
                 'quadrature_indices': [],
+                'finalise_options': {},
                 'mode_irs': collections.OrderedDict()}
 
 
 def set_quad_rule(params, cell, integral_type, functions):
     # Check if the integral has a quad degree or quad element attached,
     # otherwise use the estimated polynomial degree attached by compute_form_data
+
     quad_rule = params.get("quadrature_rule", "default")
     elements = []
     for f in functions:
@@ -356,8 +528,7 @@ def set_quad_rule(params, cell, integral_type, functions):
         params["quadrature_rule"] = quad_rule
 
     if not isinstance(quad_rule, AbstractQuadratureRule):
-        raise ValueError("Expected to find a QuadratureRule object, not a %s" %
-                         type(quad_rule))
+        raise ValueError(f"Expected to find a QuadratureRule object, not a {type(quad_rule)}")
 
 
 def get_index_ordering(quadrature_indices, return_variables):
@@ -390,11 +561,16 @@ def get_index_names(quadrature_indices, argument_multiindices, index_cache):
 
 
 def lower_integral_type(fiat_cell, integral_type):
-    """Lower integral type into the dimension of the integration
+    r"""
+    Lower integral type into the dimension of the integration
     subentity and a list of entity numbers for that dimension.
 
-    :arg fiat_cell: FIAT reference cell
-    :arg integral_type: integral type (string)
+    Parameters
+    ----------
+    fiat_cell : FIAT.reference_element.Cell
+        FIAT reference cell.
+    integral_type : str
+        Integral type (string).
     """
     vert_facet_types = ['exterior_facet_vert', 'interior_facet_vert']
     horiz_facet_types = ['exterior_facet_bottom', 'exterior_facet_top', 'interior_facet_horiz']
@@ -404,23 +580,23 @@ def lower_integral_type(fiat_cell, integral_type):
         integration_dim = dim
     elif integral_type in ['exterior_facet', 'interior_facet']:
         if isinstance(fiat_cell, TensorProductCell):
-            raise ValueError("{} integral cannot be used with a TensorProductCell; need to distinguish between vertical and horizontal contributions.".format(integral_type))
+            raise ValueError(f"{integral_type} integral cannot be used with a TensorProductCell; need to distinguish between vertical and horizontal contributions.")
         integration_dim = dim - 1
     elif integral_type == 'vertex':
         integration_dim = 0
     elif integral_type in vert_facet_types + horiz_facet_types:
         # Extrusion case
         if not isinstance(fiat_cell, TensorProductCell):
-            raise ValueError("{} integral requires a TensorProductCell.".format(integral_type))
+            raise ValueError(f"{integral_type} integral requires a TensorProductCell.")
         basedim, extrdim = dim
         assert extrdim == 1
 
         if integral_type in vert_facet_types:
             integration_dim = (basedim - 1, 1)
-        elif integral_type in horiz_facet_types:
+        else:
             integration_dim = (basedim, 0)
     else:
-        raise NotImplementedError("integral type %s not supported" % integral_type)
+        raise NotImplementedError(f"integral type {integral_type} not supported")
 
     if integral_type == 'exterior_facet_bottom':
         entity_ids = [0]
@@ -452,7 +628,7 @@ def pick_mode(mode):
     elif mode == "tensor":
         import tsfc.tensor as m
     else:
-        raise ValueError("Unknown mode: {}".format(mode))
+        raise ValueError(f"Unknown mode: {mode}")
     return m
 
 
@@ -474,13 +650,21 @@ def check_requirements(ir):
 
 
 def prepare_constant(constant, number):
-    """Bridges the kernel interface and the GEM abstraction for
+    r"""
+    Bridge the kernel interface and the GEM abstraction for
     Constants.
 
-    :arg constant: Firedrake Constant
-    :arg number: Value to uniquely identify the constant
-    :returns: (funarg, expression)
-         expression - GEM expression referring to the Constant value(s)
+    Parameters
+    ----------
+    constant : ufl.constant.Constant
+        Firedrake Constant.
+    number : int
+        Value to uniquely identify the constant.
+
+    Returns
+    -------
+    tuple
+        (funarg, expression) expression - GEM expression referring to the Constant value(s).
     """
     value_size = numpy.prod(constant.ufl_shape, dtype=int)
     return gem.reshape(gem.Variable(f"c_{number}", (value_size,)),
@@ -488,7 +672,8 @@ def prepare_constant(constant, number):
 
 
 def prepare_coefficient(coefficient, name, domain_integral_type_map):
-    """Bridges the kernel interface and the GEM abstraction for
+    r"""
+    Bridge the kernel interface and the GEM abstraction for
     Coefficients.
 
     Parameters
@@ -502,9 +687,8 @@ def prepare_coefficient(coefficient, name, domain_integral_type_map):
 
     Returns
     -------
-    gem.Node
+    gem.gem.Node
         GEM expression referring to the Coefficient values.
-
     """
     finat_element = create_element(coefficient.ufl_element())
     shape = finat_element.index_shape
@@ -526,7 +710,8 @@ def prepare_coefficient(coefficient, name, domain_integral_type_map):
 
 
 def prepare_arguments(arguments, multiindices, domain_integral_type_map, diagonal=False):
-    """Bridges the kernel interface and the GEM abstraction for
+    r"""
+    Bridge the kernel interface and the GEM abstraction for
     Arguments.  Vector Arguments are rearranged here for interior
     facet integrals.
 
@@ -545,7 +730,6 @@ def prepare_arguments(arguments, multiindices, domain_integral_type_map, diagona
     -------
     tuple
         Tuple of function arg and GEM expressions referring to the argument tensor.
-
     """
     if len(multiindices) != len(arguments):
         raise ValueError(f"Got inconsistent lengths of arguments ({len(arguments)}) and multiindices ({len(multiindices)})")
@@ -577,7 +761,16 @@ def prepare_arguments(arguments, multiindices, domain_integral_type_map, diagona
     c_shape = copy.deepcopy(u_shape)
     rs_tuples = []
     for arg_num, arg in enumerate(arguments):
-        integral_type = domain_integral_type_map[extract_unique_domain(arg)]
+        domain = arg.ufl_function_space().ufl_domain()
+        try:
+            integral_type = domain_integral_type_map[domain]
+        except KeyError:
+            # An unsplit argument (e.g. a mixed-space patch argument) reports
+            # its domain as a MeshSequence rather than a single mesh: every
+            # mesh it sequences is the same iteration, so they must agree.
+            if not isinstance(domain, MeshSequence):
+                raise
+            integral_type, = {domain_integral_type_map[m] for m in domain.meshes}
         if integral_type is None:
             raise RuntimeError(f"Can not determine integral_type on {arg}")
         if integral_type.startswith("interior_facet"):
