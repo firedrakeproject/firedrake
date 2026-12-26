@@ -20,6 +20,7 @@ import firedrake.ufl_expr
 from firedrake.cofunction import Cofunction
 from firedrake.constant import Constant
 from firedrake.function import Function
+from firedrake.functionspaceimpl import WithGeometryBase
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType
 
@@ -225,7 +226,7 @@ class Assigner:
     ):
         self.assignee = assignee
         self.expression = as_ufl(expression)
-        self.subset = parse_subset(subset)
+        self.subset = assignment_subset(subset, assignee.function_space())
         self.mode = mode
         # NOTE: We now don't do anything with this option
         self.allow_missing_dofs = allow_missing_dofs
@@ -458,6 +459,55 @@ def _expression_structure(expr: ufl.core.expr.Expr, dats: dict[op3.Dat, int]) ->
     else:
         operands = tuple(_expression_structure(op, dats) for op in expr.ufl_operands)
         return None if None in operands else (type(expr), *operands)
+
+
+def assignment_subset(subset: Any, V: WithGeometryBase) -> op3.Slice | types.EllipsisType:
+    """Return the nodes to update on each rank.
+
+    Parameters
+    ----------
+    subset : object
+        The subset of nodes to update.
+    V : firedrake.functionspaceimpl.WithGeometryBase
+        The space of the assignee.
+
+    Returns
+    -------
+    pyop3.index_tree.tree.Slice | types.EllipsisType
+        The nodes to update.
+    """
+    subset = parse_subset(subset)
+    if isinstance(subset, op3.Slice) and subset.axis == "nodes":
+        return _shared_nodes(V, subset)
+    return subset
+
+
+@op3.cache.cached_on(
+    lambda V, subset: V.topological,
+    get_key=lambda V, subset: subset,
+    make_cache=lambda: op3.cache.LRUCache(16),
+)
+def _shared_nodes(V: WithGeometryBase, subset: op3.Index) -> op3.Slice:
+    """Include a node on all ranks if any rank selects it.
+
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometryBase
+        The space of the assignee.
+    subset : pyop3.index_tree.tree.Index
+        The local selection of nodes.
+
+    Returns
+    -------
+    pyop3.index_tree.tree.Slice
+        The union of the selections on all ranks.
+    """
+    # Reduce the markers to the owners because a rank can select a node
+    # that it holds only as a ghost.
+    marker = op3.Dat.zeros(V.nodes, dtype=IntType)
+    node = V.nodes[subset].iter()
+    op3.loop(node, marker[node].assign(1, mode="max"), eager=True)
+    return parse_subset(np.flatnonzero(marker.data_ro_with_halos))
 
 
 @functools.singledispatch

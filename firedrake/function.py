@@ -544,9 +544,10 @@ class Function(ufl.Coefficient, FunctionMixin):
         expressions (e.g. involving the product of functions) :meth:`.Function.interpolate`
         should be used.
         """
-        from firedrake.assign import Assigner, parse_subset
+        from firedrake.assign import Assigner, assignment_subset
 
-        subset = parse_subset(subset)
+        if subset is None:
+            subset = Ellipsis
         # Complete any pending reductions if we are doing subset assignment.
         # This is because assign uses 'func.dat.data_wo' which assumes
         # that all entries are modified and hence any pending reductions
@@ -558,7 +559,7 @@ class Function(ufl.Coefficient, FunctionMixin):
         if self.ufl_element().family() == "Real" and isinstance(expr, Number | Collection):
             self.dat.data_wo_with_halos[...] = expr
         elif expr == 0:
-            self.dat[subset].zero(eager=True)
+            self.dat[assignment_subset(subset, self.function_space())].zero(eager=True)
         else:
             Assigner(self, expr, subset, allow_missing_dofs=allow_missing_dofs).assign()
         return self
