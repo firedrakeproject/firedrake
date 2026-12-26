@@ -1165,6 +1165,7 @@ def Mesh(
     tolerance: float = 0.5,
     netgen_flags: dict | None = None,
     submesh_parent: MeshGeometry | None = None,
+    submesh_parent_point_map: np.ndarray | None = None,
 ) -> MeshGeometry:
     """Construct a mesh object.
 
@@ -1228,7 +1229,11 @@ def Mesh(
         ``{"quad": False, "transform": None, "purify_to_tets": False}``
         is used.
     submesh_parent : firedrake.mesh.geometry.MeshGeometry | None
-        The mesh that this mesh is a submesh of. :func:`.Submesh` sets it.
+        The mesh that this mesh is a submesh of. :func:`.Submesh` and
+        :func:`.BrokenMesh` set it.
+    submesh_parent_point_map : numpy.ndarray | None
+        The parent point for each point in this mesh. :func:`.BrokenMesh`
+        sets this map because multiple points can share a parent point.
 
     Returns
     -------
@@ -1324,6 +1329,7 @@ def Mesh(
                             distribution_name=distribution_name,
                             permutation_name=permutation_name,
                             submesh_parent=submesh_parent.topology if submesh_parent else None,
+                            submesh_parent_point_map=submesh_parent_point_map,
                             comm=comm)
     mesh = make_mesh_from_mesh_topology(topology, name)
 

@@ -1,11 +1,15 @@
 from collections.abc import Sequence
 import numbers
+from typing import Literal
 
 import numpy as np
+import petsctools
 import pyop3 as op3
+from pyop3.mpi import temp_internal_comm
 import ufl
 from ufl.domain import extract_unique_domain
 
+from firedrake import utils
 from firedrake.cython import dmcommon
 from firedrake.petsc import PETSc
 from firedrake.utils import IntType
@@ -278,6 +282,127 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     # Tag the relabeled mesh with the original distribution parameters
     submesh._distribution_parameters = mesh._distribution_parameters
     return submesh
+
+
+def BrokenMesh(mesh: MeshGeometry, subdomain_id: int | Sequence[int],
+               label_name: str | None = None,
+               name: str | None = None, reorder: bool | None = None,
+               junctions: Literal["split", "unsplit"] | None = None) -> MeshGeometry:
+    """Construct the mesh obtained by opening a labelled surface.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        Parent mesh.
+    subdomain_id : int | collections.abc.Sequence[int]
+        Value or values in ``label_name`` that mark the surface facets.
+    label_name : str | None
+        Name of the label that marks the surface facets. Defaults to the
+        parent mesh facet label.
+    name : str | None
+        Name of the broken mesh. Defaults to ``mesh.name + "_broken"``.
+    reorder : bool | None
+        Whether to reorder mesh entities. By default, use the parent mesh
+        setting.
+    junctions : str | None
+        How to break surfaces that meet at a junction, where more than two
+        labelled facets share a ridge. If ``None``, all the values in
+        ``subdomain_id`` mark one surface, which must not have a junction.
+        Otherwise, each value marks a separate surface, and the surfaces are
+        broken one after the other. A surface is not split where it ends,
+        which includes where it ends on another surface. With ``"split"``,
+        a surface that passes through a junction splits it, as for faults.
+        With ``"unsplit"``, no surface splits a junction, as for rivers.
+
+    Returns
+    -------
+    MeshGeometry
+        A mesh with a separate copy of each side of the labelled surfaces.
+
+    Notes
+    -----
+    The parent mesh is available as ``submesh_parent`` on the returned mesh.
+    To construct a mesh of the surface, use :func:`Submesh` on the parent.
+    In parallel, ``mesh`` must use ``RIDGE`` or ``VERTEX`` overlap so that both cells
+    incident to every labelled facet are visible in the inherited halo.
+
+    PETSc temporarily orients the labelled surfaces to determine which cells
+    lie on each side.
+    """
+    if not isinstance(mesh, MeshGeometry):
+        raise TypeError("Parent mesh must be a `MeshGeometry`")
+    label_name = label_name or dmcommon.FACE_SETS_LABEL
+    subdomain_ids = utils.unique(utils.as_tuple(subdomain_id))
+    if junctions is None:
+        surfaces = (subdomain_ids,)
+    elif junctions in ("split", "unsplit"):
+        surfaces = tuple((subid,) for subid in subdomain_ids)
+    else:
+        raise ValueError(f'junctions must be "split", "unsplit", or None: got {junctions!r}')
+    if mesh.extruded:
+        raise NotImplementedError("Can not create a broken mesh from an ``ExtrudedMesh``")
+    if isinstance(mesh.topology, VertexOnlyMeshTopology):
+        raise NotImplementedError("Can not create a broken mesh from a ``VertexOnlyMesh``")
+    plex = mesh.topology_dm
+    local_label_names = {plex.getLabelName(i) for i in range(plex.getNumLabels())}
+    with temp_internal_comm(mesh.comm) as icomm:
+        label_names = set().union(*icomm.allgather(local_label_names))
+    cohesive_label_names = tuple(utils.unique_name("firedrake_cohesive_label", label_names) for _ in surfaces)
+    # Each transform carries the labels of the remaining surfaces to its output.
+    broken_plex = plex
+    parent_point_map = np.arange(*plex.getChart(), dtype=IntType)
+    try:
+        with dmcommon.orient_cohesive_surfaces(
+            plex, label_name, surfaces, cohesive_label_names, junctions == "unsplit"
+        ):
+            for cohesive_label_name in cohesive_label_names:
+                transform = PETSc.DMPlexTransform().create(comm=plex.comm)
+                try:
+                    petsctools.set_from_options(transform, {"dm_plex_transform_type": "cohesive_extrude"})
+                    transform.setDM(broken_plex)
+                    transform.setActive(broken_plex.getLabel(cohesive_label_name))
+                    transform.setUp()
+                    with petsctools.inserted_options(transform):
+                        transformed_plex = transform.apply(broken_plex)
+                    source_points = dmcommon.transform_source_points(transformed_plex, transform)
+                finally:
+                    transform.destroy()
+
+                # A cohesive cell comes from a facet. Keep the cells that come from cells.
+                source_start, source_end = broken_plex.getHeightStratum(0)
+                cell_start, cell_end = transformed_plex.getHeightStratum(0)
+                sources = source_points[cell_start:cell_end]
+                cells = (cell_start + np.flatnonzero((source_start <= sources) & (sources < source_end))).astype(IntType)
+                cell_label = PETSc.DMLabel().create("parent_cells", comm=PETSc.COMM_SELF)
+                cell_label.setStratumIS(1, PETSc.IS().createGeneral(cells, comm=PETSc.COMM_SELF))
+                broken_plex, _ = transformed_plex.filter(
+                    label=cell_label, value=1, sanitizeSubMesh=True, comm=transformed_plex.comm,
+                )
+                subpoints = utils.safe_is_indices(broken_plex.getSubpointIS())
+                source_points = source_points[subpoints]
+                parent_point_map = parent_point_map[source_points]
+                broken_plex.removeLabel(cohesive_label_name)
+    finally:
+        for label in cohesive_label_names:
+            plex.removeLabel(label)
+
+    # Recompute the entity classes because the transforms copy the parent
+    # ghost label to the new points, and filtering can change which rank owns a point.
+    broken_plex.removeLabel("firedrake_is_ghost")
+    name = name or f"{mesh.name}_broken"
+    broken_plex.setName(_generate_default_mesh_topology_name(name))
+    broken_mesh = Mesh(
+        broken_plex,
+        submesh_parent=mesh,
+        name=name,
+        comm=mesh.comm,
+        reorder=mesh._did_reordering if reorder is None else reorder,
+        distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
+        submesh_parent_point_map=parent_point_map,
+    )
+    # Use the original distribution parameters when refining the broken mesh.
+    broken_mesh._distribution_parameters = mesh._distribution_parameters
+    return broken_mesh
 
 
 def _generate_default_submesh_name(name):

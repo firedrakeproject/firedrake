@@ -149,14 +149,14 @@ from firedrake.mesh import (
     Mesh, ExtrudedMesh, VertexOnlyMesh, RelabeledMesh,
     SubDomainData, UNMARKED, DistributedMeshOverlapType,
     DEFAULT_MESH_NAME, MeshGeometry, MeshTopology,
-    AbstractMeshTopology, ExtrudedMeshTopology, Submesh,
+    AbstractMeshTopology, ExtrudedMeshTopology, Submesh, BrokenMesh,
     VertexOnlyMeshTopology, MeshSequenceGeometry, MeshSequenceTopology
 )
 __all__ += [
     "Mesh", "ExtrudedMesh", "VertexOnlyMesh", "RelabeledMesh",
     "SubDomainData", "UNMARKED", "DistributedMeshOverlapType",
     "DEFAULT_MESH_NAME", "MeshGeometry", "MeshTopology",
-    "AbstractMeshTopology", "ExtrudedMeshTopology", "Submesh",
+    "AbstractMeshTopology", "ExtrudedMeshTopology", "Submesh", "BrokenMesh",
     "VertexOnlyMeshTopology", "MeshSequenceGeometry", "MeshSequenceTopology",
 ]
 

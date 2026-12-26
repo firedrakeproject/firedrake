@@ -1085,7 +1085,7 @@ class AbstractMeshTopology(abc.ABC):
             # the indices of the target mesh.
             bb = self.submesh_ancestors
             for b in reversed(bb[:bb.index(common_ancestor)]):
-                intersect_idxs = b._parent_to_submesh_plex_index_map[intersect_idxs]
+                intersect_idxs = b._submesh_points_from_parent(intersect_idxs)
 
             dm_idxs = np.intersect1d(dm_idxs, intersect_idxs)
 
@@ -1399,6 +1399,7 @@ class AbstractMeshTopology(abc.ABC):
             return dmcommon.cell_closures_oriented_submesh(
                 self.topology_dm,
                 self.submesh_parent.topology_dm,
+                self._submesh_to_parent_plex_index_map,
                 self.submesh_parent._flat_dm_closures_oriented(self.submesh_parent.cell_label),
                 entity_per_cell,
             )
@@ -2000,18 +2001,21 @@ class AbstractMeshTopology(abc.ABC):
 
     # trans mesh
 
-    def trans_mesh_entity_map(self, iteration_spec):
-        """Create entity-entity (composed) map from the base mesh to `self`.
+    def trans_mesh_entity_map(self, loop_index: MeshLoopIndex) -> tuple[op3.Index, str]:
+        """Map an iteration index from a related mesh to this mesh.
 
         Parameters
         ----------
-        iteration_spec : firedrake.mesh.topology.MeshLoopIndex
-            Loop index on the base mesh topology.
+        loop_index : firedrake.mesh.topology.MeshLoopIndex
+            Loop index that specifies the source mesh and entities.
 
         Returns
         -------
         tuple[pyop3.index_tree.tree.CalledMap, str]
-            The mapped loop index and integral type on `self`.
+            Index on this mesh and the target integral type. An index over
+            parent interior facets can have the private target type
+            ``"broken_facet"`` when it maps to two exterior facets created by
+            :func:`~firedrake.mesh.submesh.BrokenMesh`.
 
         """
         raise NotImplementedError(f"Not implemented for {type(self)}")
@@ -2059,6 +2063,8 @@ class MeshTopology(AbstractMeshTopology):
         Submesh parent.
     comm : mpi4py.MPI.Comm
         Communicator.
+    submesh_parent_point_map : numpy.ndarray | None
+        Parent point of each point in this mesh, including repeated parent points.
     """
 
     @PETSc.Log.EventDecorator("CreateMesh")
@@ -2074,6 +2080,8 @@ class MeshTopology(AbstractMeshTopology):
         permutation_name=None,
         submesh_parent=None,
         comm=COMM_WORLD,
+        *,
+        submesh_parent_point_map: np.ndarray | None = None,
     ):
         if distribution_parameters is None:
             distribution_parameters = {}
@@ -2090,6 +2098,7 @@ class MeshTopology(AbstractMeshTopology):
         # Disable auto distribution and reordering before setFromOptions is called.
         plex.distributeSetDefault(False)
         plex.reorderSetDefault(PETSc.DMPlex.ReorderDefaultFlag.FALSE)
+        self._submesh_parent_point_map = submesh_parent_point_map
         super().__init__(plex, name, reorder, sfXB, perm_is, distribution_name, permutation_name, comm, submesh_parent=submesh_parent)
 
     def _distribute(self):
@@ -2572,6 +2581,42 @@ class MeshTopology(AbstractMeshTopology):
             },
         )
 
+    @cached_property
+    def _broken_facet_map(self) -> op3.Map:
+        """Return the map from each interior facet of the parent mesh to its two copies in this mesh.
+
+        :func:`~firedrake.mesh.submesh.BrokenMesh` replaces each facet of a broken surface with two
+        exterior facets. Slot ``i`` of the map holds the copy that touches the
+        parent cell ``support(facet)[i]``, so that the slots follow the two
+        sides of the parent facet. A facet that is not broken has -1 in both slots.
+        """
+        parent = self.submesh_parent
+        copies = self._entity_dm_indices("exterior_facet", force_return_array=True)
+        facets = self._submesh_to_parent_plex_index_map[copies]
+        broken = np.isin(facets, parent._entity_dm_indices("interior_facet", force_return_array=True))
+        copies = dmcommon.section_offsets(self._dm_to_entity_numbering_sec("exterior_facet"), copies[broken])
+        facets = dmcommon.section_offsets(parent._dm_to_entity_numbering_sec("interior_facet"), facets[broken])
+        # Find the side of each copy from the parent cell that it touches.
+        cells = self._support_dat("exterior_facet", only_owned=False).data_ro_with_halos.ravel()[copies]
+        parent_cells = parent._old_to_new_cell_numbering[
+            self._submesh_to_parent_plex_index_map[self._new_to_old_cell_numbering[cells]]
+        ]
+        parent_support = parent._support_dat("interior_facet", only_owned=False).data_ro_with_halos.reshape((-1, 2))
+        sides = parent_support[facets] == parent_cells[:, np.newaxis]
+        values = np.full_like(parent_support, -1)
+        values[facets, sides.argmax(axis=1)] = copies
+        with temp_internal_comm(self.comm) as icomm:
+            invalid = not sides.any(axis=1).all() or np.count_nonzero(values >= 0) != copies.size
+            if icomm.allreduce(invalid, op=MPI.LOR):
+                raise ValueError("Broken facets could not be matched to distinct cells on the parent facet")
+
+        from_set = parent._entity_axes("interior_facet").as_axis()
+        to_set = self._entity_axes("exterior_facet").as_axis()
+        to_label = to_set.component.label
+        map_dat = op3.Dat(op3.AxisTree.from_iterable([from_set, 2]), data=values.ravel())
+        component = op3.TabulatedMapComponent(to_set.label, to_label, map_dat, label=to_label)
+        return op3.Map({idict({from_set.label: from_set.component.label}): [[component]]})
+
     def submesh_map_child_parent(self, source_integral_type, source_subset_points, reverse=False):
         """Return the map from submesh child entities to submesh parent entities or its reverse.
 
@@ -2623,14 +2668,14 @@ class MeshTopology(AbstractMeshTopology):
         if target_integral_type_temp == "cell":
             # NOTE: we don't really use target_subset_points at all...
             if reverse:
-                target_subset_points = self._parent_to_submesh_plex_index_map[source_subset_points]
+                target_subset_points = self._submesh_points_from_parent(source_subset_points)
             else:
                 target_subset_points = self._submesh_to_parent_plex_index_map[source_subset_points]
             target_integral_type = "cell"
 
         elif target_integral_type_temp == "facet":
             if reverse:
-                target_subset_points = self._parent_to_submesh_plex_index_map[source_subset_points]
+                target_subset_points = self._submesh_points_from_parent(source_subset_points)
             else:
                 target_subset_points = self._submesh_to_parent_plex_index_map[source_subset_points]
 
@@ -2666,9 +2711,13 @@ class MeshTopology(AbstractMeshTopology):
         else:
             raise NotImplementedError
 
-        map_ = self._submesh_make_entity_entity_map(
-            source_integral_type, target_integral_type, not reverse
-        )
+        if (reverse and (source_integral_type, target_integral_type) == ("interior_facet", "exterior_facet")
+                and self._splits_parent_points):
+            map_ = self._broken_facet_map
+        else:
+            map_ = self._submesh_make_entity_entity_map(
+                source_integral_type, target_integral_type, not reverse
+            )
         return map_, target_integral_type, target_subset_points
 
     @cached_property
@@ -2697,34 +2746,66 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def _submesh_to_parent_plex_index_map(self) -> npt.NDArray[np.integer[Any]]:
+        """Return the parent point of each point in this mesh."""
+        if self._submesh_parent_point_map is not None:
+            return self._submesh_parent_point_map
         return self.topology_dm.getSubpointIS().indices
+
+    def _submesh_points_from_parent(self, parent_points: np.ndarray) -> np.ndarray:
+        """Find all child points of the given parent points.
+
+        Parameters
+        ----------
+        parent_points : numpy.ndarray
+            DMPlex points on the parent mesh.
+
+        Returns
+        -------
+        numpy.ndarray
+            DMPlex points on this mesh, including all copies of a split point.
+        """
+        return np.flatnonzero(np.isin(self._submesh_to_parent_plex_index_map, parent_points)).astype(IntType)
+
+    @cached_property
+    def _splits_parent_points(self) -> bool:
+        """Whether a parent point has more than one child point, as in :func:`~firedrake.mesh.submesh.BrokenMesh`."""
+        counts = np.bincount(self._submesh_to_parent_plex_index_map, minlength=self.submesh_parent.num_points)
+        with temp_internal_comm(self.comm) as icomm:
+            return icomm.allreduce(counts.max(initial=0) > 1, op=MPI.LOR)
 
     @cached_property
     def _parent_to_submesh_plex_index_map(self) -> npt.NDArray[np.integer[Any]]:
+        """Return the child point of each point in the parent mesh.
+
+        A value of -1 means that the parent point has no child point.
+
+        Raises
+        ------
+        NotImplementedError
+            If a parent point has more than one child point.
         """
-
-        Return the map from parent to submesh plex indices.
-
-        Points that are not present in ``self`` are given as '-1's.
-
-        """
+        if self._splits_parent_points:
+            raise NotImplementedError("A parent point maps to more than one child point")
         submesh_to_parent_map = self._submesh_to_parent_plex_index_map
         parent_to_submesh_map = np.full(self.submesh_parent.num_points, -1, dtype=IntType)
         parent_to_submesh_map[submesh_to_parent_map] = np.arange(submesh_to_parent_map.size, dtype=IntType)
         return parent_to_submesh_map
 
-    def trans_mesh_entity_map(self, loop_index):
-        """Create entity-entity (composed) map from the base mesh to `self`.
+    def trans_mesh_entity_map(self, loop_index: MeshLoopIndex) -> tuple[op3.Index, str]:
+        """Map an iteration index from a related mesh to this mesh.
 
         Parameters
         ----------
         loop_index : firedrake.mesh.topology.MeshLoopIndex
-            Loop index on the base mesh topology.
+            Loop index that specifies the source mesh and entities.
 
         Returns
         -------
         tuple[pyop3.index_tree.tree.CalledMap, str]
-            The mapped loop index and integral type on `self`.
+            Index on this mesh and the target integral type. An index over
+            parent interior facets can have the private target type
+            ``"broken_facet"`` when it maps to two exterior facets created by
+            :func:`~firedrake.mesh.submesh.BrokenMesh`.
 
         """
         base_mesh = loop_index.mesh
@@ -2737,8 +2818,12 @@ class MeshTopology(AbstractMeshTopology):
         elif base_mesh is self:
             raise NotImplementedError("Currently cannot return identity map")
         composed_map, integral_type, _ = self.submesh_map_composed(base_mesh, base_integral_type, base_plex_points)
-        for map2 in composed_map:
-            loop_index = map2(loop_index)
+        for entity_map in composed_map:
+            if isinstance(entity_map, op3.Map):
+                loop_index = entity_map(loop_index, label="sides")
+                integral_type = "broken_facet"
+            else:
+                loop_index = entity_map(loop_index)
         return loop_index, integral_type
 
 

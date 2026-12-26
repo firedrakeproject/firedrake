@@ -163,6 +163,10 @@ DEMO_PARAMS = [
         marks=[pytest.mark.skipcomplex, pytest.mark.parallel(2)],
     ),
     pytest.param(
+        Demo(("fault_elasticity", "fault_elasticity")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipplot, pytest.mark.skipmumps],
+    ),
+    pytest.param(
         Demo(('plate_bending', 'plate_bending')),
         marks=[pytest.mark.skipcomplex, pytest.mark.skipplot],
     ),
