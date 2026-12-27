@@ -685,7 +685,7 @@ class FDMPC(PCBase):
 
     @cached_property
     def _element_mass_matrix(self):
-        """Return the block mass matrix for field values and their exterior derivatives."""
+        """Return the block diagonal mass matrix on V^k * V^{k+1}."""
         Z = self.coefficients["cell"].function_space()
         ndofs = sum(V.finat_element.space_dimension() for V in Z)
         bsize = self.V[0].block_size
