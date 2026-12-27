@@ -361,6 +361,57 @@ def create_matrix(dm):
 
 
 @PETSc.Log.EventDecorator()
+def create_field_layouts(dm: PETSc.DM, layout: tuple) -> tuple[list[PETSc.Section], list[PETSc.LGMap]]:
+    """Map the degrees of freedom at each mesh point to global rows of the parent space.
+
+    Each section uses the point numbers of its field's mesh. The fields
+    can have different mesh topologies.
+
+    Parameters
+    ----------
+    dm : petsc4py.PETSc.DM
+        The DM of the parent function space.
+    layout : tuple
+        The layout of the parent function space.
+
+    Returns
+    -------
+    list[petsc4py.PETSc.Section]
+        The local section of each field.
+    list[petsc4py.PETSc.LGMap]
+        The global scalar rows indexed by each section, including ghost rows.
+
+    Raises
+    ------
+    NotImplementedError
+        If the layout differs from the default or a field has no mesh axis.
+    """
+    V = get_function_space(dm)
+    # Check the original layout because get_function_space() uses the default ordering.
+    if layout != V.layout:
+        raise NotImplementedError(
+            f"DM.createFieldLayouts() requires the default layout {V.layout}, got {layout}."
+        )
+    for i, field in enumerate(V):
+        if "mesh" not in field.layout:
+            raise NotImplementedError(
+                "DM.createFieldLayouts() requires degrees of freedom at mesh points, "
+                f"but field {i} has no mesh axis in its layout {field.layout}."
+            )
+    numbering = V.axes.global_numbering.data_ro_with_halos.ravel()
+    sections = []
+    lgmaps = []
+    for field, iset in zip(V, V.local_ises, strict=True):
+        rows = numbering[iset.indices]
+        # Restricted sections omit eliminated slots that are still in the local index set.
+        if field.boundary_set:
+            rows = rows[rows >= 0]
+        sections.append(field.local_section)
+        lgmaps.append(PETSc.LGMap().create(rows, comm=V.comm))
+    return sections, lgmaps
+
+
+@PETSc.Log.EventDecorator()
 def create_field_decomposition(dm, *args, **kwargs):
     """Decompose a DM.
 
