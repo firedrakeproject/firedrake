@@ -688,8 +688,6 @@ class FDMPC(PCBase):
         """Return the block mass matrix for field values and their exterior derivatives."""
         Z = self.coefficients["cell"].function_space()
         ndofs = sum(V.finat_element.space_dimension() for V in Z)
-        # Each field component contributes one row per degree of freedom.
-        # The coefficient stores either the diagonal or the full block.
         bsize = self.V[0].block_size
         width = Z[0].block_size // bsize
         nrows = ndofs * bsize
