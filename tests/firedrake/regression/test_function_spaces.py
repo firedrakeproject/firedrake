@@ -55,13 +55,13 @@ def test_dm_topology(mesh, fs):
     assert fs.dm.getTopologyDM() == mesh.topology_dm
 
 
-def test_dm_without_common_field_topology(mesh2, cg1):
+def test_dm_mixed_space_topology(mesh2, cg1):
     V = FunctionSpace(mesh2, "CG", 1)
     W = cg1 * V
     assert W.dm.getTopologyDM() is None
 
 
-def test_dm_topology_with_real_field(mesh, cg1):
+def test_dm_topology_with_real_space(mesh, cg1):
     V = FunctionSpace(mesh, "Real", 0)
     W = cg1 * V
     assert W.dm.getTopologyDM() == mesh.topology_dm
@@ -111,16 +111,16 @@ def test_dm_field_layouts(mixed, restrict, extruded):
     if mixed:
         expected.append(-tags[:, None] - 1)
     sections, lgmaps = V.dm.createFieldLayouts()
-    for i, (section, lgmap, field) in enumerate(zip(sections, lgmaps, expected, strict=True)):
+    for i, (section, lgmap, space_values) in enumerate(zip(sections, lgmaps, expected, strict=True)):
         offsets = section_offsets(section, vertices)
         if restrict and i == 0:
             free = coords[:, 0] != 0
             offsets = offsets[free]
-            field = field[free]
-        parallel_assert(section.getStorageSize() == lgmap.indices.size == field.size)
-        rows = lgmap.indices[offsets[:, None] + np.arange(field.shape[1])]
+            space_values = space_values[free]
+        parallel_assert(section.getStorageSize() == lgmap.indices.size == space_values.size)
+        rows = lgmap.indices[offsets[:, None] + np.arange(space_values.shape[1])]
         parallel_assert(np.all((rows >= 0) & (rows < values.size)))
-        parallel_assert(np.allclose(values[rows], field))
+        parallel_assert(np.allclose(values[rows], space_values))
 
 
 def test_function_space_different_mesh_differ(mesh, mesh2):

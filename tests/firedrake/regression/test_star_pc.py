@@ -1,3 +1,4 @@
+import numpy
 import pytest
 import warnings
 from firedrake import *
@@ -51,8 +52,7 @@ def test_star_equivalence(problem_type, backend):
                        "mg_levels_ksp_max_it": 1,
                        "mg_levels_pc_type": "python",
                        "mg_levels_pc_python_type": "firedrake.ASMStarPC",
-                       "mg_levels_pc_star_construct_dim": 0,
-                       "mg_levels_pc_star_view_patch_sizes": None}
+                       "mg_levels_pc_star_construct_dim": 0}
 
         comp_params = {"mat_type": "aij",
                        "snes_type": "ksponly",
@@ -583,3 +583,68 @@ def test_star_inplace_factorization_reused():
     uh.zero()
     solver.solve()
     assert abs(first/norm(uh) - 3) < 1.0e-8
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("column", [False, True])
+@pytest.mark.parametrize("coloring", [False, True])
+@pytest.mark.parametrize("periodic", [False, True])
+def test_extruded_star_patches(column, coloring, periodic):
+    """Compare the patches with the support of the hat function of each vertex."""
+    distribution_parameters = {"overlap_type": (DistributedMeshOverlapType.VERTEX, 1)}
+    base = UnitSquareMesh(3, 3, quadrilateral=True, distribution_parameters=distribution_parameters)
+    mesh = ExtrudedMesh(base, 3, periodic=periodic)
+    V = VectorFunctionSpace(mesh, "Q", 2)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(grad(u), grad(v))*dx + inner(u, v)*dx
+    A = assemble(a, mat_type="aij")
+
+    # A hat function that is constant along the columns vanishes outside the column patch
+    if column:
+        P = FunctionSpace(mesh, "CG", 1, vfamily="R", vdegree=0)
+    else:
+        P = FunctionSpace(mesh, "Q", 1)
+    hat = Function(P)
+    support = Function(V)
+    rows = V.lgmap().indices
+    ises = []
+    for vertex in range(P.dim()):
+        with hat.dat.vec_wo as x:
+            x.set(0)
+            start, end = x.getOwnershipRange()
+            if start <= vertex < end:
+                x[vertex] = 1
+            x.assemble()
+        support.interpolate(as_vector([hat]*3))
+        nodes = numpy.flatnonzero(support.dat.data_ro_with_halos.real.ravel() > 1E-8)
+        if start <= vertex < end:
+            ises.append(PETSc.IS().createGeneral(rows[nodes], comm=PETSc.COMM_SELF))
+
+    expected_pc = PETSc.PC().create(comm=mesh.comm)
+    expected_pc.setType("asm")
+    expected_pc.setASMType(PETSc.PC.ASMType.BASIC)
+    expected_pc.setASMLocalSubdomains(len(ises), ises)
+    actual_parameters = {
+        "ksp_type": "preonly",
+        "pc_type": "asm",
+        "pc_asm_construct_type": "star",
+        "pc_asm_construct_columns": column,
+        "pc_asm_use_coloring": coloring,
+        "sub_pc_type": "lu",
+    }
+    solver = LinearSolver(A, solver_parameters=actual_parameters)
+    b = assemble(inner(as_vector(SpatialCoordinate(mesh)), v)*dx)
+    actual = Function(V)
+    solver.solve(actual, b)
+
+    expected = Function(V)
+    expected_pc.setOperators(A.petscmat)
+    expected_pc.setUp()
+    for ksp in expected_pc.getASMSubKSP():
+        ksp.setType("preonly")
+        ksp.pc.setType("lu")
+    with b.dat.vec_ro as x, expected.dat.vec_wo as y:
+        expected_pc.apply(x, y)
+    assert norm(expected) > 0
+    assert errornorm(expected, actual) < 1E-10 * norm(expected)

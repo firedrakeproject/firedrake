@@ -31,10 +31,16 @@ of `PCASM
 be used as components of robust multigrid schemes when using geometric
 multigrid.
 
+These preconditioners select the patches with the options of PCASM, which can
+also be used directly with ``"pc_type": "asm"`` and
+``"pc_asm_construct_type": "star"`` or ``"vanka"``. On :func:`extruded meshes <.ExtrudedMesh>`,
+``"pc_asm_construct_columns": True`` constructs the patches on the base mesh
+and extends them through all the layers.
+
 :class:`.ASMPatchPC`
-   Abstract base class for which one must implement
-   :meth:`.ASMPatchPC.get_patches` to extract sets of
-   degrees of freedom. Needs to be used with assembled sparse matrices
+   Abstract base class. Subclasses override
+   :meth:`.ASMPatchPC.get_parameters` to select the patches.
+   Needs to be used with assembled sparse matrices
    (``"mat_type": "aij"``).
 :class:`.ASMStarPC`
    Constructs patches by gathering degrees of freedom in the star of
