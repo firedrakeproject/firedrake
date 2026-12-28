@@ -184,7 +184,7 @@ def test_star_equivalence(problem_type, backend):
     assert star_its == comp_its
 
 
-def test_vanka_equivalence(problem_type):
+def test_vanka_equivalence(problem_type, backend):
     distribution_parameters = {"partition": True,
                                "overlap_type": (DistributedMeshOverlapType.VERTEX, 2)}
 
@@ -318,9 +318,10 @@ def test_vanka_equivalence(problem_type):
                         "mg_levels_pc_python_type": "firedrake.ASMVankaPC",
                         "mg_levels_pc_vanka_construct_dim": 0,
                         "mg_levels_pc_vanka_exclude_subspaces": "1",
-                        "mg_levels_pc_vanka_sub_sub_pc_type": "cholesky",
                         "mg_coarse_pc_type": "cholesky",
                         "mg_coarse_pc_factor_mat_solver_type": DEFAULT_DIRECT_SOLVER}
+        if backend == "petscasm":
+            vanka_params["mg_levels_pc_vanka_sub_sub_pc_type"] = "cholesky"
 
         comp_params = {"mat_type": "matfree",
                        "snes_type": "ksponly",
@@ -344,6 +345,7 @@ def test_vanka_equivalence(problem_type):
                        "mg_coarse_pc_type": "lu",
                        "mg_coarse_pc_factor_mat_solver_type": DEFAULT_DIRECT_SOLVER}
 
+    vanka_params["mg_levels_pc_vanka_backend"] = backend
     vanka_params["mg_levels_pc_vanka_mat_ordering_type"] = "rcm"
     nvproblem = NonlinearVariationalProblem(a, u, bcs=bcs)
     star_solver = NonlinearVariationalSolver(nvproblem, solver_parameters=vanka_params, nullspace=nsp)
@@ -536,8 +538,8 @@ def test_vanka_coloring():
 
 
 @pytest.mark.parallel(nprocs=[1, 2])
-def test_star_inplace_factorization_reused():
-    """The submatrices must be refreshed when the operator changes.
+def test_star_operator_update(backend):
+    """Refresh in-place factors and dense inverses when the operator changes.
 
     A subsolver asked to factor in place overwrites its submatrix with the
     factors. `PCSetUp_ASM` refills those submatrices with `MAT_REUSE_MATRIX`
@@ -564,11 +566,12 @@ def test_star_inplace_factorization_reused():
         "ksp_type": "preonly",
         "pc_type": "python",
         "pc_python_type": "firedrake.ASMStarPC",
-        "pc_star_backend_type": "petscasm",
+        "pc_star_backend": backend,
         "pc_star_construct_dim": 0,
-        "pc_star_sub_sub_pc_type": "ilu",
-        "pc_star_sub_sub_pc_factor_in_place": None,
     }
+    if backend == "petscasm":
+        solver_parameters["pc_star_sub_sub_pc_type"] = "ilu"
+        solver_parameters["pc_star_sub_sub_pc_factor_in_place"] = None
 
     problem = LinearVariationalProblem(a, L, uh, bcs=bcs)
     solver = LinearVariationalSolver(problem, solver_parameters=solver_parameters)

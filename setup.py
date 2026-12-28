@@ -1,18 +1,15 @@
 import os
 import pkgconfig
-import platform
 import shutil
 import site
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from glob import glob
 from pathlib import Path
 
 import libsupermesh
 import firedrake_rtree
 import rtree
 import numpy as np
-import pybind11
 import petsctools
 from Cython.Build import cythonize
 import Cython.Compiler.Options as cython_options
@@ -63,18 +60,6 @@ mpi_ = ExternalDependency(
     extra_compile_args=mpi_args,
 )
 
-
-# Pybind11
-# example:
-# gcc -I/pyind11/include ...
-pybind11_extra_compile_args = []
-if platform.uname().system == "Darwin":
-    # Clang needs to specify at least C++11
-    pybind11_extra_compile_args.append("-std=c++11")
-pybind11_ = ExternalDependency(
-    include_dirs=[pybind11.get_include()],
-    extra_compile_args=pybind11_extra_compile_args,
-)
 
 # numpy
 # example:
@@ -250,21 +235,12 @@ def extensions():
         **(mpi_ + petsc_ + numpy_),
     ))
 
-    # PYBIND11 EXTENSIONS
-    pybind11_list = []
-    # tinyasm/tinyasm.cpp: petsc, pybind11
-    pybind11_list.append(Extension(
-        name="tinyasm._tinyasm",
-        language="c++",
-        sources=sorted(glob("tinyasm/*.cpp")),  # Sort source files for reproducibility
-        **(mpi_ + petsc_ + pybind11_)
-    ))
     cython_options.extra_warnings = True
     cython_options.warning_errors = True
     return cythonize(
         cython_list,
         include_path=[str(Path(petsctools.__file__).resolve().parent.parent)],
-    ) + pybind11_list
+    )
 
 
 FIREDRAKE_CHECK_FILES = (

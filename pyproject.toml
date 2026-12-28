@@ -174,7 +174,6 @@ requires = [
   # TODO RELEASE
   "petsctools @ git+https://github.com/firedrakeproject/petsctools.git@main",
   "pkgconfig",
-  "pybind11",
   "setuptools>=77.0.3",
   "rtree>=1.2",
 ]

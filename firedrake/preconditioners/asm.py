@@ -12,14 +12,15 @@ from firedrake.exceptions import NonUniqueMeshSequenceError
 
 
 class ASMPatchPC(PCBase):
-    """Base class of the wrappers of PETSc PCASM that construct patches from the mesh.
+    ''' PC for PETSc PCASM and PCTINYASM
 
-    A subclass translates its options into those of PCASM. PCASM also
-    accepts these options directly with ``pc_type: asm``.
+    Subclasses implement :meth:`get_parameters` to select the patches.
 
-    The option ``backend`` selects the matrix type of the patches:
-    ``petscasm`` uses sparse matrices, and ``tinyasm`` uses dense matrices.
-    """
+    The default backend ``petscasm`` uses a KSP for each patch, or one per
+    color with coloring. The ``tinyasm`` backend stores the dense inverse of
+    each patch matrix. It does not support coloring and ignores
+    ``mat_ordering_type``.
+    '''
 
     #: Map from the options of this class to the options of PCASM.
     _asm_options = {
@@ -57,27 +58,29 @@ class ASMPatchPC(PCBase):
         self.asmpc = self._create_asm(pc, V, opts, self.get_parameters(V, opts))
 
     def _create_asm(self, pc, V, opts, parameters) -> PETSc.PC:
-        """Return a PCASM with the given options, which the user can override."""
-        parameters = {
-            "pc_asm_type": "basic",
-            "sub_pc_type": "lu",
-            # Preserve the natural ordering to avoid zero pivots in saddle-point problems
-            "sub_pc_factor_mat_ordering_type": "natural",
-            **parameters,
-        }
+        """Return the PC of the backend with the given options, which the user can override."""
+        parameters = dict(parameters)
         for name, asm_name in self._asm_options.items():
             if opts.hasName(name):
                 parameters[asm_name] = opts.getString(name)
         backend = opts.getString("backend", default="petscasm").lower()
-        if backend == "tinyasm":
-            parameters["pc_asm_sub_mat_type"] = "seqdense"
-        elif backend != "petscasm":
+        if backend == "petscasm":
+            pc_type = "asm"
+            parameters.setdefault("pc_asm_type", "basic")
+            parameters.setdefault("sub_pc_type", "lu")
+            # Preserve the natural ordering to avoid zero pivots in saddle-point problems
+            parameters.setdefault("sub_pc_factor_mat_ordering_type", "natural")
+        elif backend == "tinyasm":
+            if opts.getBool("use_coloring", default=False):
+                raise ValueError("The tinyasm backend does not support use_coloring")
+            pc_type = "tinyasm"
+        else:
             raise ValueError(f"Unknown backend type {backend}")
 
         asmpc = PETSc.PC().create(comm=pc.comm)
         asmpc.incrementTabLevel(1, parent=pc)
         asmpc.setOptionsPrefix(self.prefix + "sub_")
-        asmpc.setType(PETSc.PC.Type.ASM)
+        asmpc.setType(pc_type)
         asmpc.setOperators(*pc.getOperators())
         asmpc.setDM(V.dm)
         # The solvers on the patches read their options in setUp()
@@ -86,8 +89,12 @@ class ASMPatchPC(PCBase):
             asmpc.setUp()
         return asmpc
 
+    # TODO: This function only exists to be a central place to catch deprecated behaviour.
+    # We should be able to remove it when the deprecation cycle is complete.
     def _get_columns_option(self, opts, mesh) -> bool:
         """Return whether the patches cover full columns of an extruded mesh."""
+        # NOTE: What if we extrude multiple times? How can we specify different column types?
+        # Or is that just a bad idea?
         if opts.hasName("column"):
             columns = opts.getBool("column")
             if columns and not mesh.extruded:
@@ -106,7 +113,7 @@ class ASMPatchPC(PCBase):
         self.asmpc.view(viewer=viewer)
 
     def update(self, pc):
-        # Handled by PCSetUp_ASM.
+        # Handled by PCSetUp_ASM or PCSetUp_TinyASM.
         pass
 
     def apply(self, pc, x, y):

@@ -8,7 +8,6 @@ numpy
 pkgconfig
 # TODO RELEASE
 petsctools @ git+https://github.com/firedrakeproject/petsctools.git@main
-pybind11
 rtree>=1.2
 setuptools>=77.0.3
 
