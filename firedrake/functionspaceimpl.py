@@ -76,10 +76,8 @@ def check_element(element: finat.ufl.FiniteElementBase, top: bool = True) -> Non
     Notes
     -----
     On hexahedral meshes, Firedrake handles the orientation of shared edge
-    and face degrees of freedom only for Q elements. DQ, DPC and Real
-    elements do not need these transformations. Each cell has its own
-    degrees of freedom for a broken element, so the family of the enclosed
-    element does not need to support shared degrees of freedom.
+    and face degrees of freedom only for Q elements. Real elements and fullly
+    discontinuous elements do not need these transformations.
     """
     if isinstance(element.cell, CellSequence) and \
        type(element) is not finat.ufl.MixedElement:
