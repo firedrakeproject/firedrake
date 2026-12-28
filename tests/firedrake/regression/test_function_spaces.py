@@ -497,13 +497,7 @@ def test_mixed_broken_space(mesh):
 @pytest.mark.parallel([1, 3])
 @pytest.mark.parametrize("element", [
     pytest.param(BrokenElement(FiniteElement("Q", hexahedron, 2)), id="broken-Q"),
-    pytest.param(
-        BrokenElement(FiniteElement("NCE", hexahedron, 2)), id="broken-NCE",
-        marks=pytest.mark.xfail(
-            raises=pytest.RaisesExc(ValueError, match="too many values to unpack"),
-            reason="FInAT expects two cell factors for NCE but supplies three intervals",
-        ),
-    ),
+    pytest.param(BrokenElement(FiniteElement("NCE", hexahedron, 2)), id="broken-NCE"),
     pytest.param(FiniteElement("DPC", hexahedron, 2), id="DPC"),
 ])
 @pytest.mark.parametrize("wrap", [pytest.param(lambda e: e, id="unwrapped"), VectorElement, TensorElement])
