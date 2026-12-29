@@ -272,15 +272,16 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
         ----------
         expr : ufl.form.BaseForm
             Expression to be assigned.
-        subset : pyop3.index_tree.tree.Index | None
-            Subset of values to assign to.
+        subset : pyop3.index_tree.tree.Index | firedrake.mesh.topology.MeshLoopIndex | int | None
+            A node subset, a loop over cells, or a cell subdomain ID.
+            A cell selection includes all nodes of those cells, including
+            nodes that they share with unselected cells.
         expr_from_assemble : bool
             Flag indicating whether the expression results from an assemble operation
             performed within the current method. Required for the `CofunctionAssignBlock`.
         allow_missing_dofs : bool
             Permit assignment between objects with mismatching nodes. If `True` then
             assignee nodes with no matching assigner nodes are ignored.
-            Only significant if assigning across submeshes.
 
         Returns
         -------
@@ -289,8 +290,11 @@ class Cofunction(ufl.Cofunction, CofunctionMixin):
 
         Notes
         -----
-        expr may only contain :class:`Cofunction` s on the same :class:`.FiredrakeDualSpace` as the
-        assignee :class:`Cofunction` or those on the similar spaces on submeshes.
+        The operands can use restrictions of the same element on related
+        meshes. Each operand contributes zero at nodes that it omits.
+        If no operand covers a selected node, set ``allow_missing_dofs=True``
+        to keep its current value.
+
         Similar functionality is available for the augmented assignment
         operators `+=`, `-=`, `*=` and `/=`. For example, if ``f`` and ``g`` are
         both Cofunctions on the same :class:`.FiredrakeDualSpace` then::

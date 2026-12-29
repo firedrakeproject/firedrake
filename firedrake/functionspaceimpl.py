@@ -127,6 +127,28 @@ def _(element: finat.ufl.VectorElement | finat.ufl.TensorElement) -> finat.ufl.F
     return utils.single_valued(element.sub_elements)
 
 
+def unrestrict_element(element: finat.ufl.FiniteElementBase) -> finat.ufl.FiniteElementBase:
+    """Remove entity restrictions from an element and its subelements.
+
+    Parameters
+    ----------
+    element : finat.ufl.finiteelementbase.FiniteElementBase
+        The element to examine.
+
+    Returns
+    -------
+    finat.ufl.finiteelementbase.FiniteElementBase
+        The unrestricted element with the same block structure.
+    """
+    if isinstance(element, finat.ufl.VectorElement | finat.ufl.TensorElement):
+        return element.reconstruct(sub_element=unrestrict_element(scalar_element(element)))
+    if isinstance(element, finat.ufl.MixedElement):
+        return type(element)(*(unrestrict_element(e) for e in element.sub_elements))
+    if isinstance(element, finat.ufl.RestrictedElement):
+        return unrestrict_element(element.sub_element())
+    return element
+
+
 def entity_dofs_key(entity_dofs):
     """Provide a canonical key for an entity_dofs dict.
 
@@ -1143,10 +1165,10 @@ class AbstractFunctionSpace:
             # Compare the elements on the common ancestor. For example, a
             # trace on the boundary has a different reference cell.
             cell = ancestor.ufl_cell()
-            target_element = self.ufl_element().reconstruct(cell=cell)
-            source_element = source.ufl_element().reconstruct(cell=cell)
+            target_element = unrestrict_element(self.ufl_element()).reconstruct(cell=cell)
+            source_element = unrestrict_element(source.ufl_element()).reconstruct(cell=cell)
             if self.block_size != source.block_size or target_element != source_element:
-                raise ValueError("Assignment requires the same element on the common ancestor")
+                raise ValueError("Assignment requires restrictions of the same element on the common ancestor")
 
             # PETSc expands each point by the number of DoFs in the leaf
             # section. Exclude points where the source has no nodes.
