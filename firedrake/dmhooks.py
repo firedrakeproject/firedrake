@@ -335,29 +335,27 @@ class ctx_coarsener(object):
         pop_ctx_coarsener(self.V.dm, self.coarsen)
 
 
-def create_matrix(dm):
-    """Create a matrix from this DM.
+def create_matrices(dm: PETSc.DM) -> PETSc.Mat | tuple[PETSc.Mat, PETSc.Mat]:
+    """Return the matrices assembled by the active application context.
 
     Parameters
     ----------
-    dm : petsc4py.PETSc.DM
-        The DM.
+    dm
+        The DM of the current solver level.
 
-    Notes
-    -----
-    .. note::
-
-       This only works if an application context is set, in which case
-       it returns the stored Jacobian.  This *does not* make a new
-       matrix.
+    Returns
+    -------
+    petsc4py.PETSc.Mat or tuple of petsc4py.PETSc.Mat
+        The Jacobian alone or, if the problem has a separate preconditioning
+        form, the Jacobian and the preconditioning matrix.
     """
     ctx = get_appctx(dm)
     if ctx is None:
         raise ValueError("Cannot create matrix from DM with no AppCtx")
-    # TODO, should make new matrix and change solver
-    # form_function/jacobian to be able to assemble into a provided
-    # PETSc matrix.
-    return ctx._jac.petscmat
+    A = ctx._jac.petscmat
+    if ctx.Jp is None:
+        return A
+    return A, ctx._pjac.petscmat
 
 
 @PETSc.Log.EventDecorator()
@@ -457,14 +455,13 @@ def create_subdm(dm, fields, *args, **kwargs):
 
 
 def set_ksp_operators(dm: PETSc.DM) -> None:
-    """Make the KSPs on a DM assemble their operators from the application context.
+    """Register the callback for assembly of the KSP operators.
 
     Parameters
     ----------
     dm : petsc4py.PETSc.DM
-        The DM that receives the operator callbacks of :class:`~firedrake.solving_utils._SNESContext`.
+        The DM used by the linear solver.
     """
-    dm.setKSPCreateOperators(firedrake.solving_utils._SNESContext.create_operators)
     dm.setKSPComputeOperators(firedrake.solving_utils._SNESContext.compute_operators)
 
 
@@ -507,10 +504,8 @@ def coarsen(dm, comm):
         add_hook(parent, setup=partial(push_appctx, cdm, cctx),
                  teardown=partial(pop_appctx, cdm, cctx),
                  call_setup=True)
-        # These callbacks tell the KSPs on the coarse level how to assemble
-        # their matrices. cdm inherits them from dm, and a different solver on
-        # this function space might overwrite them, so we set the callbacks on
-        # dm before each solve.
+        # The coarse DM inherits the assembly callback. Restore it before each
+        # solve because another solver on the same space can replace it.
         add_hook(parent, setup=partial(set_ksp_operators, dm), call_setup=True)
     return cdm
 
@@ -649,7 +644,7 @@ def attach_hooks(dm, level=None, sf=None, section=None):
     # Multilevel hierarchies
     dm.setRefine(refine)
     dm.setCoarsen(coarsen)
-    dm.setCreateMatrix(create_matrix)
+    dm.setCreateMatrices(create_matrices)
     dm.setCreateInterpolation(create_interpolation)
     dm.setCreateInjection(create_injection)
     if level is not None:
