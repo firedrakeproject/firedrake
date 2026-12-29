@@ -154,3 +154,19 @@ def test_assign_repeated_sees_changed_constant_and_real():
         r.assign(10 * i)
         f.assign(g + c + r)
         assert np.allclose(f.dat.data_ro, 1 + 11 * i)
+
+
+@pytest.mark.parallel(2)
+def test_assign_subset_selected_on_ghost():
+    # Each rank owns one cell. Select the shared edge only on the rank
+    # that holds a ghost copy of its nodes.
+    distribution = {"partitioner_type": "simple", "overlap_type": (DistributedMeshOverlapType.NONE, 0)}
+    mesh = UnitSquareMesh(2, 1, quadrilateral=True, distribution_parameters=distribution)
+    V = FunctionSpace(mesh, "CG", 3)
+    x, y = SpatialCoordinate(mesh)
+    source = Function(V).interpolate(1 + y)
+    target = Function(V).assign(-1)
+    ghosts = np.arange(target.dat.data_ro.size, target.dat.data_ro_with_halos.size)
+    target.assign(source, subset=ghosts)
+    expected = Function(V).interpolate(conditional(abs(x - 0.5) < 1e-12, 1 + y, -1))
+    assert norm(target - expected) < 1e-12

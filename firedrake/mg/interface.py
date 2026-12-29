@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from fractions import Fraction
 
 import pyop3 as op3
@@ -226,6 +227,9 @@ def assemble_prolongation_aij(Vc, Vf, bcs=None):
             'Explicit aij prolongation matrix assembly is not implemented for mixed function spaces. '
             'Use TransferManager(mat_type="aij").prolong to compute field-wise matrix-vector products.'
         )
+    hierarchy, level = utils.get_level(Vf.mesh())
+    if hierarchy is not None and level in hierarchy._original_meshes:
+        raise NotImplementedError("Explicit prolongation requires local cell maps. Use matrix-free transfers or redistribute=False.")
     arguments = (ufl_expr.TestFunction(Vf.dual()), ufl_expr.TrialFunction(Vc))
     Vtarget = Vf
     if needs_quadrature := not Vf.finat_element.has_pointwise_dual_basis:
@@ -283,12 +287,32 @@ def assemble_prolongation_aij(Vc, Vf, bcs=None):
     return AssembledMatrix(arguments, result, bcs=bcs)
 
 
-def _transfer(build_loops, source, target):
-    """Transfer source into target with the loops returned by build_loops."""
+def _transfer(build_loops: Callable, source: Function | Cofunction, target: Function | Cofunction) -> None:
+    """Transfer between adjacent refinements, including any change of partition.
+
+    Parameters
+    ----------
+    build_loops : collections.abc.Callable
+        The function that builds the loops for the local refinement maps.
+    source, target : firedrake.function.Function | firedrake.cofunction.Cofunction
+        The source and target of the transfer.
+    """
+    hierarchy, target_level = utils.get_level(target.function_space().mesh())
+    _, source_level = utils.get_level(source.function_space().mesh())
+    # The fine side of a refinement map uses the original partition.
+    # Move the input there before restriction or injection, and move the
+    # result to the new partition after prolongation.
+    original = hierarchy._original_meshes.get(max(source_level, target_level))
+    result = target
+    if original is not None:
+        if source_level < target_level:
+            target = Function(target.function_space().reconstruct(mesh=original))
+        else:
+            source = Function(source.function_space().reconstruct(mesh=original)).assign(source)
+
     # Build the loops once for each pair of function spaces and data layouts.
     # Loops cost much more to build than to execute. Later calls will execute
     # the cached loops on the Dats of their own arguments.
-    hierarchy, _ = utils.get_level(target.function_space().mesh())
     key = (build_loops,
            source.function_space(), source.dat.axes,
            target.function_space(), target.dat.axes)
@@ -300,6 +324,8 @@ def _transfer(build_loops, source, target):
         loops, source_name, target_name = cache.setdefault(key, (loops, source.dat.name, target.dat.name))
     for loop in loops:
         loop(**{source_name: source.dat, target_name: target.dat})
+    if target is not result:
+        result.assign(target)
 
 
 def _prolong_loops(coarse, fine):

@@ -150,7 +150,7 @@ def coarse_cell_to_fine_node_map(Vc, Vf):
         children = coarse_to_fine[:iterset.local_size, :]
         children = numpy.where(children >= 0, children, children[:, :1])
         values = Vf.cell_node_list[children]
-        coarse_to_fine_nodes[:iterset.local_size, :] = values.reshape(iterset.local_size, -1)
+        coarse_to_fine_nodes[:iterset.local_size, :] = values.reshape(iterset.local_size, arity)
 
         src_axis = iterset.root
         target_axis = op3.Axis(coarse_to_fine_nodes.shape[1])

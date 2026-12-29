@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 import numbers
 
+from mpi4py import MPI
 import numpy as np
 import pyop3 as op3
 import ufl
@@ -152,7 +153,9 @@ def SubDomainData(geometric_expr):
     return m.cells.owned[subset_dat]
 
 
-def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ignore_halo=False, reorder=None, comm=None):
+def Submesh(mesh: MeshGeometry, subdim: int | None = None, subdomain_id: int | str | Sequence | None = None,
+            label_name: str | None = None, name: str | None = None, ignore_halo: bool = False,
+            reorder: bool | None = None, comm: MPI.Comm | None = None, redistribute: bool = False) -> MeshGeometry:
     """Construct a submesh from a given mesh.
 
     Parameters
@@ -162,7 +165,7 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     subdim : int | None
         Topological dimension of the submesh.
         Defaults to ``mesh.topological_dimension``.
-    subdomain_id : int | Sequence | None
+    subdomain_id : int | str | collections.abc.Sequence | None
         Subdomain ID representing the submesh.
         If multiple subdomain IDs are provided, their union is taken.
         If `None` the submesh will cover the entire domain,
@@ -182,6 +185,10 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     comm : mpi4py.MPI.Comm | None
         An optional sub-communicator to define the submesh.
         By default, the submesh is defined on `mesh.comm`.
+    redistribute : bool
+        Whether to redistribute the selected cells on the parent communicator.
+        This option implies ``ignore_halo=True`` and requires codimension zero.
+        Use :meth:`~.Function.assign` to transfer values between the two meshes.
 
     Returns
     -------
@@ -258,7 +265,12 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
     elif isinstance(mesh.topology, VertexOnlyMeshTopology):
         raise NotImplementedError("Can not create a submesh of a ``VertexOnlyMesh``")
 
-    subplex = dmcommon.submesh_create(mesh.topology_dm, subdim, label_name, subdomain_id, ignore_halo, comm=comm)
+    if redistribute and comm is not None:
+        raise NotImplementedError("Redistribution requires the parent communicator")
+    subplex = dmcommon.submesh_create(mesh.topology_dm, subdim, label_name, subdomain_id,
+                                      ignore_halo or redistribute, comm=comm)
+    if redistribute and subplex.getDimension() != mesh.topological_dimension:
+        raise NotImplementedError("Redistribution requires a submesh of codimension zero")
 
     comm = comm or mesh.comm
     name = name or _generate_default_submesh_name(mesh.name)
@@ -273,10 +285,22 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
         name=name,
         comm=comm,
         reorder=reorder,
-        distribution_parameters=DISTRIBUTION_PARAMETERS_NOOP,
+        distribution_parameters=(dict(mesh._distribution_parameters, partition=True)
+                                 if redistribute else DISTRIBUTION_PARAMETERS_NOOP),
+        tolerance=mesh.tolerance,
     )
-    # Tag the relabeled mesh with the original distribution parameters
-    submesh._distribution_parameters = mesh._distribution_parameters
+    # The plex only stores the original vertex coordinates. Transfer the
+    # coordinate field when it has a different finite element.
+    if len(mesh.topology.dm_cell_types) == 1:
+        element = submesh.coordinates.ufl_element().reconstruct(cell=mesh.ufl_cell())
+        if mesh.coordinates.ufl_element() != element:
+            from firedrake.function import Function
+            V = mesh.coordinates.function_space().reconstruct(mesh=submesh)
+            submesh = Mesh(Function(V).assign(mesh.coordinates), name=name)
+            submesh.submesh_parent = mesh
+            submesh.tolerance = mesh.tolerance
+    if not redistribute:
+        submesh._distribution_parameters = mesh._distribution_parameters
     return submesh
 
 

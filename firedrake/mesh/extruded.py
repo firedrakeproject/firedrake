@@ -85,6 +85,7 @@ class ExtrudedMeshTopology(MeshTopology):
         self.periodic = periodic
         # submesh
         self.submesh_parent = None
+        self.submesh_point_sf = None
 
         # To get the right facet orientation for periodic extrusion we have to
         # invert the support for the periodic horizontal facet

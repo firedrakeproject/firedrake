@@ -311,3 +311,77 @@ def test_submesh_assign_cofunction_3_quads_2_processes():
     cof_ = Cofunction(V_r.dual()).assign(cof)
     subset_indices = np.where(coords_r.dat.data_ro_with_halos[:, 0] > 1.999)
     assert np.allclose(cof_.dat.data_ro_with_halos[subset_indices], cof_r.dat.data_ro_with_halos[subset_indices])
+
+
+@pytest.mark.parametrize("quadrilateral,family,degree", [
+    (False, "CG", 3),
+    (False, "RT", 2),
+    (False, "N1curl", 1),
+    (True, "CG", 2),
+    (True, "RTCF", 1),
+])
+@pytest.mark.parallel([1, 3])
+def test_submesh_assign_function_redistributed(quadrilateral, family, degree):
+    mesh = UnitSquareMesh(4, 4, quadrilateral=quadrilateral)
+    submesh = Submesh(mesh, redistribute=True)
+    V = FunctionSpace(mesh, family, degree)
+    W = FunctionSpace(submesh, family, degree)
+
+    def field(domain):
+        x, y = SpatialCoordinate(domain)
+        return as_vector([sin(x), cos(3*y)]) if V.value_size > 1 else sin(x)*cos(3*y)
+
+    # Independent interpolation detects orientation errors that a round
+    # trip through two inverse permutations would hide.
+    f = Function(V).interpolate(field(mesh))
+    g = Function(W).assign(f)
+    assert norm(g - Function(W).interpolate(field(submesh))) < 1e-12
+    assert norm(Function(V).assign(g) - f) < 1e-12
+    v = TestFunction(W)
+    r = assemble(inner(field(submesh), v) * dx)
+    s = Cofunction(V.dual()).assign(r)
+    assert np.isclose(assemble(action(s, f)), assemble(action(r, g)))
+
+
+@pytest.fixture
+def marked_mesh():
+    mesh = UnitSquareMesh(4, 2)
+    x, _ = SpatialCoordinate(mesh)
+    DG0 = FunctionSpace(mesh, "DG", 0)
+    marker = Function(DG0).interpolate(conditional(x < 0.5, 1, 0))
+    mesh.mark_entities(marker, 7)
+    return mesh
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("family,degree", [("CG", 2), ("RT", 1)])
+def test_submesh_assign_function_redistributed_subdomain(marked_mesh, family, degree):
+    mesh = marked_mesh
+    x, y = SpatialCoordinate(mesh)
+    submesh = Submesh(mesh, subdomain_id=7, redistribute=True)
+    V = FunctionSpace(mesh, family, degree)
+    W = FunctionSpace(submesh, family, degree)
+    f = Function(V).interpolate(as_vector([x, y]) if V.value_size > 1 else x + y)
+    g = Function(W).assign(2*f)
+    with pytest.raises(ValueError, match="allow_missing_dofs"):
+        Function(V).assign(g)
+    h = Function(V).assign(f)
+    h.assign(g, allow_missing_dofs=True)
+    assert abs(assemble(inner(h - 2*f, h - 2*f) * dx(7))) < 1e-12
+    # Assigning the original values must restore the entire field, including
+    # the nodes outside the submesh that neither assignment can change.
+    h.assign(Function(W).assign(f), allow_missing_dofs=True)
+    assert norm(h - f) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
+def test_redistributed_subset_assignment():
+    mesh = UnitSquareMesh(3, 3)
+    submesh = Submesh(mesh, redistribute=True)
+    W = VectorFunctionSpace(submesh, "CG", 1)
+    x = SpatialCoordinate(submesh)
+    g = Function(W).interpolate(x)
+    subset = np.flatnonzero(g.dat.data_ro_with_halos[:, 0] < 0.5)
+    g.assign(2 * mesh.coordinates, subset=subset)
+    expected = Function(W).interpolate(conditional(x[0] < 0.5, 2*x, x))
+    assert norm(g - expected) < 1e-12

@@ -62,6 +62,10 @@ class HierarchyBase(object):
         below it. Each array maps fine DMPlex points to their coarse DMPlex
         source points, or to -1 when no corresponding coarse point is present.
         Cell maps derived from this point map follow Firedrake cell numbering.
+        For a redistributed level, the fine points and cells use the numbering
+        of the mesh before redistribution.
+    redistribute : bool
+        Whether to redistribute each new level if a rank owns no cells.
 
     Notes
     -----
@@ -70,30 +74,52 @@ class HierarchyBase(object):
     """
     def __init__(self, meshes, coarse_to_fine_cells=None, fine_to_coarse_cells=None,
                  refinements_per_level=1, nested=False,
-                 fine_to_coarse_points=None):
+                 fine_to_coarse_points=None, redistribute: bool = True):
         petsctools.cite("Mitchell2016")
         self._meshes = list(meshes)
         self.meshes = self._meshes[::refinements_per_level]
+        self._original_meshes = {}
         self.refinements_per_level = refinements_per_level
         self.nested = nested
+        self.redistribute = redistribute
         self.fine_to_coarse_points = dict(fine_to_coarse_points or {})
         if (coarse_to_fine_cells is None) != (fine_to_coarse_cells is None):
             raise ValueError("coarse_to_fine_cells and fine_to_coarse_cells must be provided together")
+        for i, m in enumerate(self._meshes):
+            self._set_level(m, i)
         if coarse_to_fine_cells is None:
             coarse_to_fine_cells = {}
             fine_to_coarse_cells = {Fraction(0, 1): None}
             for i, (coarse, fine) in enumerate(zip(self._meshes[:-1], self._meshes[1:])):
+                level = Fraction(i+1, refinements_per_level)
                 c2f, f2c = impl.coarse_to_fine_cells(
-                    coarse, fine, self.fine_to_coarse_points[Fraction(i+1, refinements_per_level)])
+                    coarse, self._original_meshes.get(level, fine), self.fine_to_coarse_points[level])
                 coarse_to_fine_cells[Fraction(i, refinements_per_level)] = c2f
-                fine_to_coarse_cells[Fraction(i+1, refinements_per_level)] = f2c
+                fine_to_coarse_cells[level] = f2c
         self.coarse_to_fine_cells = coarse_to_fine_cells
         self.fine_to_coarse_cells = fine_to_coarse_cells
-        for level, m in enumerate(meshes):
-            set_level(m, self, Fraction(level, refinements_per_level))
-        for level, m in enumerate(self):
-            set_level(m, self, level)
         self._shared_data_cache = defaultdict(dict)
+
+    def _set_level(self, mesh: firedrake.MeshGeometry, refinement: int) -> None:
+        """Give both partitions of a refined mesh the same multigrid level.
+
+        Parameters
+        ----------
+        mesh : firedrake.mesh.geometry.MeshGeometry
+            The mesh after refinement and any redistribution.
+        refinement : int
+            The number of refinements from the coarsest mesh.
+        """
+        level, remainder = divmod(refinement, self.refinements_per_level)
+        if remainder:
+            level = Fraction(refinement, self.refinements_per_level)
+        set_level(mesh, self, level)
+        if refinement and mesh.submesh_point_sf is not None:
+            # The refinement maps use the partition before redistribution.
+            original = mesh.submesh_parent
+            self._original_meshes[level] = original
+            original.topology_dm.setRefineLevel(refinement)
+            set_level(original, self, level)
 
     @cached_property
     def comm(self):
@@ -151,18 +177,18 @@ class HierarchyBase(object):
         fine_to_coarse_points = None
         if mesh._adaptive_parent is self[-1]:
             fine_to_coarse_points = mesh._adaptive_fine_to_coarse_points
-        if coarse_to_fine_cells is None or fine_to_coarse_cells is None:
-            if fine_to_coarse_points is not None:
-                coarse_to_fine_cells, fine_to_coarse_cells = impl.coarse_to_fine_cells(
-                    self[-1], mesh, fine_to_coarse_points)
-            elif self.nested:
-                raise ValueError("Expecting a mesh adaptively refined from the finest "
-                                 "level of this hierarchy, or explicit cell maps")
+        need_maps = coarse_to_fine_cells is None or fine_to_coarse_cells is None
+        if need_maps and fine_to_coarse_points is None and self.nested:
+            raise ValueError("Expecting a mesh adaptively refined from the finest "
+                             "level of this hierarchy, or explicit cell maps")
 
         level = len(self.meshes)
+        self._set_level(mesh, level)
+        if need_maps and fine_to_coarse_points is not None:
+            coarse_to_fine_cells, fine_to_coarse_cells = impl.coarse_to_fine_cells(
+                self[-1], self._original_meshes.get(level, mesh), fine_to_coarse_points)
         self._meshes.append(mesh)
         self.meshes.append(mesh)
-        set_level(mesh, self, level)
         mesh.topology_dm.setRefineLevel(level)
         self.coarse_to_fine_cells[Fraction(level - 1, 1)] = coarse_to_fine_cells
         self.fine_to_coarse_cells[Fraction(level, 1)] = fine_to_coarse_cells
@@ -208,7 +234,8 @@ class HierarchyBase(object):
 
         markers = firedrake.Function(M)
         markers.dat.data_wo[eta.dat.data_ro > theta * eta_max] = 1
-        return self.add_mesh(mesh.refine_marked_elements(markers))
+        return self.add_mesh(
+            mesh.refine_marked_elements(markers, redistribute=self.redistribute))
 
 
 def MeshHierarchy(mesh, refinement_levels=0,
@@ -216,7 +243,8 @@ def MeshHierarchy(mesh, refinement_levels=0,
                   netgen_flags=None,
                   reorder=None,
                   distribution_parameters=None, callbacks=None,
-                  mesh_builder=firedrake.Mesh, nested=True):
+                  mesh_builder=firedrake.Mesh, nested=True,
+                  redistribute: bool = True):
     """Build a hierarchy of meshes by uniformly refining a coarse mesh.
 
     Parameters
@@ -256,6 +284,10 @@ def MeshHierarchy(mesh, refinement_levels=0,
         Are the meshes added to this hierarchy required to be nested? If
         `False`, :meth:`HierarchyBase.add_mesh` accepts a mesh that was not
         adaptively refined from the finest level.
+    redistribute : bool
+        Whether to redistribute each refined mesh if a rank owns no cells.
+        Set this option to ``False`` if you need explicit prolongation matrices
+        or want to build an extruded hierarchy or a hierarchy of submeshes.
 
     Returns
     -------
@@ -289,15 +321,20 @@ def MeshHierarchy(mesh, refinement_levels=0,
     else:
         before = after = lambda dm, i: None
 
-    # Refine an unoverlapped plex at each level. Keeping every dm here
-    # unoverlapped means overlap only ever needs to be added once, by
-    # mesh_builder below.
-    cdm = mesh.topology_dm
-    if refinement_levels > 0:
-        cdm = make_unoverlapped_dm(cdm)
-        cdm.setRefinementUniform(True)
-    dms = [cdm]
-    for i in range(refinement_levels*refinements_per_level):
+    if distribution_parameters is None:
+        distribution_parameters = mesh._distribution_parameters
+    parameters = dict(distribution_parameters, partition=False)
+
+    meshes = [mesh]
+    fine_to_coarse_points = {}
+    nref = refinement_levels * refinements_per_level
+    dms = []
+    for i in range(nref):
+        if not dms:
+            dms.append(make_unoverlapped_dm(meshes[-1].topology_dm))
+            dms[0].setRefinementUniform(True)
+
+        cdm = dms[-1]
         if i % refinements_per_level == 0:
             before(cdm, i)
         cdm.setSaveTransform()
@@ -317,58 +354,58 @@ def MeshHierarchy(mesh, refinement_levels=0,
             coords *= scale
 
         dms.append(rdm)
-        cdm = rdm
 
-    # mesh_builder adds overlap to each DMPlex in place, so first capture the
-    # lgmaps and read the fine-to-coarse point map from each unoverlapped DM.
-    lgmaps = [impl.create_lgmap(dm) for dm in dms]
-    points = [impl.transform_source_points(dm) for dm in dms[1:]]
+        # Uniform refinement preserves the set of ranks that own cells.
+        # Defer mesh construction until redistribution or the last refinement.
+        redistribute_level = redistribute and meshes[-1].has_empty_rank
+        if not redistribute_level and i + 1 < nref:
+            continue
 
-    # Build a mesh for each level, adding overlap here.
-    parameters = {}
-    if distribution_parameters is not None:
-        parameters.update(distribution_parameters)
-    else:
-        parameters.update(mesh._distribution_parameters)
-    parameters["partition"] = False
+        # Save the point numberings before mesh_builder adds overlap in place.
+        lgmaps = [impl.create_lgmap(dm) for dm in dms]
+        points = [impl.transform_source_points(dm) for dm in dms[1:]]
+        start = len(meshes) - 1
+        for j, dm in enumerate(dms[1:], start + 1):
+            fmesh = mesh_builder(
+                dm,
+                dim=mesh.geometric_dimension,
+                distribution_parameters=parameters,
+                reorder=reorder,
+                comm=mesh.comm,
+            )
+            if is_netgen:
+                fmesh.netgen_mesh = ngmeshes[j]
+                fmesh.netgen_flags = netgen_flags
+                level, remainder = divmod(j, refinements_per_level)
+                if remainder == 0:
+                    fmesh = _curve_netgen_mesh(fmesh, degree[level], cg_field=cg_field)
+            meshes.append(fmesh)
 
-    meshes = [mesh]
-    for rdm in dms[1:]:
-        fmesh = mesh_builder(
-            rdm,
-            dim=mesh.geometric_dimension,
-            distribution_parameters=parameters,
-            reorder=reorder,
-            comm=mesh.comm,
-        )
-        meshes.append(fmesh)
+        with op3.mpi.temp_internal_comm(mesh.comm) as icomm:
+            num_halo_cells = icomm.allreduce(
+                sum(m.cells.local_size - m.cells.owned.local_size for m in meshes[start:])
+            )
+        if not num_halo_cells:
+            lgmaps = [None] * len(dms)
+        for j, source_points in enumerate(points):
+            level = Fraction(start + j + 1, refinements_per_level)
+            fine_to_coarse_points[level] = impl.overlapped_fine_to_coarse_points(
+                meshes[start + j], meshes[start + j + 1], source_points, lgmaps[j], lgmaps[j + 1])
 
-    with op3.mpi.temp_internal_comm(meshes[0].comm) as icomm:
-        num_halo_cells = icomm.allreduce(
-            sum(m.cells.local_size - m.cells.owned.local_size for m in meshes)
-        )
-    if num_halo_cells == 0:
-        lgmaps = [None] * len(dms)
-
-    if is_netgen:
-        for i in range(1, len(meshes)):
-            meshes[i].netgen_mesh = ngmeshes[i]
-            meshes[i].netgen_flags = netgen_flags
-            level, remainder = divmod(i, refinements_per_level)
-            if remainder == 0:
-                meshes[i] = _curve_netgen_mesh(meshes[i], degree[level], cg_field=cg_field)
+        if redistribute_level:
+            meshes[-1] = firedrake.Submesh(meshes[-1], redistribute=True)
+            if is_netgen:
+                meshes[-1].netgen_mesh = ngmeshes[-1]
+                meshes[-1].netgen_flags = netgen_flags
+        dms.clear()
 
     for i, m in enumerate(meshes):
         # Firedrake counts multigrid levels, PETSc counts refinements
         m.topology_dm.setRefineLevel(i)
 
-    fine_to_coarse_points = {
-        Fraction(i+1, refinements_per_level): impl.overlapped_fine_to_coarse_points(
-            meshes[i], meshes[i+1], points[i], lgmaps[i], lgmaps[i+1])
-        for i in range(len(points))
-    }
     return HierarchyBase(meshes, refinements_per_level=refinements_per_level,
-                         nested=nested, fine_to_coarse_points=fine_to_coarse_points)
+                         nested=nested, fine_to_coarse_points=fine_to_coarse_points,
+                         redistribute=redistribute)
 
 
 def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
@@ -431,6 +468,9 @@ def ExtrudedMeshHierarchy(base_hierarchy: HierarchyBase,
         raise ValueError(f"Expecting a HierarchyBase, not a {type(base_hierarchy)!r}")
     if any(m.extruded for m in base_hierarchy):
         raise ValueError("Meshes in base hierarchy must not be extruded")
+
+    if base_hierarchy._original_meshes:
+        raise NotImplementedError("Extrusion requires local cell maps. Build the base hierarchy with redistribute=False.")
 
     if layers is None:
         if base_layer == -1:
@@ -693,6 +733,8 @@ def SubmeshHierarchy(parent_hierarchy: HierarchyBase,
     facet cover it. `prolong` and `restrict` raise `NotImplementedError`
     when a fine node lies only on facets without a parent.
     """
+    if parent_hierarchy._original_meshes:
+        raise NotImplementedError("SubmeshHierarchy requires local point maps. Build the parent hierarchy with redistribute=False.")
     meshes = [firedrake.Submesh(mesh,
                                 subdim=subdim, subdomain_id=subdomain_id,
                                 label_name=label_name, name=name,

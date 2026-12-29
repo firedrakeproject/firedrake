@@ -170,6 +170,11 @@ class AbstractMeshTopology(abc.ABC):
         self.sfXB = sfXB
         r"The PETSc SF that pushes the global point number slab [0, NX) to input (naive) plex."
         self.submesh_parent = submesh_parent
+        self.submesh_point_sf = None
+        if submesh_parent is not None and self._distribution_parameters["partition"]:
+            # DMPlex discards the subpoint IS when it redistributes the mesh.
+            self.submesh_point_sf = submesh_parent._make_submesh_point_sf(topology_dm)
+            topology_dm.removeLabel("firedrake_is_ghost")
         self.sfBC_orig = None
         # User comm
         self.user_comm = comm
@@ -179,6 +184,8 @@ class AbstractMeshTopology(abc.ABC):
 
         if self.comm.size > 1:
             self._add_overlap()
+        if self.submesh_point_sf is not None and self.sfBC:
+            self.submesh_point_sf = self.submesh_point_sf.compose(self.sfBC)
         if self.sfXB is not None:
             self.sfXC = sfXB.compose(self.sfBC) if self.sfBC else self.sfXB
         dmcommon.label_facets(self.topology_dm)  # this is there twice, why?
@@ -1392,6 +1399,30 @@ class AbstractMeshTopology(abc.ABC):
         if self._is_submesh_inheriting_parent_orientation:
             assert dim == self.cell_label, \
                 "Only cell closures of submeshes are supported"
+            if self.submesh_point_sf is not None:
+                # Transfer the ordered closures in a common numbering. PETSc
+                # encodes the global number i of a ghost point as -(i + 1).
+                parent = self.submesh_parent
+                numbers = parent.topology_dm.createPointNumbering().indices
+                numbers = np.where(numbers < 0, -(numbers + 1), numbers)
+                local = np.empty(self.num_points, dtype=IntType)
+                unit, _ = op3.dtypes.get_mpi_dtype(numbers.dtype)
+                sf = self.submesh_point_sf
+                sf.bcastBegin(unit, numbers, local, MPI.REPLACE)
+                sf.bcastEnd(unit, numbers, local, MPI.REPLACE)
+
+                # Cells form the first stratum of both plexes.
+                _, leaves, roots = sf.getGraph()
+                cells = leaves < self.num_cells()
+                cell_sf = PETSc.SF().create(comm=self.comm)
+                cell_sf.setGraph(parent.num_cells(), leaves[cells], roots[cells])
+                closures = numbers[parent._flat_dm_closures_oriented(dim)]
+                result = np.empty((self.num_cells(), closures.shape[1]), dtype=IntType)
+                unit, _ = op3.dtypes.get_mpi_dtype(numbers.dtype, closures.shape[1])
+                cell_sf.bcastBegin(unit, closures, result, MPI.REPLACE)
+                cell_sf.bcastEnd(unit, closures, result, MPI.REPLACE)
+                lgmap = PETSc.LGMap().create(local, comm=self.comm)
+                return lgmap.applyInverse(result.ravel()).reshape(result.shape)
             topology = FIAT.ufc_cell(self.ufl_cell()).get_topology()
             entity_per_cell = np.zeros(len(topology), dtype=IntType)
             for d, ents in topology.items():
@@ -1739,6 +1770,12 @@ class AbstractMeshTopology(abc.ABC):
         else:
             return op3.StarForest(self.topology_dm.getPointSF(), self.comm)
 
+    @cached_property_until_topology_changes
+    def has_empty_rank(self) -> bool:
+        """Return whether a rank owns no cells."""
+        with temp_internal_comm(self.comm) as icomm:
+            return icomm.allreduce(self.cells.owned.local_size == 0, op=MPI.LOR)
+
     @property
     def topology(self):
         """Return the underlying mesh topology object."""
@@ -1901,6 +1938,57 @@ class AbstractMeshTopology(abc.ABC):
         return self
 
     # submesh
+
+    def _make_submesh_point_sf(self, subplex: PETSc.DMPlex) -> PETSc.SF:
+        """Map each subpoint to the owner of its parent point.
+
+        Parameters
+        ----------
+        subplex : petsc4py.PETSc.DMPlex
+            The submesh before redistribution.
+
+        Returns
+        -------
+        petsc4py.PETSc.SF
+            The star forest from parent points to subpoints.
+        """
+        owners = np.empty((self.num_points, 2), dtype=IntType)
+        owners[:, 0] = self.comm.rank
+        owners[:, 1] = np.arange(self.num_points)
+        _, ghosts, remote = self.point_sf.sf.getGraph()
+        owners[ghosts] = remote
+        sf = PETSc.SF().create(comm=self.comm)
+        sf.setGraph(self.num_points, None, owners[subplex.getSubpointIS().indices])
+        return sf
+
+    @cached_method()
+    def _ancestor_point_sf(self, ancestor: AbstractMeshTopology) -> PETSc.SF:
+        """Map owned points to their owners on an ancestor mesh.
+
+        Parameters
+        ----------
+        ancestor : firedrake.mesh.topology.AbstractMeshTopology
+            The common ancestor of the two meshes.
+
+        Returns
+        -------
+        petsc4py.PETSc.SF
+            The star forest with one leaf per owned point.
+        """
+        owned = self._new_to_old_point_numbering[:self.num_owned_points]
+        remote = np.empty((owned.size, 2), dtype=IntType)
+        # A submesh can use a subcommunicator. Number all ranks in the
+        # communicator of the ancestor so that the maps can be composed.
+        remote[:, 0] = ancestor.comm.rank
+        remote[:, 1] = owned
+        sf = PETSc.SF().create(comm=ancestor.comm)
+        sf.setGraph(self.num_points, owned, remote)
+        for mesh in self.submesh_ancestors[:self.submesh_ancestors.index(ancestor)]:
+            points = mesh.submesh_point_sf
+            if points is None:
+                points = mesh.submesh_parent._make_submesh_point_sf(mesh.topology_dm)
+            sf = points.compose(sf)
+        return sf
 
     @cached_property
     def submesh_ancestors(self):
@@ -2697,6 +2785,11 @@ class MeshTopology(AbstractMeshTopology):
 
     @cached_property
     def _submesh_to_parent_plex_index_map(self) -> npt.NDArray[np.integer[Any]]:
+        if self.submesh_point_sf is not None:
+            raise NotImplementedError(
+                "Assembly and interpolation across a redistributed submesh and its parent "
+                "require local entity maps. Use Function.assign to transfer data."
+            )
         return self.topology_dm.getSubpointIS().indices
 
     @cached_property

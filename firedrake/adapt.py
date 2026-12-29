@@ -17,7 +17,7 @@ from firedrake.utils import IntType
 from firedrake.function import Function
 from firedrake.functionspace import FunctionSpace, TensorFunctionSpace
 from firedrake.logging import RED, warning
-from firedrake.mesh import Mesh, DISTRIBUTION_PARAMETERS_NOOP
+from firedrake.mesh import Mesh, MeshGeometry, Submesh, DISTRIBUTION_PARAMETERS_NOOP
 from firedrake.netgen import _snap_to_netgen, _curve_netgen_mesh
 from firedrake.petsc import PETSc
 from firedrake.solving_utils import _SNESContext
@@ -84,7 +84,7 @@ def _copy_adaptive_refinement_metadata(source_mesh, target_mesh):
     target_mesh._tolerance = source_mesh.tolerance
 
 
-def refine_marked_elements(mesh, cell_marker):
+def refine_marked_elements(mesh: MeshGeometry, cell_marker: Function, redistribute: bool = True) -> MeshGeometry:
     """Adaptively refine a mesh using a DG0 marking function.
 
     Positive integer marker values request repeated refinement of the
@@ -99,13 +99,14 @@ def refine_marked_elements(mesh, cell_marker):
     cell_marker : firedrake.function.Function
         A DG0 :class:`~firedrake.function.Function` on ``mesh``: cells with a
         positive value ``n`` are refined ``n`` times.
+    redistribute : bool
+        Whether to redistribute the refined mesh if a rank owns no cells.
 
     Returns
     -------
     firedrake.mesh.geometry.MeshGeometry
-        The adaptively refined mesh, with ``_adaptive_parent`` set to
-        ``mesh`` and ``_adaptive_fine_to_coarse_points`` set to the DMPlex
-        point of ``mesh`` that each of its DMPlex points was refined from.
+        The refined mesh. The refinement map relates its points before
+        redistribution to the points of ``mesh``.
     """
     with cell_marker.dat.vec_ro as v:
         _, num_refinements = v.max()
@@ -154,9 +155,14 @@ def refine_marked_elements(mesh, cell_marker):
             final_mesh = _curve_netgen_mesh(final_mesh, coordinates.ufl_element().degree(),
                                             cg_field=not coordinates.finat_element.is_dg())
 
+    _copy_adaptive_refinement_metadata(mesh, final_mesh)
+    if redistribute and final_mesh.has_empty_rank:
+        final_mesh = Submesh(final_mesh, name=final_mesh.name, redistribute=True)
+        if is_netgen:
+            final_mesh.netgen_mesh = ngmesh
+            final_mesh.netgen_flags = mesh.netgen_flags
     final_mesh._adaptive_parent = mesh
     final_mesh._adaptive_fine_to_coarse_points = fine_to_coarse_points
-    _copy_adaptive_refinement_metadata(mesh, final_mesh)
     return final_mesh
 
 
