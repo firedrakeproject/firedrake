@@ -12,7 +12,6 @@ import loopy as lp
 import pymbolic as pym
 
 import gem
-import gem.impero_utils as impero_utils
 
 import ufl
 import tsfc
@@ -20,6 +19,7 @@ import pyop3 as op3
 
 import tsfc.kernel_interface.firedrake_loopy as firedrake_interface
 
+from tsfc import impero_utils
 from tsfc.loopy import generate as generate_loopy
 from tsfc import fem, ufl_utils, spectral
 from tsfc.driver import TSFCIntegralDataInfo, compile_expression_dual_evaluation

@@ -11,8 +11,7 @@ import ufl
 from FIAT.orientation_utils import Orientation as FIATOrientation
 from FIAT.reference_element import Hypercube, Simplex, UFCSimplex, make_affine_mapping
 from FIAT.reference_element import TensorProductCell
-from finat.physically_mapped import (NeedsCoordinateMappingElement,
-                                     PhysicalGeometry)
+from finat.physically_mapped import PhysicalGeometry
 from finat.point_set import PointSet, PointSingleton
 from finat.quadrature import make_quadrature
 from finat.element_factory import as_fiat_cell, create_element
@@ -329,7 +328,7 @@ def needs_coordinate_mapping(element):
     if element.family() == 'Real':
         return False
     else:
-        return isinstance(create_element(element), NeedsCoordinateMappingElement)
+        return create_element(element).needs_coordinate_mapping
 
 
 @serial_cache(hashkey=lambda *args: args)

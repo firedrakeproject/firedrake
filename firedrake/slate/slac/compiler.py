@@ -20,7 +20,7 @@ from firedrake import tsfc_interface
 from firedrake.logging import logger
 from firedrake.parameters import parameters
 from firedrake.utils import complex_mode
-from gem import impero_utils
+from tsfc import impero_utils
 from itertools import chain
 
 from pyop3.mpi import COMM_WORLD

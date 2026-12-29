@@ -9,8 +9,9 @@ from gem.optimise import delta_elimination as _delta_elimination
 from gem.optimise import replace_division, unroll_indexsum
 from gem.refactorise import ATOMIC, COMPOUND, OTHER, MonomialSum, collect_monomials
 from gem.unconcatenate import unconcatenate
-from gem.coffee import optimise_monomial_sum
 from gem.utils import groupby
+
+from tsfc.coffee import optimise_monomial_sum
 
 
 Integral = namedtuple('Integral', ['expression',

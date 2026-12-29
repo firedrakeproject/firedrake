@@ -9,7 +9,6 @@ from ufl.utils.sequences import max_degree
 from ufl.domain import extract_unique_domain
 
 import gem
-import gem.impero_utils as impero_utils
 import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
@@ -19,7 +18,7 @@ from gem.node import traversal
 from gem.optimise import constant_fold_zero
 from gem.optimise import remove_componenttensors as prune
 from numpy import asarray
-from tsfc import fem
+from tsfc import fem, impero_utils
 from finat.element_factory import as_fiat_cell, create_element
 from finat.ufl import MixedElement
 from tsfc.kernel_interface import KernelInterface

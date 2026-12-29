@@ -7,7 +7,7 @@ import numpy
 from functools import singledispatch
 from collections import defaultdict, OrderedDict
 
-from gem import gem, impero as imp
+from gem import gem
 from gem.node import Memoizer
 
 import islpy as isl
@@ -18,6 +18,7 @@ from loopy.symbolic import SubArrayRef
 
 from pytools import UniqueNameGenerator
 
+from tsfc import impero as imp
 from tsfc.parameters import is_complex
 
 from contextlib import contextmanager

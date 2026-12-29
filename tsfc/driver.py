@@ -3,7 +3,6 @@ import time
 import sys
 from itertools import chain
 import numpy
-from finat.physically_mapped import NeedsCoordinateMappingElement
 
 import ufl
 from ufl.algorithms import extract_coefficients
@@ -13,7 +12,7 @@ from ufl.classes import Form, GeometricQuantity
 from ufl.domain import extract_unique_domain, extract_domains
 
 import gem
-import gem.impero_utils as impero_utils
+from tsfc import impero_utils
 from gem.unconcatenate import unconcatenate
 
 import finat
@@ -339,7 +338,7 @@ def compile_expression_dual_evaluation(expression, ufl_element, *,
 
     # Get the gem expression for dual evaluation and corresponding basis
     # indices needed for compilation of the expression
-    if isinstance(to_element, NeedsCoordinateMappingElement):
+    if to_element.needs_coordinate_mapping:
         ctx = fem.PointSetContext(**kernel_cfg)
         mt = analyse_modified_terminal(ufl.Coefficient(dual_arg.ufl_function_space().dual()))
         coordinate_mapping = fem.CoordinateMapping(mt, ctx)

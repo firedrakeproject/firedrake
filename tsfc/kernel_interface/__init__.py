@@ -1,6 +1,25 @@
 from abc import ABCMeta, abstractmethod, abstractproperty
 
-from gem.utils import make_proxy_class
+
+def make_proxy_class(name, cls):
+    """Constructs a proxy class for a given class.
+
+    :arg name: name of the new proxy class
+    :arg cls: the wrapee class to create a proxy for
+    """
+    def __init__(self, wrapee):
+        self._wrapee = wrapee
+
+    def make_proxy_property(name):
+        def getter(self):
+            return getattr(self._wrapee, name)
+        return property(getter)
+
+    dct = {'__init__': __init__}
+    for attr in dir(cls):
+        if not attr.startswith('_'):
+            dct[attr] = make_proxy_property(attr)
+    return type(name, (), dct)
 
 
 class KernelInterface(metaclass=ABCMeta):
