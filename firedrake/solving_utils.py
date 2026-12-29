@@ -811,17 +811,6 @@ class _SNESContext:
         ctx.set_nullspace(ctx._near_nullspace, ises, transpose=False, near=True)
 
     @staticmethod
-    def create_operators(ksp):
-        dm = ksp.getDM()
-        ctx = dmhooks.get_appctx(dm)
-        A = ctx._jac.petscmat
-        if ctx.Jp is None:
-            return A
-
-        P = ctx._pjac.petscmat
-        return A, P
-
-    @staticmethod
     def compute_operators(ksp, J, P):
         r"""Form the Jacobian for this problem
 
