@@ -132,8 +132,6 @@ class Return(Terminal):
     __front__ = ('variable', 'expression')
 
     def __init__(self, variable, expression):
-        assert set(variable.free_indices) >= set(expression.free_indices)
-
         self.variable = variable
         self.expression = expression
 

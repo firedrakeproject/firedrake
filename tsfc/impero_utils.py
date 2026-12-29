@@ -71,7 +71,7 @@ def compile_gem(assignments, prefix_ordering, scalar_type, remove_zeros=False,
     indices = list(collections.OrderedDict.fromkeys(chain.from_iterable(
         node.index_ordering()
         for node in traversal(expressions)
-        if isinstance(node, (gem.Indexed, gem.FlexiblyIndexed))
+        if isinstance(node, gem.Indexed)
     )))
 
     # Build ordered index map
@@ -273,6 +273,8 @@ def place_declarations(tree, temporaries, get_indices):
                 # If all references are within this block, then this
                 # block is the right place to declare the temporary.
                 assert loop_indices == get_indices(e)[:len(loop_indices)]
+                if isinstance(e, gem.Index) and e.count == 262:
+                    breakpoint()
                 indices[e] = get_indices(e)[len(loop_indices):]
                 # Remove expression from the ``refcount`` so it will
                 # not be declared again.
@@ -491,6 +493,11 @@ def temp_refcount(temporaries, op):
 @singledispatch
 def _assign_dtype(expression, self):
     return set.union(*map(self, expression.children))
+
+
+@_assign_dtype.register
+def _(ii: gem.MultiIndex, self, /):
+    return {gem.uint_type}
 
 
 @_assign_dtype.register(gem.Terminal)

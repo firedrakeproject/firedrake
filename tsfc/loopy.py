@@ -56,16 +56,7 @@ class LoopyContext:
         self.temporaries = {}  # mapping from gem expr to loopy temporary variable
 
     def fetch_multiindex(self, multiindex):
-        indices = []
-        for index in multiindex:
-            if isinstance(index, gem.Index):
-                indices.append(self.active_indices[index])
-            elif isinstance(index, gem.VariableIndex):
-                indices.append(expression(index.expression, self))
-            else:
-                assert isinstance(index, int)
-                indices.append(index)
-        return tuple(indices)
+        return tuple(expression(i, self) for i in multiindex)
 
     # Generate index from gem multiindex
     def gem_to_pym_multiindex(self, multiindex):
@@ -392,6 +383,17 @@ def _expression_failure(expr, ctx):
     raise expr.exception
 
 
+# TODO: unnecessary type
+@_expression.register(gem.VariableIndex)
+def _(vi, ctx):
+    return expression(vi.expression, ctx)
+
+
+@_expression.register(gem.Index)
+def _(index, ctx):
+    return ctx.active_indices[index]
+
+
 @_expression.register(gem.Product)
 def _expression_product(expr, ctx):
     return p.Product(tuple(expression(c, ctx) for c in expr.children))
@@ -543,25 +545,6 @@ def _expression_indexed(expr, ctx):
         rank = var.index + rank
         var = var.aggregate
     return p.Subscript(var, rank)
-
-
-@_expression.register(gem.FlexiblyIndexed)
-def _expression_flexiblyindexed(expr, ctx):
-    var = expression(expr.children[0], ctx)
-
-    rank = []
-    for off, idxs in expr.dim2idxs:
-        rank_ = [expression(off, ctx)]
-        for index, stride in idxs:
-            if isinstance(index, gem.Index):
-                rank_.append(p.Product((ctx.active_indices[index], expression(stride, ctx))))
-            elif isinstance(index, gem.VariableIndex):
-                rank_.append(p.Product((expression(index.expression, ctx), expression(stride, ctx))))
-            else:
-                raise ValueError(f"Expecting Index or VariableIndex, not {type(index)}")
-        rank.append(p.Sum(tuple(rank_)))
-
-    return p.Subscript(var, tuple(rank))
 
 
 @_expression.register(Integral)
