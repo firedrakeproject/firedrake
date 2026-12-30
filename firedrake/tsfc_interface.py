@@ -210,7 +210,7 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
 
     Returns
     -------
-    tuple of SplitKernel
+    tuple[SplitKernel, ...]
         A tuple of split kernels, each of which contains the local indices and
         the TSFC kernel information for one form component.
 
@@ -254,6 +254,19 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
             # and that component doesn't actually appear in the form then we
             # have an empty form, which we should not attempt to assemble.
             continue
+        if isinstance(f, Form) and any(i.ufl_domain().extruded for i in f.integrals_by_type("interior_facet")):
+            # Compile separate kernels because vertical and horizontal facets
+            # use different quadrature rules.
+            integrals = []
+            for integral in f.integrals():
+                kind = integral.integral_type()
+                subsets = integral.ufl_domain().topology._entity_subset_names(kind)
+                if len(subsets) == 1:
+                    integrals.append(integral)
+                else:
+                    integrals.extend(integral.reconstruct(integral_type=subset) for subset in subsets)
+            f = Form(integrals)
+
         # Map local domain/coefficient/constant numbers (as seen inside the
         # compiler) to the global coefficient/constant numbers
         meshes = extract_domains(f)

@@ -465,3 +465,19 @@ def test_indexed_dat_write_writes_indexed_entries(index):
     dat[index].data_wo = value
     expected[index] = value
     assert np.array_equal(dat.data_ro, expected)
+
+
+def test_from_components_owned_before_ghosts() -> None:
+    # Each component of the root axis has owned entries followed by ghost entries.
+    a = op3.AxisComponent([op3.AxisComponentRegion(2, "owned"), op3.AxisComponentRegion(1, "ghost")], "a")
+    b = op3.AxisComponent([op3.AxisComponentRegion(1, "owned"), op3.AxisComponentRegion(2, "ghost")], "b")
+    root_axes = op3.AxisTree(op3.Axis([a, b], "root"))
+    dat_a = op3.Dat(op3.AxisTree.from_iterable([3, 2]), data=np.arange(6))
+    dat_b = op3.Dat(op3.AxisTree.from_iterable([3, 2]), data=np.arange(6, 12))
+
+    dat = op3.Dat.from_components(root_axes, [dat_a, dat_b])
+
+    owned = [[0, 1], [2, 3], [6, 7]]
+    ghosts = [[4, 5], [8, 9], [10, 11]]
+    assert np.array_equal(dat.data_ro, owned)
+    assert np.array_equal(dat.data_ro_with_halos, owned + ghosts)

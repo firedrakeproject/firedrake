@@ -34,7 +34,7 @@ from pyop3.cache import cached_method
 from pyop3.dtypes import IntType
 from pyop3.exceptions import Pyop3Exception
 from pyop3.expr.base import Terminal
-from pyop3.index_tree import ScalarIndex
+from pyop3.index_tree import AffineSliceComponent, ScalarIndex, Slice
 from pyop3.mpi import collective
 from pyop3.utils import (
     deprecated,
@@ -293,6 +293,46 @@ class Dat(Tensor):
     def from_sequence(cls, sequence: Sequence, dtype, **kwargs) -> Dat:
         array = np.asarray(sequence, dtype=dtype)
         return cls.from_array(array, **kwargs)
+
+    @classmethod
+    def from_components(cls, root_axes: AxisTree, dats: Sequence[Dat], **kwargs: typing.Any) -> Dat:
+        """Return a dat whose root components hold the entries of ``dats``, in order.
+
+        Parameters
+        ----------
+        root_axes : pyop3.AxisTree
+            The root axis with one component per input dat.
+        dats : collections.abc.Sequence[pyop3.Dat]
+            The input dats in component order. They must have the same data
+            type and the same shape below their root axes.
+        **kwargs
+            Additional arguments for the new dat.
+
+        Returns
+        -------
+        pyop3.Dat
+            The combined dat with all owned entries before the ghost entries.
+        """
+        root = root_axes.root
+        if not dats or len(dats) != len(root.components):
+            raise ValueError("Expected one dat per root component")
+        # Reuse the same axes below each component so that pyop3 can infer
+        # the block shape even when the input axes have different labels.
+        first = dats[0].axes
+        subtree = first.subtree({first.root.label: first.root.component.label})
+        axes = root_axes
+        for component, dat in zip(root.components, dats, strict=True):
+            if dat.dtype != dats[0].dtype or dat.axes.block_shape != first.block_shape:
+                raise ValueError("The dats must have the same dtype and block shape")
+            if dat.axes.root.local_size != component.local_size:
+                raise ValueError(f"The dat for component {component.label!r} has the wrong size")
+            axes = axes.add_subtree({root.label: component.label}, subtree)
+
+        data = np.empty(axes.buffer_size(include_ghosts=True), dtype=dats[0].dtype)
+        for component, dat in zip(root.components, dats, strict=True):
+            component_axes = axes[Slice(root.label, [AffineSliceComponent(component.label)])]
+            data[component_axes.buffer_slice(include_ghosts=True)] = dat.data_ro_with_halos.reshape(-1)
+        return cls(axes, data=data, **kwargs)
 
     # }}}
 

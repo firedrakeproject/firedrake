@@ -429,53 +429,67 @@ class AbstractMeshTopology(abc.ABC):
             else:
                 return self._entity_axes(dim=stratum)
 
+    def _entity_subset_names(self, name: str) -> tuple[str, ...]:
+        """Return the disjoint subsets that make up an entity set.
+
+        Parameters
+        ----------
+        name : str
+            The name of the entity set.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The names of the subsets in the order of the axis components.
+        """
+        if self.extruded and name == "interior_facet":
+            return ("interior_facet_vert", "interior_facet_horiz")
+        return (name,)
+
     @cached_method_until_topology_changes()
-    def _entity_axes_by_name(self, name: str):
+    def _entity_axes_by_name(self, name: str) -> op3.IndexedAxisTree:
+        """Return the axes of a named entity set.
+
+        Parameters
+        ----------
+        name : str
+            The name of the entity set.
+
+        Returns
+        -------
+        pyop3.IndexedAxisTree
+            The subset of the mesh points that belongs to the entity set.
+        """
         if name == "cell":
-            # NOTE: not sure this is necessary
             cell_slice = op3.Slice(self._uid, op3.atom(self.cell_label))
-            # return self.points[op3.atom(self.cell_label)]
             return self.points[cell_slice]
 
-        match name:
-            case "exterior_facet":
-                if self.extruded:
-                    # TODO: arguably over fussy
-                    raise TypeError(
-                        "Cannot use 'exterior_facets' for extruded meshes, use 'exterior_facets_vert', "
-                        "'exterior_facets_top' or 'exterior_facets_bottom' instead"
-                    )
-                else:
-                    numbering_sec = self._dm_to_entity_numbering_sec(stratum=self.dimension-1)
-                    label = self.facet_label
+        if name == "exterior_facet" and self.extruded:
+            raise TypeError(
+                "Cannot use 'exterior_facets' for extruded meshes, use 'exterior_facets_vert', "
+                "'exterior_facets_top' or 'exterior_facets_bottom' instead"
+            )
 
-            case "interior_facet":
-                if self.extruded:
-                    # TODO: arguably over fussy
-                    raise TypeError(
-                        "Cannot use 'interior_facets' for extruded meshes, use 'interior_facets_vert', "
-                        "'interior_facets_horiz'"
-                    )
-                else:
-                    numbering_sec = self._dm_to_entity_numbering_sec(stratum=self.dimension-1)
-                    label = self.facet_label
-
-            case "exterior_facet_top" | "exterior_facet_bottom" | "interior_facet_horiz":
+        subsets = []
+        for subset_name in self._entity_subset_names(name):
+            if subset_name in ("exterior_facet", "interior_facet"):
+                numbering_sec = self._dm_to_entity_numbering_sec(stratum=self.dimension-1)
+                label = self.facet_label
+            elif subset_name in ("exterior_facet_top", "exterior_facet_bottom", "interior_facet_horiz"):
                 numbering_sec = self._dm_to_entity_numbering_sec("facet_horiz")
                 label = self.facet_horiz_label
-
-            case "exterior_facet_vert" | "interior_facet_vert":
+            elif subset_name in ("exterior_facet_vert", "interior_facet_vert"):
                 numbering_sec = self._dm_to_entity_numbering_sec("facet_vert")
                 label = self.facet_vert_label
+            else:
+                raise ValueError(f"Unknown entity set {subset_name!r}")
 
-            case _:
-                raise AssertionError
-
-        dm_idxs = self._entity_dm_indices(name)
-        subset_indices = dmcommon.section_offsets(numbering_sec, dm_idxs, sort=True)
-        subset_dat = op3.Dat.from_array(subset_indices, comm=self.comm)
-        subset = op3.Slice(self._uid, [op3.SubsetSliceComponent(label, subset_dat)], label=name)
-        return self.points[subset]
+            dm_idxs = self._entity_dm_indices(subset_name)
+            subset_indices = dmcommon.section_offsets(numbering_sec, dm_idxs, sort=True)
+            subset_dat = op3.Dat.from_array(subset_indices, comm=self.comm)
+            component = subset_name if subset_name != name else None
+            subsets.append(op3.SubsetSliceComponent(label, subset_dat, label=component))
+        return self.points[op3.Slice(self._uid, subsets, label=name)]
 
     @cached_property_until_topology_changes
     def cells(self) -> op3.IndexedAxisTree:
@@ -586,6 +600,22 @@ class AbstractMeshTopology(abc.ABC):
         return idxs
 
     def _entity_dm_indices_by_name(self, name: str) -> np.ndarray | slice:
+        """Return the DM points of a named entity set.
+
+        Parameters
+        ----------
+        name : str
+            The name of the entity set.
+
+        Returns
+        -------
+        numpy.ndarray | slice
+            The indices of the points in DM order.
+        """
+        subsets = self._entity_subset_names(name)
+        if len(subsets) > 1:
+            return np.sort(np.concatenate([self._entity_dm_indices(subset) for subset in subsets]))
+
         match name:
             case "cell":
                 return self._entity_dm_indices(stratum=self.dimension)
