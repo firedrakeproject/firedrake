@@ -13,10 +13,12 @@ of the patch but not pressures.
 .. figure:: vanka.svg
    :align: center
 
-In practice, we arrive at mesh-independent multigrid convergence using these relaxation.
+In practice, we arrive at mesh-independent multigrid convergence using this relaxation.
 We can construct Vanka patches either through :class:`.PatchPC`, in which the bilinear form
-is assembled on each vertex patch, or through :class:`.ASMVankaPC`, in which the patch
+is assembled on each vertex patch, or through PCTINYASM_, in which the patch
 operators are extracted from the globally assembled stiffness matrix.
+
+.. _PCTINYASM: https://petsc.org/main/manualpages/PC/PCTINYASM/
 
 We start by importing firedrake and setting up a :func:`.MeshHierarchy` and the
 exact solution and forcing data. Crucially, the meshes must have an overlapping
@@ -110,28 +112,25 @@ matrix to be assembled.  These are quite similar to the options used in
            "pc_patch_precompute_element_tensors": None}},
       mat_type="matfree")
 
-:class:`.ASMStarPC`, on the other hand, does no re-discretization, but extracts the
+PCTINYASM_, on the other hand, does no re-discretization, but extracts the
 patch operators for each patch from the already-assembled global stiffness matrix.
 
 .. code-block:: python
 
   asm_relax = mg_params(
-      {"pc_type": "python",
-       "pc_python_type": "firedrake.ASMVankaPC",
-       "pc_vanka_construct_dim": 0,
-       "pc_vanka_exclude_subspaces": 1,
-       "pc_vanka_backend": "tinyasm"
-       })
+      {"pc_type": "tinyasm",
+       "pc_asm_construct_type": "vanka",
+       "pc_asm_construct_dim": 0,
+       "pc_asm_exclude_subspaces": 1})
 
-The ``tinyasm`` backend uses LAPACK to invert all the patch operators.  If this option
-is not specified, PETSc's ASM framework will set up a small KSP for each patch.
+PCTINYASM_ computes and stores the dense inverse of each patch matrix.
+By default, `PCASM <https://petsc.org/main/manualpages/PC/PCASM/>`__ will set up a small KSP for each patch.
 This can be useful when the patches become larger and one wants to use a sparse
 direct or Krylov method on each one.
 
-Now, for each parameter choice, we report the iteration count for the Poisson problem
-over a range of polynomial degrees.  We see that the Jacobi relaxation leads to growth
-in iteration count, while both :class:`.PatchPC` and :class:`.ASMStarPC` do not.  Mathematically, the two
-latter options do the same operations, just via different code paths.
+Now, for each parameter choice, we report the iteration count for the Stokes problem
+over a range of mesh levels.  Mathematically, :class:`.PatchPC` and PCTINYASM_
+do the same operations, just via different code paths.
 
 .. code-block:: python
 

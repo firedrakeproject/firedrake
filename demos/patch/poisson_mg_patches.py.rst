@@ -121,24 +121,26 @@ in dense format.
           "sub_pc_type": "lu"}},
       mat_type="matfree")
 
-:class:`.ASMStarPC`, on the other hand, does no re-discretization, but extracts the
+PCTINYASM_ and PCASM_, on the other hand, do no re-discretization, but extract the
 submatrices for each patch from the already-assembled global stiffness matrix.
 
-The `"tinyasm"` backend uses LAPACK to invert all the patch operators, which is ideal
+.. _PCTINYASM: https://petsc.org/main/manualpages/PC/PCTINYASM/
+.. _PCASM: https://petsc.org/main/manualpages/PC/PCASM/
+
+PCTINYASM_ computes and stores the dense inverse of each patch matrix, which is ideal
 for low-order discretizations:
 
 .. code-block:: python
 
   tinyasm_relax = mg_params({
-      "pc_type": "python",
-      "pc_python_type": "firedrake.ASMStarPC",
-      "pc_star_backend": "tinyasm"})
+      "pc_type": "tinyasm",
+      "pc_asm_construct_type": "star"})
 
-If the backend option is not specified, PETSc's ASM framework will set up a KSP for each patch.
+By default, PCASM_ will set up a KSP for each patch.
 This can be useful when the patches become larger and one wants to use a sparse
 direct solver or a Krylov iteration on each one.
 
-Moreover, the option `"use_coloring"` applies a mesh coloring to combine
+Moreover, the option ``pc_asm_use_coloring`` applies a mesh coloring to combine
 subsets of non-overlapping patches into sparse block-diagonal matrices. This
 results in a mathematically equivalent preconditioner, while reducing the
 overhead costs of calling the sparse factorization library many times.
@@ -146,13 +148,15 @@ overhead costs of calling the sparse factorization library many times.
 .. code-block:: python
 
   color_relax = mg_params({
-      "pc_type": "python",
-      "pc_python_type": "firedrake.ASMStarPC",
-      "pc_star_use_coloring": True})
+      "pc_type": "asm",
+      "pc_asm_construct_type": "star",
+      "pc_asm_use_coloring": True,
+      "sub_pc_type": "lu",
+      "sub_pc_factor_mat_ordering_type": "natural"})
 
 Now, for each parameter choice, we report the iteration count for the Poisson problem
 over a range of polynomial degrees.  We see that the Jacobi relaxation leads to growth
-in iteration count, while both :class:`.PatchPC` and :class:`.ASMStarPC` do not.  Mathematically, the two
+in iteration count, while :class:`.PatchPC`, PCTINYASM_ and PCASM_ do not.  Mathematically, the three
 latter options do the same operations, just via different code paths.
 
 .. code-block:: python
@@ -184,7 +188,7 @@ For Jacobi, we expect output such as
    7         19
 ======== ================
 
-While for either :class:`.PatchPC` or :class:`.ASMStarPC` (with dense inversion or with coloring + sparse factorization), we expect
+While for :class:`.PatchPC`, PCTINYASM_ (with dense inversion) or PCASM_ (with coloring + sparse factorization), we expect
 
 ======== ================
  Degree    Iterations
