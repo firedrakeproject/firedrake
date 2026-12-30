@@ -140,8 +140,7 @@ ENV PATH="$PETSC_DIR/$PETSC_ARCH/bin:$PATH"
 
 ENV HDF5_MPI=ON
 ENV MPICC=mpicc
-# -O2 breaks some complex-mode tests
-ENV CFLAGS="-O1 -mtune=generic" CPPFLAGS="-O1 -mtune=generic"
+ENV CFLAGS="-mtune=generic" CPPFLAGS="-mtune=generic"
 
 # Install Firedrake
 # - If installing 'main' then petsc4py and slepc4py are installed from source,
@@ -176,7 +175,7 @@ RUN git clone --branch ${BRANCH} \
     fi
 
 # Force '-mtune=generic' for JIT-ed code
-ENV PYOP3_EXTRA_CFLAGS=$CFLAGS
+ENV PYOP3_EXTRA_CFLAGS="-mtune=generic"
 
 # Run the smoke tests.
 RUN cd /opt/firedrake/ \

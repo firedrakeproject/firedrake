@@ -180,7 +180,6 @@ def _curve_netgen_mesh(mesh, order, cg_field=None):
     curved_mesh = firedrake.Mesh(coordinates,
                                  name=mesh.name,
                                  reorder=None,
-                                 perm_is=mesh._dm_renumbering,
                                  distribution_parameters=firedrake.mesh.DISTRIBUTION_PARAMETERS_NOOP,
                                  tolerance=mesh.tolerance,
                                  comm=mesh.comm)

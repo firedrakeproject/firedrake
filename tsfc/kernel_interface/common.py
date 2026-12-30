@@ -5,7 +5,7 @@ from functools import cached_property, reduce
 from itertools import chain, product
 import copy
 
-from ufl.algorithms.analysis import has_type
+from ufl.algorithms.analysis import extract_base_form_operators, has_type
 from ufl.classes import Cofunction, GeometricQuantity, Interpolate
 from ufl.finiteelement import AbstractFiniteElement
 from ufl.utils.sequences import max_degree
@@ -13,7 +13,6 @@ from ufl.domain import MeshSequence, extract_unique_domain
 from ufl.algorithms.apply_coefficient_split import CoefficientSplitter
 
 import gem
-import gem.impero_utils as impero_utils
 import petsctools
 import numpy
 from FIAT.reference_element import TensorProductCell
@@ -24,7 +23,7 @@ from gem.optimise import constant_fold_zero
 from gem.optimise import remove_componenttensors as prune
 from gem.unconcatenate import unconcatenate
 from numpy import asarray
-from tsfc import fem
+from tsfc import fem, impero_utils
 from tsfc.parameters import is_complex
 from tsfc.ufl_utils import preprocess_interpolate
 from finat.element_factory import as_fiat_cell, create_element
@@ -244,6 +243,7 @@ class KernelBuilderMixin:
         # Compile: ufl -> gem
         info = self.integral_data_info
         functions = [*info.arguments, self.coordinate(info.domain), *info.coefficients]
+        functions.extend(extract_base_form_operators(integrand))
         set_quad_rule(params, info.domain.ufl_cell(), info.integral_type, functions)
         quad_rule = params["quadrature_rule"]
         config = self.fem_config()

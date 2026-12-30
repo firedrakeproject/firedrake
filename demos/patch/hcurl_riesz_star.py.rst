@@ -2,7 +2,7 @@ Using patch relaxation for H(curl)
 ==================================
 
 Contributed by `Robert Kirby <https://sites.baylor.edu/robert_kirby/>`_
-and `Pablo Brubeck <https://www.maths.ox.ac.uk/people/pablo.brubeckmartinez/>`_.
+and `Pablo Brubeck <mailto:brubeck@protonmail.com>`_.
 
 Multigrid in H(div) and H(curl) also requires relaxation based on topological patches.
 Here, we demonstrate how to do this in the latter case.

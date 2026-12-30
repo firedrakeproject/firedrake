@@ -16,13 +16,15 @@ every line of a pull request, so each change should be easy to follow and easy t
 * Read nearby code and preserve Firedrake style. Reuse or extend existing logic and helpers,
   including UFL, FInAT, and PETSc functionality.
 * Fix bugs at their root cause, in the component where the cause is (PETSc, UFL, FIAT, or Firedrake).
+  Report upstream bugs with a minimal reproducer without downstream dependencies.
 * Do not branch on the cell type, polynomial degree, element family or number of processes. Use the
   abstraction that already handles all cases, including edge cases. This also applies to tests,
   and existing code that branches is not an example to follow.
 * Check each condition in one place, by its name: `mesh.extruded`, not `m.offset is None`.
 * Keep each pull request focused. Put unrelated refactors in a separate pull request.
-* Report or fix every bug that you find, also bugs outside the scope of your change. Open an issue
-  for each bug that you do not fix.
+* Fix the bugs that you find when the fix is obvious. Do not leave comments or workarounds that
+  read as bug reports. Flag unfixed bugs, including those outside the scope of the change, for the
+  human contributor to report in the pull request discussion or file as separate issues.
 * Read the signature of an API in the installed source before you call it.
 * Describe the current code in comments and docstrings, not earlier or rejected versions of it.
 
@@ -53,7 +55,7 @@ every line of a pull request, so each change should be easy to follow and easy t
 * Use the same terms in the names of functions, arguments and variables as in their docstrings and
   in the surrounding code. Use the existing PETSc, UFL, or FInAT term for a concept, not a new synonym.
 * Write numpydoc docstrings for new and changed functions outside tests. Use Sphinx-resolvable types
-  (**WRONG** `iterable, optional`, **RIGHT** `collections.abc.Iterable or None`).
+  (**WRONG** `iterable, optional`, **RIGHT** `collections.abc.Iterable | None`).
 * Add type hint annotations to new signatures outside tests.
 * Write comments and documentation in ASD-STE100: complete sentences, explicit `that` and `which`,
   no stacked nouns, and no dangling modifiers.

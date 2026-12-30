@@ -19,7 +19,7 @@ from firedrake.slate.slac.optimise import optimise
 from firedrake import tsfc_interface
 from firedrake.logging import info_green
 from firedrake.parameters import parameters
-from gem import impero_utils
+from tsfc import impero_utils
 from itertools import chain
 
 import pyop3 as op3

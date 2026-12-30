@@ -314,14 +314,18 @@ class FunctionMixin(FloatingType):
 
     def _applyUnary(self, f):
         dat = self.dat.data_ro
+        new = dat.copy()
         for i in range(len(dat)):
-            self.dat.data_wo[i] = f(dat[i])
+            new[i] = f(dat[i])
+        self.dat.data_wo[...] = new
 
     def _applyBinary(self, f, y):
         dat_s = self.dat.data_ro
         dat_y = y.dat.data_ro
+        new = dat_s.copy()
         for i in range(len(dat_s)):
-            self.dat.data_wo[i] = f(dat_s[i], dat_y[i])
+            new[i] = f(dat_s[i], dat_y[i])
+        self.dat.data_wo[...] = new
 
     def _ad_from_petsc(self, vec):
         with self.dat.vec_wo as self_v:

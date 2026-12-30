@@ -357,6 +357,20 @@ def test_reciprocal(mesh):
         assert np.allclose(r, d, rtol=1e-14)
 
 
+def test_diagonal_of_zero_block():
+    mesh = UnitIntervalMesh(3)
+    V = FunctionSpace(mesh, "CG", 1)
+    W = V * V
+    u0, u1 = TrialFunctions(W)
+    v0, v1 = TestFunctions(W)
+    # The form has no (0, 0) block
+    a = inner(u1, v0)*dx
+
+    A = Tensor(a)
+    res = assemble(DiagonalTensor(A.blocks[0, 0])).M.values
+    assert np.allclose(res, np.zeros((V.dim(), V.dim())), rtol=1e-14)
+
+
 @pytest.mark.parametrize("degree", (0, 1))
 def test_nested_block(mesh, degree):
     V = FunctionSpace(mesh, "CG", degree+1)

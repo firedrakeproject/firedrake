@@ -55,6 +55,22 @@ def test_petsc_roundtrip_multiple():
     assert (u_2.dat.data_ro == u_2_test.dat.data_ro).all()
 
 
+@pytest.mark.skipcomplex
+@pytest.mark.parallel(nprocs=2)
+@pytest.mark.parametrize("space", [FunctionSpace, VectorFunctionSpace])
+@pytest.mark.parametrize("apply", [
+    pytest.param(lambda f, y: f._applyUnary(lambda a: a + 0.4), id="unary"),
+    pytest.param(lambda f, y: f._applyBinary(lambda a, b: a + b, y), id="binary"),
+])
+def test_real_function_apply_updates_value(space, apply):
+    mesh = UnitSquareMesh(4, 4)
+    R = space(mesh, "R", 0)
+    f = Function(R).assign(0.3)
+    y = Function(R).assign(0.4)
+    apply(f, y)
+    assert np.isclose(assemble(inner(f, f) * dx), 0.49 * R.value_size)
+
+
 def minimize_tao_lmvm(rf):
     problem = MinimizationProblem(rf)
     solver = TAOSolver(problem, {"tao_type": "lmvm",
