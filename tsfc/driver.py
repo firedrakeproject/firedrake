@@ -344,7 +344,10 @@ def compile_expression_dual_evaluation(expression, ufl_element, *,
         coordinate_mapping = fem.CoordinateMapping(mt, ctx)
     else:
         coordinate_mapping = None
-    evaluation, basis_indices = to_element.dual_evaluation(fn, coordinate_mapping)
+    evaluation, point_indices, basis_indices = to_element.dual_evaluation(fn, coordinate_mapping)
+    # FInAT now leaves the point indices free (fiat #288): contract over the
+    # points here, as dual_evaluation used to.
+    evaluation = gem.IndexSum(evaluation, point_indices)
 
     # Compute the action against the dual argument
     if isinstance(dual_arg, ufl.Cofunction):
