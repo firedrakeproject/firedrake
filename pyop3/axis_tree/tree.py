@@ -2599,18 +2599,39 @@ def subst_layouts(
     return idict(layouts_subst)
 
 
-# NOTE: likely very inefficient
-def inner_loop_indices(axes, targets, path):
+def inner_loop_indices(
+    axes: AbstractNonUnitAxisTree,
+    targets: Mapping[ConcretePathT, Iterable[AxisTarget]],
+    path: ConcretePathT,
+) -> set[pyop3.expr.LoopIndexVar]:
+    """Return the loop indices that are needed to address the axes below a path.
+
+    Parameters
+    ----------
+    axes :
+        The axis tree to inspect.
+    targets :
+        The axis targets for each path in ``axes``.
+    path :
+        The path to start from. The targets at ``path`` itself are included
+        unless it is a leaf, in which case the result will be empty.
+
+    Returns
+    -------
+    set[pyop3.expr.LoopIndexVar]
+        The loop indices found in the target expressions.
+
+    """
     from pyop3.expr.visitors import collect_loop_index_vars
 
     if path in axes.leaf_paths:
         return set()
 
     loop_index_vars = set()
-    subtree = axes.linearize(path, partial=True)
-    for subpath in subtree.node_map:
-        for axis_target in targets[path | subpath]:
-            loop_index_vars |= set(collect_loop_index_vars(axis_target.expr))
+    for path_ in axes.node_map:
+        if is_subpath(path, path_):
+            for axis_target in targets[path_]:
+                loop_index_vars |= set(collect_loop_index_vars(axis_target.expr))
     return loop_index_vars
 
 
