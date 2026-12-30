@@ -6,6 +6,7 @@ import petsctools
 from firedrake.preconditioners.base import PCBase
 from firedrake.petsc import PETSc
 from firedrake.dmhooks import get_function_space
+from firedrake.functionspaceimpl import WithGeometry
 from firedrake.mesh import DistributedMeshOverlapType
 from firedrake.logging import warning
 from firedrake.exceptions import NonUniqueMeshSequenceError
@@ -22,6 +23,8 @@ class ASMPatchPC(PCBase):
     ``mat_ordering_type``.
     '''
 
+    _pc_prefix = "sub_"
+
     #: Map from the options of this class to the options of PCASM.
     _asm_options = {
         "construct_dim": "pc_asm_construct_dim",
@@ -34,9 +37,8 @@ class ASMPatchPC(PCBase):
     def _prefix(self):
         """Return the options prefix for the solver (should end in an underscore)."""
 
-    @abc.abstractmethod
-    def get_parameters(self, V, opts: PETSc.Options) -> dict:
-        """Return the PCASM options that select the patches.
+    def get_parameters(self, V: WithGeometry, opts: PETSc.Options, extra_opts: dict | None = None) -> dict:
+        """Return the options for the selected ASM backend.
 
         Parameters
         ----------
@@ -44,50 +46,59 @@ class ASMPatchPC(PCBase):
             The :class:`.FunctionSpace`.
         opts : petsc4py.PETSc.Options
             The options of this preconditioner.
+        extra_opts : dict | None
+            Additional PETSc options that override the backend defaults.
 
         Returns
         -------
         dict
             The PCASM options.
         """
-
-    def initialize(self, pc):
-        V = get_function_space(pc.getDM())
-        self.prefix = (pc.getOptionsPrefix() or "") + self._prefix
-        opts = PETSc.Options(self.prefix)
-        self.asmpc = self._create_asm(pc, V, opts, self.get_parameters(V, opts))
-
-    def _create_asm(self, pc, V, opts, parameters) -> PETSc.PC:
-        """Return the PC of the backend with the given options, which the user can override."""
-        parameters = dict(parameters)
+        parameters = {}
         for name, asm_name in self._asm_options.items():
             if opts.hasName(name):
                 parameters[asm_name] = opts.getString(name)
         backend = opts.getString("backend", default="petscasm").lower()
         if backend == "petscasm":
-            pc_type = "asm"
-            parameters.setdefault("pc_asm_type", "basic")
-            parameters.setdefault("sub_pc_type", "lu")
-            # Preserve the natural ordering to avoid zero pivots in saddle-point problems
-            parameters.setdefault("sub_pc_factor_mat_ordering_type", "natural")
+            parameters["pc_type"] = "asm"
+            parameters["pc_asm_type"] = "basic"
+            parameters["sub_pc_type"] = "lu"
+            # Preserve the natural ordering to avoid zero pivots in saddle-point problems.
+            parameters["sub_pc_factor_mat_ordering_type"] = "natural"
         elif backend == "tinyasm":
             if opts.getBool("use_coloring", default=False):
                 raise ValueError("The tinyasm backend does not support use_coloring")
-            pc_type = "tinyasm"
+            parameters["pc_type"] = "tinyasm"
         else:
             raise ValueError(f"Unknown backend type {backend}")
 
+        if extra_opts:
+            parameters.update(extra_opts)
+        return parameters
+
+    def initialize(self, pc: PETSc.PC) -> None:
+        """Set up the PETSc preconditioner that applies the patches.
+
+        Parameters
+        ----------
+        pc : petsc4py.PETSc.PC
+            The outer Python preconditioner.
+        """
+        V = get_function_space(pc.getDM())
+        self.prefix = (pc.getOptionsPrefix() or "") + self._prefix
+        parameters = self.get_parameters(V, PETSc.Options(self.prefix))
         asmpc = PETSc.PC().create(comm=pc.comm)
         asmpc.incrementTabLevel(1, parent=pc)
-        asmpc.setOptionsPrefix(self.prefix + "sub_")
-        asmpc.setType(pc_type)
+        asmpc.setOptionsPrefix(self.prefix + self._pc_prefix)
         asmpc.setOperators(*pc.getOperators())
         asmpc.setDM(V.dm)
-        # The solvers on the patches read their options in setUp()
+        # Set up each PCASM while the options for its patch solvers are available.
         with petsctools.inserted_options(parameters=parameters, options_prefix=asmpc.getOptionsPrefix()):
             asmpc.setFromOptions()
             asmpc.setUp()
-        return asmpc
+            if asmpc.getType() == "composite":
+                asmpc.setUpOnBlocks()
+        self.asmpc = asmpc
 
     # TODO: This function only exists to be a central place to catch deprecated behaviour.
     # We should be able to remove it when the deprecation cycle is complete.
@@ -146,13 +157,16 @@ class ASMStarPC(ASMPatchPC):
 
     _prefix = "pc_star_"
 
-    def get_parameters(self, V, opts):
+    def get_parameters(self, V: WithGeometry, opts: PETSc.Options, extra_opts: dict | None = None) -> dict:
+        """Return the options for star patches."""
         mesh = get_unique_mesh(V)
         validate_overlap(mesh, opts.getInt("construct_dim", default=0), "star")
-        return {
+        patch_opts = {
             "pc_asm_construct_type": "star",
             "pc_asm_construct_columns": self._get_columns_option(opts, mesh),
+            **(extra_opts or {}),
         }
+        return super().get_parameters(V, opts, extra_opts=patch_opts)
 
 
 class ASMVankaPC(ASMPatchPC):
@@ -180,7 +194,8 @@ class ASMVankaPC(ASMPatchPC):
         "include_type": "pc_asm_vanka_include_type",
     }
 
-    def get_parameters(self, V, opts):
+    def get_parameters(self, V: WithGeometry, opts: PETSc.Options, extra_opts: dict | None = None) -> dict:
+        """Return the options for Vanka patches."""
         mesh = get_unique_mesh(V)
         if opts.hasName("construct_dim") == opts.hasName("construct_codim"):
             raise ValueError(f"Must set exactly one of {self.prefix}construct_dim or {self.prefix}construct_codim")
@@ -189,67 +204,59 @@ class ASMVankaPC(ASMPatchPC):
         codim = opts.getInt("construct_codim", default=0)
         depth = opts.getInt("construct_dim", default=patch_mesh.topology_dm.getDimension() - codim)
         validate_overlap(mesh, depth, "vanka")
-        return {
+        patch_opts = {
             "pc_asm_construct_type": "vanka",
             "pc_asm_construct_columns": columns,
+            **(extra_opts or {}),
         }
+        return super().get_parameters(V, opts, extra_opts=patch_opts)
 
 
 class ASMLinesmoothPC(ASMPatchPC):
-    """Wrapper of PCASM for line smoothers on extruded meshes.
+    '''Linesmoother PC for extruded meshes implemented as an
+    :class:`ASMPatchPC`.
 
-    Each patch consists of all DoFs in the column over one entity of the base
-    mesh. ``pc_linesmooth_codims`` lists the codimensions of these entities.
-    For example, ``pc_linesmooth_codims: 0,1`` creates patches for each cell
-    and each facet of the base mesh.
-    """
+    ASMLinesmoothPC is an additive Schwarz preconditioner where each
+    patch consists of all dofs associated with a vertical column (and
+    hence extruded meshes are necessary). In 3D, three types of columns are
+    possible: columns of horizontal faces (each column built over a
+    face of the base mesh), columns of vertical faces (each column
+    built over an edge of the base mesh), and columns of vertical
+    edges (each column built over a vertex of the base mesh).
+
+    To select the column type or types for the patches, use
+    'pc_linesmooth_codims' to set integers giving the codimension of
+    the base mesh entities for the columns. For example,
+    'pc_linesmooth_codims 0,1' creates patches for each cell and each
+    facet of the base mesh.
+    '''
 
     _prefix = "pc_linesmooth_"
+    _pc_prefix = ""
 
-    def get_parameters(self, V, opts):
+    def get_parameters(self, V: WithGeometry, opts: PETSc.Options, extra_opts: dict | None = None) -> dict:
+        """Return the options for the additive line smoother."""
         if not get_unique_mesh(V).extruded:
             raise ValueError(f"{type(self).__name__} requires an extruded mesh")
-        # Excluding every subspace from the closure leaves only the column over the entity
-        return {
+        codims = opts.getIntArray("codims", default=(0, 1))
+        # Exclude all fields from the closure to keep only the column over the entity.
+        patch_opts = {
             "pc_asm_construct_type": "vanka",
             "pc_asm_construct_columns": True,
             "pc_asm_vanka_include_type": "entity",
             "pc_asm_exclude_subspaces": ",".join(map(str, range(len(V)))),
+            **(extra_opts or {}),
         }
-
-    def initialize(self, pc):
-        V = get_function_space(pc.getDM())
-        self.prefix = (pc.getOptionsPrefix() or "") + self._prefix
-        opts = PETSc.Options(self.prefix)
-        parameters = self.get_parameters(V, opts)
-        # PCASM only takes one codimension, so add the corrections of one PCASM for each
-        self.asmpcs = [
-            self._create_asm(pc, V, opts, parameters | {"pc_asm_construct_codim": int(codim)})
-            for codim in opts.getString("codims", "0,1").split(",")
-        ]
-
-    def view(self, pc, viewer=None):
-        for asmpc in self.asmpcs:
-            asmpc.view(viewer=viewer)
-
-    def apply(self, pc, x, y):
-        y.set(0)
-        work = y.duplicate()
-        for asmpc in self.asmpcs:
-            asmpc.apply(x, work)
-            y.axpy(1, work)
-
-    def applyTranspose(self, pc, x, y):
-        y.set(0)
-        work = y.duplicate()
-        for asmpc in self.asmpcs:
-            asmpc.applyTranspose(x, work)
-            y.axpy(1, work)
-
-    def destroy(self, pc):
-        if hasattr(self, "asmpcs"):
-            for asmpc in self.asmpcs:
-                asmpc.destroy()
+        parameters = super().get_parameters(V, opts, extra_opts=patch_opts)
+        pc_type = parameters.pop("pc_type")
+        # PETSc uses sub_ options for all children unless a numbered option overrides them.
+        return {
+            "pc_type": "composite",
+            "pc_composite_type": "additive",
+            "pc_composite_pcs": ",".join([pc_type] * len(codims)),
+            "sub": parameters,
+            **{f"sub_{i}_pc_asm_construct_codim": int(codim) for i, codim in enumerate(codims)},
+        }
 
 
 class ASMExtrudedStarPC(ASMStarPC):
