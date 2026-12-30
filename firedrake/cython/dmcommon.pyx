@@ -1563,25 +1563,52 @@ cdef inline PetscInt _compute_orientation(PETSc.DM dm,
         raise ValueError(f"Unknown cell type: {ct}")
 
 
+@cython.boundscheck(False)
+@cython.wraparound(False)
 def make_node_to_node_map(
-    pt_to_pt_map: np.ndarray,
+    const PetscInt[::1] pt_to_pt_map,
     from_sec: PETSc.Section,
     to_sec: PETSc.Section,
-    block_size: Integral,
-):
+    PetscInt block_size,
+) -> np.ndarray:
+    """Make a map between nodes from a map between DMPlex points.
+
+    Parameters
+    ----------
+    pt_to_pt_map : numpy.ndarray
+        The target point of each source point, or -1 if there is none.
+    from_sec : petsc4py.PETSc.Section
+        The local section of the source function space.
+    to_sec : petsc4py.PETSc.Section
+        The local section of the target function space.
+    block_size : int
+        The number of DoFs per node, which must be the same in both spaces.
+
+    Returns
+    -------
+    numpy.ndarray
+        The target node of each source node, or -1 if there is none.
+
+    """
+    cdef:
+        PetscInt from_pt, to_pt, from_offset, to_offset, ndofs, ni
+        PetscInt[::1] node_to_node_map
+
     start, end = from_sec.getOffsetRange()
     assert start == 0
 
     node_to_node_map = np.full(end//block_size, -1, dtype=IntType)
-    for from_pt, to_pt in enumerate(pt_to_pt_map):
+    for from_pt in range(pt_to_pt_map.shape[0]):
+        to_pt = pt_to_pt_map[from_pt]
         if to_pt == -1:
             continue
 
-        from_offset = from_sec.getOffset(from_pt) // block_size
-        to_offset = to_sec.getOffset(to_pt) // block_size
-        for ni in range(from_sec.getDof(from_pt) // block_size):
-            node_to_node_map[from_offset+ni] = to_offset+ni
-    return node_to_node_map
+        CHKERR(PetscSectionGetOffset(from_sec.sec, from_pt, &from_offset))
+        CHKERR(PetscSectionGetOffset(to_sec.sec, to_pt, &to_offset))
+        CHKERR(PetscSectionGetDof(from_sec.sec, from_pt, &ndofs))
+        for ni in range(ndofs // block_size):
+            node_to_node_map[from_offset//block_size + ni] = to_offset//block_size + ni
+    return np.asarray(node_to_node_map)
 
 
 @cython.boundscheck(False)
