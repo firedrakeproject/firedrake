@@ -32,8 +32,7 @@ def get_entity_renumbering(PETSc.DM plex, PETSc.Section numbering, entity_type):
     """
     cdef:
         PetscInt start, end, p, entity
-        np.ndarray old_to_new
-        np.ndarray new_to_old
+        PetscInt[::1] old_to_new, new_to_old
 
     if entity_type == "cell":
         start, end = plex.getHeightStratum(0)
@@ -47,18 +46,19 @@ def get_entity_renumbering(PETSc.DM plex, PETSc.Section numbering, entity_type):
     new_to_old = np.empty(end - start, dtype=PETSc.IntType)
 
     for p in range(start, end):
-        entity = numbering.getOffset(p)
+        CHKERR(PetscSectionGetOffset(numbering.sec, p, &entity))
         new_to_old[entity] = p - start
         old_to_new[p - start] = entity
 
-    return old_to_new, new_to_old
+    return np.asarray(old_to_new), np.asarray(new_to_old)
 
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
 def coarse_to_fine_nodes(Vc, Vf, const PetscInt[:, ::1] coarse_to_fine_cells):
     cdef:
-        np.ndarray fine_map, coarse_map, coarse_to_fine_map
+        const PetscInt[:, ::1] fine_map, coarse_map
+        PetscInt[:, ::1] coarse_to_fine_map
         PetscInt i, j, k, ll, m, node, fine
         PetscInt coarse_per_cell, fine_per_cell, fine_cell_per_coarse_cell, coarse_cells
 
@@ -96,9 +96,10 @@ def coarse_to_fine_nodes(Vc, Vf, const PetscInt[:, ::1] coarse_to_fine_cells):
 @cython.wraparound(False)
 def fine_to_coarse_nodes(Vf, Vc, const PetscInt[:, ::1] fine_to_coarse_cells):
     cdef:
-        np.ndarray fine_map, coarse_map, fine_to_coarse_map
-        PetscInt i, j, k, node
-        PetscInt coarse_per_cell, fine_per_cell, coarse_cell, fine_cells
+        const PetscInt[:, ::1] fine_map, coarse_map
+        PetscInt[:, ::1] fine_to_coarse_map
+        PetscInt i, j, k, ll, node
+        PetscInt coarse_per_cell, fine_per_cell, coarse_per_fine, coarse_cell, fine_cells
 
     fine_map = Vf.cell_node_map_dat.data_ro
     coarse_map = Vc.cell_node_map_dat.data_ro
@@ -113,7 +114,8 @@ def fine_to_coarse_nodes(Vf, Vc, const PetscInt[:, ::1] fine_to_coarse_cells):
                                  dtype=IntType)
 
     for i in range(fine_cells):
-        for ll, coarse_cell in enumerate(fine_to_coarse_cells[i, :]):
+        for ll in range(coarse_per_fine):
+            coarse_cell = fine_to_coarse_cells[i, ll]
             if coarse_cell < 0:
                 continue
             for j in range(fine_per_cell):

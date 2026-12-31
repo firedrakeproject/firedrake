@@ -569,6 +569,21 @@ def test_mixed_broken_space(mesh):
     assert broken == expected
 
 
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("element", [
+    pytest.param(BrokenElement(FiniteElement("Q", hexahedron, 2)), id="broken-Q"),
+    pytest.param(BrokenElement(FiniteElement("NCE", hexahedron, 2)), id="broken-NCE"),
+    pytest.param(FiniteElement("DPC", hexahedron, 2), id="DPC"),
+])
+@pytest.mark.parametrize("wrap", [pytest.param(lambda e: e, id="unwrapped"), VectorElement, TensorElement])
+def test_hexahedral_cell_local_dofs(element, wrap):
+    """Each hexahedron contributes a full set of independent degrees of freedom."""
+    mesh = UnitCubeMesh(2, 2, 2, hexahedral=True)
+    V = FunctionSpace(mesh, wrap(element))
+    dofs_per_cell = V.finat_element.space_dimension() * V.block_size
+    assert V.dim() == mesh.cells.global_size * dofs_per_cell
+
+
 @pytest.mark.parametrize(
     "names,expected",
     [
