@@ -127,6 +127,23 @@ def test_restricted_assign_writes_bc_nodes(op):
 
 
 @pytest.mark.parallel([1, 3])
+def test_restricted_solve_corner_bc():
+    mesh = UnitSquareMesh(2, 2)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    solution = Function(V)
+    bc = DirichletBC(V, 1, ((1, 3),))
+
+    a = inner(grad(u), grad(v)) * dx
+    L = inner(Constant(0), v) * dx
+    solver_parameters = {"ksp_type": "cg", "pc_type": "none", "ksp_rtol": 1e-12}
+    solve(a == L, solution, bcs=bc, restrict=True, solver_parameters=solver_parameters)
+
+    assert errornorm(Constant(1), solution) < 1e-12
+
+
+@pytest.mark.parallel([1, 3])
 def test_restricted_solve_homogeneous_bcs_nonzero_guess():
     mesh = UnitSquareMesh(8, 8)
     V = FunctionSpace(mesh, "CG", 2)

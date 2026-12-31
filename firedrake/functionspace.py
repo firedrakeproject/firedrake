@@ -323,9 +323,12 @@ def RestrictedFunctionSpace(function_space, boundary_set=frozenset(), name=None)
     ----------
     function_space : firedrake.functionspaceimpl.WithGeometryBase
         FunctionSpace object to restrict.
-    boundary_set : collections.abc.Iterable[int | str]
-        A set of subdomains of the mesh in which Dirichlet boundary conditions
-        will be applied.
+    boundary_set : collections.abc.Iterable[int | str | tuple[int | str, ...]]
+        The facet markers on which Dirichlet boundary conditions will be
+        applied. A tuple of markers selects the intersection of the closures
+        of these facets. For example, ``[(1, 3)]`` selects the common edge or
+        corner of the facets marked ``1`` and ``3``, and ``[1, 3]`` selects
+        both sets of facets.
     name : str | None
         An optional name for the function space.
     """

@@ -225,8 +225,8 @@ def test_singular_symmetric_linear_problem_gradient(solver_type, ksp, nullspaces
 
 
 @pytest.mark.skipcomplex
-@pytest.mark.parametrize("pre_apply_bcs", (True, False))
-def test_nonlinear_problem(pre_apply_bcs, rg):
+@pytest.mark.parametrize("restrict", (False, True), ids=("unrestricted", "restricted"))
+def test_nonlinear_problem(restrict, rg):
     """This tests whether nullspace and solver_parameters are passed on in adjoint solves"""
     mesh = IntervalMesh(10, 0, 1)
     V = FunctionSpace(mesh, "Lagrange", 1)
@@ -240,7 +240,7 @@ def test_nonlinear_problem(pre_apply_bcs, rg):
     def J(f):
         a = f*inner(grad(u), grad(v))*dx + u**2*v*dx - f*v*dx
         L = 0
-        solve(a == L, u, bc, pre_apply_bcs=pre_apply_bcs)
+        solve(a == L, u, bc, restrict=restrict)
         return assemble(u**2*dx)
 
     _test_adjoint(J, f, rg)
