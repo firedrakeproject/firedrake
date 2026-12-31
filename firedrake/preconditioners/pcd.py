@@ -15,14 +15,19 @@ class PCDPC(PCBase):
 
     .. math::
 
-       S^{-1} \sim K^{-1} F_p M^{-1}
+       S^{-1} \sim M^{-1} F_p K^{-1}
 
     Where :math:`K = \nabla^2`,
     :math:`F_p = (1/\mathrm{Re}) \nabla^2 + u\cdot\nabla`
     and :math:`M = \mathbb{I}`.
 
     The inverse of :math:`K` is approximated by a KSP which can be
-    controlled using the options prefix ``pcd_Kp_``.
+    controlled using the options prefix ``pcd_Kp_``.  The Neumann
+    Laplacian :math:`K` has a constant kernel.  This preconditioner
+    attaches the parent operator's nullspace to :math:`K` when that
+    operator has a nullspace, and otherwise a constant nullspace.  The
+    mass matrix has no kernel, so this preconditioner does not attach
+    a nullspace to :math:`M`.
 
     The inverse of :math:`M` is similarly approximated by a KSP which
     can be controlled using the options prefix ``pcd_Mp_``.
@@ -41,7 +46,7 @@ class PCDPC(PCBase):
     """
     def initialize(self, pc):
         from firedrake import (TrialFunction, TestFunction, dx, inner,
-                               dot, grad, split, Constant, parameters)
+                               dot, grad, split, parameters)
         from firedrake.assemble import assemble, get_assembler
         if pc.getType() != "python":
             raise ValueError("Expecting PC type python")
@@ -61,9 +66,7 @@ class PCDPC(PCBase):
         q = TestFunction(Q)
 
         mass = inner(p, q)*dx
-
-        # Regularisation to avoid having to think about nullspaces.
-        stiffness = inner(grad(p), grad(q))*dx + Constant(1e-6)*inner(p, q)*dx
+        stiffness = inner(grad(p), grad(q))*dx
 
         opts = PETSc.Options()
         # we're inverting Mp and Kp, so default them to assembled.
@@ -83,7 +86,20 @@ class PCDPC(PCBase):
                       mat_type=Kp_mat_type,
                       options_prefix=prefix + "Kp_")
 
-        # FIXME: Should we transfer nullspaces over.  I think not.
+        # The Neumann Laplacian has a constant kernel. Use the parent
+        # operator's nullspace when that operator has one, otherwise
+        # create a constant nullspace so that the K solve is well-posed.
+        nsp = P.getNullSpace()
+        if nsp.handle == 0:
+            nsp = PETSc.NullSpace().create(constant=True, comm=pc.comm)
+        Kp.petscmat.setNullSpace(nsp)
+        tnsp = P.getTransposeNullSpace()
+        if tnsp.handle == 0:
+            tnsp = nsp
+        Kp.petscmat.setTransposeNullSpace(tnsp)
+        nnsp = P.getNearNullSpace()
+        if nnsp.handle != 0:
+            Kp.petscmat.setNearNullSpace(nnsp)
 
         Mksp = PETSc.KSP().create(comm=pc.comm)
         Mksp.incrementTabLevel(1, parent=pc)
@@ -122,20 +138,22 @@ class PCDPC(PCBase):
         self._assemble_Fp(tensor=self.Fp)
 
     def apply(self, pc, x, y):
+        # Apply the product M^{-1} F_p K^{-1} (Elman et al. 2006, equation 4.13).
         a, b = self.workspace
-        self.Mksp.solve(x, a)
+        self.Kksp.solve(x, a)
         self.Fp.petscmat.mult(a, b)
-        self.Kksp.solve(b, y)
+        self.Mksp.solve(b, y)
 
     def applyTranspose(self, pc, x, y):
+        # Apply K^{-T} F_p^T M^{-T}, which is the transpose of M^{-1} F_p K^{-1}.
         a, b = self.workspace
-        self.Kksp.solveTranspose(x, b)
-        self.Fp.petscmat.multTranspose(b, a)
-        self.Mksp.solveTranspose(y, a)
+        self.Mksp.solveTranspose(x, a)
+        self.Fp.petscmat.multTranspose(a, b)
+        self.Kksp.solveTranspose(b, y)
 
     def view(self, pc, viewer=None):
         super(PCDPC, self).view(pc, viewer)
-        viewer.printfASCII("Pressure-Convection-Diffusion inverse K^-1 F_p M^-1:\n")
+        viewer.printfASCII("Pressure-Convection-Diffusion inverse M^-1 F_p K^-1:\n")
         viewer.printfASCII("Reynolds number in F_p (applied matrix-free) is %s\n" %
                            str(self.Re))
         viewer.printfASCII("KSP solver for K^-1:\n")
