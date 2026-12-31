@@ -870,10 +870,16 @@ class AbstractFunctionSpace:
         dmhooks.set_function_space(dm, self)
         return dm
 
-    @_dof_dset_cached
+    # Include the layout in the cache key because function space equality ignores it.
+    @_mesh_cached(lambda self: (self, utils.freeze(self.layout)))
     def _cached_dm(self):
         dm = PETSc.DMShell().create(comm=self.comm)
         dm.setGlobalVector(self.template_vec)
+        topologies = extract_mesh_topologies(self.mesh())
+        if len(topologies) == 1:
+            topology, = topologies
+            dm.setTopologyDM(topology.topology_dm)
+        dm.setCreateFieldLayouts(dmhooks.create_field_layouts, args=(self.layout,))
         return dm
 
     @property

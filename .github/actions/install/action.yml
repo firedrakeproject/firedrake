@@ -86,7 +86,8 @@ runs:
       run: |
         : # Clone PETSc
         if [ ${{ inputs.base_ref }} = 'main' ]; then
-          git clone --depth 1 https://gitlab.com/petsc/petsc.git
+          : # DROP BEFORE MERGE
+          git clone --depth 1 --branch pbrubeck/dm-topology https://gitlab.com/petsc/petsc.git
           EXTRA_CONFIGURE_OPTIONS="--download-cgns --download-exodusii --download-triangle --download-tetgen"
         elif [ ${{ inputs.base_ref }} = 'release' ]; then
           git clone --depth 1 \

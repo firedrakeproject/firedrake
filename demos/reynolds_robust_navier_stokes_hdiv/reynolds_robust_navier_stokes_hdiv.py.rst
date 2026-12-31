@@ -339,7 +339,7 @@ The velocity block applies a full-cycle geometric
 multigrid preconditioner to the augmented Lagrangian.
 At each multigrid level, five steps of GMRES
 are applied, preconditioned by the additive Schwarz method with
-vertex-star patches (:class:`.ASMStarPC`).  A star patch around a
+vertex-star patches (`PCASM <https://petsc.org/main/manualpages/PC/PCASM/>`__).  A star patch around a
 vertex consists of all cells sharing that vertex; these patches together
 stably partition the divergence-free subspace, ensuring that the
 smoother captures the kernel of :math:`\nabla \cdot` as required by
@@ -386,8 +386,10 @@ exact.
              'ksp_convergence_test': 'skip',
              'ksp_max_it': 5,
              'ksp_type': 'gmres',
-             'pc_type': 'python',
-             'pc_python_type': 'firedrake.ASMStarPC',
+             'pc_type': 'asm',
+             'pc_asm_construct_type': 'star',
+             'sub_pc_type': 'lu',
+             'sub_pc_factor_mat_ordering_type': 'natural',
          },
       },
   }

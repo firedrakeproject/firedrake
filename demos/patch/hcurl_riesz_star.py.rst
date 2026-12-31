@@ -44,9 +44,11 @@ impose homogeneous Dirichlet boundary conditions:
 
       return solver.snes.getLinearSolveIterations()
 
-Having done both :class:`.ASMStarPC` and :class:`.PatchPC` in other demos,
+Having done both PCTINYASM_ and :class:`.PatchPC` in other demos,
 here we simply opt for the former. Arnold, Falk, and Winther show that vertex
 patches yield a robust method.
+
+.. _PCTINYASM: https://petsc.org/main/manualpages/PC/PCTINYASM/
 
 .. code-block:: python
 
@@ -70,10 +72,9 @@ patches yield a robust method.
 
   def asm_params(construct_dim):
       return {
-          "pc_type": "python",
-          "pc_python_type": "firedrake.ASMStarPC",
-          "pc_star_construct_dim": construct_dim,
-          "pc_star_backend": "tinyasm"
+          "pc_type": "tinyasm",
+          "pc_asm_construct_type": "star",
+          "pc_asm_construct_dim": construct_dim,
       }
 
 Hiptmair proposed a finer space decomposition for Nedelec elements using edge

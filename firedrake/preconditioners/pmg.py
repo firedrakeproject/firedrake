@@ -2,7 +2,7 @@ from functools import partial
 
 from firedrake.dmhooks import (attach_hooks, get_appctx, push_appctx, pop_appctx,
                                add_hook, get_parent, push_parent, pop_parent,
-                               get_function_space, set_function_space)
+                               get_function_space, set_function_space, create_field_layouts)
 from firedrake.petsc import PETSc
 from firedrake.preconditioners.base import PCBase, SNESBase, PCSNESBase
 from firedrake.solving_utils import _SNESContext
@@ -125,6 +125,8 @@ class PMGBase(PCSNESBase):
 
         sf = odm.getPointSF()
         section = odm.getLocalSection()
+        pdm.setTopologyDM(odm.getTopologyDM())
+        pdm.setCreateFieldLayouts(create_field_layouts, args=(V.layout,))
         attach_hooks(pdm, level=len(elements)-1, sf=sf, section=section)
         # Now overwrite some routines on the DM
         pdm.setRefine(None)

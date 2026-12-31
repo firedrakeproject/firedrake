@@ -1,6 +1,9 @@
+import numpy as np
 import pytest
+from pytest_mpi.parallel_assert import parallel_assert
 from firedrake import *
 from firedrake.bcs import restricted_function_space
+from firedrake.cython.dmcommon import section_offsets
 from firedrake.functionspace import DualSpace
 from ufl.duals import is_dual, is_primal
 
@@ -46,6 +49,78 @@ def fs(request, cg1, cg2, dg0):
 @pytest.fixture(scope="module", params=["primal", "dual"])
 def dual(request):
     return request.param == "dual"
+
+
+def test_dm_topology(mesh, fs):
+    assert fs.dm.getTopologyDM() == mesh.topology_dm
+
+
+def test_dm_mixed_space_topology(mesh2, cg1):
+    V = FunctionSpace(mesh2, "CG", 1)
+    W = cg1 * V
+    assert W.dm.getTopologyDM() is None
+
+
+def test_dm_topology_with_real_space(mesh, cg1):
+    V = FunctionSpace(mesh, "Real", 0)
+    W = cg1 * V
+    assert W.dm.getTopologyDM() == mesh.topology_dm
+
+
+@pytest.mark.parametrize("make_mesh", [
+    pytest.param(lambda mesh: ExtrudedMesh(mesh, 2), id="extruded"),
+    pytest.param(lambda mesh: VertexOnlyMesh(mesh, np.array([[0.25, 0.5]])), id="vertex-only"),
+])
+def test_dm_mesh_topology(mesh, make_mesh):
+    domain = make_mesh(mesh)
+    V = FunctionSpace(domain, "DG", 0)
+    assert V.dm.getTopologyDM() == domain.topology_dm
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("restrict", [False, True])
+@pytest.mark.parametrize("extruded", [False, True])
+def test_dm_field_layouts(mixed, restrict, extruded):
+    if extruded:
+        base = UnitIntervalMesh(4)
+        mesh = ExtrudedMesh(base, 4)
+    else:
+        mesh = UnitSquareMesh(4, 4)
+    U = VectorFunctionSpace(mesh, "CG", 1)
+    if restrict:
+        U = RestrictedFunctionSpace(U, (1,))
+    P = FunctionSpace(mesh, "CG", 1)
+    V = U * P if mixed else U
+    f = Function(V)
+    x, y = SpatialCoordinate(mesh)
+    tag = x + 10*y
+    f.subfunctions[0].interpolate(as_vector([tag, tag + 20]))
+    if mixed:
+        f.sub(1).interpolate(-tag - 1)
+    with f.dat.vec_ro as vec:
+        values = np.concatenate(mesh.comm.allgather(vec.array_r.copy()))
+
+    plex = V.dm.getTopologyDM()
+    vertices = slice(*plex.getDepthStratum(0))
+    coords = plex.getCoordinatesLocal().array_r.reshape(-1, 2)
+    # The extruded DMPlex and the unit square can have different heights.
+    height = plex.getBoundingBox()[1][1]
+    tags = coords[:, 0] + 10*coords[:, 1]/height
+    expected = [np.column_stack((tags, tags + 20))]
+    if mixed:
+        expected.append(-tags[:, None] - 1)
+    sections, lgmaps = V.dm.createFieldLayouts()
+    for i, (section, lgmap, space_values) in enumerate(zip(sections, lgmaps, expected, strict=True)):
+        offsets = section_offsets(section, vertices)
+        if restrict and i == 0:
+            free = coords[:, 0] != 0
+            offsets = offsets[free]
+            space_values = space_values[free]
+        parallel_assert(section.getStorageSize() == lgmap.indices.size == space_values.size)
+        rows = lgmap.indices[offsets[:, None] + np.arange(space_values.shape[1])]
+        parallel_assert(np.all((rows >= 0) & (rows < values.size)))
+        parallel_assert(np.allclose(values[rows], space_values))
 
 
 def test_function_space_different_mesh_differ(mesh, mesh2):

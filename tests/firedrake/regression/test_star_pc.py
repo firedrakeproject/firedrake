@@ -1,3 +1,4 @@
+import numpy
 import pytest
 import warnings
 from firedrake import *
@@ -51,8 +52,7 @@ def test_star_equivalence(problem_type, backend):
                        "mg_levels_ksp_max_it": 1,
                        "mg_levels_pc_type": "python",
                        "mg_levels_pc_python_type": "firedrake.ASMStarPC",
-                       "mg_levels_pc_star_construct_dim": 0,
-                       "mg_levels_pc_star_view_patch_sizes": None}
+                       "mg_levels_pc_star_construct_dim": 0}
 
         comp_params = {"mat_type": "aij",
                        "snes_type": "ksponly",
@@ -184,7 +184,7 @@ def test_star_equivalence(problem_type, backend):
     assert star_its == comp_its
 
 
-def test_vanka_equivalence(problem_type):
+def test_vanka_equivalence(problem_type, backend):
     distribution_parameters = {"partition": True,
                                "overlap_type": (DistributedMeshOverlapType.VERTEX, 2)}
 
@@ -318,9 +318,10 @@ def test_vanka_equivalence(problem_type):
                         "mg_levels_pc_python_type": "firedrake.ASMVankaPC",
                         "mg_levels_pc_vanka_construct_dim": 0,
                         "mg_levels_pc_vanka_exclude_subspaces": "1",
-                        "mg_levels_pc_vanka_sub_sub_pc_type": "cholesky",
                         "mg_coarse_pc_type": "cholesky",
                         "mg_coarse_pc_factor_mat_solver_type": DEFAULT_DIRECT_SOLVER}
+        if backend == "petscasm":
+            vanka_params["mg_levels_pc_vanka_sub_sub_pc_type"] = "cholesky"
 
         comp_params = {"mat_type": "matfree",
                        "snes_type": "ksponly",
@@ -344,6 +345,7 @@ def test_vanka_equivalence(problem_type):
                        "mg_coarse_pc_type": "lu",
                        "mg_coarse_pc_factor_mat_solver_type": DEFAULT_DIRECT_SOLVER}
 
+    vanka_params["mg_levels_pc_vanka_backend"] = backend
     vanka_params["mg_levels_pc_vanka_mat_ordering_type"] = "rcm"
     nvproblem = NonlinearVariationalProblem(a, u, bcs=bcs)
     star_solver = NonlinearVariationalSolver(nvproblem, solver_parameters=vanka_params, nullspace=nsp)
@@ -536,8 +538,8 @@ def test_vanka_coloring():
 
 
 @pytest.mark.parallel(nprocs=[1, 2])
-def test_star_inplace_factorization_reused():
-    """The submatrices must be refreshed when the operator changes.
+def test_star_operator_update(backend):
+    """Refresh in-place factors and dense inverses when the operator changes.
 
     A subsolver asked to factor in place overwrites its submatrix with the
     factors. `PCSetUp_ASM` refills those submatrices with `MAT_REUSE_MATRIX`
@@ -564,11 +566,12 @@ def test_star_inplace_factorization_reused():
         "ksp_type": "preonly",
         "pc_type": "python",
         "pc_python_type": "firedrake.ASMStarPC",
-        "pc_star_backend_type": "petscasm",
+        "pc_star_backend": backend,
         "pc_star_construct_dim": 0,
-        "pc_star_sub_sub_pc_type": "ilu",
-        "pc_star_sub_sub_pc_factor_in_place": None,
     }
+    if backend == "petscasm":
+        solver_parameters["pc_star_sub_sub_pc_type"] = "ilu"
+        solver_parameters["pc_star_sub_sub_pc_factor_in_place"] = None
 
     problem = LinearVariationalProblem(a, L, uh, bcs=bcs)
     solver = LinearVariationalSolver(problem, solver_parameters=solver_parameters)
@@ -583,3 +586,68 @@ def test_star_inplace_factorization_reused():
     uh.zero()
     solver.solve()
     assert abs(first/norm(uh) - 3) < 1.0e-8
+
+
+@pytest.mark.parallel([1, 3])
+@pytest.mark.parametrize("column", [False, True])
+@pytest.mark.parametrize("coloring", [False, True])
+@pytest.mark.parametrize("periodic", [False, True])
+def test_extruded_star_patches(column, coloring, periodic):
+    """Compare the patches with the support of the hat function of each vertex."""
+    distribution_parameters = {"overlap_type": (DistributedMeshOverlapType.VERTEX, 1)}
+    base = UnitSquareMesh(3, 3, quadrilateral=True, distribution_parameters=distribution_parameters)
+    mesh = ExtrudedMesh(base, 3, periodic=periodic)
+    V = VectorFunctionSpace(mesh, "Q", 2)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    a = inner(grad(u), grad(v))*dx + inner(u, v)*dx
+    A = assemble(a, mat_type="aij")
+
+    # A hat function that is constant along the columns vanishes outside the column patch
+    if column:
+        P = FunctionSpace(mesh, "CG", 1, vfamily="R", vdegree=0)
+    else:
+        P = FunctionSpace(mesh, "Q", 1)
+    hat = Function(P)
+    support = Function(V)
+    rows = V.lgmap().indices
+    ises = []
+    for vertex in range(P.dim()):
+        with hat.dat.vec_wo as x:
+            x.set(0)
+            start, end = x.getOwnershipRange()
+            if start <= vertex < end:
+                x[vertex] = 1
+            x.assemble()
+        support.interpolate(as_vector([hat]*3))
+        nodes = numpy.flatnonzero(support.dat.data_ro_with_halos.real.ravel() > 1E-8)
+        if start <= vertex < end:
+            ises.append(PETSc.IS().createGeneral(rows[nodes], comm=PETSc.COMM_SELF))
+
+    expected_pc = PETSc.PC().create(comm=mesh.comm)
+    expected_pc.setType("asm")
+    expected_pc.setASMType(PETSc.PC.ASMType.BASIC)
+    expected_pc.setASMLocalSubdomains(len(ises), ises)
+    actual_parameters = {
+        "ksp_type": "preonly",
+        "pc_type": "asm",
+        "pc_asm_construct_type": "star",
+        "pc_asm_construct_columns": column,
+        "pc_asm_use_coloring": coloring,
+        "sub_pc_type": "lu",
+    }
+    solver = LinearSolver(A, solver_parameters=actual_parameters)
+    b = assemble(inner(as_vector(SpatialCoordinate(mesh)), v)*dx)
+    actual = Function(V)
+    solver.solve(actual, b)
+
+    expected = Function(V)
+    expected_pc.setOperators(A.petscmat)
+    expected_pc.setUp()
+    for ksp in expected_pc.getASMSubKSP():
+        ksp.setType("preonly")
+        ksp.pc.setType("lu")
+    with b.dat.vec_ro as x, expected.dat.vec_wo as y:
+        expected_pc.apply(x, y)
+    assert norm(expected) > 0
+    assert errornorm(expected, actual) < 1E-10 * norm(expected)

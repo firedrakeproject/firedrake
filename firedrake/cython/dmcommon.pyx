@@ -4354,6 +4354,11 @@ def extrude_mesh(base_dm: PETSc.DM, nlayers, thickness, PetscBool periodic) -> t
         for pt in range(*base_dm.getDepthStratum(dim)):
             base_dim_label.setValue(pt, dim)
 
+    # Save the extrusion so that PETSc can find the base mesh, for instance to
+    # construct column patches in PCASM. The flag is shared between base_dm and
+    # its clones, so restore it to not affect later refinements.
+    save_transform = base_dm.getSaveTransform()
+    base_dm.setSaveTransform(True)
     extruded_dm = PETSc.DMPlex().create(comm=base_dm.comm)
     PETSc.CHKERR(DMPlexExtrude(
         base_dm.dm,
@@ -4367,6 +4372,7 @@ def extrude_mesh(base_dm: PETSc.DM, nlayers, thickness, PetscBool periodic) -> t
         active_label_c,
         &extruded_dm.dm,
     ))
+    base_dm.setSaveTransform(save_transform)
 
     extruded_dm.getLabel("exterior_facets").setName("base_exterior_facets")
     extruded_dm.getLabel("interior_facets").setName("base_interior_facets")
