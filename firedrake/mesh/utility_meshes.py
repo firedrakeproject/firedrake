@@ -3,7 +3,7 @@ from __future__ import annotations
 import numbers
 import numpy as np
 import warnings
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import petsctools
 import ufl
@@ -32,7 +32,7 @@ from pyadjoint.tape import no_annotations
 from firedrake.mesh.extruded import ExtrudedMesh
 from firedrake.mesh.geometry import (
     DEFAULT_MESH_NAME, Mesh, MeshGeometry, _generate_default_mesh_coordinates_name,
-    make_mesh_from_coordinates, make_mesh_from_mesh_topology,
+    make_mesh_from_mesh_topology,
 )
 from firedrake.mesh.topology import (
     MeshTopology, _generate_default_mesh_topology_name,
@@ -48,7 +48,7 @@ distribution_parameters_no_overlap = {"partition": True,
 reorder_noop = False
 
 
-def _postprocess_periodic_mesh(coords, comm, distribution_parameters, reorder, name, distribution_name, permutation_name):
+def _postprocess_periodic_mesh(coords, comm, distribution_parameters, reorder, name, distribution_name, permutation_name, **kwargs):
     dm = coords.function_space().mesh().topology.topology_dm
     dm.removeLabel("firedrake_is_ghost")
     dm.removeLabel("exterior_facets")
@@ -68,6 +68,7 @@ def _postprocess_periodic_mesh(coords, comm, distribution_parameters, reorder, n
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -82,6 +83,7 @@ def IntervalMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """
     Generate a uniform mesh of an interval.
@@ -114,6 +116,8 @@ def IntervalMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -150,6 +154,7 @@ def IntervalMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
 
@@ -162,6 +167,7 @@ def UnitIntervalMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """
     Generate a uniform mesh of the interval [0,1].
@@ -187,6 +193,8 @@ def UnitIntervalMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -202,6 +210,7 @@ def UnitIntervalMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -215,6 +224,7 @@ def PeriodicIntervalMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a periodic mesh of an interval.
 
@@ -241,6 +251,8 @@ def PeriodicIntervalMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     plex = PETSc.DMPlex().createBoxMesh(
         (ncells,),
@@ -262,6 +274,7 @@ def PeriodicIntervalMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
 
@@ -274,6 +287,7 @@ def PeriodicUnitIntervalMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a periodic mesh of the unit interval.
 
@@ -298,6 +312,8 @@ def PeriodicUnitIntervalMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     return PeriodicIntervalMesh(
         ncells,
@@ -308,6 +324,7 @@ def PeriodicUnitIntervalMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -321,6 +338,7 @@ def OneElementThickMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """
     Generate a rectangular mesh in the domain with corners [0,0]
@@ -349,6 +367,8 @@ def OneElementThickMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
 
     left = np.arange(ncells, dtype=np.int32)
@@ -481,6 +501,7 @@ def OneElementThickMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     topverts = Vc.cell_node_list[:, 1::2].flatten()
     mash.coordinates.dat.data_with_halos[topverts, 1] = Ly
@@ -515,6 +536,7 @@ def UnitTriangleMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of the reference triangle
 
@@ -537,6 +559,8 @@ def UnitTriangleMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     coords = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
     cells = [[0, 1, 2]]
@@ -575,6 +599,7 @@ def UnitTriangleMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
 
@@ -594,6 +619,7 @@ def RectangleMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a rectangular mesh
 
@@ -634,6 +660,8 @@ def RectangleMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -672,6 +700,7 @@ def RectangleMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
 
@@ -686,6 +715,7 @@ def TensorRectangleMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a rectangular mesh
 
@@ -717,6 +747,8 @@ def TensorRectangleMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing.
         If ``None``, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -790,6 +822,7 @@ def TensorRectangleMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
 
@@ -806,6 +839,7 @@ def SquareMesh(
     name: str = DEFAULT_MESH_NAME,
     distribution_name: str | None = None,
     permutation_name: str | None = None,
+    **kwargs: Any,
 ):
     """Generate a square mesh.
 
@@ -836,6 +870,8 @@ def SquareMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Returns
     -------
@@ -866,6 +902,7 @@ def SquareMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -881,6 +918,7 @@ def UnitSquareMesh(
     name: str = DEFAULT_MESH_NAME,
     distribution_name: str | None = None,
     permutation_name: str | None = None,
+    **kwargs: Any,
 ):
     """Generate a unit square mesh.
 
@@ -909,6 +947,8 @@ def UnitSquareMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Returns
     -------
@@ -938,6 +978,7 @@ def UnitSquareMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -956,6 +997,7 @@ def PeriodicRectangleMesh(
     name: str = DEFAULT_MESH_NAME,
     distribution_name: str | None = None,
     permutation_name: str | None = None,
+    **kwargs: Any,
 ) -> MeshGeometry:
     """Generate a periodic rectangular mesh.
 
@@ -990,6 +1032,8 @@ def PeriodicRectangleMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Returns
     -------
@@ -1049,6 +1093,7 @@ def PeriodicRectangleMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
 
@@ -1066,6 +1111,7 @@ def PeriodicSquareMesh(
     name: str = DEFAULT_MESH_NAME,
     distribution_name: str | None = None,
     permutation_name: str | None = None,
+    **kwargs: Any,
 ):
     """Generate a periodic square mesh.
 
@@ -1098,6 +1144,8 @@ def PeriodicSquareMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Returns
     -------
@@ -1131,6 +1179,7 @@ def PeriodicSquareMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -1147,6 +1196,7 @@ def PeriodicUnitSquareMesh(
     name: str = DEFAULT_MESH_NAME,
     distribution_name: str | None = None,
     permutation_name: str | None = None,
+    **kwargs: Any,
 ):
     """Generate a periodic unit square mesh.
 
@@ -1177,6 +1227,8 @@ def PeriodicUnitSquareMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Returns
     -------
@@ -1209,6 +1261,7 @@ def PeriodicUnitSquareMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -1223,6 +1276,7 @@ def CircleManifoldMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a 1D mesh of the circle, immersed in 2D.
 
@@ -1253,6 +1307,8 @@ def CircleManifoldMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     if ncells < 3:
         raise ValueError("CircleManifoldMesh must have at least three cells")
@@ -1283,6 +1339,7 @@ def CircleManifoldMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     if degree > 1:
         new_coords = Function(VectorFunctionSpace(m, "CG", degree))
@@ -1297,6 +1354,7 @@ def CircleManifoldMesh(
             distribution_name=distribution_name,
             permutation_name=permutation_name,
             comm=comm,
+            **kwargs,
         )
     m._radius = radius
     return m
@@ -1311,6 +1369,7 @@ def UnitDiskMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of the unit disk in 2D
 
@@ -1335,6 +1394,8 @@ def UnitDiskMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     vertices = np.array(
         [[0, 0], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]],
@@ -1387,6 +1448,7 @@ def UnitDiskMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     return m
 
@@ -1400,6 +1462,7 @@ def UnitBallMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of the unit ball in 3D
 
@@ -1424,6 +1487,8 @@ def UnitBallMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     vertices = np.array(
         [
@@ -1483,6 +1548,7 @@ def UnitBallMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     return m
 
@@ -1493,6 +1559,7 @@ def UnitTetrahedronMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of the reference tetrahedron.
 
@@ -1510,6 +1577,8 @@ def UnitTetrahedronMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     coords = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     cells = [[0, 1, 2, 3]]
@@ -1523,6 +1592,7 @@ def UnitTetrahedronMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     return m
 
@@ -1538,6 +1608,7 @@ def TensorBoxMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of a 3D box.
 
@@ -1568,6 +1639,8 @@ def TensorBoxMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing.
         If ``None``, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -1689,6 +1762,7 @@ def TensorBoxMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     return m
 
@@ -1709,6 +1783,7 @@ def BoxMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of a 3D box.
 
@@ -1747,6 +1822,8 @@ def BoxMesh(
     permutation_name : str | None
         The name of the entity permutation (reordering) used when checkpointing.
         If ``None``, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -1781,6 +1858,7 @@ def BoxMesh(
             distribution_name=distribution_name,
             permutation_name=permutation_name,
             comm=comm,
+            **kwargs,
         )
     else:
         xcoords = np.linspace(0, Lx, nx + 1, dtype=np.double)
@@ -1797,6 +1875,7 @@ def BoxMesh(
             name=name,
             distribution_name=distribution_name,
             permutation_name=permutation_name,
+            **kwargs,
         )
 
 
@@ -1813,6 +1892,7 @@ def CubeMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of a cube
 
@@ -1845,6 +1925,8 @@ def CubeMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -1871,6 +1953,7 @@ def CubeMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -1886,6 +1969,7 @@ def UnitCubeMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a mesh of a unit cube
 
@@ -1916,6 +2000,8 @@ def UnitCubeMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -1940,6 +2026,7 @@ def UnitCubeMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -1959,6 +2046,7 @@ def PeriodicBoxMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs: Any,
 ):
     """Generate a periodic mesh of a 3D box.
 
@@ -1994,6 +2082,8 @@ def PeriodicBoxMesh(
     permutation_name : str | None
         Name of entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Returns
     -------
@@ -2036,7 +2126,7 @@ def PeriodicBoxMesh(
             name=name,
             distribution_name=distribution_name,
             permutation_name=permutation_name,
-            comm=comm)
+            comm=comm, **kwargs)
     else:
         # TODO: When hexahedra -> simplex refinement is implemented this can go away.
         if tuple(directions) != (True, True, True):
@@ -2115,7 +2205,7 @@ def PeriodicBoxMesh(
                                           reorder,
                                           name,
                                           distribution_name,
-                                          permutation_name)
+                                          permutation_name, **kwargs)
 
 
 @PETSc.Log.EventDecorator()
@@ -2131,6 +2221,7 @@ def PeriodicUnitCubeMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs: Any,
 ):
     """Generate a periodic mesh of a unit cube
 
@@ -2160,6 +2251,8 @@ def PeriodicUnitCubeMesh(
     permutation_name : str | None
         Name of entity permutation (reordering) used when checkpointing;
         if `None`, the name is automatically generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Returns
     -------
@@ -2196,6 +2289,7 @@ def PeriodicUnitCubeMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -2210,6 +2304,7 @@ def IcosahedralSphereMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate an icosahedral approximation to the surface of the
     sphere.
@@ -2247,6 +2342,8 @@ def IcosahedralSphereMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     if refinement_level < 0 or refinement_level % 1:
         raise RuntimeError("Number of refinements must be a non-negative integer")
@@ -2319,6 +2416,7 @@ def IcosahedralSphereMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     if degree > 1:
         new_coords = Function(VectorFunctionSpace(m, "CG", degree))
@@ -2332,6 +2430,7 @@ def IcosahedralSphereMesh(
             distribution_name=distribution_name,
             permutation_name=permutation_name,
             comm=comm,
+            **kwargs,
         )
     m._radius = radius
     return m
@@ -2347,6 +2446,7 @@ def UnitIcosahedralSphereMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate an icosahedral approximation to the unit sphere.
 
@@ -2375,6 +2475,8 @@ def UnitIcosahedralSphereMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     return IcosahedralSphereMesh(
         1.0,
@@ -2386,6 +2488,7 @@ def UnitIcosahedralSphereMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -2405,6 +2508,7 @@ def OctahedralSphereMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate an octahedral approximation to the surface of the
     sphere.
@@ -2442,6 +2546,8 @@ def OctahedralSphereMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     if refinement_level < 0 or refinement_level % 1:
         raise ValueError("Number of refinements must be a non-negative integer")
@@ -2500,6 +2606,7 @@ def OctahedralSphereMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     if degree > 1:
         # use it to build a higher-order mesh
@@ -2510,6 +2617,7 @@ def OctahedralSphereMesh(
             distribution_name=distribution_name,
             permutation_name=permutation_name,
             comm=comm,
+            **kwargs,
         )
 
     # remap to a cone
@@ -2572,6 +2680,7 @@ def UnitOctahedralSphereMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate an octahedral approximation to the unit sphere.
 
@@ -2606,6 +2715,8 @@ def UnitOctahedralSphereMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     return OctahedralSphereMesh(
         1.0,
@@ -2619,6 +2730,7 @@ def UnitOctahedralSphereMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -2766,6 +2878,7 @@ def CubedSphereMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a cubed approximation to the surface of the
     sphere.
@@ -2796,6 +2909,8 @@ def CubedSphereMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     if refinement_level < 0 or refinement_level % 1:
         raise RuntimeError("Number of refinements must be a non-negative integer")
@@ -2817,6 +2932,7 @@ def CubedSphereMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
     if degree > 1:
@@ -2830,6 +2946,7 @@ def CubedSphereMesh(
             distribution_name=distribution_name,
             permutation_name=permutation_name,
             comm=comm,
+            **kwargs,
         )
     m._radius = radius
     return m
@@ -2845,6 +2962,7 @@ def UnitCubedSphereMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a cubed approximation to the unit sphere.
 
@@ -2872,6 +2990,8 @@ def UnitCubedSphereMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     return CubedSphereMesh(
         1.0,
@@ -2882,6 +3002,7 @@ def UnitCubedSphereMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 
@@ -2898,6 +3019,7 @@ def TorusMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a toroidal mesh
 
@@ -2930,6 +3052,8 @@ def TorusMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
 
     if nR < 3 or nr < 3:
@@ -2987,6 +3111,7 @@ def TorusMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
     return m
 
@@ -3002,6 +3127,7 @@ def AnnulusMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate an annulus mesh periodically extruding an interval mesh
 
@@ -3030,6 +3156,8 @@ def AnnulusMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if ``None``, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     if nt < 3:
         raise ValueError("Must have at least 3 cells in the circumferential direction")
@@ -3046,7 +3174,7 @@ def AnnulusMesh(
     x, y = ufl.SpatialCoordinate(bar)
     V = bar.coordinates.function_space()
     coord = Function(V).interpolate(ufl.as_vector([x * ufl.cos(y), x * ufl.sin(y)]))
-    annulus = make_mesh_from_coordinates(coord.topological, name)
+    annulus = Mesh(coord, name=name, **kwargs)
     annulus.topology.name = _generate_default_mesh_topology_name(name)
     annulus._base_mesh = base
     return annulus
@@ -3064,6 +3192,7 @@ def SolidTorusMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a solid toroidal mesh (with axis z) periodically extruding a disk mesh
 
@@ -3094,6 +3223,8 @@ def SolidTorusMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if ``None``, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
     """
     if nR < 3:
         raise ValueError("Must have at least 3 cells in the major direction")
@@ -3107,14 +3238,14 @@ def SolidTorusMesh(
     x, y = ufl.SpatialCoordinate(unit)
     V = unit.coordinates.function_space()
     coord = Function(V).interpolate(ufl.as_vector([r * x + R, r * y]))
-    disk = make_mesh_from_coordinates(coord.topological, base_name)
+    disk = Mesh(coord, name=base_name)
     disk.topology.name = _generate_default_mesh_topology_name(base_name)
     disk.topology.topology_dm.setName(disk.topology.name)
     bar = ExtrudedMesh(disk, layers=nR, layer_height=2 * np.pi / nR, extrusion_type="uniform", periodic=True)
     x, y, z = ufl.SpatialCoordinate(bar)
     V = bar.coordinates.function_space()
     coord = Function(V).interpolate(ufl.as_vector([x * ufl.cos(z), x * ufl.sin(z), -y]))
-    torus = make_mesh_from_coordinates(coord.topological, name)
+    torus = Mesh(coord, name=name, **kwargs)
     torus.topology.name = _generate_default_mesh_topology_name(name)
     torus._base_mesh = disk
     return torus
@@ -3135,6 +3266,7 @@ def CylinderMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a cylinder mesh.
 
@@ -3174,6 +3306,8 @@ def CylinderMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -3303,6 +3437,7 @@ def CylinderMesh(
         distribution_name=distribution_name,
         permutation_name=permutation_name,
         comm=comm,
+        **kwargs,
     )
 
 
@@ -3321,6 +3456,7 @@ def PartiallyPeriodicRectangleMesh(
     name=DEFAULT_MESH_NAME,
     distribution_name=None,
     permutation_name=None,
+    **kwargs,
 ):
     """Generate a RectangleMesh that is periodic in the x or y direction.
 
@@ -3358,6 +3494,8 @@ def PartiallyPeriodicRectangleMesh(
         The name of the entity permutation (reordering) used
         when checkpointing; if `None`, the name is automatically
         generated.
+    **kwargs
+        Other keyword arguments to pass to :func:`.Mesh`.
 
     Notes
     -----
@@ -3392,6 +3530,7 @@ def PartiallyPeriodicRectangleMesh(
         name=name,
         distribution_name=distribution_name,
         permutation_name=permutation_name,
+        **kwargs,
     )
 
 

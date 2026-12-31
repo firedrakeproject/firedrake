@@ -532,3 +532,34 @@ def test_solve_mixed_bcs_restrict():
     solve(a == L, w, bcs=bc, restrict=True)
     assert np.allclose(w.subfunctions[0].dat.data_ro, 1)
     assert np.allclose(w.subfunctions[1].dat.data_ro, 2)
+
+
+def test_dirichletbc_facet_subdomain_names():
+    # [test_dirichletbc_facet_subdomain_names 1]
+    mesh = UnitSquareMesh(2, 2, facet_subdomain_names={"vertical": [1, 2], "horizontal": [3, 4]})
+    # [test_dirichletbc_facet_subdomain_names 2]
+    V = FunctionSpace(mesh, "CG", 1)
+    # [test_dirichletbc_facet_subdomain_names 3]
+    bc_vertical = DirichletBC(V, 0, "vertical")
+    bc_horizontal = DirichletBC(V, 1, "horizontal")
+    # [test_dirichletbc_facet_subdomain_names 4]
+
+    assert np.array_equal(bc_vertical.nodes, DirichletBC(V, 0, [1, 2]).nodes)
+    assert np.array_equal(bc_horizontal.nodes, DirichletBC(V, 1, [3, 4]).nodes)
+
+
+@pytest.mark.parallel([1, 2])
+def test_named_boundary_selects_only_facet_closures():
+    mesh = UnitSquareMesh(1, 1)
+    x, y = SpatialCoordinate(mesh)
+    cells = FunctionSpace(mesh, "DG", 0)
+    facets = FunctionSpace(mesh, "HDiv Trace", 0)
+    all_cells = Function(cells).assign(1)
+    left = Function(facets).interpolate(conditional(x < 0.25, 1, 0))
+    mesh.mark_entities(all_cells, 1, label_name="region")
+    mesh.mark_entities(left, 2, label_name="region")
+
+    V = FunctionSpace(mesh, "CG", 2)
+    named = DirichletBC(V, 0, "region")
+    numeric = DirichletBC(V, 0, 1)
+    parallel_assert(np.array_equal(named.nodes, numeric.nodes))

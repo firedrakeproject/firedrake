@@ -313,7 +313,7 @@ def gather_integer_subdomain_ids(knls):
     all_integer_subdomain_ids = collections.defaultdict(lambda: collections.defaultdict(set))
     for _, kinfo in knls:
         for subdomain_id in kinfo.subdomain_id:
-            if subdomain_id != "otherwise":
+            if not isinstance(subdomain_id, str):
                 all_integer_subdomain_ids[kinfo.domain_number][kinfo.integral_type].add(subdomain_id)
 
     for domain_number, integral_type_subdomain_ids_dict in all_integer_subdomain_ids.items():

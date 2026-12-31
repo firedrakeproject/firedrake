@@ -59,10 +59,15 @@ class InterpolateOptions:
 
     Parameters
     ----------
-    subdomain_id : int | tuple[int, ...] | str
+    subdomain_id : int | str | tuple[int | str, ...]
         The subdomain IDs of the target cells over which to interpolate.
-        Strings must be ``"everywhere"`` or ``"otherwise"``.
-        The default is ``"everywhere"``, which selects all target cells.
+        An integer refers to the cells marked with that integer. A mesh
+        subdomain name, given as a string, refers to the cells in that
+        subdomain. Names from the mesh reader can be used as mesh subdomain
+        names. A tuple refers to the union of its entries. The default
+        ``"everywhere"`` refers to all target cells. ``"otherwise"`` also
+        refers to all target cells, because no other subdomains can be excluded
+        from an interpolation.
         Cannot, at present, be used when interpolating across meshes unless
         the target mesh is a :func:`.VertexOnlyMesh`.
     access : pyop3.constants.Intent | None
@@ -90,7 +95,7 @@ class InterpolateOptions:
         the :meth:`interpolate` method or (b) set to zero.
         Ignored if interpolating within the same mesh or onto a :func:`.VertexOnlyMesh`.
     """
-    subdomain_id: int | tuple[int, ...] | Literal["everywhere", "otherwise"] = "everywhere"
+    subdomain_id: int | str | tuple[int | str, ...] = "everywhere"
     access: op3.Intent | None = None
     allow_missing_dofs: bool = False
     default_missing_val: float | None = None

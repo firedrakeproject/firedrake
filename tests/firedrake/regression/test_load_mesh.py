@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from os.path import abspath, dirname, join
 from pathlib import Path
+from pyop3.mpi import temp_internal_comm
 
 
 path = join(abspath(dirname(__file__)), '..', 'meshes')
@@ -201,3 +202,50 @@ def test_periodic_3d_solve():
     solve(a == L, uh, bcs=bc, solver_parameters={"ksp_type": "cg"})
 
     assert errornorm(u_exact_expr, uh, "L2") < 1e-12
+
+
+def named_square(tmp_path, name):
+    with temp_internal_comm(COMM_WORLD) as comm:
+        filename = None
+        if comm.rank == 0:
+            source = (Path(path) / "square.msh").read_text()
+            physical_names = (
+                "$PhysicalNames\n3\n"
+                f'1 1 "{name}"\n'
+                f'1 3 "{name}"\n'
+                f'2 1 "{name}"\n'
+                "$EndPhysicalNames\n"
+            )
+            filename = tmp_path / "named_square.msh"
+            filename.write_text(source.replace("$EndMeshFormat\n", "$EndMeshFormat\n" + physical_names))
+        return comm.bcast(filename, root=0)
+
+
+@pytest.mark.parallel([1, 2])
+@pytest.mark.parametrize("use_path_object", [False, True])
+@pytest.mark.parametrize("measure, expected", [(ds, 2), (dx, 1)])
+def test_gmsh_subdomain_dimension(tmp_path, use_path_object, measure, expected):
+    filename = named_square(tmp_path, "shared region")
+    mesh = Mesh(filename if use_path_object else str(filename))
+    assert assemble(1 * measure("shared region", domain=mesh)) == pytest.approx(expected)
+
+
+@pytest.mark.parallel([1, 2])
+def test_gmsh_reserved_label(tmp_path):
+    filename = named_square(tmp_path, "firedrake_is_ghost")
+    with pytest.raises(ValueError, match="firedrake_is_ghost"):
+        Mesh(filename)
+
+
+@pytest.mark.parallel([1, 2])
+def test_cell_subdomain_names_name_cell_subdomain_ids() -> None:
+    mesh = Mesh(join(path, "square.msh"), cell_subdomain_names={"interior": 1})
+
+    assert assemble(Constant(1) * dx("interior", domain=mesh)) == pytest.approx(1.0)
+
+
+@pytest.mark.parallel([1, 2])
+def test_facet_subdomain_names_name_facet_subdomain_ids() -> None:
+    mesh = Mesh(join(path, "square.msh"), facet_subdomain_names={"walls": [1, 2]})
+
+    assert assemble(Constant(1) * ds("walls", domain=mesh)) == pytest.approx(2.0)

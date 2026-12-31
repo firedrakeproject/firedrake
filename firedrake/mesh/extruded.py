@@ -50,6 +50,7 @@ class ExtrudedMeshTopology(MeshTopology):
 
         # Set this before any versioned cache is read. It can be removed once super().__init__ is called.
         self._topology_version = 0
+        self._label_version = 0
 
         petsctools.cite("McRae2016")
         petsctools.cite("Bercea2016")
