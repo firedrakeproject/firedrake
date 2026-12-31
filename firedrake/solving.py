@@ -41,11 +41,11 @@ def solve(*args, **kwargs):
     Returns
     -------
     firedrake.function.Function | None
-        For a variational problem (cases 2 and 3 above), the (possibly
+        For a variational problem (cases 2 and 3 below), the (possibly
         adapted) solution :class:`firedrake.function.Function`. This may differ from the
         ``u`` that was passed in if the solver performed mesh adaptation
         during the solve. `None` is returned when solving a pre-assembled
-        linear system (case 1 above).
+        linear system (case 1 below).
 
     Examples
     --------
@@ -155,12 +155,13 @@ def solve(*args, **kwargs):
     In the same fashion you can add the near nullspace using the
     ``near_nullspace`` keyword argument.
 
-    To exclude Dirichlet boundary condition nodes through the use of a
-    :class`.RestrictedFunctionSpace`, set the ``restrict`` keyword
-    argument to be True.
+    Set ``restrict=True`` to exclude Dirichlet boundary nodes from the
+    system with a :class:`.RestrictedFunctionSpace`.
 
-    To linearise around the initial guess before imposing boundary
-    conditions, set the ``pre_apply_bcs`` keyword argument to be False.
+    With ``restrict=False``, the solver linearises around the initial guess
+    before imposing Dirichlet boundary conditions, including those nested
+    inside an :class:`.EquationBC`. The deprecated option ``pre_apply_bcs=True``
+    applies these conditions to the initial guess before linearisation.
     """
 
     assert len(args) > 0
@@ -257,8 +258,8 @@ def _la_solve(A, x, b, **kwargs):
         An optional dictionary of user data made available to Python-type
         preconditioners and to matrix-free operators.
     pre_apply_bcs : bool
-        Whether the boundary conditions are applied to the right hand side
-        before the solve.
+        Whether to apply Dirichlet boundary conditions to the initial guess
+        before the solve. The default is ``False``. Setting ``True`` is deprecated.
 
     .. note::
 
@@ -317,7 +318,7 @@ def _extract_linear_solver_args(*args, **kwargs):
     nullspace_T = kwargs.get("transpose_nullspace", None)
     near_nullspace = kwargs.get("near_nullspace", None)
     options_prefix = kwargs.get("options_prefix", None)
-    pre_apply_bcs = kwargs.get("pre_apply_bcs", True)
+    pre_apply_bcs = kwargs.get("pre_apply_bcs", False)
 
     appctx = kwargs.get("appctx", None)
     if "appctx" in solver_parameters:
@@ -393,7 +394,7 @@ def _extract_args(*args, **kwargs):
     solver_parameters = kwargs.get("solver_parameters", {})
     options_prefix = kwargs.get("options_prefix", None)
     restrict = kwargs.get("restrict", False)
-    pre_apply_bcs = kwargs.get("pre_apply_bcs", True)
+    pre_apply_bcs = kwargs.get("pre_apply_bcs", False)
     marking_callback = kwargs.get("marking_callback", None)
 
     return eq, u, bcs, J, Jp, objective, form_compiler_parameters, \

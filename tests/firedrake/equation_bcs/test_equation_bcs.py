@@ -298,6 +298,34 @@ def test_equationbc_with_dirichletbc(mat_type, pre_apply_bcs):
 
 
 @pytest.mark.parallel(nprocs=[1, 3])
+@pytest.mark.parametrize("mat_type", ["aij", "matfree"])
+def test_nested_dirichletbc_linearises_at_initial_guess(mat_type):
+    mesh = UnitSquareMesh(2, 2)
+    V = FunctionSpace(mesh, "CG", 1)
+    u = Function(V)
+    v = TestFunction(V)
+    F = (inner(grad(u), grad(v)) + inner(u**2, v)) * dx
+    G = (inner(u.dx(1), v.dx(1)) + inner(u**2, v)) * ds(1)
+    corner = DirichletBC(V, 1, ((1, 3),))
+    edge = EquationBC(G == 0, u, 1, bcs=[corner])
+
+    solver_parameters = {
+        "snes_type": "ksponly",
+        "mat_type": mat_type,
+        "ksp_type": "gmres",
+        "pc_type": "none",
+        "ksp_rtol": 1e-13,
+    }
+    solve(F == 0, u, bcs=[edge], solver_parameters=solver_parameters)
+
+    # At the zero initial guess, the u**2 terms do not change the linearised
+    # equations, and u = 1 satisfies them. If the corner value was applied to
+    # the initial guess before the linearisation, the u**2 terms would change
+    # the linearised equations near the corner.
+    assert errornorm(Constant(1), u) < 1e-12
+
+
+@pytest.mark.parallel(nprocs=[1, 3])
 @pytest.mark.parametrize("mesh_type,degree", [("interval", 1), ("interval", 2), ("square", 2)])
 def test_equationbc_with_dirichletbc_transpose(mesh_type, degree):
     # The matrix-free operator and its transpose must match the aij matrix

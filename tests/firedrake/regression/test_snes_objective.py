@@ -2,8 +2,6 @@ from firedrake import *
 import pytest
 import math
 
-# The inexact solves of gamg and jacobi expose the flaws of the pre_apply_bcs=True
-# model, while hypre and ilu are accurate enough to serve as a reference.
 pc_types = ("gamg",
             "jacobi",
             pytest.param("hypre", marks=(pytest.mark.skiphypre,
@@ -12,16 +10,9 @@ pc_types = ("gamg",
 
 
 @pytest.mark.parametrize("refine", (0, 1))
-@pytest.mark.parametrize("pre_apply_bcs", (False, True, "restrict"))
+@pytest.mark.parametrize("restrict", (False, True), ids=("unrestricted", "restricted"))
 @pytest.mark.parametrize("pc_type", pc_types)
-def test_poisson_boltzmann_energy(refine, pre_apply_bcs, pc_type):
-    restrict = False
-    if pre_apply_bcs == "restrict":
-        restrict = True
-        pre_apply_bcs = True
-    if pc_type == "gamg" and pre_apply_bcs and not restrict:
-        pytest.xfail("The pre_apply_bcs=True model requires linear solvers to exactly solve the identity block of the bcs")
-
+def test_poisson_boltzmann_energy(refine, restrict, pc_type):
     newtonls_params = {
         "snes_type": "newtonls",
         "snes_max_it": 50,
@@ -87,14 +78,14 @@ def test_poisson_boltzmann_energy(refine, pre_apply_bcs, pc_type):
     bcs = DirichletBC(V, 0, "on_boundary")
 
     sp = newtontr_params if refine == 0 else fas_newtontr_params
-    solve(F == 0, u, bcs, objective=E, solver_parameters=sp, pre_apply_bcs=pre_apply_bcs, restrict=restrict)
+    solve(F == 0, u, bcs, objective=E, solver_parameters=sp, restrict=restrict)
     e1 = assemble(E)
     sol1.assign(u)
 
     u.assign(0)
     sp = newtonls_params
     problem = NonlinearVariationalProblem(F, u, bcs, restrict=restrict)
-    solver = NonlinearVariationalSolver(problem, solver_parameters=sp, pre_apply_bcs=pre_apply_bcs)
+    solver = NonlinearVariationalSolver(problem, solver_parameters=sp)
     solver.solve()
     e2 = assemble(E)
     sol2.assign(u)
@@ -103,14 +94,10 @@ def test_poisson_boltzmann_energy(refine, pre_apply_bcs, pc_type):
     assert math.isclose(errornorm(u_exact, sol1), errornorm(u_exact, sol2), rel_tol=1.e-2)
 
 
-@pytest.mark.parametrize("pre_apply_bcs", (False, True, "restrict"))
+@pytest.mark.parametrize("restrict", (False, True), ids=("unrestricted", "restricted"))
 @pytest.mark.parametrize("pc_type", ("none", "ilu", "jacobi"))
 @pytest.mark.parametrize("sol_type", ("ls", "tr"))
-def test_allen_cahn_energy(pre_apply_bcs, pc_type, sol_type):
-    restrict = False
-    if pre_apply_bcs == "restrict":
-        restrict = True
-        pre_apply_bcs = True
+def test_allen_cahn_energy(restrict, pc_type, sol_type):
     if sol_type == "ls" and pc_type in ("ilu", "jacobi"):
         pytest.xfail(f"This will reach the maximum number of Newtonls iterations with {pc_type}")
     nx = 128
@@ -164,5 +151,5 @@ def test_allen_cahn_energy(pre_apply_bcs, pc_type, sol_type):
         "pc_type": pc_type,
     }
     solver_parameters = newtonls_parameters if sol_type == "ls" else newtontr_parameters
-    solver = NonlinearVariationalSolver(problem, solver_parameters=solver_parameters, pre_apply_bcs=pre_apply_bcs)
+    solver = NonlinearVariationalSolver(problem, solver_parameters=solver_parameters)
     solver.solve()

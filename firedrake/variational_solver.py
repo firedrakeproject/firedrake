@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from types import MappingProxyType
 from petsctools import OptionsManager, flatten_parameters
 from typing import Literal
+from warnings import warn
 
 import pyop3 as op3
 from pyop3.cache import with_heavy_caches
@@ -150,7 +151,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
                 bcs = J.bcs
         if bcs and any(isinstance(bc, EquationBC) for bc in bcs):
             restrict = False
-        self.restrict = restrict and bcs
+        self.restrict = restrict and bool(bcs)
 
         if self.restrict:
             V_res = restricted_function_space(V, extract_subdomain_ids(bcs))
@@ -334,7 +335,7 @@ class NonlinearVariationalProblem(NonlinearVariationalProblemMixin):
         """
         if isinstance(J, MatrixBase) and J.has_bcs:
             # Extract the full form without bcs
-            if not isinstance(J.a, (ufl.BaseForm, slate.slate.TensorBase)):
+            if not isinstance(J.a, ufl.BaseForm):
                 raise TypeError(f"Could not remove bcs from {type(J).__name__}.")
             J = J.a
         F = ufl_expr.action(J, u)
@@ -391,9 +392,10 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
     post_function_callback : collections.abc.Callable | None
         As above, but called immediately after residual assembly.
     pre_apply_bcs : bool
-        If True, the bcs are applied before the solve. Otherwise, the problem is
-        linearised around the initial guess before imposing bcs, and the bcs are
-        appended to the nonlinear system.
+        Whether to apply Dirichlet boundary conditions to the initial guess
+        before linearisation. By default (``False``), the solver includes these
+        conditions in the nonlinear system unless the space is restricted.
+        Setting ``True`` is deprecated.
     marking_callback : collections.abc.Callable | None
         An optional callable of the form ``callback(ctx, u)`` for PETSc-driven
         adaptive refinement. The callback receives the `_SNESContext` and the
@@ -457,7 +459,7 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
                  post_jacobian_callback=None,
                  pre_function_callback=None,
                  post_function_callback=None,
-                 pre_apply_bcs=True,
+                 pre_apply_bcs=False,
                  marking_callback=None):
         assert isinstance(problem, NonlinearVariationalProblem)
 
@@ -496,8 +498,10 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
                                          post_jacobian_callback=post_jacobian_callback,
                                          post_function_callback=post_function_callback,
                                          marking_callback=marking_callback,
-                                         options_prefix=self.options_prefix,
-                                         pre_apply_bcs=pre_apply_bcs)
+                                         options_prefix=self.options_prefix)
+        if pre_apply_bcs:
+            warn("Setting pre_apply_bcs=True is deprecated.", DeprecationWarning, stacklevel=2)
+        self.pre_apply_bcs = pre_apply_bcs
 
         self.snes = PETSc.SNES().create(comm=problem.dm.comm)
         ctx.set_snes(self.snes)
@@ -610,8 +614,10 @@ class NonlinearVariationalSolver(OptionsManager, NonlinearVariationalSolverMixin
             # Transfer the initial guess into the RestrictedFunctionSpace
             problem.u_restrict.assign(problem.u)
 
-        if self._ctx.pre_apply_bcs:
-            for bc in problem.dirichlet_bcs():
+        for bc in problem.dirichlet_bcs():
+            # Apply the DirichletBCs on a RestrictedFunctionSpace here, because
+            # the solver cannot set the nodes in its boundary_set.
+            if self.pre_apply_bcs or bc.function_space().boundary_set:
                 bc.apply(problem.u_restrict)
 
         if bounds is not None:
@@ -731,8 +737,10 @@ class LinearVariationalSolver(NonlinearVariationalSolver):
     post_function_callback : collections.abc.Callable | None
         As above, but called immediately after residual assembly.
     pre_apply_bcs : bool
-        If `True`, the bcs are applied before the solve. Otherwise, the bcs are included
-        as part of the linear system.
+        Whether to apply Dirichlet boundary conditions to the initial guess
+        before the solve. By default (``False``), the solver includes these
+        conditions in the linear system unless the space is restricted.
+        Setting ``True`` is deprecated.
 
     See Also
     --------
