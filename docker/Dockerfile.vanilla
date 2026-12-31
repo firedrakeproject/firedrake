@@ -120,9 +120,9 @@ RUN if [ "${BRANCH}" != "main" ]; then \
         exit; \
     fi; \
     make check || exit; \
-    for pkg in $(ls ./arch-firedrake-${ARCH}/externalpackages/); do \
-      if [ "${pkg}" != "git.slepc" ]; then \
-        rm -rf  ./arch-firedrake-${ARCH}/${pkg} || exit; \
+    for pkg in "./arch-firedrake-${ARCH}/externalpackages"/*; do \
+      if [ "${pkg##*/}" != "git.slepc" ]; then \
+        rm -rf "${pkg}" || exit; \
       fi; \
     done; \
     rm -rf ./src/docs \
