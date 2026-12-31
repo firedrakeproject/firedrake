@@ -1,19 +1,19 @@
-from typing import Iterable
+from collections.abc import Sequence
+
 from firedrake.petsc import PETSc
 from firedrake.ensemble.ensemble_function import EnsembleFunction, EnsembleFunctionBase
 from firedrake.ensemble.ensemble_functionspace import EnsembleFunctionSpaceBase
 
 
 class EnsembleMatCtxBase:
-    """
-    Base class for python type Mats defined over an :class:`~.ensemble.Ensemble`.
+    """Base class for python type Mats defined over an :class:`~.ensemble.Ensemble`.
 
     Parameters
     ----------
-    row_space :
+    row_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpaceBase
         The function space that the matrix acts on.
         Must have the same number of subspaces on each ensemble rank as col_space.
-    col_space :
+    col_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpaceBase
         The function space for the result of the matrix action.
         Must have the same number of subspaces on each ensemble rank as row_space.
 
@@ -25,7 +25,7 @@ class EnsembleMatCtxBase:
 
     See Also
     --------
-    .ensemble_pc.EnsemblePCBase
+    firedrake.ensemble.ensemble_pc.EnsemblePCBase
     """
     def __init__(self, row_space: EnsembleFunctionSpaceBase,
                  col_space: EnsembleFunctionSpaceBase):
@@ -61,16 +61,16 @@ class EnsembleMatCtxBase:
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The PETSc matrix that self is the python context of.
-        x : PETSc.Vec
+        x : petsc4py.PETSc.Vec
             The vector acted on by the matrix.
-        y : PETSc.Vec
+        y : petsc4py.PETSc.Vec
             The result of the matrix action.
 
         See Also
         --------
-        EnsembleMatCtxBase.mult_impl
+        firedrake.ensemble.ensemble_mat.EnsembleMatCtxBase.mult_impl
         """
         with self.x.vec_wo() as xvec:
             x.copy(result=xvec)
@@ -90,35 +90,34 @@ class EnsembleMatCtxBase:
 
         Parameters
         ----------
-        A : PETSc.Mat
+        A : petsc4py.PETSc.Mat
             The PETSc matrix that self is the python context of.
-        x :
+        x : firedrake.ensemble.ensemble_function.EnsembleFunctionBase
             The vector acted on by the matrix.
-        y :
+        y : firedrake.ensemble.ensemble_function.EnsembleFunctionBase
             The result of the matrix action.
 
         See Also
         --------
-        EnsembleMatCtxBase.mult
+        firedrake.ensemble.ensemble_mat.EnsembleMatCtxBase.mult
         """
         raise NotImplementedError
 
 
 class EnsembleBlockDiagonalMatCtx(EnsembleMatCtxBase):
-    """
-    A python Mat context for a block diagonal matrix defined over an :class:`~.ensemble.Ensemble`.
+    """A python Mat context for a block diagonal matrix defined over an :class:`.ensemble.Ensemble`.
     Each block acts on a single subspace of an :class:`~.ensemble_functionspace.EnsembleFunctionSpace`.
 
     Parameters
     ----------
-    block_mats : Iterable[PETSc.Mat]
+    block_mats : collections.abc.Sequence[petsc4py.PETSc.Mat]
         The PETSc Mats for each block. On each ensemble rank there must be as many
         Mats as there are local subspaces of ``row_space`` and ``col_space``, and
         the Mat sizes must match the sizes of the corresponding subspaces.
-    row_space :
+    row_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpaceBase
         The function space that the matrix acts on.
         Must have the same number of subspaces on each ensemble rank as col_space.
-    col_space :
+    col_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpaceBase
         The function space for the result of the matrix action.
         Must have the same number of subspaces on each ensemble rank as row_space.
 
@@ -129,10 +128,10 @@ class EnsembleBlockDiagonalMatCtx(EnsembleMatCtxBase):
 
     See Also
     --------
-    EnsembleBlockDiagonalMat
-    ~.ensemble_pc.EnsembleBJacobiPC
+    firedrake.ensemble.ensemble_mat.EnsembleBlockDiagonalMat
+    firedrake.ensemble.ensemble_pc.EnsembleBJacobiPC
     """
-    def __init__(self, block_mats: Iterable,
+    def __init__(self, block_mats: Sequence[PETSc.Mat],
                  row_space: EnsembleFunctionSpaceBase,
                  col_space: EnsembleFunctionSpaceBase):
         super().__init__(row_space, col_space)
@@ -217,36 +216,35 @@ class EnsembleBlockDiagonalMatCtx(EnsembleMatCtxBase):
             viewer.popASCIISynchronized()
 
 
-def EnsembleBlockDiagonalMat(block_mats: Iterable,
+def EnsembleBlockDiagonalMat(block_mats: Sequence[PETSc.Mat],
                              row_space: EnsembleFunctionSpaceBase,
                              col_space: EnsembleFunctionSpaceBase):
-    """
-    A Mat for a block diagonal matrix defined over an :class:`~.ensemble.Ensemble`.
+    """Create a Mat for a block diagonal matrix defined over an :class:`~.ensemble.Ensemble`.
     Each block acts on a single subspace of an :class:`~.ensemble_functionspace.EnsembleFunctionSpace`.
     This is a convenience function to create a PETSc.Mat with a :class:`.EnsembleBlockDiagonalMatCtx` Python context.
 
     Parameters
     ----------
-    block_mats : Iterable[PETSc.Mat]
+    block_mats : collections.abc.Sequence[petsc4py.PETSc.Mat]
         The PETSc Mats for each block. On each ensemble rank there must be as many
         Mats as there are local subspaces of ``row_space`` and ``col_space``, and
         the Mat sizes must match the sizes of the corresponding subspaces.
-    row_space :
+    row_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpaceBase
         The function space that the matrix acts on.
         Must have the same number of subspaces on each ensemble rank as col_space.
-    col_space :
+    col_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpaceBase
         The function space for the result of the matrix action.
         Must have the same number of subspaces on each ensemble rank as row_space.
 
     Returns
     -------
-    PETSc.Mat :
+    petsc4py.PETSc.Mat
         The PETSc.Mat with an :class:`.EnsembleBlockDiagonalMatCtx` Python context.
 
     See Also
     --------
-    EnsembleBlockDiagonalMatCtx
-    ~.ensemble_pc.EnsembleBJacobiPC
+    firedrake.ensemble.ensemble_mat.EnsembleBlockDiagonalMatCtx
+    firedrake.ensemble.ensemble_pc.EnsembleBJacobiPC
     """
     ctx = EnsembleBlockDiagonalMatCtx(block_mats, row_space, col_space)
 

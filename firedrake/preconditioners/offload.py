@@ -65,7 +65,7 @@ class OffloadPC(PCBase):
         options_prefix = prefix + self._prefix
 
         self.device_mat = device_matrix_type(warn=(pc.comm.rank == 0))
-        self.device_type = get_device_type()
+        self.device_type: str = get_device_type()
         dm = opc.getDM()
 
         pc = PETSc.PC().create(comm=opc.comm)

@@ -5,7 +5,7 @@ import contextlib
 import functools
 import itertools
 import numbers
-from typing import Any
+from typing import Any, Never
 
 from immutabledict import immutabledict as idict
 from petsc4py import PETSc
@@ -223,7 +223,7 @@ class _CandidateIndirectionsCollector(pyop3.node.NodeVisitor):
     def _null(self, obj: Any, /, **kwargs):
         """Handler for terminals where we don't do anything."""
         if self._collecting:
-            return ((0, 0, ((self.index, obj, 0),)),)
+            return ()
         else:
             return idict({})
 
@@ -342,6 +342,7 @@ class _CandidateIndirectionsCollector(pyop3.node.NodeVisitor):
     def _(self, tern: pyop3.expr.TernaryOperator, /, **kwargs) -> idict:
         return utils.merge_dicts(self(x, **kwargs) for x in tern.operands)
 
+    @process.register(pyop3.buffer.IndexedBuffer)
     @process.register(pyop3.expr.AxisVar)
     @process.register(pyop3.expr.LoopIndexVar)
     @process.register(pyop3.expr.Scalar)
@@ -458,7 +459,7 @@ class _MaterializedIndirectionsInserter(pyop3.node.NodeVisitor):
         return (*super().get_cache_key(node, **kwargs), self._linear)
 
     @functools.singledispatchmethod
-    def process(self, obj: pyop3.obj.Object, /, *args, **kwargs):
+    def process(self, obj: pyop3.obj.Object, /, *args, **kwargs) -> Never:
         utils.raise_missing_dispatch_handler(obj)
 
     # {{{ pyop3.expr

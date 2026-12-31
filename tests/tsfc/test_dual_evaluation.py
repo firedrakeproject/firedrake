@@ -1,5 +1,7 @@
 import math
 
+import loopy as lp
+import numpy as np
 import pytest
 import ufl
 import finat.ufl
@@ -144,3 +146,58 @@ def test_boundary_quadrature_in_facet_integral(cell, degree):
     for f in [ufl.Coefficient(V), ufl.Interpolate(u, V)]:
         kernel, = compile_form(f * u * ufl.ds)
         assert kernel.flop_count > 0
+
+
+def vector_interpolation(make_operand):
+    """Return an interpolation from vector Q3 into vector Q2 and its target element."""
+    mesh = ufl.Mesh(finat.ufl.VectorElement("Q", ufl.quadrilateral, 1))
+    source = finat.ufl.VectorElement("Q", ufl.quadrilateral, 3)
+    target = finat.ufl.VectorElement("Q", ufl.quadrilateral, 2)
+    V = ufl.FunctionSpace(mesh, source)
+    f = ufl.Coefficient(V)
+    return make_operand(f), target
+
+
+def quadrature_identity_matrix():
+    """Return the interpolation matrix from a quadrature space into itself and its target element."""
+    mesh = ufl.Mesh(finat.ufl.VectorElement("P", ufl.triangle, 1))
+    element = finat.ufl.FiniteElement("Quadrature", ufl.triangle, 2, quad_scheme="default")
+    V = ufl.FunctionSpace(mesh, element)
+    u = ufl.TrialFunction(V)
+    v = ufl.TestFunction(V.dual())
+    return ufl.Interpolate(u, v), element
+
+
+interpolations = [
+    pytest.param(lambda: vector_interpolation(lambda f: f), id="nonzero"),
+    pytest.param(lambda: vector_interpolation(lambda f: ufl.as_vector([f[0], 0])), id="zero_component"),
+    pytest.param(quadrature_identity_matrix, id="identity_matrix"),
+]
+
+
+def evaluate_dual_kernel(make_interpolation, return_increments, initial_value):
+    """Return the output of a dual evaluation kernel on one cell."""
+    expr, target = make_interpolation()
+    kernel = compile_expression_dual_evaluation(expr, target, return_increments=return_increments)
+    output_arg, *coefficient_args = kernel.ast.default_entrypoint.args
+    output = np.full(output_arg.shape, initial_value)
+    values = {arg.name: np.linspace(-1, 1, math.prod(arg.shape)) for arg in coefficient_args}
+    executor = kernel.ast.copy(target=lp.ExecutableCTarget()).executor()
+    executor(**{output_arg.name: output}, **values)
+    return output
+
+
+@pytest.mark.parametrize("make_interpolation", interpolations)
+def test_dual_evaluation_assigns_output(make_interpolation):
+    """An assignment must not depend on the output values on entry."""
+    expected = evaluate_dual_kernel(make_interpolation, False, 0.0)
+    result = evaluate_dual_kernel(make_interpolation, False, 2.0)
+    assert np.allclose(result, expected)
+
+
+@pytest.mark.parametrize("make_interpolation", interpolations)
+def test_dual_evaluation_increments_output(make_interpolation):
+    """An increment must add to the output values on entry."""
+    expected = evaluate_dual_kernel(make_interpolation, True, 0.0) + 2.0
+    result = evaluate_dual_kernel(make_interpolation, True, 2.0)
+    assert np.allclose(result, expected)

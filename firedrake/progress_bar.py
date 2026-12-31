@@ -27,24 +27,21 @@ class ProgressBar(FillingSquaresBar):
 
     Parameters
     ----------
-
     message : str
         An identifying string to be prepended to the progress bar. This
         defaults to an empty string.
     comm : mpi4py.MPI.Intracomm
         The MPI communicator over which the simulation is run. Defaults to
-        `COMM_WORLD`
+        ``COMM_WORLD``.
 
     Notes
     -----
-
     Further parameters can be passed as per the `progress package documentation
     <https://github.com/verigak/progress>`_, or you can customise
     further by subclassing.
 
     Examples
     --------
-
     To apply a progress bar to a loop, wrap the loop iterator in the
     ``iter`` method of a ``ProgressBar``:
 
@@ -55,7 +52,7 @@ class ProgressBar(FillingSquaresBar):
 
     To see progress bars for functional, adjoint and Hessian evaluations in an
     adjoint simulation, set the ``progress_bar`` attribute of the tape to
-    `ProgressBar`:
+    ``ProgressBar``:
 
     >>> get_working_tape().progress_bar = ProgressBar
 

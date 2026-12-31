@@ -13,8 +13,6 @@ import finat
 import ufl
 import finat.ufl
 
-__all__ = ("PMGPC", "PMGSNES")
-
 
 class PMGBase(PCSNESBase):
     """A class for implementing p-multigrid.
@@ -28,8 +26,8 @@ class PMGBase(PCSNESBase):
 
     Other PETSc options inspected by this class are:
     - 'pmg_mg_coarse_degree': polynomial degree of the coarse level
-    - 'pmg_mg_coarse_mat_type': can be either a `PETSc.Mat.Type`, or 'matfree'
-    - 'pmg_mg_coarse_pmat_type': can be either a `PETSc.Mat.Type`, or 'matfree'
+    - 'pmg_mg_coarse_mat_type': can be either a `petsc4py.PETSc.Mat.Type`, or 'matfree'
+    - 'pmg_mg_coarse_pmat_type': can be either a `petsc4py.PETSc.Mat.Type`, or 'matfree'
     - 'pmg_mg_coarse_form_compiler_mode': can be 'spectral' (default), 'vanilla', 'coffee', or 'tensor'
     - 'pmg_mg_levels_transfer_mat_type': can be either 'aij' or 'matfree'
 
@@ -58,7 +56,7 @@ class PMGBase(PCSNESBase):
 
         Parameters
         ----------
-        ele
+        ele : finat.ufl.FiniteElementBase
             A :class:`finat.ufl.finiteelement.FiniteElement` to coarsen.
 
         Returns
@@ -168,16 +166,16 @@ class PMGBase(PCSNESBase):
 
         Parameters
         ----------
-        fdm
-            The fine-level DM, holding the fine :class:`~.solving_utils._SNESContext`
+        fdm : petsc4py.PETSc.DM
+            The fine-level DM, holding the fine :class:`firedrake.solving_utils._SNESContext`
             as its application context.
-        comm
+        comm : petsc4py.PETSc.Comm
             The communicator for the coarse DM (ignored, PETSc callback signature).
 
         Returns
         -------
-        PETSc.DM
-            The coarse DM, holding the coarsened :class:`~.solving_utils._SNESContext`
+        petsc4py.PETSc.DM
+            The coarse DM, holding the coarsened :class:`firedrake.solving_utils._SNESContext`
             as its application context.
         """
         fctx = get_appctx(fdm)
@@ -302,28 +300,28 @@ class PMGBase(PCSNESBase):
 
         Parameters
         ----------
-        metadata
+        metadata : dict | None
             The fine-level form metadata, possibly containing a ``quadrature_degree`` entry.
-        fdeg
+        fdeg : int
             The fine-level polynomial degree.
-        cdeg
+        cdeg : int
             The coarse-level polynomial degree.
 
         Returns
         -------
-        dict or None
+        dict | None
             A copy of `metadata` with the coarsened ``quadrature_degree``, or `metadata`
             unchanged if it does not specify a quadrature degree.
         """
-        try:
+        if metadata is not None and "quadrature_degree" in metadata:
             qdeg = metadata["quadrature_degree"]
             coarse_qdeg = max(2*cdeg+1, ((qdeg+1)*(cdeg+1)+fdeg)//(fdeg+1)-1)
             return dict(metadata, quadrature_degree=coarse_qdeg)
-        except (KeyError, TypeError):
+        else:
             return metadata
 
     def create_transfer(self, mat_type, cctx, fctx, cbcs, fbcs):
-        """Create a transfer operator"""
+        """Create a transfer operator."""
         cV = cctx._problem.u_restrict.function_space()
         fV = fctx._problem.u_restrict.function_space()
         cbcs = tuple(cctx._problem.bcs) if cbcs else tuple()
@@ -346,7 +344,7 @@ class PMGBase(PCSNESBase):
 
     @staticmethod
     def max_degree(ele):
-        """Return the maximum degree of a :class:`finat.ufl.finiteelement.FiniteElement`"""
+        """Return the maximum degree of a :class:`finat.ufl.finiteelement.FiniteElement`."""
         return max(as_tuple(ele.degree()))
 
 

@@ -25,7 +25,7 @@ class DofTypeError(FiredrakeException):
 
 class VertexOnlyMeshMissingPointsError(FiredrakeException):
     """Exception raised when 1 or more points are not found by a
-    :func:`~.VertexOnlyMesh` in its parent mesh.
+    :func:`.VertexOnlyMesh` in its parent mesh.
 
     Attributes
     ----------
@@ -88,3 +88,8 @@ class PointNotInDomainError(FiredrakeException):
 
 class FunctionMigrationError(FiredrakeException):
     """Raised when automatic migration of Function data between mesh topology versions fails."""
+
+
+class CellOrientationError(FiredrakeException):
+    """Exception raised when there are problems with cell orientations."""
+    pass

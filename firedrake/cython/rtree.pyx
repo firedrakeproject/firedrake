@@ -101,7 +101,7 @@ cdef class RTree(object):
 
     @property
     def ctypes(self):
-        """Returns a ctypes pointer to the rtree."""
+        """Return a ctypes pointer to the rtree."""
         return ctypes.c_void_p(<uintptr_t> self.tree)
 
 
@@ -110,7 +110,7 @@ cdef class RTree(object):
 def build_from_aabb(np.ndarray[np.float64_t, ndim=2, mode="c"] coords_min,
                     np.ndarray[np.float64_t, ndim=2, mode="c"] coords_max,
                     np.ndarray[np.int64_t, ndim=1, mode="c"] ids = None):
-    """Builds rtree from two arrays of shape (n, dim) containing the coordinates
+    """Build rtree from two arrays of shape (n, dim) containing the coordinates
     of the lower and upper corners of n axis-aligned bounding boxes, and an
     optional array of shape (n,) containing integer ids for each box.
 
@@ -120,7 +120,7 @@ def build_from_aabb(np.ndarray[np.float64_t, ndim=2, mode="c"] coords_min,
         Lower corner coordinates of the bounding boxes, with shape `(n, dim)`.
     coords_max : numpy.ndarray
         Upper corner coordinates of the bounding boxes, with shape `(n, dim)`.
-    ids : numpy.ndarray
+    ids : numpy.ndarray | None
         Optional integer ids for each box, with shape `(n,)`. If not provided,
         defaults to `0, 1, ..., n-1`.
 

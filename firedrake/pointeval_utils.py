@@ -3,7 +3,6 @@ from firedrake.utils import IntType, as_cstr
 
 from finat.ufl import MixedElement
 
-from ufl.corealg.map_dag import map_expr_dags
 from ufl.algorithms import extract_arguments, extract_coefficients
 from ufl.domain import extract_unique_domain
 
@@ -20,12 +19,21 @@ from firedrake.petsc import PETSc
 
 @PETSc.Log.EventDecorator()
 def compile_element(expression, coordinates, parameters=None):
-    """Generates C code for point evaluations.
+    """Generate C code for point evaluations.
 
-    :arg expression: UFL expression
-    :arg coordinates: coordinate field
-    :arg parameters: form compiler parameters
-    :returns: C code as string
+    Parameters
+    ----------
+    expression : ufl.core.expr.Expr
+        UFL expression.
+    coordinates : firedrake.function.Function
+        Coordinate field.
+    parameters : dict | None
+        Form compiler parameters.
+
+    Returns
+    -------
+    str
+        C code as string.
     """
     if parameters is None:
         parameters = default_parameters()
@@ -84,8 +92,7 @@ def compile_element(expression, coordinates, parameters=None):
     expression = tsfc.ufl_utils.simplify_abs(expression, utils.complex_mode)
 
     # Translate UFL -> GEM
-    translator = tsfc.fem.Translator(context)
-    result, = map_expr_dags(translator, [expression])
+    result = context.translator(expression)
 
     tensor_indices = ()
     if expression.ufl_shape:
@@ -106,7 +113,7 @@ def compile_element(expression, coordinates, parameters=None):
 
     # Translate GEM -> loopy
     result, = tsfc.impero_utils.preprocess_gem([result])
-    impero_c = tsfc.impero_utils.compile_gem([(return_variable, result)], tensor_indices)
+    impero_c = tsfc.impero_utils.compile_gem([(return_variable, result)], tensor_indices, utils.ScalarType)
     loopy_args = [result_arg, point_arg, x_arg, f_arg]
     loopy_kernel, _ = generate_loopy(
         impero_c, loopy_args, utils.ScalarType,

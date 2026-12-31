@@ -36,7 +36,7 @@ class Scalar(Tensor):
     # TODO: It would be nice to accept dtype here to alloc an empty thing
     def __init__(
         self,
-        value: numbers.Number | None = None,
+        value: NumberT | None = None,
         comm: MPI.Comm | None = None,
         *,
         buffer: AbstractBuffer | None = None,
@@ -105,11 +105,11 @@ class Scalar(Tensor):
         return as_linear_buffer_expression(self)
 
     @property
-    def local_max(self) -> numbers.Number:
+    def local_max(self) -> NumberT:
         return self.value
 
     @property
-    def local_min(self) -> numbers.Number:
+    def local_min(self) -> NumberT:
         return self.local_max
 
     def as_array(self, mode: Literal["ro", "wo", "rw"]) -> np.ndarray:

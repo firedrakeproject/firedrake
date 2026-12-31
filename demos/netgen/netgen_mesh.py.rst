@@ -215,8 +215,8 @@ In order to do so we begin by computing the value of the indicator using a piece
         h = CellDiameter(msh)
         R_dT = dot(grad(uh), n)
         # Assembling the error indicator.
-        eta = assemble(h**2*R_T**2*w*dx +
-              (h("+")+h("-"))*(R_dT("+")-R_dT("-"))**2*(w("+")+w("-"))*dS)
+        eta = assemble(inner(h**2*R_T**2, w)*dx +
+              inner((h("+")+h("-"))*(R_dT("+")-R_dT("-"))**2, w("+")+w("-"))*dS)
         frac = .95
         delfrac = .05
         part = .2

@@ -72,3 +72,26 @@ def test_matrix_prefix_solver_assembled_pc(options_prefix):
     assembled = python.pc
     factor = assembled.getFactorMatrix()
     assert factor.getType() == DEFAULT_DIRECT_SOLVER
+
+
+@pytest.mark.skipmumps
+@pytest.mark.parametrize("options_prefix",
+                         [None,
+                          "",
+                          "foo"])
+def test_default_mumps_workspace(options_prefix):
+    mesh = UnitSquareMesh(1, 1)
+    V = FunctionSpace(mesh, "P", 1)
+    u = TrialFunction(V)
+    v = TestFunction(V)
+
+    a = inner(u, v)*dx
+    L = conj(v) * dx
+    uh = Function(V)
+
+    problem = LinearVariationalProblem(a, L, uh)
+    solver = LinearVariationalSolver(problem, options_prefix=options_prefix)
+    solver.solve()
+
+    factor = solver.snes.ksp.pc.getFactorMatrix()
+    assert factor.getMumpsIcntl(14) == 200

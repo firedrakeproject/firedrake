@@ -23,7 +23,6 @@ from pyop3.constants import INC, MAX_RW, MAX_WRITE, MIN_RW, MIN_WRITE, READ, RW,
 from pyop3.dtypes import dtype_limits
 from pyop3.expr import (
     Dat,
-    LinearDatBufferExpression,
     Mat,
     MatPetscMatBufferExpression,
     Scalar,
@@ -233,11 +232,11 @@ def _(called_func: pyop3.insn.CalledFunction, /) -> pyop3.insn.InstructionList:
             else:
                 raise NotImplementedError(f"Intent {intent} not handled")
 
-            materialized_arg = LinearDatBufferExpression(local_tensor.buffer, 0)
+            materialized_arg = pyop3.buffer.IndexedBuffer(local_tensor.buffer, ())
         elif isinstance(func_arg, pyop3.expr.OpaqueTerminal):
-            materialized_arg = func_arg
+            materialized_arg = func_arg.buffer_view
         else:
-            materialized_arg = LinearDatBufferExpression(func_arg.buffer, 0)
+            materialized_arg = pyop3.buffer.IndexedBuffer(func_arg.buffer, ())
 
         bare_func_args.append(materialized_arg)
         pack_insns.extend(arg_pack_insns)

@@ -70,7 +70,7 @@ def test_morley_constant_bc():
     T = FunctionSpace(mesh, "HDiv Trace", 0)
     q = TestFunction(T)
     n = FacetNormal(mesh)
-    moments = assemble(inner(grad(u), n) * q * ds)
+    moments = assemble(inner(dot(grad(u), n), q) * ds)
     parallel_assert(np.allclose(moments.dat.data_ro, 0, atol=1e-7),
                     msg="The mean normal derivative is not zero on a boundary edge")
 
@@ -131,6 +131,16 @@ def test_set_bcs_mismatching_fs(V, f2):
     else:
         with pytest.raises(RuntimeError):
             bc.set_value(f2)
+
+
+def test_set_function_on_bc_nodes(V, f):
+    "Copy the values of a Function onto the DirichletBC nodes of another Function."
+    bc = DirichletBC(V, 32, 1)
+    u = Function(V)
+    bc.set(u, f)
+    expected = np.zeros_like(u.dat.data_ro)
+    expected[bc.nodes] = 10
+    assert np.allclose(u.dat.data_ro, expected)
 
 
 def test_homogeneous_bcs(a, u, V):

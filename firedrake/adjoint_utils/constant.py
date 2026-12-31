@@ -133,17 +133,20 @@ class ConstantMixin(OverloadedType):
         return self._constant_from_values()
 
     def _constant_from_values(self, values=None):
-        """Returns a new Constant with self.dat.data_ro.reshape(-1) while preserving self.ufl_shape.
+        """Return a new Constant with self.dat.data_ro.reshape(-1) while preserving self.ufl_shape.
 
         If the optional argument `values` is provided, then `values` will be the values of the
         new Constant instead, still preserving the ufl_shape of self.
 
-        Args:
-            values (numpy.array): An optional argument to use instead of ``self.dat.data_ro.reshape(-1)``.
+        Parameters
+        ----------
+        values : numpy.ndarray | None
+            An optional argument to use instead of ``self.dat.data_ro.reshape(-1)``.
 
-        Returns:
-            Constant: The created Constant
-
+        Returns
+        -------
+        firedrake.constant.Constant
+            The created Constant
         """
         values = self.dat.data_ro.reshape(-1) if values is None else values
         return type(self)(numpy.reshape(values, self.ufl_shape))

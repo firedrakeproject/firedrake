@@ -62,6 +62,7 @@
 
       apidoc/firedrake
       apidoc/pyop3
+      apidoc/tsfc
       search
 
    .. include:: manual.rst

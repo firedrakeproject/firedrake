@@ -165,8 +165,8 @@ for the stream function.
   phi = TestFunction(Vcg)
 
   # Build the weak form for the inversion
-  Apsi = (inner(grad(psi), grad(phi)) + F * psi * phi) * dx
-  Lpsi = -q1 * phi * dx
+  Apsi = (inner(grad(psi), grad(phi)) + inner(F * psi, phi)) * dx
+  Lpsi = -inner(q1, phi) * dx
 
 We impose homogeneous dirichlet boundary conditions on the stream
 function at the top and bottom of the domain.
@@ -200,9 +200,9 @@ Now the variational problem for the advection equation itself.
 
   q = TrialFunction(Vdg)
   p = TestFunction(Vdg)
-  a_mass = p * q * dx
-  a_int = (dot(grad(p), -gradperp(psi0) * q) + beta * p * psi0.dx(0)) * dx
-  a_flux = (dot(jump(p), un("+") * q("+") - un("-") * q("-"))) * dS
+  a_mass = inner(q, p) * dx
+  a_int = (inner(-gradperp(psi0) * q, grad(p)) + inner(beta * psi0.dx(0), p)) * dx
+  a_flux = inner(un("+") * q("+") - un("-") * q("-"), jump(p)) * dS
   arhs = a_mass - dt * (a_int + a_flux)
 
   q_problem = LinearVariationalProblem(a_mass, action(arhs, q1), dq1)

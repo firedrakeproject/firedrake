@@ -1,3 +1,4 @@
+import loopy as lp
 import numpy
 import pytest
 
@@ -114,3 +115,28 @@ if __name__ == "__main__":
     import os
     import sys
     pytest.main(args=[os.path.abspath(__file__)] + sys.argv[1:])
+
+
+def evaluate_form_kernel(form, return_increments, initial_value):
+    """Return the output of the tensor mode kernel of a form on one cell."""
+    kernel, = compile_form(form, parameters={"mode": "tensor"},
+                           return_increments=return_increments)
+    output_arg, *coefficient_args = kernel.ast.default_entrypoint.args
+    output = numpy.full(output_arg.shape, initial_value)
+    rng = numpy.random.default_rng(0)
+    values = {arg.name: rng.random(arg.shape) for arg in coefficient_args}
+    executor = kernel.ast.copy(target=lp.ExecutableCTarget()).executor()
+    executor(**{output_arg.name: output}, **values)
+    return output
+
+
+def test_assignment_of_two_integrals():
+    """An assignment must store the sum of the integrals."""
+    m = Mesh(VectorElement('CG', triangle, 1))
+    V = FunctionSpace(m, FiniteElement('CG', triangle, 1))
+    u = TrialFunction(V)
+    v = TestFunction(V)
+    form = u*v*dx(degree=2) + inner(grad(u), grad(v))*dx(degree=0)
+    expected = evaluate_form_kernel(form, True, 0.0)
+    result = evaluate_form_kernel(form, False, 2.0)
+    assert numpy.allclose(result, expected)

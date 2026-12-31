@@ -208,19 +208,18 @@ def assemble_prolongation_aij(Vc, Vf, bcs=None):
 
     Parameters
     ----------
-    Vc : WithGeometry
+    Vc : firedrake.functionspaceimpl.WithGeometry
         The source (coarse grid) function space.
-    Vf : WithGeometry
+    Vf : firedrake.functionspaceimpl.WithGeometry
         The target (fine grid) function space.
-    bcs : list of DirichletBC
+    bcs : list[firedrake.bcs.DirichletBC] | None
         Boundary conditions to apply to the rows and columns of the matrix.
         Defaults to None, in which case no boundary conditions are applied.
 
     Returns
     -------
-    AssembledMatrix
+    firedrake.matrix.AssembledMatrix
         The prolongation matrix mapping Vc to Vf.
-
     """
     if len(Vc) > 1 or len(Vf) > 1:
         raise NotImplementedError(

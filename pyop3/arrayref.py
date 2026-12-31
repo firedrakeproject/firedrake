@@ -25,7 +25,7 @@ class ArrayReference:
     then ``y`` is a *copy*. Subsequent modifications of ``y`` will not propagate
     back to ``x``.
 
-    This is an issue in pyop3 for things like :meth:`pyop3.Dat.data_ro_with_halos`
+    This is an issue in pyop3 for things like :meth:`pyop3.expr.tensor.dat.Dat.data_ro_with_halos`
     and so we use this class to ensure that the write-back behaviour is preserved
     under integer array indexing.
 

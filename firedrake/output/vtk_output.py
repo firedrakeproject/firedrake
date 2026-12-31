@@ -61,9 +61,12 @@ OFunction = collections.namedtuple("OFunction", ["array", "name", "function"])
 
 
 def is_cg(V):
-    """Is the provided space continuous?
+    """Return whether the provided space is continuous.
 
-    :arg V: A FunctionSpace.
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        A FunctionSpace.
     """
     nvertex = V.mesh().ufl_cell().num_vertices
     entity_dofs = V.finat_element.entity_dofs()
@@ -76,28 +79,44 @@ def is_cg(V):
 
 
 def is_dg(V):
-    """Is the provided space fully discontinuous?
+    """Return whether the provided space is fully discontinuous.
 
-    :arg V: A FunctionSpace.
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        A FunctionSpace.
     """
     return V.finat_element.is_dg()
 
 
 def is_linear(V):
-    """Is the provided space linear?
+    """Return whether the provided space is linear.
 
-    :arg V: A FunctionSpace.
+    Parameters
+    ----------
+    V : firedrake.functionspaceimpl.WithGeometry
+        A FunctionSpace.
     """
     nvertex = V.mesh().ufl_cell().num_vertices
     return V.finat_element.space_dimension() == nvertex
 
 
 def get_sup_element(*elements, continuous=False, max_degree=None):
-    """Given ufl elements and a continuity flag, return
-    a new ufl element that contains all elements.
-    :arg elements: ufl elements.
-    :continous: A flag indicating if all elements are continous.
-    :returns: A ufl element containing all elements.
+    """Return a new UFL element that contains all the given elements.
+
+    Parameters
+    ----------
+    *elements : finat.ufl.finiteelementbase.FiniteElementBase
+        UFL elements.
+    continuous : bool
+        A flag indicating whether the output element should be continuous.
+    max_degree : int | None
+        Override the degree of the output element.
+
+    Returns
+    -------
+    finat.ufl.finiteelementbase.FiniteElementBase
+        A UFL element containing all elements.
     """
     try:
         (cell,) = set(e.cell for e in elements)
@@ -123,9 +142,15 @@ def get_sup_element(*elements, continuous=False, max_degree=None):
 def get_topology(coordinates):
     r"""Get the topology for VTU output.
 
-    :arg coordinates: The coordinates defining the mesh.
-    :returns: A tuple of ``(connectivity, offsets, types)``
-        :class:`OFunction`\s.
+    Parameters
+    ----------
+    coordinates : firedrake.function.Function
+        The coordinates defining the mesh.
+
+    Returns
+    -------
+    tuple
+        A tuple of ``(connectivity, offsets, types)`` containing ``OFunction`` objects.
     """
     V = coordinates.function_space()
 
@@ -351,6 +376,42 @@ def get_array(function):
 
 
 class VTKFile:
+    r"""An object for outputting data for visualisation.
+
+    This produces output in VTU format, suitable for visualisation
+    with Paraview or other VTK-capable visualisation packages.
+
+
+    Parameters
+    ----------
+    filename : str | os.PathLike
+        The name of the output file (must end in ``.pvd``).
+    project_output : bool
+        Should the output be projected to
+        a computed output space?  Default is to use interpolation.
+    comm : mpi4py.MPI.Comm | None
+        The MPI communicator to use.
+    mode : str
+        "w" to overwrite any existing file, "a" to append to an existing file.
+    target_degree : int | None
+        Override the degree of the output space.
+    target_continuity : ufl.sobolevspace.SobolevSpace | None
+        Override the continuity of the output space.
+        A UFL :class:`ufl.sobolevspace.SobolevSpace` object: ``H1`` for a
+        continuous output and ``L2`` for a discontinuous output.
+    adaptive : bool
+        Allow different meshes at different exports if ``True``.
+
+    Notes
+    -----
+    .. note::
+
+       Visualisation is only possible for Lagrange fields (either
+       continuous or discontinuous).  All other fields are first
+       either projected or interpolated to Lagrange elements
+       before storing for visualisation purposes.
+    """
+
     _header = (
         b'<?xml version="1.0" ?>\n'
         b'<VTKFile type="Collection" version="0.1" '
@@ -369,31 +430,6 @@ class VTKFile:
         target_continuity=None,
         adaptive=False,
     ):
-        """Create an object for outputting data for visualisation.
-
-        This produces output in VTU format, suitable for visualisation
-        with Paraview or other VTK-capable visualisation packages.
-
-
-        :arg filename: The name of the output file (must end in
-            ``.pvd``).
-        :kwarg project_output: Should the output be projected to
-            a computed output space?  Default is to use interpolation.
-        :kwarg comm: The MPI communicator to use.
-        :kwarg mode: "w" to overwrite any existing file, "a" to append to an existing file.
-        :kwarg target_degree: override the degree of the output space.
-        :kwarg target_continuity: override the continuity of the output space;
-            A UFL :class:`ufl.sobolevspace.SobolevSpace` object: `H1` for a
-            continuous output and `L2` for a discontinuous output.
-        :kwarg adaptive: allow different meshes at different exports if `True`.
-
-        .. note::
-
-           Visualisation is only possible for Lagrange fields (either
-           continuous or discontinuous).  All other fields are first
-           either projected or interpolated to Lagrange elements
-           before storing for visualisation purposes.
-        """
         filename = os.path.abspath(filename)
         basename, ext = os.path.splitext(filename)
         if ext not in (".pvd",):
@@ -700,14 +736,14 @@ class VTKFile:
 
         Parameters
         ----------
-        functions :
-            list of functions to write.
-        time :
-            optional timestep value.
+        *functions : firedrake.function.Function | firedrake.cofunction.Cofunction | firedrake.mesh.geometry.MeshGeometry
+            Functions to write. A single mesh may also be written.
+        time : float | None
+            Optional timestep value.
 
         Raises
         ------
-        CommMismatchError
+        firedrake.exceptions.CommMismatchError
             If function is not defined on the same MPI comm as this file.
         """
         time = kwargs.get("time", None)

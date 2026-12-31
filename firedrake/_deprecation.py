@@ -24,6 +24,8 @@ class _fake_module:
             for f in functions:
                 setattr(self, f, self._import_error(f))
 
+        self.__all__ = functions
+
         # Add any existing functions to the correct namespace
         # This allows us to deprecate a file `output.py` and add its contents
         # to a new file `output/new.py`

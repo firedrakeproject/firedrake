@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from contextlib import contextmanager
 from numbers import Real
 from operator import itemgetter
-from typing import Optional, Union
+from typing import TYPE_CHECKING, Optional, Union
 
 import firedrake as fd
 from firedrake.adjoint import Control, ReducedFunctional, Tape
@@ -13,6 +15,9 @@ from pyadjoint import no_annotations
 from pyadjoint.enlisting import Enlist
 from pyadjoint.reduced_functional import AbstractReducedFunctional
 import ufl
+
+if TYPE_CHECKING:
+    from pyop3.types import *
 
 __all__ = \
     [
@@ -30,14 +35,14 @@ def local_vector(u, *, readonly=False):
 
 
 class L2Cholesky:
-    """Mass matrix Cholesky factorization for a (real) DG space.
+    r"""
+    Mass matrix Cholesky factorization for a (real) DG space.
 
     Parameters
     ----------
-
-    space
+    space : firedrake.functionspaceimpl.WithGeometryBase
         DG space.
-    constant_jacobian
+    constant_jacobian : bool | None
         Whether the mass matrix is constant.
     """
 
@@ -51,7 +56,8 @@ class L2Cholesky:
 
     @property
     def space(self) -> fd.functionspaceimpl.WithGeometry:
-        """Function space.
+        r"""
+        Return the function space.
         """
 
         return self._space
@@ -78,24 +84,21 @@ class L2Cholesky:
         return pc
 
     def C_inv_action(self, u: Union[fd.Function, fd.Cofunction]) -> fd.Cofunction:
-        r"""For the Cholesky factorization
+        r"""
+        Compute the action of :math:`C^{-1}` for the Cholesky factorization.
 
-        ... math :
+        .. math::
 
             M = C C^T,
 
-        compute the action of :math:`C^{-1}`.
-
         Parameters
         ----------
-
-        u
+        u : firedrake.function.Function | firedrake.cofunction.Cofunction
             Compute :math:`C^{-1} \tilde{u}` where :math:`\tilde{u}` is the
             vector of degrees of freedom for :math:`u`.
 
         Returns
         -------
-
         firedrake.cofunction.Cofunction
             Has vector of degrees of freedom :math:`C^{-1} \tilde{u}`.
         """
@@ -108,24 +111,21 @@ class L2Cholesky:
         return v
 
     def C_T_inv_action(self, u: Union[fd.Function, fd.Cofunction]) -> fd.Function:
-        r"""For the Cholesky factorization
+        r"""
+        Compute the action of :math:`C^{-T}` for the Cholesky factorization.
 
-        ... math :
+        .. math::
 
             M = C C^T,
 
-        compute the action of :math:`C^{-T}`.
-
         Parameters
         ----------
-
-        u
+        u : firedrake.function.Function | firedrake.cofunction.Cofunction
             Compute :math:`C^{-T} \tilde{u}` where :math:`\tilde{u}` is the
             vector of degrees of freedom for :math:`u`.
 
         Returns
         -------
-
         firedrake.function.Function
             Has vector of degrees of freedom :math:`C^{-T} \tilde{u}`.
         """
@@ -139,14 +139,14 @@ class L2Cholesky:
 
 
 class L2RieszMap(fd.RieszMap):
-    """An :math:`L^2` Riesz map.
+    r"""
+    An :math:`L^2` Riesz map.
 
     Parameters
     ----------
-
-    target
+    target : firedrake.functionspaceimpl.WithGeometryBase
         Function space.
-    kwargs
+    **kwargs
         Keyword arguments are passed to the base class constructor.
     """
 
@@ -157,17 +157,16 @@ class L2RieszMap(fd.RieszMap):
 
 
 def is_dg_space(space: WithGeometry) -> bool:
-    """Return whether a function space is DG.
+    r"""
+    Return whether a function space is DG.
 
     Parameters
     ----------
-
-    space
+    space : firedrake.functionspaceimpl.WithGeometryBase
         The function space.
 
     Returns
     -------
-
     bool
         Whether the function space is DG.
     """
@@ -177,7 +176,8 @@ def is_dg_space(space: WithGeometry) -> bool:
 
 
 class L2TransformedFunctional(AbstractReducedFunctional):
-    r"""Represents the functional
+    r"""
+    A representation of the functional.
 
     .. math::
 
@@ -185,7 +185,7 @@ class L2TransformedFunctional(AbstractReducedFunctional):
 
     where
 
-        - :math:`J` is the functional definining an optimization problem.
+        - :math:`J` is the functional defining an optimization problem.
         - :math:`\Pi` is the :math:`L^2` projection from a DG space containing
           the control space as a subspace.
         - :math:`\Xi` represents a change of basis from an :math:`L^2`
@@ -200,17 +200,16 @@ class L2TransformedFunctional(AbstractReducedFunctional):
 
     Parameters
     ----------
-
-    functional
+    functional : pyadjoint.overloaded_type.OverloadedType
         Functional defining the optimization problem, :math:`J`.
-    controls
+    controls : pyadjoint.control.Control | collections.abc.Sequence[pyadjoint.control.Control]
         Controls.
-    space_D
+    space_D : firedrake.functionspaceimpl.WithGeometryBase | None
         DG space containing the control space.
-    riesz_map
+    riesz_map : firedrake.cofunction.RieszMap | None
         Used for projecting from the DG space onto the control space. Ignored
         for DG controls.
-    alpha
+    alpha : numbers.Real
         Modifies the functional, equivalent to adding an extra term to
         :math:`J \circ \Pi`
 
@@ -220,7 +219,7 @@ class L2TransformedFunctional(AbstractReducedFunctional):
 
         e.g. in a minimization problem this adds a penalty term which can
         be used to avoid ill-posedness due to the use of a larger DG space.
-    tape
+    tape : pyadjoint.tape.Tape | None
         Tape used in evaluations involving :math:`J`.
     """
 
@@ -228,7 +227,7 @@ class L2TransformedFunctional(AbstractReducedFunctional):
     def __init__(self, functional: pyadjoint.OverloadedType, controls: Union[Control, Sequence[Control]], *,
                  space_D: Optional[Union[None, WithGeometry, Sequence[Union[None, WithGeometry]]]] = None,
                  riesz_map: Optional[Union[L2RieszMap, Sequence[L2RieszMap]]] = None,
-                 alpha: Optional[Real] = 0,
+                 alpha: Optional[RealT] = 0,
                  tape: Optional[Tape] = None):
         if not all(isinstance(control.control, fd.Function) for control in Enlist(controls)):
             raise TypeError("controls must be Function objects")
@@ -268,7 +267,7 @@ class L2TransformedFunctional(AbstractReducedFunctional):
             control.control.assign(control_t)
 
     @property
-    def controls(self) -> Enlist[Control]:
+    def controls(self) -> Enlist:
         return Enlist(self._controls.delist())
 
     def _dual_transform(self, u, u_D=None, *, apply_riesz=False):
@@ -319,19 +318,18 @@ class L2TransformedFunctional(AbstractReducedFunctional):
 
     @no_annotations
     def map_result(self, m: Union[fd.Function, Sequence[fd.Function]]) -> Union[fd.Function, Sequence[fd.Function]]:
-        """Map the result of an optimization.
+        r"""
+        Map the result of an optimization.
 
         Parameters
         ----------
-
-        m
+        m : firedrake.function.Function | collections.abc.Sequence[firedrake.function.Function]
             The result of the optimization. Represents an expansion in the
             :math:`L^2` orthonormal basis for the DG space.
 
         Returns
         -------
-
-        firedrake.function.Function or Sequence[firedrake.function.Function]
+        firedrake.function.Function | collections.abc.Sequence[firedrake.function.Function]
             The mapped result in the original control space.
         """
 
@@ -340,18 +338,17 @@ class L2TransformedFunctional(AbstractReducedFunctional):
 
     @no_annotations
     def __call__(self, values: Union[fd.Function, Sequence[fd.Function]]) -> pyadjoint.AdjFloat:
-        """Evaluate the functional.
+        r"""
+        Evaluate the functional.
 
         Parameters
         ----------
-
-        values
+        values : firedrake.function.Function | collections.abc.Sequence[firedrake.function.Function]
             Control values.
 
         Returns
         -------
-
-        pyadjoint.AdjFloat
+        pyadjoint.adjfloat.AdjFloat
             The functional value.
         """
 
@@ -366,27 +363,26 @@ class L2TransformedFunctional(AbstractReducedFunctional):
         return J
 
     @no_annotations
-    def derivative(self, adj_input: Optional[Real] = 1.0,
+    def derivative(self, adj_input: Optional[RealT] = 1.0,
                    apply_riesz: Optional[bool] = False) -> Union[fd.Function, fd.Cofunction, list[fd.Function, fd.Cofunction]]:
-        """Evaluate the derivative.
+        r"""
+        Evaluate the derivative.
 
         Parameters
         ----------
-
-        adj_input
+        adj_input : numbers.Real
             The adjoint value of the functional result, as in
-            :meth:`pyadjoint.ReducedFunctional.derivative`: the seed of the
+            :meth:`pyadjoint.reduced_functional.ReducedFunctional.derivative`: the seed of the
             adjoint calculation, by which the returned derivative is scaled.
             Only the default value 1, which gives the derivative of the
             functional itself, is supported. Other values raise
             :exc:`NotImplementedError`.
-        apply_riesz
+        apply_riesz : bool
             Whether to apply the Riesz map to the result.
 
         Returns
         -------
-
-        firedrake.function.Function, firedrake.cofunction.Cofunction, or list[firedrake.function.Function or firedrake.cofunction.Cofunction]
+        firedrake.function.Function | firedrake.cofunction.Cofunction | list[firedrake.function.Function | firedrake.cofunction.Cofunction]
             The derivative.
         """
 
@@ -416,24 +412,23 @@ class L2TransformedFunctional(AbstractReducedFunctional):
     def hessian(self, m_dot: Union[fd.Function, Sequence[fd.Function]],
                 hessian_input: Optional[None] = None, evaluate_tlm: Optional[bool] = True,
                 apply_riesz: Optional[bool] = False) -> Union[fd.Function, fd.Cofunction, list[fd.Function, fd.Cofunction]]:
-        """Evaluate the Hessian action.
+        r"""
+        Evaluate the Hessian action.
 
         Parameters
         ----------
-
-        m_dot
+        m_dot : firedrake.function.Function | collections.abc.Sequence[firedrake.function.Function]
             Action direction.
-        hessian_input
+        hessian_input : object | None
             Not supported.
-        evaluate_tlm
+        evaluate_tlm : bool
             Whether to re-evaluate the tangent-linear.
-        apply_riesz
+        apply_riesz : bool
             Whether to apply the Riesz map to the result.
 
         Returns
         -------
-
-        firedrake.function.Function, firedrake.cofunction.Cofunction, or list[firedrake.function.Function or firedrake.cofunction.Cofunction]
+        firedrake.function.Function | firedrake.cofunction.Cofunction | list[firedrake.function.Function | firedrake.cofunction.Cofunction]
             The Hessian action.
         """
 
@@ -463,18 +458,17 @@ class L2TransformedFunctional(AbstractReducedFunctional):
 
     @no_annotations
     def tlm(self, m_dot: Union[fd.Function, Sequence[fd.Function]]) -> Union[fd.Function, list[fd.Function]]:
-        """Evaluate a Jacobian action.
+        r"""
+        Evaluate a Jacobian action.
 
         Parameters
         ----------
-
-        m_dot
+        m_dot : firedrake.function.Function | collections.abc.Sequence[firedrake.function.Function]
             Action direction.
 
         Returns
         -------
-
-        firedrake.function.Function or list[firedrake.function.Function]
+        firedrake.function.Function | list[firedrake.function.Function]
             The Jacobian action.
         """
 

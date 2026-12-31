@@ -69,14 +69,13 @@ function space:
   u = TrialFunction(V)
   v = TestFunction(V)
 
-We declare a function over our function space and give it the
-value of our right hand side function:
+We write the right hand side function as an expression in the spatial
+coordinates:
 
 .. code-block:: python
 
-  f = Function(V)
   x, y = SpatialCoordinate(mesh)
-  f.interpolate((1+8*pi*pi)*cos(x*pi*2)*cos(y*pi*2))
+  f = (1+8*pi*pi)*cos(x*pi*2)*cos(y*pi*2)
 
 We can now define the bilinear and linear forms for the left and right
 hand sides of our equation respectively:
@@ -114,7 +113,7 @@ to a file:
 This file can be visualised using `paraview <http://www.paraview.org/>`__.
 
 We could use the built-in plotting functions of firedrake by calling
-:func:`tripcolor <firedrake.pyplot.tripcolor>` to make a pseudo-color plot.
+:func:`tripcolor <firedrake.pyplot.mpl.tripcolor>` to make a pseudo-color plot.
 Before that, matplotlib.pyplot should be installed and imported:
 
 .. code-block:: python
@@ -134,7 +133,7 @@ Before that, matplotlib.pyplot should be installed and imported:
 
 The plotting functions in Firedrake mimic those of matplotlib; to produce a
 contour plot instead of a pseudocolor plot, we can call
-:func:`tricontour <firedrake.pyplot.tricontour>` instead:
+:func:`tricontour <firedrake.pyplot.mpl.tricontour>` instead:
 
 .. code-block:: python
 
@@ -159,7 +158,7 @@ Alternatively, since we have an analytic solution, we can check the
 
 .. code-block:: python
 
-  f.interpolate(cos(x*pi*2)*cos(y*pi*2))
-  print(sqrt(assemble(dot(u - f, u - f) * dx)))
+  u_exact = cos(x*pi*2)*cos(y*pi*2)
+  print(errornorm(u_exact, u))
 
 A python script version of this demo can be found :demo:`here <helmholtz.py>`.

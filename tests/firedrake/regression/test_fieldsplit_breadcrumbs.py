@@ -1,3 +1,6 @@
+import gc
+import weakref
+
 import numpy
 from firedrake import *
 
@@ -37,3 +40,10 @@ def test_fieldsplit_breadcrumbs():
         u, eta = solution.subfunctions
         assert numpy.allclose(u.dat.data_ro, u_source.dat.data_ro)
         assert numpy.allclose(eta.dat.data_ro, 0)
+
+    # The source shares its DM with the first field. Teardown must remove the split
+    # context before the problem context so that the source can be collected.
+    source_ref = weakref.ref(u_source)
+    del solver, problem, F, u_source
+    gc.collect()
+    assert source_ref() is None
