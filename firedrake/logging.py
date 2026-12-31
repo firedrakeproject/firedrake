@@ -34,38 +34,66 @@ GREEN = f"{ANSI_GREEN}%s{ANSI_RESET}"
 
 # Mimic dolfin
 def info_red(message, *args, **kwargs):
-    ''' Write info message in red.
+    """Write info message in red.
 
-    :arg message: the message to be printed. '''
+    Parameters
+    ----------
+    message : object
+        The message to be printed.
+    *args
+        Positional arguments passed to :meth:`logging.Logger.info`.
+    **kwargs
+        Keyword arguments passed to :meth:`logging.Logger.info`.
+    """
     info(f"{ANSI_RED}{message!s}{ANSI_RESET}", *args, **kwargs)
 
 
 def info_green(message, *args, **kwargs):
-    ''' Write info message in green.
+    """Write info message in green.
 
-    :arg message: the message to be printed. '''
+    Parameters
+    ----------
+    message : object
+        The message to be printed.
+    *args
+        Positional arguments passed to :meth:`logging.Logger.info`.
+    **kwargs
+        Keyword arguments passed to :meth:`logging.Logger.info`.
+    """
     info(f"{ANSI_GREEN}{message!s}{ANSI_RESET}", *args, **kwargs)
 
 
 def info_blue(message, *args, **kwargs):
-    ''' Write info message in blue.
+    """Write info message in blue.
 
-    :arg message: the message to be printed. '''
+    Parameters
+    ----------
+    message : object
+        The message to be printed.
+    *args
+        Positional arguments passed to :meth:`logging.Logger.info`.
+    **kwargs
+        Keyword arguments passed to :meth:`logging.Logger.info`.
+    """
     info(f"{ANSI_BLUE}{message!s}{ANSI_RESET}", *args, **kwargs)
 
 
 def set_log_handlers(handlers=None, comm=COMM_WORLD):
     """Set handlers for the log messages of the different Firedrake components.
 
-    :kwarg handlers: Optional dict of handlers keyed by the name of the logger.
-         If not provided, a separate :class:`logging.StreamHandler`
-         will be created for each logger.
-    :kwarg comm: The communicator the handler should be collective
-         over.  If provided, only rank-0 on that communicator will
-         write to the handler, other ranks will use a
-         :class:`logging.NullHandler`.  If set to ``None``, all ranks
-         will use the provided handler.  This could be used, for
-         example, if you want to log to one file per rank.
+    Parameters
+    ----------
+    handlers : dict[str, logging.Handler] | None
+        Optional dict of handlers keyed by the name of the logger.
+        If not provided, a separate :class:`logging.StreamHandler`
+        will be created for each logger.
+    comm : mpi4py.MPI.Comm | petsc4py.PETSc.Comm | None
+        The communicator the handler should be collective
+        over.  If provided, only rank-0 on that communicator will
+        write to the handler, other ranks will use a
+        :class:`logging.NullHandler`.  If set to ``None``, all ranks
+        will use the provided handler.  This could be used, for
+        example, if you want to log to one file per rank.
     """
     if handlers is None:
         handlers = {}
@@ -93,11 +121,13 @@ def set_log_handlers(handlers=None, comm=COMM_WORLD):
 def set_log_level(level):
     """Set the log level for Firedrake components.
 
-    :arg level: The level to use.
-
     This controls what level of logging messages are printed to
     stderr.  The higher the level, the fewer the number of messages.
 
+    Parameters
+    ----------
+    level : int | str
+        The level to use.
     """
     for package in packages:
         logger = logging.getLogger(package)

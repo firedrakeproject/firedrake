@@ -3,7 +3,7 @@ from __future__ import annotations
 import abc
 import functools
 import types
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from functools import cached_property
 from itertools import chain
 from typing import TYPE_CHECKING, Any
@@ -146,14 +146,20 @@ class LabeledTree(AbstractLabeledTreeLike):
 
     @classmethod
     def _node_map_from_iterable(cls, iterable: Iterable) -> dict:
+        nodes = tuple(cls._as_node(node) for node in iterable)
         node_map = {}
         path = idict()
-        for i, node in enumerate(iterable):
-            node = cls._as_node(node)
-            assert node.degree == 1
-            assert node.label is not DECIDE, "old API"
+        for i, node in enumerate(nodes):
             node_map.update({path: node})
-            path = path | {node.label: node.component_label}
+            if i < len(nodes) - 1:
+                if node.degree != 1:
+                    # For a multi-component node that is not a leaf,
+                    # it is ambiguous which component the next node should be attached to
+                    raise InvalidTreeException(
+                        "Only the last axis passed to 'from_iterable' "
+                        "is allowed to have multiple components."
+                    )
+                path = path | {node.label: node.component_label}
         return node_map
 
     @classmethod
@@ -162,10 +168,7 @@ class LabeledTree(AbstractLabeledTreeLike):
 
     @classmethod
     def _node_map_from_nest(
-        cls,
-        nest: Mapping[NodeLike, Sequence[Mapping | NodeLike]] | NodeLike,
-        *,
-        _path: ConcretePathT = idict(),
+        cls, nest, *, _path: ConcretePathT = idict()
     ) -> dict:
         def as_labeled_node(nodelike):
             node = cls._as_node(nodelike)

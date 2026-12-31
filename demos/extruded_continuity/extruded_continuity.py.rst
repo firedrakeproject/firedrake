@@ -110,9 +110,7 @@ function over part of the bottom of the domain:
 .. code-block:: python
 
   x, y, z = SpatialCoordinate(mesh)
-  inflow = conditional(And(z < 0.02, x > 0.5), 1.0, -1.0)
-  q_in = Function(V)
-  q_in.interpolate(inflow)
+  q_in = conditional(And(z < 0.02, x > 0.5), 1.0, -1.0)
 
 Now we will define our forms.  We use the same trick as in the
 :doc:`previous example <DG_advection.py>` of defining ``un`` to aid
@@ -145,12 +143,12 @@ integral over vertical interior facets, since we know
 
 .. code-block:: python
 
-  a1 = -q*dot(u, grad(phi))*dx
-  a2 = dot(jump(phi), un('+')*q('+') - un('-')*q('-'))*dS_h
-  a3 = dot(phi, un*q)*ds_t  # outflow at top wall
+  a1 = -inner(q*u, grad(phi))*dx
+  a2 = inner(un('+')*q('+') - un('-')*q('-'), jump(phi))*dS_h
+  a3 = inner(un*q, phi)*ds_t  # outflow at top wall
   a = a1 + a2 + a3
 
-  L = -q_in*phi*dot(u, n)*ds_b  # inflow at bottom wall
+  L = -inner(q_in*dot(u, n), phi)*ds_b  # inflow at bottom wall
 
 Finally, we will compute the solution:
 
@@ -170,7 +168,7 @@ We finally compare our solution to the expected solution:
 
 .. code-block:: python
 
-  assert max(abs(out.dat.data - exact.dat.data)) < 1e-10
+  assert errornorm(exact, out) < 1e-10
 
 This demo can be found as a script in
 :demo:`extruded_continuity.py <extruded_continuity.py>`.

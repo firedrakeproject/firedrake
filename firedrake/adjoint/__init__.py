@@ -1,11 +1,11 @@
 
-"""The public interface to Firedrake's adjoint.
+"""
+The public interface to Firedrake's adjoint.
 
 To start taping, run::
 
     from firedrake.adjoint import *
     continue_annotation()
-
 """
 import pyadjoint
 __version__ = pyadjoint.__version__

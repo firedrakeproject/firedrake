@@ -41,7 +41,7 @@ this equation equivalent to the strong form so we will solve it pointwise.
 In time we use a simple symplectic method in which we offset :math:`p`
 and :math:`\phi` by a half timestep.
 
-This time we created the mesh with `Gmsh <http://gmsh.info/>`_:
+This time we created the mesh with `Gmsh <https://gmsh.info/>`_:
 
 .. code-block:: console
 
@@ -100,6 +100,23 @@ mass-lumping in the timestepping scheme:
 
   lump_mass = True
 
+To lump the mass, we integrate the mass matrix with a quadrature rule
+whose points are the vertices of each cell. Each basis function is
+nonzero at only one vertex, so the matrix is diagonal, and the Jacobi
+preconditioner inverts it exactly. The matrix does not change in time, so
+we create the solver once, for the increment ``dp`` of :math:`p`:
+
+.. code-block:: python
+
+  dp = Function(V)
+  lumped_problem = LinearVariationalProblem(
+      inner(u, v) * dx(scheme="KMV", degree=1),
+      dt * inner(grad(phi), grad(v)) * dx,
+      dp, constant_jacobian=True)
+  lumped_solver = LinearVariationalSolver(
+      lumped_problem, solver_parameters={'ksp_type': 'preonly',
+                                         'pc_type': 'jacobi'})
+
 Now we are ready to start the timestepping loop:
 
 .. code-block:: python
@@ -127,7 +144,8 @@ the inversion to a pointwise division:
 .. code-block:: python
 
       if lump_mass:
-          p.dat.data[:] += assemble(dt * inner(nabla_grad(v), nabla_grad(phi))*dx).dat.data_ro / assemble(v*dx).dat.data_ro
+          lumped_solver.solve()
+          p += dp
 
 In the mass lumped case, we must now ensure that the resulting
 solution for :math:`p` satisfies the boundary conditions:
@@ -141,7 +159,7 @@ Alternatively, we can invert the mass matrix using a linear solver:
 .. code-block:: python
 
       else:
-          solve(u * v * dx == v * p * dx + dt * inner(grad(v), grad(phi)) * dx,
+          solve(inner(u, v) * dx == inner(p, v) * dx + dt * inner(grad(phi), grad(v)) * dx,
                 p, bcs=bc, solver_parameters={'ksp_type': 'cg',
                                               'pc_type': 'sor',
                                               'pc_sor_symmetric': True})
@@ -154,7 +172,7 @@ Step forward :math:`\phi` by the second half timestep:
       phi -= dt / 2 * p
 
 Advance time and output as appropriate, note how we pass the current
-timestep value into the :meth:`~.VTKFile.write` method, so that when
+timestep value into the :meth:`.VTKFile.write` method, so that when
 visualising the results Paraview will use it:
 
 .. code-block:: python

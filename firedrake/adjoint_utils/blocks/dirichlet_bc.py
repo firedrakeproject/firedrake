@@ -4,9 +4,9 @@ from pyadjoint import Block, OverloadedType, no_annotations
 
 
 def extract_bc_subvector(value, Vtarget, bc):
-    """Extract from value (a function in a mixed space), the sub
-    function corresponding to the part of the space bc applies
-    to.  Vtarget is the target (collapsed) space."""
+    """Extract from value (a function in a mixed space), the sub function corresponding to the part of the space bc applies to.
+
+    Vtarget is the target (collapsed) space."""
     r = value
     for idx in bc._indices:
         r = r.sub(idx)
@@ -82,10 +82,21 @@ class DirichletBCBlock(Block):
         )
 
     @no_annotations
-    def recompute(self):
-        # There is nothing to do. The checkpoint is weak,
-        # so it changes automatically with the dependency checkpoint.
-        return
+    def recompute(self, markings: bool = False) -> None:
+        """Set the checkpoint of the boundary condition to the block variable of its value.
+
+        A checkpoint schedule clears the checkpoints of block outputs. Without a
+        checkpoint, a solve block applies the live boundary condition, which holds
+        the latest value instead of the value that this block recorded.
+
+        Parameters
+        ----------
+        markings : bool
+            Not used. The checkpoint is only a reference, so this method always sets it.
+        """
+        dependencies = self.get_dependencies()
+        if dependencies:
+            self.get_outputs()[0].checkpoint = dependencies[0]
 
     def __str__(self):
         return "DirichletBC block"

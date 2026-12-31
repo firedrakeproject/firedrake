@@ -68,7 +68,7 @@ solve the weak form of the boundary value problem:
   V = FunctionSpace(mesh, "CG", 1)
   u = Function(V, name='state')
   v = TestFunction(V)
-  F = (dot(grad(u), grad(v)) - 4 * v) * dx
+  F = (inner(grad(u), grad(v)) - inner(4, v)) * dx
   bcs = DirichletBC(V, Constant(0.), "on_boundary")
   solve(F == 0, u, bcs=bcs)
 

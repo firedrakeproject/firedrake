@@ -7,13 +7,14 @@ from functools import wraps
 
 class EnsembleFunctionMixin(OverloadedType):
     """
-    Basic functionality for EnsembleFunction to be OverloadedTypes.
+    Basic functionality for EnsembleFunction to be an OverloadedType.
     Note that currently no EnsembleFunction operations are taped.
 
     Enables EnsembleFunction to do the following:
-    - Be a Control for a NumpyReducedFunctional (_ad_to_list and _ad_assign_numpy)
-    - Be used with pyadjoint TAO solver (_ad_{to,from}_petsc)
-    - Be used as a Control for Taylor tests (_ad_dot, _ad_add, _ad_mul)
+
+    - Be a Control for a NumpyReducedFunctional (_ad_to_list and _ad_assign_numpy).
+    - Be used with the pyadjoint TAO solver (_ad_{to,from}_petsc).
+    - Be used as a Control for Taylor tests (_ad_dot, _ad_add, _ad_mul).
     """
 
     @staticmethod

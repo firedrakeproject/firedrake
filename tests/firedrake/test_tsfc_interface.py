@@ -1,6 +1,7 @@
 import pytest
 import ufl
 from firedrake import *
+from firedrake import tsfc_interface
 import loopy
 import numpy as np
 import pyop3 as op3

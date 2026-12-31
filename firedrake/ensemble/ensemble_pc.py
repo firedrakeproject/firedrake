@@ -9,8 +9,7 @@ def obj_name(obj):
 
 
 class EnsemblePCBase(petsctools.PCBase):
-    """
-    Base class for python type PCs defined over an :class:`~.ensemble.Ensemble`.
+    """Base class for python type PCs defined over an :class:`~.ensemble.Ensemble`.
 
     The pc operators must be python Mats with :class:`~.ensemble_mat.EnsembleMatCtxBase`.
 
@@ -22,7 +21,7 @@ class EnsemblePCBase(petsctools.PCBase):
 
     See Also
     --------
-    ~.ensemble_mat.EnsembleMatCtxBase
+    firedrake.ensemble.ensemble_mat.EnsembleMatCtxBase
     """
     needs_python_pmat = True
 
@@ -57,8 +56,7 @@ class EnsemblePCBase(petsctools.PCBase):
 
 
 class EnsembleBJacobiPC(EnsemblePCBase):
-    """
-    A python PC context for a block Jacobi method defined over an :class:`~.ensemble.Ensemble`.
+    """A python PC context for a block Jacobi method defined over an :class:`~.ensemble.Ensemble`.
     Each block acts on a single subspace of an :class:`~.ensemble_functionspace.EnsembleFunctionSpace`
     and is (approximately) solved with its own KSP, which defaults to -ksp_type preonly.
 
@@ -74,8 +72,8 @@ class EnsembleBJacobiPC(EnsemblePCBase):
 
     See Also
     --------
-    ~.ensemble_mat.EnsembleBlockDiagonalMatCtx
-    ~.ensemble_mat.EnsembleBlockDiagonalMat
+    firedrake.ensemble.ensemble_mat.EnsembleBlockDiagonalMatCtx
+    firedrake.ensemble.ensemble_mat.EnsembleBlockDiagonalMat
     """
     prefix = "ebjacobi_"
 

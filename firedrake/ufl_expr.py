@@ -15,22 +15,30 @@ from functools import cached_property
 __all__ = ['Argument', 'Coargument', 'TestFunction', 'TrialFunction',
            'TestFunctions', 'TrialFunctions',
            'derivative', 'adjoint',
-           'action', 'CellSize', 'FacetNormal']
+           'action', 'CellSize', 'FacetNormal', 'ds_tb']
+
+
+ds_tb = ufl.ds_b + ufl.ds_t
+"""Measure over the bottom and top exterior facets of an extruded mesh."""
 
 
 class Argument(ufl.argument.Argument):
     """Representation of the argument to a form.
 
-    :arg function_space: the :class:`.FunctionSpace` the argument
-        corresponds to.
-    :arg number: the number of the argument being constructed.
-    :kwarg part: optional index (mostly ignored).
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`.FunctionSpace` the argument corresponds to.
+    number : int
+        The number of the argument being constructed.
+    part : int | None
+        Optional index (mostly ignored).
 
-    .. note::
-
-       an :class:`Argument` with a number of ``0`` is used as a
-       :func:`TestFunction`, with a number of ``1`` it is used as
-       a :func:`TrialFunction`.
+    Notes
+    -----
+    An :class:`Argument` with a number of ``0`` is used as a
+    :func:`TestFunction`, with a number of ``1`` it is used as
+    a :func:`TrialFunction`.
     """
 
     def __new__(cls, *args, **kwargs):
@@ -88,10 +96,14 @@ class Argument(ufl.argument.Argument):
 class Coargument(ufl.argument.Coargument):
     """Representation of an argument to a form in a dual space.
 
-    :arg function_space: the :class:`.FunctionSpace` the argument
-        corresponds to.
-    :arg number: the number of the argument being constructed.
-    :kwarg part: optional index (mostly ignored).
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`.FunctionSpace` the argument corresponds to.
+    number : int
+        The number of the argument being constructed.
+    part : int | None
+        Optional index (mostly ignored).
     """
 
     def __init__(self, function_space, number, part=None):
@@ -154,9 +166,13 @@ class Coargument(ufl.argument.Coargument):
 def TestFunction(function_space, part=None):
     """Build a test function on the specified function space.
 
-    :arg function_space: the :class:`.FunctionSpace` to build the test
-         function on.
-    :kwarg part: optional index (mostly ignored)."""
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`.FunctionSpace` to build the test function on.
+    part : int | None
+        Optional index (mostly ignored).
+    """
     return Argument(function_space, 0, part=part)
 
 
@@ -164,18 +180,26 @@ def TestFunction(function_space, part=None):
 def TrialFunction(function_space, part=None):
     """Build a trial function on the specified function space.
 
-    :arg function_space: the :class:`.FunctionSpace` to build the trial
-         function on.
-    :kwarg part: optional index (mostly ignored)."""
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`.FunctionSpace` to build the trial function on.
+    part : int | None
+        Optional index (mostly ignored).
+    """
     return Argument(function_space, 1, part=None)
 
 
 def TestFunctions(function_space):
     """Return a tuple of test functions on the specified function space.
 
-    :arg function_space: the :class:`.FunctionSpace` to build the test
-         functions on.
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`.FunctionSpace` to build the test functions on.
 
+    Notes
+    -----
     This returns ``len(function_space)`` test functions, which, if the
     function space is a :class:`.MixedFunctionSpace`, are indexed
     appropriately.
@@ -186,9 +210,13 @@ def TestFunctions(function_space):
 def TrialFunctions(function_space):
     """Return a tuple of trial functions on the specified function space.
 
-    :arg function_space: the :class:`.FunctionSpace` to build the trial
-         functions on.
+    Parameters
+    ----------
+    function_space : firedrake.functionspaceimpl.WithGeometryBase
+        The :class:`.FunctionSpace` to build the trial functions on.
 
+    Notes
+    -----
     This returns ``len(function_space)`` trial functions, which, if the
     function space is a :class:`.MixedFunctionSpace`, are indexed
     appropriately.
@@ -205,20 +233,29 @@ def derivative(form, u, du=None, coefficient_derivatives=None):
     additional :class:`Argument` in the same finite element space as
     the Function.
 
-    :arg form: a :class:`~ufl.classes.Form` to compute the derivative of.
-    :arg u: a :class:`firedrake.function.Function` to compute the derivative with
-         respect to.
-    :arg du: an optional :class:`Argument` to use as the replacement
-         in the new form (constructed automatically if not provided).
-    :arg coefficient_derivatives: an optional :class:`dict` to
-         provide the derivative of a coefficient function.
+    Parameters
+    ----------
+    form : ufl.BaseForm
+        A :class:`~ufl.classes.Form` to compute the derivative of.
+    u : firedrake.function.Function | firedrake.constant.Constant
+        A :class:`firedrake.function.Function` to compute the derivative with respect
+        to.
+    du : ufl.argument.BaseArgument | None
+        An optional :class:`Argument` to use as the replacement in the new form
+        (constructed automatically if not provided).
+    coefficient_derivatives : dict | None
+        An optional :class:`dict` to provide the derivative of a coefficient function.
 
-    :raises ValueError: If any of the coefficients in ``form`` were
-        obtained from ``u.subfunctions``.  UFL doesn't notice that these
-        are related to ``u`` and so therefore the derivative is
-        wrong (instead one should have written ``split(u)``).
+    Raises
+    ------
+    ValueError
+        If any of the coefficients in ``form`` were obtained from ``u.subfunctions``.
+        UFL doesn't notice that these are related to ``u`` and so therefore the
+        derivative is wrong (instead one should have written ``split(u)``).
 
-    See also :func:`ufl.derivative`.
+    See Also
+    --------
+    ufl.derivative
     """
     if has_type(form, firedrake.slate.TensorBase):
         raise NotImplementedError("Cannot take the derivative of a form containing Slate tensors")
@@ -290,9 +327,17 @@ def derivative(form, u, du=None, coefficient_derivatives=None):
 def action(form, coefficient, derivatives_expanded=None):
     """Compute the action of a form on a coefficient.
 
-    :arg form: A UFL form, or a Slate tensor.
-    :arg coefficient: The :class:`firedrake.function.Function` to act on.
-    :returns: a symbolic expression for the action.
+    Parameters
+    ----------
+    form : ufl.BaseForm | firedrake.slate.TensorBase
+        A UFL form, or a Slate tensor.
+    coefficient : firedrake.function.Function
+        The :class:`firedrake.function.Function` to act on.
+
+    Returns
+    -------
+    ufl.BaseForm | firedrake.slate.TensorBase
+        A symbolic expression for the action.
     """
     if isinstance(form, firedrake.slate.TensorBase):
         if form.rank == 0:
@@ -306,10 +351,15 @@ def action(form, coefficient, derivatives_expanded=None):
 def adjoint(form, reordered_arguments=None, derivatives_expanded=None):
     """Compute the adjoint of a form.
 
-    :arg form: A UFL form, or a Slate tensor.
-    :arg reordered_arguments: arguments to use when creating the
-       adjoint.  Ignored if form is a Slate tensor.
+    Parameters
+    ----------
+    form : ufl.BaseForm | firedrake.slate.TensorBase
+        A UFL form, or a Slate tensor.
+    reordered_arguments : tuple[ufl.argument.BaseArgument, ufl.argument.BaseArgument] | None
+        Arguments to use when creating the adjoint.  Ignored if form is a Slate tensor.
 
+    Notes
+    -----
     If the form is a slate tensor, this just returns its transpose.
     Otherwise, given a bilinear form, compute the adjoint form by
     changing the ordering (number) of the test and trial functions.
@@ -340,18 +390,24 @@ def adjoint(form, reordered_arguments=None, derivatives_expanded=None):
 
 @PETSc.Log.EventDecorator()
 def CellSize(mesh):
-    """A symbolic representation of the cell size of a mesh.
+    """Return a symbolic representation of the cell size of a mesh.
 
-    :arg mesh: the mesh for which to calculate the cell size.
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        The mesh for which to calculate the cell size.
     """
     return ufl.CellDiameter(mesh)
 
 
 @PETSc.Log.EventDecorator()
 def FacetNormal(mesh):
-    """A symbolic representation of the facet normal on a cell in a mesh.
+    """Return a symbolic representation of the facet normal on a cell in a mesh.
 
-    :arg mesh: the mesh over which the normal should be represented.
+    Parameters
+    ----------
+    mesh : firedrake.mesh.geometry.MeshGeometry
+        The mesh over which the normal should be represented.
     """
     return ufl.FacetNormal(mesh)
 
@@ -366,7 +422,7 @@ def extract_domains(f):
 
     Returns
     -------
-    list of firedrake.mesh.MeshGeometry
+    list of firedrake.mesh.geometry.MeshGeometry
         Extracted domains.
     """
     from firedrake import Cofunction
@@ -402,7 +458,7 @@ def extract_unique_domain(func):
 
     Returns
     -------
-    list of firedrake.mesh.MeshGeometry
+    list of firedrake.mesh.geometry.MeshGeometry
         Extracted domains.
     """
     from firedrake import Function, Cofunction

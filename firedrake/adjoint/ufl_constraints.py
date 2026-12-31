@@ -8,8 +8,8 @@ import firedrake
 
 
 class UFLConstraint(Constraint):
-    """
-    Easily implement scalar constraints using UFL.
+    r"""
+    Scalar constraints implemented using UFL.
 
     The form must be a 0-form that depends on a Function control.
     """
@@ -69,9 +69,10 @@ class UFLConstraint(Constraint):
         return out
 
     def jacobian_action(self, m, dm, result):
-        """Computes the Jacobian action of c(m) in direction dm.
+        r"""
+        Compute the Jacobian action of c(m) in direction dm.
 
-        Stores the result in result.
+        Store the result in result.
         """
 
         if isinstance(m, list):
@@ -83,9 +84,10 @@ class UFLConstraint(Constraint):
         result.assign(firedrake.assemble(form))
 
     def jacobian_adjoint_action(self, m, dp, result):
-        """Computes the Jacobian adjoint action of c(m) in direction dp.
+        r"""
+        Compute the Jacobian adjoint action of c(m) in direction dp.
 
-        Stores the result in result.
+        Store the result in result.
         """
 
         if isinstance(m, list):
@@ -102,9 +104,10 @@ class UFLConstraint(Constraint):
             raise NotImplementedError("Do I need to untangle all controls?")
 
     def hessian_action(self, m, dm, dp, result):
-        """Computes the Hessian action of c(m) in direction dm and dp.
+        r"""
+        Compute the Hessian action of c(m) in direction dm and dp.
 
-        Stores the result in result.
+        Store the result in result.
         """
 
         if isinstance(m, list):
@@ -123,12 +126,16 @@ class UFLConstraint(Constraint):
             raise NotImplementedError("Do I need to untangle all controls?")
 
     def output_workspace(self):
-        """Return an object like the output of c(m) for calculations."""
+        r"""
+        Return an object like the output of c(m) for calculations.
+        """
 
         return firedrake.Constant(firedrake.assemble(self.form))
 
     def _get_constraint_dim(self):
-        """Returns the number of constraint components."""
+        r"""
+        Return the number of constraint components.
+        """
         return 1
 
 

@@ -17,8 +17,6 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with DOLFIN. If not, see <http://www.gnu.org/licenses/>.
 
-__all__ = ["solve"]
-
 import warnings
 
 import ufl
@@ -40,6 +38,17 @@ def solve(*args, **kwargs):
     systems or variational problems. The following list explains the
     various ways in which the solve() function can be used.
 
+    Returns
+    -------
+    firedrake.function.Function | None
+        For a variational problem (cases 2 and 3 below), the (possibly
+        adapted) solution :class:`firedrake.function.Function`. This may differ from the
+        ``u`` that was passed in if the solver performed mesh adaptation
+        during the solve. `None` is returned when solving a pre-assembled
+        linear system (case 1 below).
+
+    Examples
+    --------
     *1. Solving linear systems*
 
     A linear system Ax = b may be solved by calling
@@ -55,7 +64,7 @@ def solve(*args, **kwargs):
     to apply and PDEs to solve on the boundaries.
     For the format of ``solver_parameters`` see below.
 
-    Optionally, an argument ``P`` of type :class:`~.MatrixBase` can be passed to
+    Optionally, an argument ``P`` of type :class:`MatrixBase <firedrake.MatrixBase>` can be passed to
     construct any preconditioner from; if none is supplied ``A`` is used to
     construct the preconditioner.
 
@@ -110,7 +119,7 @@ def solve(*args, **kwargs):
 
     The nonlinear solver uses a PETSc SNES object under the hood. To
     pass options to it, use the same options names as you would for
-    pure PETSc code.  See :class:`~.NonlinearVariationalSolver` for more
+    pure PETSc code.  See :class:`.NonlinearVariationalSolver` for more
     details.
 
     .. code-block:: python
@@ -135,27 +144,24 @@ def solve(*args, **kwargs):
     hand side, you can do so by using the ``transpose_nullspace``
     keyword argument.
 
+    If the solve is annotated for the adjoint, the adjoint solve uses
+    ``transpose_nullspace`` as its nullspace and ``nullspace`` as its
+    transpose nullspace. If ``transpose_nullspace`` is not given, an
+    annotated solve takes it to be equal to ``nullspace`` for the adjoint
+    solve, which is correct for a symmetric operator. For a nonsymmetric
+    singular operator, pass ``transpose_nullspace``, or the adjoint
+    nullspace is wrong.
+
     In the same fashion you can add the near nullspace using the
     ``near_nullspace`` keyword argument.
 
-    To exclude Dirichlet boundary condition nodes through the use of a
-    :class`.RestrictedFunctionSpace`, set the ``restrict`` keyword
-    argument to be True.
+    Set ``restrict=True`` to exclude Dirichlet boundary nodes from the
+    system with a :class:`.RestrictedFunctionSpace`.
 
-    If ``restrict`` is False, the solver linearises around the initial guess
-    before it imposes the :class:`.DirichletBC` s, also those nested inside an
-    :class:`.EquationBC`. To apply the :class:`.DirichletBC` s to the initial
-    guess before the linearisation, set the deprecated ``pre_apply_bcs``
-    keyword argument to True.
-
-    Returns
-    -------
-    firedrake.function.Function or None
-        For a variational problem (cases 2 and 3 above), the (possibly
-        adapted) solution :class:`firedrake.function.Function`. This may differ from the
-        ``u`` that was passed in if the solver performed mesh adaptation
-        during the solve. `None` is returned when solving a pre-assembled
-        linear system (case 1 above).
+    With ``restrict=False``, the solver linearises around the initial guess
+    before imposing Dirichlet boundary conditions, including those nested
+    inside an :class:`.EquationBC`. The deprecated option ``pre_apply_bcs=True``
+    applies these conditions to the initial guess before linearisation.
     """
 
     assert len(args) > 0
@@ -238,6 +244,9 @@ def _la_solve(A, x, b, **kwargs):
         An optional basis spanning the null space of the operator.
     transpose_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to make the right hand side consistent.
+        If it is not given, an annotated solve takes it to be equal to the
+        nullspace for the adjoint solve. For a nonsymmetric singular operator,
+        pass it, or the adjoint nullspace is wrong.
     near_nullspace : firedrake.nullspace.VectorSpaceBasis or firedrake.nullspace.MixedVectorSpaceBasis
         As for the nullspace, but used to add the near nullspace.
     options_prefix : str
@@ -249,8 +258,8 @@ def _la_solve(A, x, b, **kwargs):
         An optional dictionary of user data made available to Python-type
         preconditioners and to matrix-free operators.
     pre_apply_bcs : bool
-        Whether the boundary conditions are applied to the right hand side
-        before the solve.
+        Whether to apply Dirichlet boundary conditions to the initial guess
+        before the solve. The default is ``False``. Setting ``True`` is deprecated.
 
     .. note::
 
@@ -264,11 +273,14 @@ def _la_solve(A, x, b, **kwargs):
            A = assemble(a, bcs=[bc1])
            solve(A, x, b)
 
+    Examples
+    --------
     Example usage:
 
     .. code-block:: python
 
-        _la_solve(A, x, b, solver_parameters=parameters_dict)."""
+        _la_solve(A, x, b, solver_parameters=parameters_dict).
+    """
 
     (P, bcs, solver_parameters, nullspace, nullspace_T, near_nullspace,
      options_prefix, appctx, pre_apply_bcs,
@@ -333,7 +345,7 @@ def _extract_linear_solver_args(*args, **kwargs):
 
 
 def _extract_args(*args, **kwargs):
-    "Extraction of arguments for _solve_varproblem"
+    "Extract arguments for _solve_varproblem."
 
     # Check for use of valid kwargs
     valid_kwargs = ["bcs", "J", "Jp", "objective",
@@ -391,7 +403,7 @@ def _extract_args(*args, **kwargs):
 
 
 def _extract_bcs(bcs):
-    "Extract and check argument bcs"
+    """Extract and check argument bcs."""
     from firedrake.bcs import BCBase, EquationBC
     if bcs is None:
         return ()

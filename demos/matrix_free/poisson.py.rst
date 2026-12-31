@@ -22,9 +22,8 @@ As usual we start by importing firedrake and setting up the problem.
   a = inner(grad(u), grad(v)) * dx
 
   x = SpatialCoordinate(mesh)
-  F = Function(V)
-  F.interpolate(sin(x[0]*pi)*sin(2*x[1]*pi))
-  L = F*v*dx
+  f = sin(x[0]*pi)*sin(2*x[1]*pi)
+  L = inner(f, v)*dx
 
   bcs = [DirichletBC(V, Constant(2.0), (1,))]
 

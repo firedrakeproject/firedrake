@@ -149,9 +149,9 @@ objects, while the analytic expressions appear in the last three lines.
   cyl_r0 = 0.15; cyl_x0 = 0.5; cyl_y0 = 0.75
   slot_left = 0.475; slot_right = 0.525; slot_top = 0.85
 
-  bell = 0.25*(1+cos(math.pi*min_value(sqrt(pow(x-bell_x0, 2) + pow(y-bell_y0, 2))/bell_r0, 1.0)))
-  cone = 1.0 - min_value(sqrt(pow(x-cone_x0, 2) + pow(y-cone_y0, 2))/cyl_r0, 1.0)
-  slot_cyl = conditional(sqrt(pow(x-cyl_x0, 2) + pow(y-cyl_y0, 2)) < cyl_r0,
+  bell = 0.25*(1+cos(math.pi*min_value(real(sqrt(pow(x-bell_x0, 2) + pow(y-bell_y0, 2)))/bell_r0, 1.0)))
+  cone = 1.0 - min_value(real(sqrt(pow(x-cone_x0, 2) + pow(y-cone_y0, 2)))/cyl_r0, 1.0)
+  slot_cyl = conditional(real(sqrt(pow(x-cyl_x0, 2) + pow(y-cyl_y0, 2))) < cyl_r0,
                conditional(And(And(x > slot_left, x < slot_right), y < slot_top),
                  0.0, 1.0), 0.0)
 
@@ -195,7 +195,7 @@ mass matrix.
 
   dq_trial = TrialFunction(V)
   phi = TestFunction(V)
-  a = phi*dq_trial*dx
+  a = inner(dq_trial, phi)*dx
 
 The right-hand-side is more interesting.  We define ``n`` to be the built-in
 ``FacetNormal`` object; a unit normal vector that can be used in integrals over
@@ -231,10 +231,10 @@ code is equivalent to the desired expression, assuming
 
 .. code-block:: python
 
-  L1 = dtc*(q*div(phi*u)*dx
-            - conditional(dot(u, n) < 0, phi*dot(u, n)*q_in, 0.0)*ds
-            - conditional(dot(u, n) > 0, phi*dot(u, n)*q, 0.0)*ds
-            - (phi('+') - phi('-'))*(un('+')*q('+') - un('-')*q('-'))*dS)
+  L1 = dtc*(inner(q, div(phi*u))*dx
+            - inner(conditional(real(dot(u, n)) < 0, dot(u, n)*q_in, 0.0), phi)*ds
+            - inner(conditional(real(dot(u, n)) > 0, dot(u, n)*q, 0.0), phi)*ds
+            - inner(un('+')*q('+') - un('-')*q('-'), jump(phi))*dS)
 
 In our Runge-Kutta scheme, the first step uses :math:`q^n` to obtain
 :math:`q^{(1)}`.  We therefore declare similar forms that use :math:`q^{(1)}`
@@ -332,7 +332,7 @@ helper object we created before.
 .. code-block:: python
 
   def animate(q):
-      colors.set_array(fn_plotter(q))
+      colors.set_array(fn_plotter(q).real)
 
 The last step is to make the animation and save it to a file.
 

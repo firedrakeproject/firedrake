@@ -1,5 +1,6 @@
 import pytest
 from firedrake import *
+from firedrake.petsc import DEFAULT_DIRECT_SOLVER
 
 
 @pytest.fixture(params=["Interval", "Triangle", "Quad"])
@@ -113,3 +114,44 @@ def test_linesmoother(mesh, S1family, expected, backend, rhs):
         solver.solve()
         nits.append(solver.snes.ksp.getIterationNumber())
     assert nits == expected
+
+
+def test_linesmoother_mixed_poisson(backend):
+    base_mesh = UnitIntervalMesh(2)
+    base_hierarchy = MeshHierarchy(base_mesh, 1)
+    height = 0.1
+    hierarchy = ExtrudedMeshHierarchy(base_hierarchy, height, base_layer=4, refinement_ratio=1)
+    mesh = hierarchy[-1]
+    V = FunctionSpace(mesh, "RTCF", 3)
+    Q = FunctionSpace(mesh, "DQ", 2)
+    W = V * Q
+    sigma, u = TrialFunctions(W)
+    tau, v = TestFunctions(W)
+
+    x, z = SpatialCoordinate(mesh)
+    # Choose an exact solution that belongs to Q and vanishes on the boundary.
+    u_exact = x * (1 - x) * z * (height - z) / height
+    sigma_exact = -grad(u_exact)
+    a = (inner(sigma, tau) - inner(u, div(tau)) - inner(div(sigma), v)) * dx
+    L = -inner(div(sigma_exact), v) * dx
+
+    w = Function(W)
+    solve(a == L, w, solver_parameters={
+        "mat_type": "aij",
+        "ksp_type": "fgmres",
+        "ksp_max_it": 10,
+        "ksp_rtol": 1E-8,
+        "pc_type": "mg",
+        "mg_levels_ksp_type": "gmres",
+        "mg_levels_ksp_max_it": 2,
+        "mg_levels_ksp_convergence_test": "skip",
+        "mg_levels_pc_type": "python",
+        "mg_levels_pc_python_type": "firedrake.ASMLinesmoothPC",
+        "mg_levels_pc_linesmooth_backend": backend,
+        "mg_coarse_pc_type": "lu",
+        "mg_coarse_pc_factor_mat_solver_type": DEFAULT_DIRECT_SOLVER,
+    })
+    sigma_h, u_h = w.subfunctions
+    flux_error = errornorm(sigma_exact, sigma_h) / norm(sigma_exact)
+    solution_error = errornorm(u_exact, u_h) / norm(u_exact)
+    assert max(flux_error, solution_error) < 1E-8

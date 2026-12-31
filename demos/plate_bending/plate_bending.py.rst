@@ -603,7 +603,7 @@ seminorm.
       assert rate > 0.85, (name, rate)
 
 Finally, we draw a surface plot of the discrete Kirchhoff deflection on the
-finest mesh with :func:`trisurf <firedrake.pyplot.trisurf>`.
+finest mesh with :func:`trisurf <firedrake.pyplot.mpl.trisurf>`.
 
 .. code-block:: python
 

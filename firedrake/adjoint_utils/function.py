@@ -99,8 +99,9 @@ class FunctionMixin(FloatingType):
     def _ad_annotate_assign(assign):
         @wraps(assign)
         def wrapper(self, other, *args, **kwargs):
-            """To disable the annotation, just pass :py:data:`annotate=False` to this routine, and it acts exactly like the
-            Firedrake assign call."""
+            r"""Annotate the assign operation.
+            Pass ``annotate=False`` to this routine to disable the annotation, and it acts exactly like the Firedrake assign call.
+            """
             ad_block_tag = kwargs.pop("ad_block_tag", None)
             # do not annotate in case of self assignment
             annotate = annotate_tape(kwargs) and self != other
@@ -235,7 +236,7 @@ class FunctionMixin(FloatingType):
             return checkpoint
 
     def _ad_will_add_as_dependency(self):
-        """Method called when the object is added as a Block dependency."""
+        r"""Handle the object being added as a Block dependency."""
         with checkpoint_init_data():
             super()._ad_will_add_as_dependency()
 

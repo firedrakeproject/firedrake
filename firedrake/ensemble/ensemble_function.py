@@ -13,16 +13,14 @@ from firedrake.norms import norm
 
 
 class EnsembleFunctionBase(EnsembleFunctionMixin):
-    """
-    A mixed (co)function defined on a :class:`~.ensemble.Ensemble`.
+    """A mixed (co)function defined on a :class:`~.ensemble.Ensemble`.
     The subcomponents are distributed over the ensemble members, and
     are specified locally in an
     :class:`~.ensemble_functionspace.EnsembleFunctionSpace`.
 
     Parameters
     ----------
-
-    function_space :
+    function_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpaceBase
         The function space of the (co)function.
 
     Notes
@@ -37,10 +35,10 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     See Also
     --------
-    .ensemble_functionspace.EnsembleFunctionSpace
-    .ensemble_functionspace.EnsembleDualSpace
-    EnsembleFunction
-    EnsembleCofunction
+    firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace
+    firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace
+    firedrake.ensemble.ensemble_function.EnsembleFunction
+    firedrake.ensemble.ensemble_function.EnsembleCofunction
     """
 
     @PETSc.Log.EventDecorator()
@@ -95,8 +93,7 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     @PETSc.Log.EventDecorator()
     def riesz_representation(self, riesz_map='L2', **kwargs):
-        """
-        Return the Riesz representation of this ``EnsembleFunction``
+        """Return the Riesz representation of this ``EnsembleFunction``
         or ``EnsembleCofunction``.
 
         The default behaviour is to delegate to a
@@ -110,12 +107,12 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
         Parameters
         ----------
-        riesz_map: str or ufl.sobolevspace.SobolevSpace
+        riesz_map : str | ufl.sobolevspace.SobolevSpace | collections.abc.Callable
             The Riesz map to use for each subfunction (e.g. ``"l2"``,
             ``"L2"``, or ``"H1"``), or a callable acting on the entire
             ``EnsembleFunction`` (or ``EnsembleCofunction``).
 
-        kwargs
+        **kwargs : typing.Any
             Other arguments to be forwarded to the
             :class:`~firedrake.cofunction.RieszMap`.
         """
@@ -129,16 +126,15 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     @PETSc.Log.EventDecorator()
     def assign(self, other, subsets=None):
-        r"""Set the :class:`EnsembleFunction` to the value of another
+        """Set the :class:`EnsembleFunction` to the value of another
         :class:`EnsembleFunction` other.
 
         Parameters
         ----------
-
-        other : :class:`EnsembleFunction`
+        other : firedrake.ensemble.ensemble_function.EnsembleFunction
             The value to assign from.
 
-        subsets : Collection[Optional[:class:`pyop3.Index`]]
+        subsets : collections.abc.Collection[pyop3.index_tree.tree.Index | None] | None
             One subset for each local :class:`firedrake.function.Function`.
             None elements will be ignored. The values of each local function
             will only be assigned on the nodes on the corresponding subset.
@@ -163,13 +159,11 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     @PETSc.Log.EventDecorator()
     def zero(self, subsets=None):
-        """
-        Set values to zero.
+        """Set values to zero.
 
         Parameters
         ----------
-
-        subsets : Collection[:class:`pyop3.Index` | None]
+        subsets : collections.abc.Collection[pyop3.index_tree.tree.Index | None] | None
             One subset for each local :class:`firedrake.function.Function`.
             None elements will be ignored.  The values of each local function
             will only be zeroed on the nodes on the corresponding subset.
@@ -235,8 +229,7 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     @contextmanager
     def vec(self):
-        """
-        Context manager for the global ``PETSc.Vec`` with
+        """Yield the global ``PETSc.Vec`` with
         read/write access.
 
         It is invalid to access the ``Vec`` outside of a context manager.
@@ -254,9 +247,8 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     @contextmanager
     def vec_ro(self):
-        """
-        Context manager for the global ``PETSc.Vec`` with
-        read only access.
+        """Yield the global ``PETSc.Vec`` with
+        read-only access.
 
         It is invalid to access the ``Vec`` outside of a context manager.
         """
@@ -270,9 +262,8 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
     @contextmanager
     def vec_wo(self):
-        """
-        Context manager for the global ``PETSc.Vec`` with
-        write only access.
+        """Yield the global ``PETSc.Vec`` with
+        write-only access.
 
         It is invalid to access the ``Vec`` outside of a context manager.
         """
@@ -290,15 +281,13 @@ class EnsembleFunctionBase(EnsembleFunctionMixin):
 
 
 class EnsembleFunction(EnsembleFunctionBase):
-    """
-    A mixed Function defined on a :class:`~.ensemble.Ensemble`.
+    """A mixed Function defined on a :class:`~.ensemble.Ensemble`.
     The subcomponents are distributed over the ensemble members, and
     are specified locally in an :class:`~firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace`.
 
     Parameters
     ----------
-
-    function_space : :class:`~firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace`.
+    function_space : firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace | firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace
         The function space of the Function.
 
     Notes
@@ -313,10 +302,10 @@ class EnsembleFunction(EnsembleFunctionBase):
 
     See Also
     --------
-    :class:`~.ensemble_functionspace.EnsembleFunctionSpace`
-    :class:`~.ensemble_function.EnsembleFunction`
-    :class:`~.ensemble_functionspace.EnsembleDualSpace`
-    :class:`~.ensemble_function.EnsembleCofunction`
+    firedrake.ensemble.ensemble_functionspace.EnsembleFunctionSpace
+    firedrake.ensemble.ensemble_function.EnsembleFunction
+    firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace
+    firedrake.ensemble.ensemble_function.EnsembleCofunction
     """
     def __new__(cls, function_space: EnsembleFunctionSpaceBase):
         if isinstance(function_space, EnsembleDualSpace):
@@ -339,13 +328,11 @@ class EnsembleFunction(EnsembleFunctionBase):
 
 
 class EnsembleCofunction(EnsembleFunctionBase):
-    """
-    A mixed finite element Cofunction distributed over an ensemble.
+    """A mixed finite element Cofunction distributed over an ensemble.
 
     Parameters
     ----------
-
-    function_space : :class:`~firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace`
+    function_space : firedrake.ensemble.ensemble_functionspace.EnsembleDualSpace
         The function space of the cofunction.
     """
     """
@@ -363,7 +350,7 @@ class EnsembleCofunction(EnsembleFunctionBase):
     Notes
     -----
     This class does not carry UFL symbolic information, unlike a
-    :class:`~firedrake.cofunction.Cofunction`. UFL expressions can only be defined
+    :class:`~.cofunction.Cofunction`. UFL expressions can only be defined
     locally on each ensemble member using a `~firedrake.cofunction.Cofunction`
     from :meth:`EnsembleCofunction.subfunctions`.
 
