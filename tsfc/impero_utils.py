@@ -16,7 +16,7 @@ import pytools
 
 import gem
 from gem.flop_count import flops as gem_flops
-from gem.node import Memoizer, collect_refcount, traversal, traversal_children
+from gem.node import Memoizer, collect_refcount, post_traversal, traversal, traversal_children
 
 from tsfc import impero as imp, scheduling
 
@@ -150,37 +150,69 @@ def make_index_orderer(index_ordering):
     return apply_ordering
 
 
-def inline_temporaries(expressions, ops):
+def inline_temporaries(expressions: list[gem.Node], ops: list[imp.Terminal]) -> list[imp.Terminal]:
     r"""
-    Inline temporaries which could be inlined without blowing up
-    the code.
+    Inline single-use scalar expressions and tensor views of sums.
 
     Parameters
     ----------
-    expressions : collections.abc.Iterable[gem.node.Node]
-        A multi-root GEM expression DAG, used for reference counting.
+    expressions : list[gem.gem.Node]
+        The expressions to evaluate.
     ops : list[tsfc.impero.Terminal]
-        Ordered list of Impero terminals.
+        The Impero instructions in execution order.
 
     Returns
     -------
     list[tsfc.impero.Terminal]
-        A filtered ``ops``, without the unnecessary :class:`tsfc.impero.Evaluate`.
+        The instructions that remain after inlining.
     """
     refcount = collect_refcount(expressions)
 
-    candidates = set()  # candidates for inlining
+    candidates = set()
+    views = set()
     for op in ops:
         if isinstance(op, imp.Evaluate):
             expr = op.expression
             if expr.shape == () and refcount[expr] == 1:
                 candidates.add(expr)
+            elif isinstance(expr, gem.ComponentTensor) and isinstance(expr.children[0], gem.IndexSum):
+                views.add(expr)
 
-    # Prevent inlining that pulls expressions into inner loops
+    # Prevent inlining that pulls expressions into inner loops.
     for node in traversal(expressions):
-        for child in node.children:
+        for child in traversal_children(node):
             if child in candidates and set(child.free_indices) < set(node.free_indices):
                 candidates.remove(child)
+
+    if views:
+        # To reuse the storage of an IndexSum, find the enclosing loops
+        # of each read of its ComponentTensor, including inlined reads.
+        loops = collections.defaultdict(set)
+        stored = set()
+        for op in ops:
+            if isinstance(op, imp.Return):
+                loops[op.expression].update(op.variable.free_indices)
+            elif isinstance(op, imp.Evaluate) and op.expression not in candidates:
+                expr = op.expression
+                stored.add(expr)
+                loops[expr].update(expr.free_indices)
+                if isinstance(expr, gem.ComponentTensor):
+                    loops[expr].update(expr.multiindex)
+            elif isinstance(op, (imp.Accumulate, imp.ReturnAccumulate)):
+                stored.add(op.indexsum)
+                loops[op.indexsum].update(op.indexsum.children[0].free_indices)
+
+        for node in reversed(list(post_traversal(expressions))):
+            for child in traversal_children(node):
+                if child in views:
+                    # Inside loop i, the accumulator for T[i] cannot supply T[j].
+                    if not isinstance(node, gem.Indexed):
+                        views.remove(child)
+                    elif node.multiindex != child.multiindex and not loops[node].isdisjoint(child.multiindex):
+                        views.remove(child)
+                if child not in stored:
+                    loops[child].update(loops[node])
+        candidates.update(views)
 
     # Filter out candidates
     return [op for op in ops if not (isinstance(op, imp.Evaluate) and op.expression in candidates)]
@@ -469,6 +501,8 @@ class TemporaryMaterialiser:
     def _replace(self, expr):
         new_expr, used_temps = gem.replace(expr, self.temporaries, return_used=True)
         self.used_temporaries.update(used_temps)
+        # Read each view directly from the underlying temporary.
+        new_expr, = gem.optimise.remove_componenttensors([new_expr])
         return new_expr
 
     def _make_temp_for_expr(self, /, expr: gem.Node, prefix: str) -> gem.Node:
