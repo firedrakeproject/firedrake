@@ -1,5 +1,6 @@
 import pickle
 import gem
+from gem.jagged import jagged_lattice
 import numpy
 import pytest
 
@@ -15,6 +16,16 @@ def test_pickle_gem(protocol):
 
     unpickled = pickle.loads(pickle.dumps(expr, protocol))
     assert repr(expr) == repr(unpickled)
+
+
+@pytest.mark.parametrize('protocol', range(3))
+def test_pickle_jagged_index(protocol):
+    p = gem.Index(extent=3)
+    q = gem.JaggedIndex(extent=3, parents=(p,))
+    data = pickle.dumps((p, q), protocol)
+    indices = pickle.loads(data)
+    expected = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (2, 0)]
+    assert numpy.array_equal(jagged_lattice(indices), expected)
 
 
 @pytest.mark.parametrize('protocol', range(3))

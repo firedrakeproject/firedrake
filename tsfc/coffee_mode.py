@@ -1,11 +1,10 @@
 from functools import partial, reduce
 
 from gem.node import traversal, Memoizer
-from gem.gem import Failure, Sum, index_sum
+from gem.gem import Failure, JaggedIndex, Sum, index_sum
 from gem.optimise import (tabulate_indirect_contractions, replace_division,
                           unroll_indexsum)
 from gem.refactorise import collect_monomials
-from gem.unconcatenate import unconcatenate
 from gem.utils import groupby
 
 import tsfc.spectral as spectral
@@ -63,9 +62,8 @@ def flatten(var_reps, index_cache, return_increments=True):
     collections.abc.Iterable
         Series of (return variable, GEM expression root) pairs.
     """
-    assignments = unconcatenate([(variable, reduce(Sum, reps))
-                                 for variable, reps in var_reps],
-                                cache=index_cache)
+    pairs = [(variable, reduce(Sum, reps)) for variable, reps in var_reps]
+    assignments = spectral.split_assignments(pairs, index_cache, return_increments)
 
     def group_key(assignment):
         variable, expression = assignment
@@ -106,5 +104,7 @@ def optimise_expressions(expressions, argument_indices):
     classifier = partial(spectral.classify, set(argument_indices),
                          delta_inside=Memoizer(spectral._delta_inside))
     monomial_sums = collect_monomials(expressions, classifier)
+    if any(isinstance(index, JaggedIndex) for index in argument_indices):
+        return [spectral.factorise_lattice_monomials(ms, argument_indices) for ms in monomial_sums]
     expressions = (optimise_monomial_sum(ms, argument_indices) for ms in monomial_sums)
     return [tabulate_indirect_contractions(expr) for expr in expressions]
